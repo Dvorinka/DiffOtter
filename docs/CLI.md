@@ -1,6 +1,6 @@
 # CLI specification
 
-The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff`, local `review` modes (including SARIF output), `config validate`, and `version` are implemented. Server-backed commands (`review --pr`, `status`, and `doctor`) remain proposed.
+The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff`, local `review` modes (including SARIF output), `config validate`, `doctor`, and `version` are implemented. Server-backed commands (`review --pr` and `status`) remain proposed.
 
 ## Commands and scopes
 
@@ -14,7 +14,7 @@ The CLI should be useful from an ordinary checkout before a GitHub App is instal
 | `diffotter review --base main` | Read committed source at HEAD and use the same merge-base semantics as `diff` |
 | `diffotter review --pr URL` | Submit a review of a scoped repository via the configured DiffOtter instance, returning base/head and run ID. Publishing is a separate authorized operation |
 | `diffotter status RUN_ID` | Read run state and delivery diagnostics from the configured instance |
-| `diffotter doctor` | Identify missing Git/provider configuration and connectivity issues, with opt-in online checks and redacted diagnostics |
+| `diffotter doctor` | Identify missing Git/provider configuration and connectivity issues, with opt-in online checks and redacted diagnostics. Implemented for local Git, worktree, policy, and provider configuration with text and JSON reports |
 | `diffotter config validate` | Validate policy, report effective precedence with sources, and explain unrecognized or disallowed keys. Implemented for `.diffotter.json` or `--config <path>` with text and JSON reports |
 | `diffotter version` | Report the binary version and supported result schema versions |
 
@@ -22,7 +22,7 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 
 ## Local implementation
 
-`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, and `diffotter version` are implemented. `review --pr`, `status`, and `doctor` remain proposed.
+`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, `diffotter doctor`, and `diffotter version` are implemented. `review --pr` and `status` remain proposed.
 
 - `diff` captures unstaged tracked changes; `--staged` captures the index against HEAD, including staged new files on an unborn branch; `--base <ref>` captures committed HEAD against its merge base with the locally resolved ref. `--staged` and `--base` are mutually exclusive. Path filters follow `--` and are passed to Git as pathspec arguments without a shell.
 - The snapshot model records source, mode, repository root, base and head commits, a SHA-256 patch digest, completeness, incomplete reasons, and per-file status and line counts. Working tree and staged snapshots on an unborn branch use the empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904` as base and leave head empty.
@@ -66,6 +66,12 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 ### Config validation
 
 `diffotter config validate [--config <path>] [--format text|json]` loads the policy the same way `review` does (but without a Git capture), validates it, and writes a report to stdout. Text reports the source path or `none (built-in defaults)`, status, policy revision, effective `failOn` with its source (`policy` or `default`), suppressions, and any errors. JSON emits `valid`, `source`, `policyRevision`, `failOn`, `failOnSource`, `suppressions`, and `errors` (always an array). Exit 0 means valid (including no policy file); exit 2 means invalid policy, missing explicit file, not inside a Git work tree without `--config`, or invalid input. Unrecognized or disallowed keys and every other validation problem are listed under `errors`.
+
+### Doctor
+
+`diffotter doctor [--online] [--config <path>] [--format text|json]` runs local diagnostics and writes a report to stdout. Offline by default. Checks are `git` (presence and version), `worktree` (repository root), `policy` (loads the same policy as `review`; invalid policy is a failed check with every problem listed), and `provider` (whether `DIFFOTTER_PROVIDER_URL` is set and valid, with `DIFFOTTER_PROVIDER_API_KEY` reported only as attached or not attached; the key value is never printed). Text output is one `[ok|warn|fail] name: detail` line per check followed by `result: healthy` or `result: problems found`. JSON emits `healthy`, `policyRevision`, and `checks` with `name`, `status`, and `detail`.
+
+`--online` adds an `online` check that dials the configured provider host (TLS handshake for HTTPS, plain TCP otherwise) with a 5 second timeout. It sends no HTTP request, headers, or credentials; success reports `reachable at <host>:<port> (no request sent)`. Without a valid configured provider it records a `warn` check instead of dialing. Exit 0 means no check failed (warnings allowed); exit 1 means at least one check failed; exit 2 means invalid input.
 
 By default review is offline and silent on stderr. An explicit OpenAI-compatible provider is enabled only when `--model <name>` is non-empty:
 
