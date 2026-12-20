@@ -30,7 +30,7 @@ The release order is local snapshot and review contracts, safe GitHub ingestion,
 
 Local review alpha capabilities now exist in the CLI: deterministic checks, explicit OpenAI-compatible provider, per-run provider budgets, schema v1 outputs, evidence validation, CI thresholds, SARIF output, policy with explainable suppressions, `config validate`, `doctor`, and an offline `eval` runner for pinned local manifests. The 0.3 exit gate still requires paired baseline/challenger captures, human adjudication of high-severity disagreements, and the optional Mira adapter spike.
 
-GitHub shadow work has started with the stdlib webhook verification primitive (`internal/github`): HMAC-SHA256 signature checks and bounded JSON-object delivery reads. Durable persistence, deduplication, App onboarding, worker, and review inbox remain roadmap work.
+GitHub shadow work has started with the stdlib webhook verification and ingress handler (`internal/github`): HMAC-SHA256 signature checks, bounded JSON-object delivery reads, idempotent `DeliveryStore` recording before acknowledgement, and explicit accepted, duplicate, rejected, and unrecorded responses. Durable persistence, deduplication, App onboarding, worker, and review inbox remain roadmap work.
 
 ## First implementation
 
