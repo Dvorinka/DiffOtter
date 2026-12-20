@@ -4,6 +4,8 @@
 
 Compare against the current Mira configuration first, then three classes of challenger: CodeRabbit for GitHub workflow, Greptile for workspace and context, and Macroscope for correctness. Include Kodus for terminal usability, Qodo for rules and agent handoff, GitHub Copilot for friction, and Reviewable for revision progress. Keep paid experiments within authorized accounts and review terms applicable to each benchmark.
 
+The local CLI can run an offline evaluation manifest of pinned local Git cases (`diffotter eval --manifest <path>`): each case captures a real snapshot, runs deterministic review, and reports matched, missed, unexpected, and errored outcomes explicitly. The manifest schema is in the [CLI specification](CLI.md#offline-evaluation). Baseline/challenger comparison on the same manifest, provider-inclusive evaluation, and human adjudication of high-severity disagreements remain roadmap work.
+
 Build a test manifest with repo and exact base/head IDs, language, diff size, review category, change intent, licensed fixture reference, task, expected evidence and issue adjudication. Every seeded defect or expected finding has a human explanation tied to the snapshot. Include clean PRs, changes with only nits, ambiguous changes, changes with intentionally missing context, provider rate limiting, stale runs and partial patches.
 
 | Suite | Method |
