@@ -1,6 +1,6 @@
 # CLI specification
 
-The CLI should be useful from an ordinary checkout before a GitHub App is installed. Commands below are proposed interfaces. The first release is scoped to `diff`, a versioned snapshot, and a fixture-backed review result. Publish model-backed review commands once the engine and output contract pass their gates.
+The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff` and `version` are implemented for the 0.1 local foundation; the other commands below remain proposed. The first release is scoped to `diff`, a versioned snapshot, and a fixture-backed review result. Publish model-backed review commands once the engine and output contract pass their gates.
 
 ## Commands and scopes
 
@@ -19,6 +19,36 @@ The CLI should be useful from an ordinary checkout before a GitHub App is instal
 | `diffotter version` | Report the binary version and supported result schema versions |
 
 Require mutually exclusive selectors. Default `review` to the unstaged tracked scope and print it in interactive output. Document limitations for submodules, binaries, untracked files, shallow clones, renames, initial commits, sparse working trees, and detached HEAD. Start with tracked files and explicit staged additions. Add untracked files only by explicit inclusion. Resolve and print the effective scope for every run. Take commits and paths as arguments to Git, with no shell interpolation.
+
+## Local 0.1 implementation
+
+`diffotter diff` and `diffotter version` are implemented. `review`, `status`, `doctor`, and `config validate` remain proposed.
+
+- `diff` captures unstaged tracked changes; `--staged` captures the index against HEAD, including staged new files on an unborn branch; `--base <ref>` captures committed HEAD against its merge base with the locally resolved ref. `--staged` and `--base` are mutually exclusive. Path filters follow `--` and are passed to Git as pathspec arguments without a shell.
+- The snapshot model records source, mode, repository root, base and head commits, a SHA-256 patch digest, completeness, incomplete reasons, and per-file status and line counts. Working tree and staged snapshots on an unborn branch use the empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904` as base and leave head empty.
+- Patch output uses fixed Git flags (`--no-color --no-ext-diff --no-textconv --no-relative --full-index --unified=3 --submodule=short --ignore-submodules=none --find-renames --diff-algorithm=myers`) so user diff configuration does not change bytes. Captures run with `--no-optional-locks` and `GIT_OPTIONAL_LOCKS=0`. The index and working tree are never modified.
+- `diff` buffers the patch, re-reads it after collecting file metadata, then re-resolves HEAD and, for `--base`, the base ref and merge base. Any change marks the snapshot incomplete; `diff` prints the reasons to stderr, emits nothing on stdout, and exits 1.
+- Exit codes for `diff`: 0 success (empty stdout and stderr when clean), 2 invalid input or environment (bad flags, conflicting selectors, empty or missing base ref, unborn HEAD with `--base`, unrelated histories, not a Git work tree), 1 Git failure or incomplete capture. Missing base refs report a `git fetch` example on stderr. `--base` covers commits up to HEAD only; uncommitted changes are excluded.
+- `version` prints the binary version and supported result schema version. `--format json` emits `{"version":"...","resultSchemaVersions":[1]}`. Set the version at build time with `-ldflags "-X github.com/Dvorinka/DiffOtter/internal/cli.Version=<version>"`.
+- Help is available through `diffotter help`, `diffotter help diff`, and `diffotter diff --help`. Unknown commands, flags, and extra `version` arguments exit 2.
+
+Limitations for 0.1:
+
+| Area | Behavior |
+| --- | --- |
+| Untracked files | Excluded from every mode. Stage new files and use `--staged` to include them |
+| Binary files | Patch contains `Binary files ... differ`. Snapshot metadata marks the file skipped with reason `binary` |
+| Submodules | Submodule working trees are not traversed. The diff reports gitlink pointer changes and dirty markers from Git |
+| Renames and copies | Git rename detection is enabled at the default threshold; a heavily modified move may appear as a delete plus an add |
+| Initial commit and unborn HEAD | `diff` and `diff --staged` compare against the empty tree. `--base` rejects an unborn HEAD with exit 2 |
+| Missing base and shallow clones | `--base` validates only local refs and fails with a fetch hint when the ref or merge base is absent. Fetch enough history for the merge base |
+| Detached HEAD | Supported. Snapshot head and base are commit IDs; branch names are not recorded |
+| Sparse working trees | No special handling; scope is whatever Git compares in the current checkout |
+| Subdirectory | Running from a subdirectory still covers the whole checkout. Path filters are interpreted by Git relative to the current directory; snapshot paths and patch paths stay repository-relative |
+| Large patches | Buffered in memory with no configurable cap yet. Mid-capture edits mark the snapshot incomplete |
+| CRLF and encodings | Bytes and CRLF line endings are preserved; Git attributes still apply to line-ending normalization |
+
+Review result validation and machine-output invariants are in [Architecture](ARCHITECTURE.md#implemented-result-contract).
 
 ## User-facing and machine output
 

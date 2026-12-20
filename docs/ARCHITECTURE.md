@@ -52,29 +52,68 @@ The GitHub App installation grants repository integration. Browser login is a se
 - Deduplicate findings across passes and map prior dispositions conservatively. Only labeled human feedback can propose learnings. Promotion, scope changes, opt-out, and deletion are auditable.
 - The first Mira adapter spike runs a pinned review command through an isolated operator-controlled process with no forge write credentials. Parse its documented JSON through a fixture-tested adapter. Compare quality and runtime before making it the default or porting any behavior.
 
-## Proposed review result
+## Review result contract
+
+The proposed schema shown below is implemented as version 1 in `internal/review`.
 
 ```json
 {
   "schemaVersion": 1,
   "runId": "run_example",
-  "snapshot": {"source": "git", "base": "base-commit", "head": "head-commit"},
+  "snapshot": {
+    "source": "git",
+    "mode": "base",
+    "base": "base-commit",
+    "head": "head-commit",
+    "patchDigest": "sha256:example"
+  },
   "state": "completed",
   "verdict": "needs_attention",
-  "coverage": {"filesSeen": 6, "filesAnalyzed": 6, "skipped": []},
+  "coverage": {
+    "filesSeen": 2,
+    "filesAnalyzed": 1,
+    "skipped": [
+      {"path": "assets/logo.png", "reason": "binary"}
+    ]
+  },
   "policyRevision": "policy_example",
   "findings": [{
     "id": "finding_example",
     "severity": "warning",
     "category": "correctness",
     "message": "An entry remains readable at its exact expiry time.",
-    "evidence": [{"path":"internal/cache/store.go","side":"new","startLine":14,"endLine":14}]
+    "evidence": [{"path": "internal/cache/store.go", "side": "new", "startLine": 14, "endLine": 14}]
   }],
-  "publication": {"state":"not_requested"}
+  "publication": {"state": "not_requested"}
 }
 ```
 
-Stable result fields carry explicit unavailable/incomplete states. Persist timestamps and usage on the run. CLI and Markdown can hide verbose metadata through their human rendering. Machine formats preserve it. Define schema using OpenAPI and fixtures before changing live consumers.
+Stable result fields carry explicit unavailable/incomplete states. Persist timestamps and usage on the run. CLI and Markdown can hide verbose metadata through their human rendering. Machine formats preserve it. Define schema using OpenAPI and fixtures before changing live consumers. `snapshot.mode` and `snapshot.patchDigest` are additive keys within schema 1; consumers should ignore unknown keys and require a schema revision for incompatible changes.
+
+### Implemented result contract
+
+`internal/review` validates and encodes schema version 1. Fixtures live in `internal/review/testdata/result.example.json` (completed) and `internal/review/testdata/result.incomplete.json` (incomplete). Validation enforces:
+
+- `schemaVersion` is 1; `runId`, snapshot `source`/`base`/`head`, and `policyRevision` are non-empty; snapshot `mode`, when present, is `working_tree`, `staged`, or `base`.
+- `state` is `completed`, `incomplete`, `failed`, or `superseded`. A `completed` result has verdict `clean` or `needs_attention` and no `incompleteReasons`. Every other state requires verdict `unknown` and at least one non-empty reason, so a failure or partial run never reads as approval.
+- `coverage.filesSeen` and `coverage.filesAnalyzed` are non-negative, `filesAnalyzed` never exceeds `filesSeen`, and skipped paths are unique with a non-empty reason. A `completed` result must account for every seen file: `filesAnalyzed + len(skipped) == filesSeen`. Non-completed results may leave files unaccounted but cannot over-account.
+- Finding IDs are unique. Each finding has a supported severity (`info`, `warning`, `error`), category, message, and at least one evidence anchor with a path, side (`old` or `new`), 1-based `startLine`, and `endLine` not before `startLine`.
+- A `completed` result with any `warning` or `error` finding must have verdict `needs_attention`; `needs_attention` requires at least one such finding.
+- `publication.state` is `not_requested`, `pending`, `published`, `failed`, or `partial`, and remains independent of run state and verdict.
+- `EncodeJSON` validates before writing, emits deterministic two-space indented JSON with a trailing newline, disables HTML escaping, and normalizes `findings` and `coverage.skipped` to `[]` instead of `null`.
+
+### Mira adapter translation and evidence loss
+
+A Mira adapter is a translation boundary, not a publisher. It runs the pinned engine without forge write credentials and maps its JSON into schema version 1 through fixture-tested rules:
+
+- Keep execution state, policy verdict, and publication separate. Adapter runs emit `publication.state: "not_requested"`; only a separately authorized publisher changes it. A non-completed mapping always carries `verdict: "unknown"` and an `incompleteReasons` entry.
+- Severity and category mappings are pinned in adapter fixtures. Unrecognized severities or malformed provider fields fail translation as `state: "failed"` with an explicit reason rather than guessing a severity.
+- An evidence anchor is accepted only when its path resolves in the captured snapshot, its side is known, and its line range fits the file on that side. Anchors are validated against the snapshot, not trusted from the provider. Snapshot identity comes from DiffOtter's capture, never from provider output.
+- Files the provider reports as unreviewed or excluded go into `coverage.skipped` with the provider reason (`provider_skipped`, budget, binary, or normalized equivalent). If the provider does not report enough coverage to account for every seen file, the adapter cannot emit `completed`: it marks the result `incomplete` with a coverage reason and verdict `unknown`.
+- Findings without resolvable evidence cannot become schema 1 findings, because every finding requires at least one exact anchor. The adapter does not drop them silently. It makes the loss visible by marking the result `incomplete` (or keeping an existing failure state) and naming the count and paths in `incompleteReasons`. A finding whose anchor is file-level but lacks line numbers is treated the same way until a later schema adds file-only anchors.
+- If the provider merges or splits findings, the adapter emits one finding per retained evidence group with a deterministic run-local ID. Provider-specific IDs and confidence values are adapter metadata; they do not replace DiffOtter's ID or severity in schema 1.
+
+The baseline manifest and paired Mira captures remain the next roadmap step; this boundary defines how translated output must behave when an adapter is implemented.
 
 ## Planned API and CLI
 

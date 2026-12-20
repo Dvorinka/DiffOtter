@@ -7,7 +7,7 @@ DiffOtter is a proposed open-source code review project. Its first goal is to ma
   <img src="assets/diffotter-logo.svg" alt="" width="360">
 </picture>
 
-DiffOtter is in planning. The repository holds the product specifications, development roadmap, and approved logo kit.
+The current build includes the local foundation: a read-only Go CLI for coherent Git snapshots and a versioned review result contract. The GitHub integration, review engine, and publishing are not implemented yet.
 
 ## Project documents
 
@@ -25,7 +25,28 @@ DiffOtter is in planning. The repository holds the product specifications, devel
 | [Deployment and operations plan](docs/OPERATIONS.md) | Self-hosting, privacy, failure recovery, and upgrades |
 | [Contribution and release plan](CONTRIBUTING.md) | Proposed open-source license, provenance, community process, and releases |
 
-The recommended first implementation pins a local Git snapshot and produces a versioned review result. Then integrate one GitHub repository in shadow mode alongside Mira. Add publishing after review quality, delivery reliability, and rollback have been tested. [Roadmap](docs/ROADMAP.md)
+## Local foundation (0.1)
+
+Requires Go 1.27+ and Git. Build and run from a checkout:
+
+```sh
+go build -o bin/diffotter ./cmd/diffotter
+just check                     # format, vet, lint, tests, build
+
+bin/diffotter diff                 # unstaged tracked changes
+bin/diffotter diff --staged        # index against HEAD, including staged new files
+bin/diffotter diff --base main     # committed HEAD against its merge base with main
+bin/diffotter version              # binary and supported result schema versions
+bin/diffotter version --format json
+```
+
+- `diff` writes only the unified diff to stdout, including when redirected to a file. Diagnostics go to stderr.
+- Exit codes: 0 success (including an empty diff), 2 invalid input or environment, 1 Git failure or an incomplete capture.
+- Captures are read-only: optional locks, external diff drivers, and textconv are disabled. If the checkout or refs change during capture, the command emits no patch, explains the incomplete snapshot on stderr, and exits 1.
+- `--staged` and `--base` are mutually exclusive. `--base` validates the ref locally and reports a fetch example when it is missing. Path filters follow `--`, for example `diffotter diff -- internal/cli`.
+- The supported result schema is version 1 (`internal/review`), with completed and incomplete fixtures in `internal/review/testdata`. Validation rules and the Mira adapter evidence-loss boundary are in [Architecture](docs/ARCHITECTURE.md#implemented-result-contract).
+
+Limitations: untracked files are excluded, binary files appear only as `Binary files ... differ` and are marked skipped in snapshot metadata, and submodule contents are not diffed. `--base` requires the merge base to be available locally, so shallow clones may need a fetch. Renames use Git's default similarity detection; heavily modified moves may appear as a delete plus an add. No patch size cap or sparse-checkout handling exists yet. See the [CLI specification](docs/CLI.md#local-01-implementation) for the full list and the [roadmap](docs/ROADMAP.md) for what comes next.
 
 ## License
 

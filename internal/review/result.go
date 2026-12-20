@@ -1,0 +1,341 @@
+// Package review defines the versioned DiffOtter review result contract.
+package review
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+)
+
+// SchemaVersion is the review result schema emitted and accepted by this build.
+const SchemaVersion = 1
+
+// SupportedSchemaVersions returns the result schema versions this build supports.
+func SupportedSchemaVersions() []int {
+	return []int{SchemaVersion}
+}
+
+// State is the outcome of a review attempt.
+type State string
+
+const (
+	StateCompleted  State = "completed"
+	StateIncomplete State = "incomplete"
+	StateFailed     State = "failed"
+	StateSuperseded State = "superseded"
+)
+
+// Verdict is the policy conclusion of a completed review.
+type Verdict string
+
+const (
+	VerdictUnknown        Verdict = "unknown"
+	VerdictClean          Verdict = "clean"
+	VerdictNeedsAttention Verdict = "needs_attention"
+)
+
+// Severity is a finding's priority.
+type Severity string
+
+const (
+	SeverityInfo    Severity = "info"
+	SeverityWarning Severity = "warning"
+	SeverityError   Severity = "error"
+)
+
+// Side selects the old or new side of the snapshot for an evidence anchor.
+type Side string
+
+const (
+	SideOld Side = "old"
+	SideNew Side = "new"
+)
+
+// PublicationState tracks external publication independently of the review result.
+type PublicationState string
+
+const (
+	PublicationNotRequested PublicationState = "not_requested"
+	PublicationPending      PublicationState = "pending"
+	PublicationPublished    PublicationState = "published"
+	PublicationFailed       PublicationState = "failed"
+	PublicationPartial      PublicationState = "partial"
+)
+
+// Result is the machine-readable review result contract.
+type Result struct {
+	SchemaVersion     int          `json:"schemaVersion"`
+	RunID             string       `json:"runId"`
+	Snapshot          snapshot.Ref `json:"snapshot"`
+	State             State        `json:"state"`
+	Verdict           Verdict      `json:"verdict"`
+	Coverage          Coverage     `json:"coverage"`
+	PolicyRevision    string       `json:"policyRevision"`
+	Findings          []Finding    `json:"findings"`
+	Publication       Publication  `json:"publication"`
+	IncompleteReasons []string     `json:"incompleteReasons,omitempty"`
+}
+
+// Coverage accounts for every file seen in the snapshot.
+type Coverage struct {
+	FilesSeen     int           `json:"filesSeen"`
+	FilesAnalyzed int           `json:"filesAnalyzed"`
+	Skipped       []SkippedFile `json:"skipped"`
+}
+
+// SkippedFile names a file that was seen but not analyzed.
+type SkippedFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// Finding is one anchored review observation.
+type Finding struct {
+	ID       string     `json:"id"`
+	Severity Severity   `json:"severity"`
+	Category string     `json:"category"`
+	Message  string     `json:"message"`
+	Evidence []Evidence `json:"evidence"`
+}
+
+// Evidence anchors a finding to an inclusive 1-based line range on one side of the snapshot.
+type Evidence struct {
+	Path      string `json:"path"`
+	Side      Side   `json:"side"`
+	StartLine int    `json:"startLine"`
+	EndLine   int    `json:"endLine"`
+}
+
+// Publication records the external publishing outcome for the result.
+type Publication struct {
+	State PublicationState `json:"state"`
+}
+
+// Validate checks the result invariants required for schema version 1.
+func Validate(r Result) error {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+
+	if r.SchemaVersion != SchemaVersion {
+		add("schemaVersion %d is not supported (want %d)", r.SchemaVersion, SchemaVersion)
+	}
+	if strings.TrimSpace(r.RunID) == "" {
+		add("runId is required")
+	}
+	if strings.TrimSpace(r.Snapshot.Source) == "" {
+		add("snapshot.source is required")
+	}
+	if r.Snapshot.Mode != "" && !validSnapshotMode(r.Snapshot.Mode) {
+		add("snapshot.mode %q is not supported", r.Snapshot.Mode)
+	}
+	if strings.TrimSpace(r.Snapshot.Base) == "" {
+		add("snapshot.base is required")
+	}
+	if strings.TrimSpace(r.Snapshot.Head) == "" {
+		add("snapshot.head is required")
+	}
+	if strings.TrimSpace(r.PolicyRevision) == "" {
+		add("policyRevision is required")
+	}
+
+	stateValid := validState(r.State)
+	if !stateValid {
+		add("state %q is not supported", r.State)
+	}
+	verdictValid := validVerdict(r.Verdict)
+	if !verdictValid {
+		add("verdict %q is not supported", r.Verdict)
+	}
+	if stateValid && verdictValid {
+		if r.State == StateCompleted {
+			if r.Verdict == VerdictUnknown {
+				add("completed result requires a concrete verdict")
+			}
+		} else if r.Verdict != VerdictUnknown {
+			add("state %q requires verdict %q so failures never read as approval", r.State, VerdictUnknown)
+		}
+	}
+	if stateValid {
+		if r.State == StateCompleted {
+			if len(r.IncompleteReasons) != 0 {
+				add("completed result must not include incompleteReasons")
+			}
+		} else if len(r.IncompleteReasons) == 0 {
+			add("state %q requires at least one incomplete reason", r.State)
+		}
+	}
+	for i, reason := range r.IncompleteReasons {
+		if strings.TrimSpace(reason) == "" {
+			add("incompleteReasons[%d] is empty", i)
+		}
+	}
+
+	if r.Coverage.FilesSeen < 0 {
+		add("coverage.filesSeen must not be negative")
+	}
+	if r.Coverage.FilesAnalyzed < 0 {
+		add("coverage.filesAnalyzed must not be negative")
+	}
+	if r.Coverage.FilesAnalyzed > r.Coverage.FilesSeen {
+		add("coverage.filesAnalyzed (%d) exceeds coverage.filesSeen (%d)", r.Coverage.FilesAnalyzed, r.Coverage.FilesSeen)
+	}
+	if len(r.Coverage.Skipped) > r.Coverage.FilesSeen {
+		add("coverage.skipped (%d) exceeds coverage.filesSeen (%d)", len(r.Coverage.Skipped), r.Coverage.FilesSeen)
+	}
+	skippedPaths := make(map[string]struct{}, len(r.Coverage.Skipped))
+	for i, skipped := range r.Coverage.Skipped {
+		if strings.TrimSpace(skipped.Path) == "" {
+			add("coverage.skipped[%d].path is required", i)
+		} else {
+			if _, exists := skippedPaths[skipped.Path]; exists {
+				add("coverage.skipped has duplicate path %q", skipped.Path)
+			}
+			skippedPaths[skipped.Path] = struct{}{}
+		}
+		if strings.TrimSpace(skipped.Reason) == "" {
+			add("coverage.skipped[%d].reason is required for %q", i, skipped.Path)
+		}
+	}
+	accounted := r.Coverage.FilesAnalyzed + len(r.Coverage.Skipped)
+	if stateValid {
+		if r.State == StateCompleted {
+			if accounted != r.Coverage.FilesSeen {
+				add(
+					"completed coverage must account for every seen file: analyzed %d + skipped %d != seen %d",
+					r.Coverage.FilesAnalyzed, len(r.Coverage.Skipped), r.Coverage.FilesSeen,
+				)
+			}
+		} else if accounted > r.Coverage.FilesSeen {
+			add(
+				"coverage accounts for more files than seen: analyzed %d + skipped %d > seen %d",
+				r.Coverage.FilesAnalyzed, len(r.Coverage.Skipped), r.Coverage.FilesSeen,
+			)
+		}
+	}
+
+	seenFindingIDs := make(map[string]struct{}, len(r.Findings))
+	hasAttentionSeverity := false
+	for i, finding := range r.Findings {
+		if strings.TrimSpace(finding.ID) == "" {
+			add("findings[%d].id is required", i)
+		} else {
+			if _, exists := seenFindingIDs[finding.ID]; exists {
+				add("findings has duplicate id %q", finding.ID)
+			}
+			seenFindingIDs[finding.ID] = struct{}{}
+		}
+		if !validSeverity(finding.Severity) {
+			add("findings[%d].severity %q is not supported", i, finding.Severity)
+		} else if finding.Severity == SeverityWarning || finding.Severity == SeverityError {
+			hasAttentionSeverity = true
+		}
+		if strings.TrimSpace(finding.Category) == "" {
+			add("findings[%d].category is required", i)
+		}
+		if strings.TrimSpace(finding.Message) == "" {
+			add("findings[%d].message is required", i)
+		}
+		if len(finding.Evidence) == 0 {
+			add("findings[%d].evidence requires at least one anchor", i)
+		}
+		for j, anchor := range finding.Evidence {
+			if strings.TrimSpace(anchor.Path) == "" {
+				add("findings[%d].evidence[%d].path is required", i, j)
+			}
+			if anchor.Side != SideOld && anchor.Side != SideNew {
+				add("findings[%d].evidence[%d].side %q must be %q or %q", i, j, anchor.Side, SideOld, SideNew)
+			}
+			if anchor.StartLine < 1 {
+				add("findings[%d].evidence[%d].startLine must be >= 1", i, j)
+			}
+			if anchor.EndLine < anchor.StartLine {
+				add(
+					"findings[%d].evidence[%d].endLine %d is before startLine %d",
+					i, j, anchor.EndLine, anchor.StartLine,
+				)
+			}
+		}
+	}
+	if stateValid && r.State == StateCompleted && verdictValid {
+		if hasAttentionSeverity && r.Verdict == VerdictClean {
+			add("warning or error findings cannot have verdict %q", VerdictClean)
+		}
+		if !hasAttentionSeverity && r.Verdict == VerdictNeedsAttention {
+			add("verdict %q requires at least one warning or error finding", VerdictNeedsAttention)
+		}
+	}
+	if !validPublicationState(r.Publication.State) {
+		add("publication.state %q is not supported", r.Publication.State)
+	}
+
+	return errors.Join(problems...)
+}
+
+// EncodeJSON validates the result and writes deterministic indented JSON with trailing newline.
+func EncodeJSON(w io.Writer, r Result) error {
+	if err := Validate(r); err != nil {
+		return err
+	}
+	normalized := r
+	if normalized.Findings == nil {
+		normalized.Findings = []Finding{}
+	}
+	if normalized.Coverage.Skipped == nil {
+		normalized.Coverage.Skipped = []SkippedFile{}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(normalized)
+}
+
+func validSnapshotMode(mode snapshot.Mode) bool {
+	switch mode {
+	case snapshot.ModeWorkingTree, snapshot.ModeStaged, snapshot.ModeBase:
+		return true
+	default:
+		return false
+	}
+}
+
+func validState(state State) bool {
+	switch state {
+	case StateCompleted, StateIncomplete, StateFailed, StateSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
+func validVerdict(verdict Verdict) bool {
+	switch verdict {
+	case VerdictUnknown, VerdictClean, VerdictNeedsAttention:
+		return true
+	default:
+		return false
+	}
+}
+
+func validSeverity(severity Severity) bool {
+	switch severity {
+	case SeverityInfo, SeverityWarning, SeverityError:
+		return true
+	default:
+		return false
+	}
+}
+
+func validPublicationState(state PublicationState) bool {
+	switch state {
+	case PublicationNotRequested, PublicationPending, PublicationPublished, PublicationFailed, PublicationPartial:
+		return true
+	default:
+		return false
+	}
+}
