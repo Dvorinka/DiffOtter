@@ -5,6 +5,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,12 +134,11 @@ type Store interface {
 	ListFindings(ctx Context, runID ID) ([]*Finding, error)
 }
 
-// Context is a minimal context-like interface so the store does not import
-// context from a specific framework. Implementations wrap context.Context.
-type Context interface {
-	Done() <-chan struct{}
-	Err() error
-}
+// Context is the context carried through store operations. It is the standard
+// library context.Context so Postgres/sql implementations can apply
+// cancellation, deadlines, and timeouts directly. It remains stdlib-only so the
+// store package compiles offline without a Postgres driver.
+type Context = context.Context
 
 // Validate ensures the model fields are populated and well-formed.
 func (w *Workspace) Validate() error {
