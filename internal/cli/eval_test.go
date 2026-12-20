@@ -307,3 +307,121 @@ func TestEvalManifestValidationAndInputErrors(t *testing.T) {
 		t.Fatalf("help eval: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }
+
+func TestEvalEdgeCases(t *testing.T) {
+	clearProviderEnv(t)
+	workspace := t.TempDir()
+
+	// Binary file: should be skipped, clean verdict, no findings.
+	binaryRepo := filepath.Join(workspace, "binary")
+	initEvalRepo(t, binaryRepo)
+	writeFile(t, binaryRepo, "a.txt", "one\n")
+	commitAll(t, binaryRepo, "initial")
+	writeFile(t, binaryRepo, "image.png", "\x89PNG\r\n\x1a\nbinary-payload")
+
+	// Empty diff: no changes at all, clean verdict.
+	emptyRepo := filepath.Join(workspace, "empty")
+	initEvalRepo(t, emptyRepo)
+	writeFile(t, emptyRepo, "a.txt", "one\n")
+	commitAll(t, emptyRepo, "initial")
+
+	// Deleted lines only: deterministic checks inspect added lines only, so
+	// removing lines produces no findings; clean verdict.
+	deletedRepo := filepath.Join(workspace, "deleted")
+	initEvalRepo(t, deletedRepo)
+	writeFile(t, deletedRepo, "a.txt", "one\ntwo\nthree\n")
+	commitAll(t, deletedRepo, "initial")
+	writeFile(t, deletedRepo, "a.txt", "one\nthree\n")
+
+	// Secret: an AWS access key added on a new line produces a secret error.
+	secretRepo := filepath.Join(workspace, "secret")
+	initEvalRepo(t, secretRepo)
+	writeFile(t, secretRepo, "a.txt", "one\n")
+	commitAll(t, secretRepo, "initial")
+	writeFile(t, secretRepo, "a.txt", "one\nAKIAIOSFODNN7EXAMPLE\n")
+
+	// Staged mode: change is staged, review staged scope.
+	stagedRepo := filepath.Join(workspace, "staged")
+	initEvalRepo(t, stagedRepo)
+	writeFile(t, stagedRepo, "a.txt", "one\n")
+	commitAll(t, stagedRepo, "initial")
+	writeFile(t, stagedRepo, "a.txt", "one\n<<<<<<< HEAD\n")
+	git(t, stagedRepo, "add", "a.txt")
+
+	manifest := filepath.Join(workspace, "manifest.json")
+	writeFile(t, workspace, "manifest.json", `{
+		"schemaVersion": 1,
+		"name": "edge-cases",
+		"cases": [
+			{
+				"id": "binary-file",
+				"repo": "binary",
+				"expect": {"state": "completed", "verdict": "clean", "findings": []}
+			},
+			{
+				"id": "empty-diff",
+				"repo": "empty",
+				"expect": {"state": "completed", "verdict": "clean", "findings": []}
+			},
+			{
+				"id": "deleted-lines",
+				"repo": "deleted",
+				"expect": {"state": "completed", "verdict": "clean", "findings": []}
+			},
+			{
+				"id": "secret-detected",
+				"repo": "secret",
+				"expect": {
+					"state": "completed",
+					"verdict": "needs_attention",
+					"findings": [
+						{"severity": "error", "category": "secret", "path": "a.txt", "side": "new", "startLine": 2}
+					]
+				}
+			},
+			{
+				"id": "staged-conflict",
+				"repo": "staged",
+				"mode": "staged",
+				"expect": {
+					"state": "completed",
+					"verdict": "needs_attention",
+					"findings": [
+						{"severity": "error", "category": "merge-conflict", "path": "a.txt", "side": "new", "startLine": 2}
+					]
+				}
+			}
+		]
+	}`)
+
+	code, out, errOut := runCLI(t, workspace, "eval", "--manifest", manifest, "--format", "json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("eval edge cases: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	var report evalReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("eval report invalid: %v\n%s", err, out)
+	}
+	if !report.OK || report.Summary != (evalSummary{
+		Cases: 5, Passed: 5, Matched: 2,
+	}) {
+		t.Fatalf("summary = %+v ok=%v", report.Summary, report.OK)
+	}
+	if len(report.Cases) != 5 {
+		t.Fatalf("cases = %+v", report.Cases)
+	}
+	for i, c := range report.Cases {
+		if c.Status != "pass" || c.RunID == "" || len(c.Differences) != 0 ||
+			c.Missed == nil || c.Unexpected == nil || len(c.Missed) != 0 || len(c.Unexpected) != 0 {
+			t.Fatalf("case[%d] %q = %+v", i, c.ID, c)
+		}
+	}
+	matched := map[string]int{}
+	for _, c := range report.Cases {
+		matched[c.ID] = c.Matched
+	}
+	if matched["binary-file"] != 0 || matched["empty-diff"] != 0 || matched["deleted-lines"] != 0 ||
+		matched["secret-detected"] != 1 || matched["staged-conflict"] != 1 {
+		t.Fatalf("matched counts = %+v", matched)
+	}
+}

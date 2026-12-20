@@ -249,6 +249,11 @@ func validMode(mode Mode) bool {
 	}
 }
 
+// Valid reports whether the mode is working_tree, staged, or base.
+func (m Mode) Valid() bool {
+	return validMode(m)
+}
+
 func diffArgs(st selectorState, opts Options, format []string) []string {
 	args := []string{"diff"}
 	args = append(args, format...)

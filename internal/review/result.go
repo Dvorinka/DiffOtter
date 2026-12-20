@@ -55,6 +55,15 @@ const (
 	SideNew Side = "new"
 )
 
+// Valid reports whether the side is new or old.
+func (s Side) Valid() (Side, bool) {
+	switch s {
+	case SideNew, SideOld:
+		return s, true
+	}
+	return "", false
+}
+
 // PublicationState tracks external publication independently of the review result.
 type PublicationState string
 
@@ -333,6 +342,11 @@ func validState(state State) bool {
 	}
 }
 
+// Valid reports whether the state is completed, incomplete, failed, or superseded.
+func (s State) Valid() bool {
+	return validState(s)
+}
+
 func validVerdict(verdict Verdict) bool {
 	switch verdict {
 	case VerdictUnknown, VerdictClean, VerdictNeedsAttention:
@@ -342,6 +356,11 @@ func validVerdict(verdict Verdict) bool {
 	}
 }
 
+// Valid reports whether the verdict is unknown, clean, or needs_attention.
+func (v Verdict) Valid() bool {
+	return validVerdict(v)
+}
+
 func validSeverity(severity Severity) bool {
 	switch severity {
 	case SeverityInfo, SeverityWarning, SeverityError:
@@ -349,6 +368,11 @@ func validSeverity(severity Severity) bool {
 	default:
 		return false
 	}
+}
+
+// Valid reports whether the severity is info, warning, or error.
+func (s Severity) Valid() bool {
+	return validSeverity(s)
 }
 
 func validPublicationState(state PublicationState) bool {
