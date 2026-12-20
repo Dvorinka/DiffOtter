@@ -179,3 +179,20 @@ func TestParseEmptyAndModeOnlyPatch(t *testing.T) {
 		t.Fatalf("mode-only patch = %+v", got)
 	}
 }
+
+func TestParseHeaderPathsWithTrailingTab(t *testing.T) {
+	data := "diff --git a/dir with space/a.txt b/dir with space/a.txt\n" +
+		"index 1111111..2222222 100644\n" +
+		"--- a/dir with space/a.txt\t\n" +
+		"+++ b/dir with space/a.txt\t\n" +
+		"@@ -1 +1 @@\n" +
+		"-old\n" +
+		"+new\n"
+	got := Parse([]byte(data))
+	if len(got) != 1 || got[0].Path != "dir with space/a.txt" || got[0].OldPath != "dir with space/a.txt" {
+		t.Fatalf("Parse() = %+v", got)
+	}
+	if !got[0].HasNewRange(1, 1) || len(got[0].Added) != 1 || got[0].Added[0].Text != "new" {
+		t.Fatalf("added lines = %+v", got[0].Added)
+	}
+}

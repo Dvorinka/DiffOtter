@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -571,5 +573,144 @@ func TestReviewProviderEvidenceLossIsIncomplete(t *testing.T) {
 	if len(result.Findings) != 0 || len(result.IncompleteReasons) != 1 ||
 		!strings.Contains(result.IncompleteReasons[0], "unresolved evidence") {
 		t.Fatalf("evidence loss details = %+v", result)
+	}
+}
+
+func TestReviewSARIFOutput(t *testing.T) {
+	clearProviderEnv(t)
+	repo := newTestRepo(t)
+	writeFile(t, repo, "clean.txt", "clean\n")
+	writeFile(t, repo, "dir with space/secret.txt", "placeholder\n")
+	commitAll(t, repo, "initial")
+	writeFile(t, repo, "clean.txt", "clean\n<<<<<<< HEAD\n")
+	writeFile(t, repo, "dir with space/secret.txt", "key=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n")
+
+	code, out, errOut := runCLI(t, repo, "review", "--format", "sarif")
+	if code != 0 || errOut != "" {
+		t.Fatalf("review sarif: code=%d stderr=%q", code, errOut)
+	}
+	var log struct {
+		Version string `json:"version"`
+		Schema  string `json:"$schema"`
+		Runs    []struct {
+			Tool struct {
+				Driver struct {
+					Name  string `json:"name"`
+					Rules []struct {
+						ID                   string `json:"id"`
+						DefaultConfiguration struct {
+							Level string `json:"level"`
+						} `json:"defaultConfiguration"`
+					} `json:"rules"`
+				} `json:"driver"`
+			} `json:"tool"`
+			Invocations []struct {
+				ExecutionSuccessful        bool `json:"executionSuccessful"`
+				ToolExecutionNotifications []struct {
+					Level   string `json:"level"`
+					Message struct {
+						Text string `json:"text"`
+					} `json:"message"`
+				} `json:"toolExecutionNotifications"`
+			} `json:"invocations"`
+			Results []struct {
+				RuleID  string `json:"ruleId"`
+				Level   string `json:"level"`
+				Message struct {
+					Text string `json:"text"`
+				} `json:"message"`
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct {
+							URI string `json:"uri"`
+						} `json:"artifactLocation"`
+						Region struct {
+							StartLine int `json:"startLine"`
+							EndLine   int `json:"endLine"`
+						} `json:"region"`
+						Properties map[string]string `json:"properties"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
+				PartialFingerprints map[string]string `json:"partialFingerprints"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(out), &log); err != nil {
+		t.Fatalf("sarif is not valid JSON: %v\n%s", err, out)
+	}
+	if log.Version != "2.1.0" || log.Schema != sarifSchemaURL || len(log.Runs) != 1 {
+		t.Fatalf("sarif header = %+v", log)
+	}
+	run := log.Runs[0]
+	if run.Tool.Driver.Name != "DiffOtter" || len(run.Invocations) != 1 || !run.Invocations[0].ExecutionSuccessful {
+		t.Fatalf("sarif tool/invocation = %+v", run)
+	}
+	if len(run.Tool.Driver.Rules) != 2 || run.Tool.Driver.Rules[0].ID != "merge-conflict" ||
+		run.Tool.Driver.Rules[0].DefaultConfiguration.Level != "error" ||
+		run.Tool.Driver.Rules[1].ID != "secret" {
+		t.Fatalf("sarif rules = %+v", run.Tool.Driver.Rules)
+	}
+	if len(run.Results) != 2 {
+		t.Fatalf("sarif results = %+v", run.Results)
+	}
+	first := run.Results[0]
+	if first.RuleID != "merge-conflict" || first.Level != "error" || len(first.Locations) != 1 {
+		t.Fatalf("first sarif result = %+v", first)
+	}
+	loc := first.Locations[0].PhysicalLocation
+	if loc.ArtifactLocation.URI != "clean.txt" || loc.Region.StartLine != 2 || loc.Region.EndLine != 2 ||
+		loc.Properties["diffotterSide"] != "new" {
+		t.Fatalf("first sarif location = %+v", loc)
+	}
+	second := run.Results[1]
+	if second.RuleID != "secret" || second.Locations[0].PhysicalLocation.ArtifactLocation.URI != "dir%20with%20space/secret.txt" {
+		t.Fatalf("second sarif result = %+v", second)
+	}
+	if !strings.HasPrefix(second.PartialFingerprints["diffotterFinding/v1"], "local_") {
+		t.Fatalf("sarif fingerprint = %+v", second.PartialFingerprints)
+	}
+
+	// A clean review emits an empty results array, not null.
+	writeFile(t, repo, "clean.txt", "clean\n")
+	if err := os.Remove(filepath.Join(repo, "dir with space/secret.txt")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI(t, repo, "review", "--format", "sarif")
+	if code != 0 || errOut != "" {
+		t.Fatalf("clean sarif: code=%d stderr=%q", code, errOut)
+	}
+	if !strings.Contains(out, `"results": []`) || !strings.Contains(out, `"rules": []`) {
+		t.Fatalf("clean sarif should emit empty arrays:\n%s", out)
+	}
+
+	// A non-completed result is marked unsuccessful and carries the reasons.
+	original := captureSnapshot
+	t.Cleanup(func() { captureSnapshot = original })
+	captureSnapshot = func(snapshot.Options) (*snapshot.Snapshot, error) {
+		return &snapshot.Snapshot{
+			Source:            "git",
+			Mode:              snapshot.ModeWorkingTree,
+			Base:              "base-commit",
+			Head:              "head-commit",
+			Complete:          false,
+			IncompleteReasons: []string{"working tree or index changed during capture"},
+			Files:             []snapshot.File{{Path: "a.txt", Status: snapshot.FileModified}},
+		}, nil
+	}
+	code, out, errOut = runCLI(t, repo, "review", "--format", "sarif")
+	if code != 3 || errOut != "" {
+		t.Fatalf("incomplete sarif: code=%d stderr=%q", code, errOut)
+	}
+	var incomplete sarifLog
+	if err := json.Unmarshal([]byte(out), &incomplete); err != nil {
+		t.Fatalf("incomplete sarif is not valid JSON: %v", err)
+	}
+	invocation := incomplete.Runs[0].Invocations[0]
+	if invocation.ExecutionSuccessful || len(invocation.ToolExecutionNotifications) != 1 ||
+		!strings.Contains(invocation.ToolExecutionNotifications[0].Message.Text, "changed during capture") {
+		t.Fatalf("incomplete sarif invocation = %+v", invocation)
+	}
+	if len(incomplete.Runs[0].Results) != 0 {
+		t.Fatalf("incomplete sarif results = %+v", incomplete.Runs[0].Results)
 	}
 }

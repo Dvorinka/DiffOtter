@@ -104,7 +104,7 @@ Stable result fields carry explicit unavailable/incomplete states. Persist times
 
 ### Implemented local review engine
 
-`internal/patch` parses the captured unified diff into per-file old and new paths, added new-side lines, and visible hunk line ranges. It handles CRLF lines, `\ No newline at end of file` markers, added/deleted/renamed/binary entries, and Git C-style quoted paths without trusting headers that occur as added content.
+`internal/patch` parses the captured unified diff into per-file old and new paths, added new-side lines, and visible hunk line ranges. It handles CRLF lines, `\ No newline at end of file` markers, added/deleted/renamed/binary entries, Git C-style quoted paths, and the trailing tab Git adds to `---`/`+++` header paths containing spaces, without trusting headers that occur as added content.
 
 `internal/engine` runs deterministic checks plus an optional explicit provider and always builds a validated schema version 1 result:
 
@@ -114,6 +114,7 @@ Stable result fields carry explicit unavailable/incomplete states. Persist times
 - Provider input requires valid UTF-8 and is capped at 128 KiB. The only implemented provider is an explicit OpenAI-compatible chat completions client. It accepts HTTPS endpoints, or plain HTTP only on loopback hosts; rejects userinfo, query, fragment, opaque URLs, and redirects; caps responses at 2 MiB; applies a configurable timeout (default 60 seconds); and sends `DIFFOTTER_PROVIDER_API_KEY` only as a bearer header. An ambient endpoint never enables a provider without an explicit `--model`.
 - A provider response is a single non-streaming chat completion whose message content is one JSON object containing a `findings` array. The system prompt treats patch content as untrusted repository data. Provider findings are validated in code: unsupported severities or missing category/message fail the run; findings without resolvable evidence are dropped, and the run becomes `incomplete` with the dropped count and paths; accepted findings over the per-run cap of 50 are ignored, making the run `incomplete`; duplicates are removed. Accepted provider findings get deterministic `provider_` IDs and are merged with deterministic findings. Provider findings do not change coverage.
 - Transport, HTTP status, timeout, malformed response, and structural finding errors produce `failed` with verdict `unknown` and a bounded reason that never echoes the response body. Completed runs with only `info` findings are `clean`; any `warning` or `error` makes the result `needs_attention`. The policy revision is `local-review-v1`. Run IDs are derived deterministically from policy, snapshot identity, and provider identity, excluding credentials.
+- `internal/cli` renders a completed or non-completed result as SARIF 2.1.0 for CI: one rule per category, one result per finding with its validated anchors as physical locations (relative percent-encoded URI, line region, and a `diffotterSide` property), a stable `diffotterFinding/v1` partial fingerprint, and an unsuccessful invocation with tool notifications for any non-completed state.
 
 ### Mira adapter translation and evidence loss
 

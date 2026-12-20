@@ -1,6 +1,6 @@
 # CLI specification
 
-The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff`, local `review` modes, and `version` are implemented. Server-backed commands (`review --pr`, `status`, `doctor`, and `config validate`) remain proposed.
+The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff`, local `review` modes (including SARIF output), and `version` are implemented. Server-backed commands (`review --pr`, `status`, `doctor`, and `config validate`) remain proposed.
 
 ## Commands and scopes
 
@@ -22,7 +22,7 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 
 ## Local implementation
 
-`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes), and `diffotter version` are implemented. `review --pr`, `status`, `doctor`, and `config validate` remain proposed.
+`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), and `diffotter version` are implemented. `review --pr`, `status`, `doctor`, and `config validate` remain proposed.
 
 - `diff` captures unstaged tracked changes; `--staged` captures the index against HEAD, including staged new files on an unborn branch; `--base <ref>` captures committed HEAD against its merge base with the locally resolved ref. `--staged` and `--base` are mutually exclusive. Path filters follow `--` and are passed to Git as pathspec arguments without a shell.
 - The snapshot model records source, mode, repository root, base and head commits, a SHA-256 patch digest, completeness, incomplete reasons, and per-file status and line counts. Working tree and staged snapshots on an unborn branch use the empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904` as base and leave head empty.
@@ -63,7 +63,7 @@ Provider requests are bounded and explicit:
 
 Output and exit codes for `review`:
 
-- `--format text` (default), `json`, or `markdown`. `text` prints the run ID, state, verdict, snapshot identity, patch digest, policy revision, publication state, coverage and skipped files, findings with exact anchors, and any reasons. `markdown` renders the same information with escaped text. `json` emits the validated schema version 1 result with two-space indentation and a trailing newline. Only the selected format is written to stdout.
+- `--format text` (default), `json`, `markdown`, or `sarif`. `text` prints the run ID, state, verdict, snapshot identity, patch digest, policy revision, publication state, coverage and skipped files, findings with exact anchors, and any reasons. `markdown` renders the same information with escaped text. `json` emits the validated schema version 1 result with two-space indentation and a trailing newline. `sarif` emits a SARIF 2.1.0 log with a single run: the tool driver is `DiffOtter` with the binary version, one rule per finding category (first-finding order, level set to the highest severity in that category), one result per finding (`ruleId` = category, level `error`/`warning`/`note` for `error`/`warning`/`info`, message text, one physical location per evidence anchor with a percent-encoded relative URI, `startLine`/`endLine`, and `properties.diffotterSide` = `new` or `old`), and a partial fingerprint `diffotterFinding/v1` holding the finding ID. A non-completed result sets `invocations[0].executionSuccessful` to false and lists each reason as an `error` tool execution notification; findings already anchored are still emitted. Only the selected format is written to stdout.
 - `--fail-on none` (default), `info`, `warning`, or `error`. Exit 0 means the run completed below the threshold, including clean runs and completed runs with findings below `--fail-on`. Exit 1 means the run completed and at least one finding meets or exceeds the threshold. Non-completed results always exit 3 regardless of threshold. Exit 2 means invalid flags, invalid provider configuration, conflicting selectors, missing/invalid base ref, or another input/environment error from snapshot capture. Exit 3 also covers incomplete captures, failed providers, incomplete results, and stdout write failures.
 - Review always produces a result for capture or provider failures that occur after argument and provider configuration validation, except when snapshot capture itself fails (which exits 2 for input errors or 3 for Git failures). With `--format json`, stdout stays parsable schema version 1 in those cases.
 
@@ -87,7 +87,7 @@ Review result validation, parser behavior, and machine-output invariants are in 
 
 ## User-facing and machine output
 
-- Support a compact terminal summary, JSON, Markdown, and later SARIF for CI. Local review text and Markdown output list snapshot, coverage, findings, exact anchors, and reasons; duration, cost, and color are later additions. Keep a plain text mode.
+- Support a compact terminal summary, JSON, Markdown, and SARIF for CI. Local review text, Markdown, and SARIF output list snapshot, coverage, findings, exact anchors, and reasons; duration, cost, and color are later additions. Keep a plain text mode.
 - Send only the requested format to stdout. Progress, diagnostics, and update information go to stderr. Respect noninteractive pipes, script-friendly timeouts, terminal cancellation, and an explicit quiet flag.
 - Return a result even when a review is incomplete, including why, what was skipped, and which attempts exhausted budget. Downstream scripts can distinguish an empty result from a failed or partial one.
 - Use one machine result schema across local and server modes, with a stable schema version and documented additive keys. Local `review` implements codes 0 complete below threshold, 1 complete with configured threshold reached, 2 invalid input/config, 3 incomplete or failed. `diff` uses normal success/failure codes independent of a review threshold.

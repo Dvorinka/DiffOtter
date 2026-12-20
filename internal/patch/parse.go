@@ -158,6 +158,8 @@ func Parse(data []byte) []File {
 
 func parseHeaderPath(raw string, prefix byte) (string, bool) {
 	raw = strings.TrimSuffix(raw, "\r")
+	// Git appends a tab to disambiguate header paths containing spaces.
+	raw = strings.TrimSuffix(raw, "\t")
 	if raw == "/dev/null" {
 		return "", true
 	}

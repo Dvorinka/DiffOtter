@@ -30,7 +30,7 @@ func printReviewUsage(w io.Writer) {
 		"  --working-tree          review tracked unstaged changes (default scope)",
 		"  --staged                review the index against HEAD, including staged new files",
 		"  --base <ref>            review committed HEAD against its merge base with the local ref",
-		"  --format <format>       text, json, or markdown (default text)",
+		"  --format <format>       text, json, markdown, or sarif (default text)",
 		"  --fail-on <severity>    none, info, warning, or error (default none)",
 		"  --model <name>          enable an explicit OpenAI-compatible provider",
 		"  --provider-url <url>    full chat completions endpoint (or DIFFOTTER_PROVIDER_URL)",
@@ -104,9 +104,9 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch *format {
-	case "text", "json", "markdown":
+	case "text", "json", "markdown", "sarif":
 	default:
-		printf(stderr, "diffotter: unsupported format %q (want text, json, or markdown)\n", *format)
+		printf(stderr, "diffotter: unsupported format %q (want text, json, markdown, or sarif)\n", *format)
 		return 2
 	}
 	switch *failOn {
@@ -218,6 +218,12 @@ func writeReviewOutput(w io.Writer, format string, result review.Result) error {
 		if err := review.EncodeJSON(&buf, result); err != nil {
 			return err
 		}
+	case "sarif":
+		encoded, err := renderSARIF(result)
+		if err != nil {
+			return err
+		}
+		buf.Write(encoded)
 	default:
 		return fmt.Errorf("unsupported format %q", format)
 	}
