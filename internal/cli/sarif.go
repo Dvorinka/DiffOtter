@@ -57,11 +57,17 @@ type sarifNotification struct {
 }
 
 type sarifResult struct {
-	RuleID              string            `json:"ruleId"`
-	Level               string            `json:"level"`
-	Message             sarifText         `json:"message"`
-	Locations           []sarifLocation   `json:"locations"`
-	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	RuleID              string             `json:"ruleId"`
+	Level               string             `json:"level"`
+	Message             sarifText          `json:"message"`
+	Locations           []sarifLocation    `json:"locations"`
+	PartialFingerprints map[string]string  `json:"partialFingerprints,omitempty"`
+	Suppressions        []sarifSuppression `json:"suppressions,omitempty"`
+}
+
+type sarifSuppression struct {
+	Kind          string `json:"kind"`
+	Justification string `json:"justification,omitempty"`
 }
 
 type sarifLocation struct {
@@ -106,10 +112,10 @@ func sarifURI(path string) string {
 // renderSARIF builds the SARIF log for one result. Rules are emitted once per
 // category in first-finding order so every result ruleId resolves.
 func renderSARIF(r review.Result) ([]byte, error) {
-	results := make([]sarifResult, 0, len(r.Findings))
+	results := make([]sarifResult, 0, len(r.Findings)+len(r.Suppressed))
 	categories := make([]string, 0, len(r.Findings))
 	worst := make(map[string]review.Severity, len(r.Findings))
-	for _, finding := range r.Findings {
+	buildResult := func(finding review.Finding) sarifResult {
 		current, seen := worst[finding.Category]
 		if !seen {
 			categories = append(categories, finding.Category)
@@ -117,7 +123,6 @@ func renderSARIF(r review.Result) ([]byte, error) {
 		} else if severityOrder(string(finding.Severity)) > severityOrder(string(current)) {
 			worst[finding.Category] = finding.Severity
 		}
-
 		locations := make([]sarifLocation, 0, len(finding.Evidence))
 		for _, anchor := range finding.Evidence {
 			locations = append(locations, sarifLocation{
@@ -128,13 +133,24 @@ func renderSARIF(r review.Result) ([]byte, error) {
 				},
 			})
 		}
-		results = append(results, sarifResult{
+		return sarifResult{
 			RuleID:              finding.Category,
 			Level:               sarifLevel(finding.Severity),
 			Message:             sarifText{Text: finding.Message},
 			Locations:           locations,
 			PartialFingerprints: map[string]string{"diffotterFinding/v1": finding.ID},
-		})
+		}
+	}
+	for _, finding := range r.Findings {
+		results = append(results, buildResult(finding))
+	}
+	for _, suppressed := range r.Suppressed {
+		result := buildResult(suppressed.Finding)
+		result.Suppressions = []sarifSuppression{{
+			Kind:          "external",
+			Justification: suppressed.Reason,
+		}}
+		results = append(results, result)
 	}
 
 	rules := make([]sarifRule, 0, len(categories))

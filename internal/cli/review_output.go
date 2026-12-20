@@ -47,17 +47,22 @@ func renderReviewText(r review.Result) string {
 		)
 		fmt.Fprintf(&b, "   %s\n", cleanText(finding.Message))
 		for _, anchor := range finding.Evidence {
-			if anchor.StartLine == anchor.EndLine {
-				fmt.Fprintf(
-					&b, "   evidence: %s (%s) line %d\n",
-					cleanText(anchor.Path), cleanText(string(anchor.Side)), anchor.StartLine,
-				)
-			} else {
-				fmt.Fprintf(
-					&b, "   evidence: %s (%s) lines %d-%d\n",
-					cleanText(anchor.Path), cleanText(string(anchor.Side)), anchor.StartLine, anchor.EndLine,
-				)
+			writeTextEvidence(&b, "   ", anchor)
+		}
+	}
+	if len(r.Suppressed) > 0 {
+		fmt.Fprintf(&b, "suppressed: %d\n", len(r.Suppressed))
+		for i, suppressed := range r.Suppressed {
+			finding := suppressed.Finding
+			fmt.Fprintf(
+				&b, "  %d. [%s] %s\n",
+				i+1, cleanText(string(finding.Severity)), cleanText(finding.Category),
+			)
+			fmt.Fprintf(&b, "     %s\n", cleanText(finding.Message))
+			for _, anchor := range finding.Evidence {
+				writeTextEvidence(&b, "     ", anchor)
 			}
+			fmt.Fprintf(&b, "     reason: %s\n", cleanText(suppressed.Reason))
 		}
 	}
 	if len(r.IncompleteReasons) > 0 {
@@ -67,6 +72,34 @@ func renderReviewText(r review.Result) string {
 		}
 	}
 	return b.String()
+}
+
+func writeTextEvidence(b *strings.Builder, indent string, anchor review.Evidence) {
+	if anchor.StartLine == anchor.EndLine {
+		fmt.Fprintf(
+			b, "%sevidence: %s (%s) line %d\n",
+			indent, cleanText(anchor.Path), cleanText(string(anchor.Side)), anchor.StartLine,
+		)
+	} else {
+		fmt.Fprintf(
+			b, "%sevidence: %s (%s) lines %d-%d\n",
+			indent, cleanText(anchor.Path), cleanText(string(anchor.Side)), anchor.StartLine, anchor.EndLine,
+		)
+	}
+}
+
+func writeMarkdownEvidence(b *strings.Builder, anchor review.Evidence) {
+	if anchor.StartLine == anchor.EndLine {
+		fmt.Fprintf(
+			b, "- %s (%s), line %d\n",
+			mdCode(anchor.Path), mdCode(string(anchor.Side)), anchor.StartLine,
+		)
+	} else {
+		fmt.Fprintf(
+			b, "- %s (%s), lines %d-%d\n",
+			mdCode(anchor.Path), mdCode(string(anchor.Side)), anchor.StartLine, anchor.EndLine,
+		)
+	}
 }
 
 func renderReviewMarkdown(r review.Result) string {
@@ -121,19 +154,27 @@ func renderReviewMarkdown(r review.Result) string {
 		fmt.Fprintf(&b, "%s\n\n", mdEscape(finding.Message))
 		b.WriteString("Evidence:\n\n")
 		for _, anchor := range finding.Evidence {
-			if anchor.StartLine == anchor.EndLine {
-				fmt.Fprintf(
-					&b, "- %s (%s), line %d\n",
-					mdCode(anchor.Path), mdCode(string(anchor.Side)), anchor.StartLine,
-				)
-			} else {
-				fmt.Fprintf(
-					&b, "- %s (%s), lines %d-%d\n",
-					mdCode(anchor.Path), mdCode(string(anchor.Side)), anchor.StartLine, anchor.EndLine,
-				)
-			}
+			writeMarkdownEvidence(&b, anchor)
 		}
 		b.WriteByte('\n')
+	}
+
+	if len(r.Suppressed) > 0 {
+		b.WriteString("\n## Suppressed findings\n\n")
+		for i, suppressed := range r.Suppressed {
+			finding := suppressed.Finding
+			fmt.Fprintf(
+				&b, "### %d. %s - %s\n\n",
+				i+1, mdCode(string(finding.Severity)), mdCode(finding.Category),
+			)
+			fmt.Fprintf(&b, "%s\n\n", mdEscape(finding.Message))
+			fmt.Fprintf(&b, "Reason: %s\n\n", mdEscape(suppressed.Reason))
+			b.WriteString("Evidence:\n\n")
+			for _, anchor := range finding.Evidence {
+				writeMarkdownEvidence(&b, anchor)
+			}
+			b.WriteByte('\n')
+		}
 	}
 
 	if len(r.IncompleteReasons) > 0 {

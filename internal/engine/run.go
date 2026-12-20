@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dvorinka/DiffOtter/internal/patch"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 )
@@ -59,6 +60,15 @@ type Provider interface {
 type Options struct {
 	RunID    string
 	Provider Provider
+	Policy   *policy.Policy
+}
+
+// PolicyRevisionFor returns the effective policy revision for an optional policy.
+func PolicyRevisionFor(p *policy.Policy) string {
+	if p == nil {
+		return PolicyRevision
+	}
+	return PolicyRevision + "+" + p.Revision()
 }
 
 // ProviderPatchIssue explains why a patch cannot be sent to a provider, or
@@ -83,9 +93,10 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	if opts.Provider != nil {
 		providerID = opts.Provider.ID()
 	}
+	policyRevision := PolicyRevisionFor(opts.Policy)
 	runID := strings.TrimSpace(opts.RunID)
 	if runID == "" {
-		runID = deriveRunID(snap, providerID)
+		runID = deriveRunID(snap, providerID, policyRevision)
 	}
 
 	r := review.Result{
@@ -94,7 +105,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 		Snapshot:       snap.Ref(),
 		State:          review.StateCompleted,
 		Verdict:        review.VerdictClean,
-		PolicyRevision: PolicyRevision,
+		PolicyRevision: policyRevision,
 		Findings:       []review.Finding{},
 		Publication:    review.Publication{State: review.PublicationNotRequested},
 	}
@@ -184,6 +195,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	}
 
 	sortFindings(r.Findings)
+	r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
 	if len(reasons) > 0 {
 		r.State = review.StateIncomplete
 		r.Verdict = review.VerdictUnknown
@@ -267,17 +279,39 @@ func appendReason(reasons []string, reason string) []string {
 	return append(reasons, reason)
 }
 
-func deriveRunID(snap *snapshot.Snapshot, providerID string) string {
+func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string) string {
 	h := sha256.New()
 	ref := snap.Ref()
 	for _, part := range []string{
-		"diffotter-run-v1", PolicyRevision, providerID,
+		"diffotter-run-v1", policyRevision, providerID,
 		ref.Source, string(ref.Mode), ref.Base, ref.Head,
 		fmt.Sprintf("%t", ref.Unborn), ref.PatchDigest,
 	} {
 		_, _ = fmt.Fprintf(h, "%d:%s\x00", len(part), part)
 	}
 	return "run_" + hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+// applySuppressions withholds findings matched by policy and records the
+// matching reason. Order is preserved so results stay deterministic.
+func applySuppressions(findings []review.Finding, p *policy.Policy) ([]review.Finding, []review.SuppressedFinding) {
+	if p == nil || len(p.Suppressions) == 0 {
+		return findings, nil
+	}
+	active := make([]review.Finding, 0, len(findings))
+	var suppressed []review.SuppressedFinding
+	for _, finding := range findings {
+		filePath := ""
+		if len(finding.Evidence) > 0 {
+			filePath = finding.Evidence[0].Path
+		}
+		if rule, ok := p.Match(finding.Category, filePath); ok {
+			suppressed = append(suppressed, review.SuppressedFinding{Finding: finding, Reason: rule.Reason})
+			continue
+		}
+		active = append(active, finding)
+	}
+	return active, suppressed
 }
 
 func validateCandidate(c Candidate, validator *anchorValidator) (review.Finding, string, bool) {

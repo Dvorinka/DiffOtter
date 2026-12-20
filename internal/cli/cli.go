@@ -17,6 +17,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runDiff(args[1:], stdout, stderr)
 	case "review":
 		return runReview(args[1:], stdout, stderr)
+	case "config":
+		return runConfig(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -47,6 +49,7 @@ func printUsage(w io.Writer) {
 		"Commands:",
 		"  diff     Write a unified diff for local changes",
 		"  review   Review local changes and emit a versioned result",
+		"  config   Validate the local review policy",
 		"  version  Print the version and supported result schema versions",
 		"",
 		`Run "diffotter <command> --help" for command options.`,
@@ -64,6 +67,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "review":
 		printReviewUsage(stdout)
+		return 0
+	case "config":
+		printConfigUsage(stdout)
 		return 0
 	case "version":
 		printVersionUsage(stdout)

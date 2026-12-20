@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 )
@@ -478,5 +479,52 @@ func TestRunAnchorRejectsAddedOldSideAndDeletedNewSide(t *testing.T) {
 	}
 	if result.Findings[0].Evidence[0].Side != review.SideOld || result.Findings[0].Evidence[0].Path != "gone.go" {
 		t.Fatalf("accepted finding anchor = %+v", result.Findings[0].Evidence)
+	}
+}
+
+func TestRunPolicySuppressionAndRevision(t *testing.T) {
+	snap := testSnapshot(
+		"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n line\n+<<<<<<< HEAD\n",
+		snapshot.File{Path: "a.go", Status: snapshot.FileModified, Added: 1},
+	)
+	base := Run(context.Background(), snap, Options{})
+	validateResult(t, base)
+	if base.Verdict != review.VerdictNeedsAttention || len(base.Findings) != 1 || len(base.Suppressed) != 0 {
+		t.Fatalf("base result = %+v", base)
+	}
+
+	pol := &policy.Policy{
+		SchemaVersion: 1,
+		Suppressions: []policy.Suppression{
+			{Category: "merge-conflict", Path: "*.go", Reason: "generated fixture"},
+		},
+	}
+	result := Run(context.Background(), snap, Options{Policy: pol})
+	validateResult(t, result)
+	if result.State != review.StateCompleted || result.Verdict != review.VerdictClean {
+		t.Fatalf("suppressed state/verdict = %s/%s", result.State, result.Verdict)
+	}
+	if len(result.Findings) != 0 || len(result.Suppressed) != 1 {
+		t.Fatalf("suppressed findings = %+v / %+v", result.Findings, result.Suppressed)
+	}
+	if result.Suppressed[0].Reason != "generated fixture" ||
+		result.Suppressed[0].Finding.ID != base.Findings[0].ID {
+		t.Fatalf("suppressed entry = %+v", result.Suppressed[0])
+	}
+	if result.PolicyRevision != PolicyRevision+"+"+pol.Revision() || result.PolicyRevision == base.PolicyRevision {
+		t.Fatalf("policy revision = %q", result.PolicyRevision)
+	}
+	if result.RunID == base.RunID {
+		t.Fatalf("run id must change with policy revision")
+	}
+
+	unmatched := &policy.Policy{
+		SchemaVersion: 1,
+		Suppressions:  []policy.Suppression{{Category: "merge-conflict", Path: "other.go", Reason: "narrow"}},
+	}
+	kept := Run(context.Background(), snap, Options{Policy: unmatched})
+	validateResult(t, kept)
+	if kept.Verdict != review.VerdictNeedsAttention || len(kept.Findings) != 1 || len(kept.Suppressed) != 0 {
+		t.Fatalf("unmatched policy result = %+v", kept)
 	}
 }

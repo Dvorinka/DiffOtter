@@ -7,7 +7,7 @@ DiffOtter is a proposed open-source code review project. Its first goal is to ma
   <img src="assets/diffotter-logo.svg" alt="" width="360">
 </picture>
 
-The current build is a local Go CLI for coherent Git snapshots, versioned review results, deterministic review checks, and an optional explicit OpenAI-compatible review provider. The GitHub integration, server workflow, policy configuration, and publishing are not implemented yet.
+The current build is a local Go CLI for coherent Git snapshots, versioned review results, deterministic review checks, an optional explicit OpenAI-compatible review provider, repository policy with explainable suppressions, and SARIF output. The GitHub integration, server workflow, and publishing are not implemented yet.
 
 ## Project documents
 
@@ -39,6 +39,8 @@ bin/diffotter diff --base main     # committed HEAD against its merge base with 
 bin/diffotter review               # offline deterministic review of unstaged changes
 bin/diffotter review --staged --format json --fail-on warning
 bin/diffotter review --base main --format markdown
+bin/diffotter review --format sarif  # SARIF 2.1.0 for CI code scanning
+bin/diffotter config validate      # validate .diffotter.json and show effective settings
 bin/diffotter version              # binary and supported result schema versions
 bin/diffotter version --format json
 ```
@@ -50,6 +52,7 @@ bin/diffotter version --format json
 - `review` runs offline by default. It reports added merge-conflict markers, private-key blocks, and high-confidence provider/cloud token literals as `error` findings anchored to exact new-side lines. The default selector is unstaged tracked changes; `--staged` includes staged new files and `--base` uses merge-base semantics. `--format text|json|markdown|sarif` selects output and `--fail-on info|warning|error` controls the CI threshold. `sarif` emits SARIF 2.1.0 with one rule per finding category, validated locations, stable partial fingerprints, and `executionSuccessful: false` plus tool notifications when the result is not completed.
 - Review exit codes: 0 completed below threshold, 1 completed with the threshold reached, 2 invalid input or configuration, 3 incomplete or failed review (including an incomplete capture or output failure). Incomplete, failed, and superseded states always use verdict `unknown` with explicit reasons so they cannot read as approval.
 - A provider is opt-in only. Passing `--model` enables an OpenAI-compatible chat completions request to `--provider-url` or `DIFFOTTER_PROVIDER_URL`; `DIFFOTTER_PROVIDER_API_KEY` is sent as a bearer token when set and is never printed. Plain HTTP is accepted only on loopback hosts, redirects are rejected, and stderr prints the endpoint, model, attachment state, and patch size before the request. The patch is capped at 128 KiB, responses at 2 MiB, and accepted provider findings at 50. Unsupported provider findings fail the run; unanchored evidence makes the result incomplete with the dropped count and paths.
+- Policy is an optional JSON file named `.diffotter.json`, discovered from the working directory up to the repository root or passed with `--config <path>`. It accepts `schemaVersion` (must be 1), `failOn` (`none`, `info`, `warning`, or `error`), and `suppressions` (`category`, optional `path` pattern, required `reason`). Unknown keys are rejected. Suppressed findings move to `suppressed` with the matching reason, no longer affect the verdict or `--fail-on` exit code, and stay visible in every output format. A policy file changes the effective policy revision and run ID. `diffotter config validate` validates the file, lists unrecognized or disallowed keys, and prints the effective `failOn` with its source.
 - The supported result schema is version 1 (`internal/review`), with completed and incomplete fixtures in `internal/review/testdata`. Validation rules, the local engine, and the Mira adapter evidence-loss boundary are in [Architecture](docs/ARCHITECTURE.md#implemented-result-contract).
 
 Limitations: untracked files are excluded, binary files appear only as `Binary files ... differ` and are marked skipped in snapshot metadata and review coverage, and submodule contents are not diffed. `--base` requires the merge base to be available locally, so shallow clones may need a fetch. Renames use Git's default similarity detection; heavily modified moves may appear as a delete plus an add. Deterministic checks are high-confidence line heuristics, not a full secret scanner. The provider protocol is a single non-streaming chat completion with a strict JSON response and no tools or retrieval. No full patch size cap or sparse-checkout handling exists yet for `diff`; review provider input is capped, but deterministic review and capture remain bounded only by available memory. See the [CLI specification](docs/CLI.md#local-implementation) for flags and behavior and the [roadmap](docs/ROADMAP.md) for what comes next.

@@ -68,16 +68,17 @@ const (
 
 // Result is the machine-readable review result contract.
 type Result struct {
-	SchemaVersion     int          `json:"schemaVersion"`
-	RunID             string       `json:"runId"`
-	Snapshot          snapshot.Ref `json:"snapshot"`
-	State             State        `json:"state"`
-	Verdict           Verdict      `json:"verdict"`
-	Coverage          Coverage     `json:"coverage"`
-	PolicyRevision    string       `json:"policyRevision"`
-	Findings          []Finding    `json:"findings"`
-	Publication       Publication  `json:"publication"`
-	IncompleteReasons []string     `json:"incompleteReasons,omitempty"`
+	SchemaVersion     int                 `json:"schemaVersion"`
+	RunID             string              `json:"runId"`
+	Snapshot          snapshot.Ref        `json:"snapshot"`
+	State             State               `json:"state"`
+	Verdict           Verdict             `json:"verdict"`
+	Coverage          Coverage            `json:"coverage"`
+	PolicyRevision    string              `json:"policyRevision"`
+	Findings          []Finding           `json:"findings"`
+	Suppressed        []SuppressedFinding `json:"suppressed,omitempty"`
+	Publication       Publication         `json:"publication"`
+	IncompleteReasons []string            `json:"incompleteReasons,omitempty"`
 }
 
 // Coverage accounts for every file seen in the snapshot.
@@ -100,6 +101,12 @@ type Finding struct {
 	Category string     `json:"category"`
 	Message  string     `json:"message"`
 	Evidence []Evidence `json:"evidence"`
+}
+
+// SuppressedFinding is a finding withheld by policy with the matching reason.
+type SuppressedFinding struct {
+	Finding Finding `json:"finding"`
+	Reason  string  `json:"reason"`
 }
 
 // Evidence anchors a finding to an inclusive 1-based line range on one side of the snapshot.
@@ -223,11 +230,11 @@ func Validate(r Result) error {
 		}
 	}
 
-	seenFindingIDs := make(map[string]struct{}, len(r.Findings))
+	seenFindingIDs := make(map[string]struct{}, len(r.Findings)+len(r.Suppressed))
 	hasAttentionSeverity := false
-	for i, finding := range r.Findings {
+	validateFinding := func(prefix string, finding Finding, active bool) {
 		if strings.TrimSpace(finding.ID) == "" {
-			add("findings[%d].id is required", i)
+			add("%s.id is required", prefix)
 		} else {
 			if _, exists := seenFindingIDs[finding.ID]; exists {
 				add("findings has duplicate id %q", finding.ID)
@@ -235,35 +242,44 @@ func Validate(r Result) error {
 			seenFindingIDs[finding.ID] = struct{}{}
 		}
 		if !validSeverity(finding.Severity) {
-			add("findings[%d].severity %q is not supported", i, finding.Severity)
-		} else if finding.Severity == SeverityWarning || finding.Severity == SeverityError {
+			add("%s.severity %q is not supported", prefix, finding.Severity)
+		} else if active && (finding.Severity == SeverityWarning || finding.Severity == SeverityError) {
 			hasAttentionSeverity = true
 		}
 		if strings.TrimSpace(finding.Category) == "" {
-			add("findings[%d].category is required", i)
+			add("%s.category is required", prefix)
 		}
 		if strings.TrimSpace(finding.Message) == "" {
-			add("findings[%d].message is required", i)
+			add("%s.message is required", prefix)
 		}
 		if len(finding.Evidence) == 0 {
-			add("findings[%d].evidence requires at least one anchor", i)
+			add("%s.evidence requires at least one anchor", prefix)
 		}
 		for j, anchor := range finding.Evidence {
 			if strings.TrimSpace(anchor.Path) == "" {
-				add("findings[%d].evidence[%d].path is required", i, j)
+				add("%s.evidence[%d].path is required", prefix, j)
 			}
 			if anchor.Side != SideOld && anchor.Side != SideNew {
-				add("findings[%d].evidence[%d].side %q must be %q or %q", i, j, anchor.Side, SideOld, SideNew)
+				add("%s.evidence[%d].side %q must be %q or %q", prefix, j, anchor.Side, SideOld, SideNew)
 			}
 			if anchor.StartLine < 1 {
-				add("findings[%d].evidence[%d].startLine must be >= 1", i, j)
+				add("%s.evidence[%d].startLine must be >= 1", prefix, j)
 			}
 			if anchor.EndLine < anchor.StartLine {
 				add(
-					"findings[%d].evidence[%d].endLine %d is before startLine %d",
-					i, j, anchor.EndLine, anchor.StartLine,
+					"%s.evidence[%d].endLine %d is before startLine %d",
+					prefix, j, anchor.EndLine, anchor.StartLine,
 				)
 			}
+		}
+	}
+	for i, finding := range r.Findings {
+		validateFinding(fmt.Sprintf("findings[%d]", i), finding, true)
+	}
+	for i, suppressed := range r.Suppressed {
+		validateFinding(fmt.Sprintf("suppressed[%d].finding", i), suppressed.Finding, false)
+		if strings.TrimSpace(suppressed.Reason) == "" {
+			add("suppressed[%d].reason is required", i)
 		}
 	}
 	if stateValid && r.State == StateCompleted && verdictValid {

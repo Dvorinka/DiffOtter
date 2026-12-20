@@ -144,6 +144,21 @@ type gitRunner struct {
 	dir string
 }
 
+// RepoRoot returns the absolute top-level directory of the Git work tree containing dir.
+func RepoRoot(dir string) (string, error) {
+	if dir == "" {
+		dir = "."
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return "", fmt.Errorf("git is required: %w", err)
+	}
+	rootOut, err := (gitRunner{dir: dir}).run("rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", inputErrorf("not a git work tree: %s", dir)
+	}
+	return strings.TrimSpace(string(rootOut)), nil
+}
+
 // Capture reads the selected Git scope and verifies it stayed unchanged while reading.
 func Capture(opts Options) (*Snapshot, error) {
 	if !validMode(opts.Mode) {
@@ -158,11 +173,10 @@ func Capture(opts Options) (*Snapshot, error) {
 	}
 	g := gitRunner{dir: dir}
 
-	rootOut, err := g.run("rev-parse", "--show-toplevel")
+	repoRoot, err := RepoRoot(dir)
 	if err != nil {
-		return nil, inputErrorf("not a git work tree: %s", dir)
+		return nil, err
 	}
-	repoRoot := strings.TrimSpace(string(rootOut))
 
 	initial, err := g.resolve(opts)
 	if err != nil {

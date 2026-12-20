@@ -1,6 +1,6 @@
 # CLI specification
 
-The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff`, local `review` modes (including SARIF output), and `version` are implemented. Server-backed commands (`review --pr`, `status`, `doctor`, and `config validate`) remain proposed.
+The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff`, local `review` modes (including SARIF output), `config validate`, and `version` are implemented. Server-backed commands (`review --pr`, `status`, and `doctor`) remain proposed.
 
 ## Commands and scopes
 
@@ -15,14 +15,14 @@ The CLI should be useful from an ordinary checkout before a GitHub App is instal
 | `diffotter review --pr URL` | Submit a review of a scoped repository via the configured DiffOtter instance, returning base/head and run ID. Publishing is a separate authorized operation |
 | `diffotter status RUN_ID` | Read run state and delivery diagnostics from the configured instance |
 | `diffotter doctor` | Identify missing Git/provider configuration and connectivity issues, with opt-in online checks and redacted diagnostics |
-| `diffotter config validate` | Validate policy, report effective precedence with sources, and explain unrecognized or disallowed keys |
+| `diffotter config validate` | Validate policy, report effective precedence with sources, and explain unrecognized or disallowed keys. Implemented for `.diffotter.json` or `--config <path>` with text and JSON reports |
 | `diffotter version` | Report the binary version and supported result schema versions |
 
 Require mutually exclusive selectors. Default `review` to the unstaged tracked scope and print it in interactive output. Document limitations for submodules, binaries, untracked files, shallow clones, renames, initial commits, sparse working trees, and detached HEAD. Start with tracked files and explicit staged additions. Add untracked files only by explicit inclusion. Resolve and print the effective scope for every run. Take commits and paths as arguments to Git, with no shell interpolation.
 
 ## Local implementation
 
-`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), and `diffotter version` are implemented. `review --pr`, `status`, `doctor`, and `config validate` remain proposed.
+`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, and `diffotter version` are implemented. `review --pr`, `status`, and `doctor` remain proposed.
 
 - `diff` captures unstaged tracked changes; `--staged` captures the index against HEAD, including staged new files on an unborn branch; `--base <ref>` captures committed HEAD against its merge base with the locally resolved ref. `--staged` and `--base` are mutually exclusive. Path filters follow `--` and are passed to Git as pathspec arguments without a shell.
 - The snapshot model records source, mode, repository root, base and head commits, a SHA-256 patch digest, completeness, incomplete reasons, and per-file status and line counts. Working tree and staged snapshots on an unborn branch use the empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904` as base and leave head empty.
@@ -41,7 +41,31 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 - Coverage counts every snapshot file as seen and as analyzed unless the snapshot marks it binary or skipped. Binary or skipped files appear in `coverage.skipped` with their snapshot reason. An incomplete capture skips all checks and provider calls, marks every captured file skipped with reason `snapshot_incomplete`, sets `state: incomplete` and `verdict: unknown`, and records the capture reasons.
 - A completed run with no `warning` or `error` findings has verdict `clean`; an `info` finding alone stays `clean`. Any `warning` or `error` finding yields verdict `needs_attention`. Non-completed results always have verdict `unknown` and non-empty `incompleteReasons`.
 - Run IDs are deterministic `run_` plus 16 hex characters derived from the policy revision, snapshot identity (source, mode, base, head, unborn flag, patch digest), and provider identity. The provider identity hashes the provider type, model name, and endpoint, never the API key. Identical inputs produce the same run ID.
-- Findings are deduplicated and sorted by severity (`error`, `warning`, `info`), then first evidence path, side, start line, end line, and finding ID. The policy revision is `local-review-v1`.
+- Findings are deduplicated and sorted by severity (`error`, `warning`, `info`), then first evidence path, side, start line, end line, and finding ID. The built-in policy revision is `local-review-v1`; with a policy file it becomes `local-review-v1+policy_<16 hex>` derived from the policy content.
+
+### Policy file and suppressions
+
+`review` loads an optional JSON policy file. `--config <path>` uses exactly that file; otherwise `.diffotter.json` is discovered from the working directory upward to the repository root and the first file found is used. A missing default policy is not an error; an explicit `--config` path that is missing, unreadable, oversized (over 64 KiB), malformed, or invalid exits 2 before any capture or provider request.
+
+```json
+{
+  "schemaVersion": 1,
+  "failOn": "warning",
+  "suppressions": [
+    {"category": "secret", "path": "docs/*.md", "reason": "fixture example"}
+  ]
+}
+```
+
+- Only `schemaVersion`, `failOn`, and `suppressions` are accepted. Unknown keys (including execution settings or secrets such as `apiKey` or `providerUrl`) are rejected with an explanation. `schemaVersion` must be `1`. `failOn` is optional and must be `none`, `info`, `warning`, or `error`.
+- Each suppression requires a non-empty `category` and `reason`. `path` is optional; when present it is a repository-relative `path.Match` pattern (`*`, `?`, `[...]`; `*` does not cross `/`) and must not be absolute or contain a `..` segment. An omitted `path` matches every path.
+- A finding is suppressed by the first suppression whose `category` matches and whose `path` matches the finding's first evidence path. Suppressed findings move from `findings` to the additive result field `suppressed`, each entry holding the original finding and the matching `reason`. They no longer affect the verdict, coverage, or the `--fail-on` exit code, and their IDs remain unique across both lists.
+- `--fail-on` defaults to the policy `failOn` when the flag is omitted, and to `none` without a policy. An explicit `--fail-on` always overrides the policy.
+- `text`, `markdown`, and `sarif` output all show suppressed findings with their reason. In SARIF they remain results with a `suppressions` entry (`kind: "external"`, `justification` = reason).
+
+### Config validation
+
+`diffotter config validate [--config <path>] [--format text|json]` loads the policy the same way `review` does (but without a Git capture), validates it, and writes a report to stdout. Text reports the source path or `none (built-in defaults)`, status, policy revision, effective `failOn` with its source (`policy` or `default`), suppressions, and any errors. JSON emits `valid`, `source`, `policyRevision`, `failOn`, `failOnSource`, `suppressions`, and `errors` (always an array). Exit 0 means valid (including no policy file); exit 2 means invalid policy, missing explicit file, not inside a Git work tree without `--config`, or invalid input. Unrecognized or disallowed keys and every other validation problem are listed under `errors`.
 
 By default review is offline and silent on stderr. An explicit OpenAI-compatible provider is enabled only when `--model <name>` is non-empty:
 
@@ -63,8 +87,8 @@ Provider requests are bounded and explicit:
 
 Output and exit codes for `review`:
 
-- `--format text` (default), `json`, `markdown`, or `sarif`. `text` prints the run ID, state, verdict, snapshot identity, patch digest, policy revision, publication state, coverage and skipped files, findings with exact anchors, and any reasons. `markdown` renders the same information with escaped text. `json` emits the validated schema version 1 result with two-space indentation and a trailing newline. `sarif` emits a SARIF 2.1.0 log with a single run: the tool driver is `DiffOtter` with the binary version, one rule per finding category (first-finding order, level set to the highest severity in that category), one result per finding (`ruleId` = category, level `error`/`warning`/`note` for `error`/`warning`/`info`, message text, one physical location per evidence anchor with a percent-encoded relative URI, `startLine`/`endLine`, and `properties.diffotterSide` = `new` or `old`), and a partial fingerprint `diffotterFinding/v1` holding the finding ID. A non-completed result sets `invocations[0].executionSuccessful` to false and lists each reason as an `error` tool execution notification; findings already anchored are still emitted. Only the selected format is written to stdout.
-- `--fail-on none` (default), `info`, `warning`, or `error`. Exit 0 means the run completed below the threshold, including clean runs and completed runs with findings below `--fail-on`. Exit 1 means the run completed and at least one finding meets or exceeds the threshold. Non-completed results always exit 3 regardless of threshold. Exit 2 means invalid flags, invalid provider configuration, conflicting selectors, missing/invalid base ref, or another input/environment error from snapshot capture. Exit 3 also covers incomplete captures, failed providers, incomplete results, and stdout write failures.
+- `--format text` (default), `json`, `markdown`, or `sarif`. `text` prints the run ID, state, verdict, snapshot identity, patch digest, policy revision, publication state, coverage and skipped files, findings with exact anchors, any suppressed findings with their reason, and any reasons. `markdown` renders the same information with escaped text. `json` emits the validated schema version 1 result with two-space indentation and a trailing newline. `sarif` emits a SARIF 2.1.0 log with a single run: the tool driver is `DiffOtter` with the binary version, one rule per finding category (first-finding order, level set to the highest severity in that category), one result per finding (`ruleId` = category, level `error`/`warning`/`note` for `error`/`warning`/`info`, message text, one physical location per evidence anchor with a percent-encoded relative URI, `startLine`/`endLine`, and `properties.diffotterSide` = `new` or `old`), and a partial fingerprint `diffotterFinding/v1` holding the finding ID. Suppressed findings are emitted as results with `suppressions` (`kind: "external"`, `justification` = reason). A non-completed result sets `invocations[0].executionSuccessful` to false and lists each reason as an `error` tool execution notification; findings already anchored are still emitted. Only the selected format is written to stdout.
+- `--fail-on none` (default, or the policy `failOn` when no flag is given), `info`, `warning`, or `error`. Exit 0 means the run completed below the threshold, including clean runs and completed runs with findings below `--fail-on`. Exit 1 means the run completed and at least one active finding meets or exceeds the threshold. Non-completed results always exit 3 regardless of threshold. Exit 2 means invalid flags, invalid policy or provider configuration, conflicting selectors, missing/invalid base ref, or another input/environment error from snapshot capture. Exit 3 also covers incomplete captures, failed providers, incomplete results, and stdout write failures.
 - Review always produces a result for capture or provider failures that occur after argument and provider configuration validation, except when snapshot capture itself fails (which exits 2 for input errors or 3 for Git failures). With `--format json`, stdout stays parsable schema version 1 in those cases.
 
 Local limitations:

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 )
@@ -31,7 +32,8 @@ func printReviewUsage(w io.Writer) {
 		"  --staged                review the index against HEAD, including staged new files",
 		"  --base <ref>            review committed HEAD against its merge base with the local ref",
 		"  --format <format>       text, json, markdown, or sarif (default text)",
-		"  --fail-on <severity>    none, info, warning, or error (default none)",
+		"  --fail-on <severity>    none, info, warning, or error (default none, or policy failOn)",
+		"  --config <path>         policy file (default: discover .diffotter.json up to repo root)",
 		"  --model <name>          enable an explicit OpenAI-compatible provider",
 		"  --provider-url <url>    full chat completions endpoint (or DIFFOTTER_PROVIDER_URL)",
 		"  --provider-timeout <d>  provider request timeout (default 60s)",
@@ -53,6 +55,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	base := fs.String("base", "", "")
 	format := fs.String("format", "text", "")
 	failOn := fs.String("fail-on", "none", "")
+	config := fs.String("config", "", "")
 	model := fs.String("model", "", "")
 	providerURL := fs.String("provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
@@ -65,6 +68,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 
 	workingSet, baseSet := false, false
 	modelSet, urlSet := false, false
+	failOnSet, configSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "working-tree":
@@ -75,6 +79,10 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			modelSet = true
 		case "provider-url":
 			urlSet = true
+		case "fail-on":
+			failOnSet = true
+		case "config":
+			configSet = true
 		}
 	})
 
@@ -114,6 +122,21 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	default:
 		printf(stderr, "diffotter: unsupported --fail-on %q (want none, info, warning, or error)\n", *failOn)
 		return 2
+	}
+
+	configPath := strings.TrimSpace(*config)
+	if configSet && configPath == "" {
+		write(stderr, "diffotter: --config requires a non-empty path")
+		return 2
+	}
+	activePolicy, _, err := loadPolicy(configPath)
+	if err != nil {
+		printf(stderr, "diffotter: %v\n", err)
+		return 2
+	}
+	threshold := *failOn
+	if !failOnSet && activePolicy != nil {
+		threshold = activePolicy.EffectiveFailOn()
 	}
 
 	modelName := strings.TrimSpace(*model)
@@ -196,12 +219,41 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		)
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider})
+	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy})
 	if err := writeReviewOutput(stdout, *format, result); err != nil {
 		printf(stderr, "diffotter: write review: %v\n", err)
 		return 3
 	}
-	return reviewExitCode(result, *failOn)
+	return reviewExitCode(result, threshold)
+}
+
+// loadPolicy loads an explicit policy path, or discovers .diffotter.json from
+// the working directory up to the repository root. A missing default policy
+// is not an error.
+func loadPolicy(explicitPath string) (*policy.Policy, string, error) {
+	if explicitPath != "" {
+		p, err := policy.Load(explicitPath)
+		if err != nil {
+			return nil, explicitPath, fmt.Errorf("policy %s: %w", explicitPath, err)
+		}
+		return p, explicitPath, nil
+	}
+	root, err := snapshot.RepoRoot("")
+	if err != nil {
+		return nil, "", nil
+	}
+	path, err := policy.Discover(".", root)
+	if err != nil {
+		return nil, "", fmt.Errorf("policy discovery: %w", err)
+	}
+	if path == "" {
+		return nil, "", nil
+	}
+	p, err := policy.Load(path)
+	if err != nil {
+		return nil, path, fmt.Errorf("policy %s: %w", path, err)
+	}
+	return p, path, nil
 }
 
 func writeReviewOutput(w io.Writer, format string, result review.Result) error {

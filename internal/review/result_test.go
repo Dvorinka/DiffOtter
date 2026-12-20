@@ -471,3 +471,44 @@ func TestValidateRejectsInvalidResults(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateSuppressedFindings(t *testing.T) {
+	valid := validResult()
+	valid.Findings = []Finding{}
+	valid.Verdict = VerdictClean
+	valid.Suppressed = []SuppressedFinding{{
+		Finding: Finding{
+			ID:       "local_1",
+			Severity: SeverityError,
+			Category: "secret",
+			Message:  "key",
+			Evidence: []Evidence{{Path: "a.go", Side: SideNew, StartLine: 1, EndLine: 1}},
+		},
+		Reason: "fixture",
+	}}
+	if err := Validate(valid); err != nil {
+		t.Fatalf("valid suppressed result rejected: %v", err)
+	}
+
+	noReason := valid
+	noReason.Suppressed = []SuppressedFinding{valid.Suppressed[0]}
+	noReason.Suppressed[0].Reason = ""
+	if err := Validate(noReason); err == nil || !strings.Contains(err.Error(), "suppressed[0].reason is required") {
+		t.Fatalf("missing reason error = %v", err)
+	}
+
+	duplicate := validResult()
+	duplicate.Findings = []Finding{valid.Suppressed[0].Finding}
+	duplicate.Verdict = VerdictNeedsAttention
+	duplicate.Suppressed = valid.Suppressed
+	if err := Validate(duplicate); err == nil || !strings.Contains(err.Error(), "duplicate id") {
+		t.Fatalf("duplicate id error = %v", err)
+	}
+
+	badAnchor := valid
+	badAnchor.Suppressed = []SuppressedFinding{valid.Suppressed[0]}
+	badAnchor.Suppressed[0].Finding.Evidence = nil
+	if err := Validate(badAnchor); err == nil || !strings.Contains(err.Error(), "suppressed[0].finding.evidence") {
+		t.Fatalf("missing suppressed evidence error = %v", err)
+	}
+}

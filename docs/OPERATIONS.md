@@ -2,7 +2,7 @@
 
 ## Local workflow
 
-`diff`, local `review` modes, and `version` work from a source checkout without an account. `diff` and deterministic `review` stay offline. Only `review --model <name>` with a configured endpoint or `DIFFOTTER_PROVIDER_URL` transmits review context, and that egress notice goes to stderr before the request. The endpoint, model, API-key attachment state, and patch size are shown; the API key from `DIFFOTTER_PROVIDER_API_KEY` is never printed, logged, or included in the run ID. No telemetry or update checks exist.
+`diff`, local `review` modes, `config validate`, and `version` work from a source checkout without an account. `diff` and deterministic `review` stay offline. Only `review --model <name>` with a configured endpoint or `DIFFOTTER_PROVIDER_URL` transmits review context, and that egress notice goes to stderr before the request. The endpoint, model, API-key attachment state, and patch size are shown; the API key from `DIFFOTTER_PROVIDER_API_KEY` is never printed, logged, or included in the run ID. Policy files are read only from local disk, are size-capped, and reject unknown keys. No telemetry or update checks exist.
 
 Review captures and commands preserve the checkout and index. Machine-readable output exposes empty, partial, failed, and incompatible snapshots, and exits 2 for invalid input/configuration or 3 for incomplete/failed review. Provider input is bounded to 128 KiB of valid UTF-8 patch text, provider responses to 2 MiB, and accepted provider findings to 50; a default 60-second timeout bounds each explicit request. Oversized or non-UTF-8 provider input does not leave the machine and produces an incomplete result; provider outages and malformed responses fail closed with verdict `unknown`.
 
