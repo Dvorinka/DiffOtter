@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 // FileStore is a durable DeliveryStore that keeps one JSON file per delivery
@@ -54,18 +56,8 @@ func (s *FileStore) Record(ctx context.Context, delivery *Delivery) (bool, error
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if delivery == nil {
-		return false, errors.New("delivery is nil")
-	}
-	if !validToken(delivery.Event, maxEventLength) {
-		return false, ErrMissingEvent
-	}
-	if !validToken(delivery.DeliveryID, maxDeliveryLength) {
-		return false, ErrMissingDelivery
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(delivery.Body, &object); err != nil || object == nil {
-		return false, ErrInvalidPayload
+	if err := validateDelivery(delivery); err != nil {
+		return false, err
 	}
 	data, err := json.Marshal(storedDelivery{
 		Event:      delivery.Event,
@@ -105,6 +97,74 @@ func (s *FileStore) Record(ctx context.Context, delivery *Delivery) (bool, error
 		return false, fmt.Errorf("sync delivery directory: %w", err)
 	}
 	return false, nil
+}
+
+// List returns every stored delivery in deterministic order by delivery ID.
+// Temporary files are ignored; malformed or misplaced delivery files return
+// an error naming the file so a worker does not silently skip work.
+func (s *FileStore) List(ctx context.Context) ([]*Delivery, error) {
+	if s == nil || s.dir == "" {
+		return nil, errors.New("delivery store is not initialized")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("list delivery store: %w", err)
+	}
+	deliveries := make([]*Delivery, 0, len(entries))
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") {
+			continue
+		}
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			return nil, fmt.Errorf("delivery store entry %q is not a delivery file", name)
+		}
+		path := filepath.Join(s.dir, name)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read delivery %s: %w", name, err)
+		}
+		var stored storedDelivery
+		if err := json.Unmarshal(raw, &stored); err != nil {
+			return nil, fmt.Errorf("delivery %s is not valid JSON: %w", name, err)
+		}
+		delivery := &Delivery{Event: stored.Event, DeliveryID: stored.DeliveryID, Body: stored.Body}
+		if err := validateDelivery(delivery); err != nil {
+			return nil, fmt.Errorf("delivery %s: %w", name, err)
+		}
+		sum := sha256.Sum256([]byte(delivery.DeliveryID))
+		if want := hex.EncodeToString(sum[:]) + ".json"; name != want {
+			return nil, fmt.Errorf("delivery %s does not match delivery ID %q", name, delivery.DeliveryID)
+		}
+		deliveries = append(deliveries, delivery)
+	}
+	sort.Slice(deliveries, func(i, j int) bool {
+		return deliveries[i].DeliveryID < deliveries[j].DeliveryID
+	})
+	return deliveries, nil
+}
+
+func validateDelivery(delivery *Delivery) error {
+	if delivery == nil {
+		return errors.New("delivery is nil")
+	}
+	if !validToken(delivery.Event, maxEventLength) {
+		return ErrMissingEvent
+	}
+	if !validToken(delivery.DeliveryID, maxDeliveryLength) {
+		return ErrMissingDelivery
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(delivery.Body, &object); err != nil || object == nil {
+		return ErrInvalidPayload
+	}
+	return nil
 }
 
 func syncDir(dir string) error {

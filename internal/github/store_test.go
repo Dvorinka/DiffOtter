@@ -2,10 +2,13 @@ package github
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -162,6 +165,142 @@ func TestFileStoreRejectsInvalidInput(t *testing.T) {
 		Event: "push", DeliveryID: "d", Body: []byte(`{}`),
 	}); err == nil {
 		t.Fatal("Record into missing directory succeeded")
+	}
+}
+
+func TestFileStoreListReturnsSortedDeliveries(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	deliveries, err := store.List(ctx)
+	if err != nil || deliveries == nil || len(deliveries) != 0 {
+		t.Fatalf("empty List() = (%v, %v), want empty non-nil slice", deliveries, err)
+	}
+	inputs := []*Delivery{
+		{Event: "push", DeliveryID: "z-delivery", Body: []byte(`{"ref":"refs/heads/main"}`)},
+		{Event: "pull_request", DeliveryID: "a-delivery", Body: []byte(`{"action":"opened"}`)},
+		{Event: "installation", DeliveryID: "m-delivery", Body: []byte(`{"action":"created"}`)},
+	}
+	for _, d := range inputs {
+		if _, err := store.Record(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Temp files from interrupted writes are ignored.
+	if err := os.WriteFile(filepath.Join(dir, ".delivery-stale.tmp"), []byte(`partial`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reopened.List(ctx)
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("List() len = %d, want 3", len(got))
+	}
+	want := []*Delivery{inputs[1], inputs[2], inputs[0]}
+	for i := range want {
+		if got[i].DeliveryID != want[i].DeliveryID || got[i].Event != want[i].Event ||
+			string(got[i].Body) != string(want[i].Body) {
+			t.Fatalf("got[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := reopened.List(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled List() error = %v", err)
+	}
+	var nilStore *FileStore
+	if _, err := nilStore.List(ctx); err == nil {
+		t.Fatal("nil store List() succeeded")
+	}
+}
+
+func TestFileStoreListRejectsCorruptEntries(t *testing.T) {
+	ctx := context.Background()
+	fileNamed := func(id string) string {
+		sum := sha256.Sum256([]byte(id))
+		return hex.EncodeToString(sum[:]) + ".json"
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  string
+	}{
+		{
+			name: "invalid json",
+			setup: func(t *testing.T, dir string) {
+				if err := os.WriteFile(filepath.Join(dir, "broken.json"), []byte(`{`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "not valid JSON",
+		},
+		{
+			name: "unexpected entry",
+			setup: func(t *testing.T, dir string) {
+				if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "not a delivery file",
+		},
+		{
+			name: "invalid stored delivery",
+			setup: func(t *testing.T, dir string) {
+				data, err := json.Marshal(storedDelivery{Event: "", DeliveryID: "bad-id", Body: []byte(`{}`)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, fileNamed("bad-id")), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "missing or invalid X-GitHub-Event",
+		},
+		{
+			name: "misplaced delivery",
+			setup: func(t *testing.T, dir string) {
+				data, err := json.Marshal(storedDelivery{Event: "push", DeliveryID: "actual-id", Body: []byte(`{}`)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, fileNamed("other-id")), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "does not match delivery ID",
+		},
+		{
+			name: "directory entry",
+			setup: func(t *testing.T, dir string) {
+				if err := os.Mkdir(filepath.Join(dir, "subdir.json"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "not a delivery file",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tc.setup(t, dir)
+			store, err := NewFileStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.List(ctx)
+			if got != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("List() = (%v, %v), want error containing %q", got, err, tc.want)
+			}
+		})
 	}
 }
 
