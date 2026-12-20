@@ -27,6 +27,8 @@ Start with GitHub.com and repository selection. Test missing write scopes, org a
 
 Treat the event as a trigger to fetch the current authoritative state. Store delivery and queue intent durably before acknowledging. Run jobs with bounded retries and backoff. Keep immutable review inputs. Track job completion, coverage, verdict and GitHub delivery as different facts. [Webhook delivery best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)
 
+The standard-library `internal/github` package currently implements signed delivery verification and bounded payload reading (`X-Hub-Signature-256` HMAC-SHA256, required event and delivery headers, JSON object payload, 10 MiB default cap). Durable delivery persistence, deduplication, queueing, GitHub App onboarding, and the HTTP endpoint remain unimplemented.
+
 ## Publishing behavior
 
 Use one concise summary listing actionable issues, important skipped scope, and coverage with a deep link. Include a small and configurable number of inline comments. Link to evidence before offering a remediation. Failures with no findings, approved suppressions, and successful clean reviews have different explanations.

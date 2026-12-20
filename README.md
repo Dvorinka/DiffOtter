@@ -7,7 +7,7 @@ DiffOtter is a proposed open-source code review project. Its first goal is to ma
   <img src="assets/diffotter-logo.svg" alt="" width="360">
 </picture>
 
-The current build is a local Go CLI for coherent Git snapshots, versioned review results, deterministic review checks, an optional explicit OpenAI-compatible review provider, repository policy with explainable suppressions, and SARIF output. The GitHub integration, server workflow, and publishing are not implemented yet.
+The current build is a local Go CLI for coherent Git snapshots, versioned review results, deterministic review checks, an optional explicit OpenAI-compatible review provider, repository policy with explainable suppressions, and SARIF output, plus a standard-library GitHub webhook verification primitive. The GitHub App integration, server workflow, and publishing are not implemented yet.
 
 ## Project documents
 
