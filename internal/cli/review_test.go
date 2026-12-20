@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -712,5 +713,66 @@ func TestReviewSARIFOutput(t *testing.T) {
 	}
 	if len(incomplete.Runs[0].Results) != 0 {
 		t.Fatalf("incomplete sarif results = %+v", incomplete.Runs[0].Results)
+	}
+}
+
+func TestReviewBudgets(t *testing.T) {
+	clearProviderEnv(t)
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "one\n")
+	commitAll(t, repo, "initial")
+	writeFile(t, repo, "a.txt", "one\ntwo\nthree\n")
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		content := `{"findings":[` +
+			`{"severity":"warning","category":"correctness","message":"First.","evidence":[{"path":"a.txt","side":"new","startLine":2,"endLine":2}]},` +
+			`{"severity":"warning","category":"correctness","message":"Second.","evidence":[{"path":"a.txt","side":"new","startLine":3,"endLine":3}]}` +
+			`]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer server.Close()
+
+	code, out, errOut := runCLI(t, repo, "review", "--format", "json",
+		"--model", "m", "--provider-url", server.URL, "--max-findings", "1")
+	if code != 3 || !strings.Contains(errOut, "provider request:") {
+		t.Fatalf("finding budget: code=%d stderr=%q", code, errOut)
+	}
+	result := decodeReview(t, out)
+	if result.State != review.StateIncomplete || result.Verdict != review.VerdictUnknown ||
+		len(result.Findings) != 1 || !strings.Contains(strings.Join(result.IncompleteReasons, " "), "limit 1") {
+		t.Fatalf("finding budget result = %+v", result)
+	}
+
+	before := calls.Load()
+	code, out, errOut = runCLI(t, repo, "review", "--format", "json",
+		"--model", "m", "--provider-url", server.URL, "--max-patch-bytes", "16")
+	if code != 3 || strings.Contains(errOut, "provider request:") {
+		t.Fatalf("patch budget: code=%d stderr=%q", code, errOut)
+	}
+	if calls.Load() != before {
+		t.Fatalf("provider called despite patch budget")
+	}
+	result = decodeReview(t, out)
+	if result.State != review.StateIncomplete || len(result.Findings) != 0 ||
+		!strings.Contains(strings.Join(result.IncompleteReasons, " "), "limit 16") {
+		t.Fatalf("patch budget result = %+v", result)
+	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"review", "--max-findings", "0"}, "--max-findings must be positive"},
+		{[]string{"review", "--max-patch-bytes", "-1"}, "--max-patch-bytes must be positive"},
+		{[]string{"review", "--max-findings", "abc"}, "invalid value"},
+	} {
+		code, _, errOut := runCLI(t, repo, tc.args...)
+		if code != 2 || !strings.Contains(errOut, tc.want) {
+			t.Fatalf("args %v: code=%d stderr=%q, want %q", tc.args, code, errOut, tc.want)
+		}
 	}
 }

@@ -37,6 +37,8 @@ func printReviewUsage(w io.Writer) {
 		"  --model <name>          enable an explicit OpenAI-compatible provider",
 		"  --provider-url <url>    full chat completions endpoint (or DIFFOTTER_PROVIDER_URL)",
 		"  --provider-timeout <d>  provider request timeout (default 60s)",
+		"  --max-patch-bytes <n>   provider patch input limit in bytes (default 131072)",
+		"  --max-findings <n>      provider finding limit per run (default 50)",
 		"  -h, --help              show this help",
 		"",
 		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY and are never printed.",
@@ -59,6 +61,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	model := fs.String("model", "", "")
 	providerURL := fs.String("provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
+	maxPatchBytes := fs.Int("max-patch-bytes", engine.MaxProviderPatchBytes, "")
+	maxFindings := fs.Int("max-findings", engine.MaxProviderFindings, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -154,6 +158,15 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		write(stderr, "diffotter: --provider-url requires --model to enable a provider")
 		return 2
 	}
+	if *maxPatchBytes <= 0 {
+		write(stderr, "diffotter: --max-patch-bytes must be positive")
+		return 2
+	}
+	if *maxFindings <= 0 {
+		write(stderr, "diffotter: --max-findings must be positive")
+		return 2
+	}
+	budgets := engine.Budgets{MaxPatchBytes: *maxPatchBytes, MaxFindings: *maxFindings}
 
 	var provider engine.Provider
 	apiKey := ""
@@ -207,7 +220,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		return 3
 	}
 
-	if provider != nil && snap.Complete && engine.ProviderPatchIssue(snap.Patch) == "" {
+	if provider != nil && snap.Complete && budgets.PatchIssue(snap.Patch) == "" {
 		auth := "no API key attached"
 		if apiKey != "" {
 			auth = "API key from DIFFOTTER_PROVIDER_API_KEY attached"
@@ -219,7 +232,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		)
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy})
+	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, Budgets: budgets})
 	if err := writeReviewOutput(stdout, *format, result); err != nil {
 		printf(stderr, "diffotter: write review: %v\n", err)
 		return 3

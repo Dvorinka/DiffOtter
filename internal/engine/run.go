@@ -61,6 +61,39 @@ type Options struct {
 	RunID    string
 	Provider Provider
 	Policy   *policy.Policy
+	Budgets  Budgets
+}
+
+// Budgets bounds provider work for one run. Zero values use the built-in limits.
+type Budgets struct {
+	MaxPatchBytes int
+	MaxFindings   int
+}
+
+func (b Budgets) normalized() Budgets {
+	if b.MaxPatchBytes <= 0 {
+		b.MaxPatchBytes = MaxProviderPatchBytes
+	}
+	if b.MaxFindings <= 0 {
+		b.MaxFindings = MaxProviderFindings
+	}
+	return b
+}
+
+// PatchIssue explains why a patch cannot be sent to a provider under these
+// budgets, or returns an empty string when it is within the input contract.
+func (b Budgets) PatchIssue(patchBytes []byte) string {
+	b = b.normalized()
+	if len(patchBytes) > b.MaxPatchBytes {
+		return fmt.Sprintf(
+			"provider input limit exceeded: patch is %d bytes (limit %d)",
+			len(patchBytes), b.MaxPatchBytes,
+		)
+	}
+	if !utf8.Valid(patchBytes) {
+		return "provider input requires UTF-8 patch text"
+	}
+	return ""
 }
 
 // PolicyRevisionFor returns the effective policy revision for an optional policy.
@@ -74,16 +107,7 @@ func PolicyRevisionFor(p *policy.Policy) string {
 // ProviderPatchIssue explains why a patch cannot be sent to a provider, or
 // returns an empty string when it is within the explicit input contract.
 func ProviderPatchIssue(patchBytes []byte) string {
-	if len(patchBytes) > MaxProviderPatchBytes {
-		return fmt.Sprintf(
-			"provider input limit exceeded: patch is %d bytes (limit %d)",
-			len(patchBytes), MaxProviderPatchBytes,
-		)
-	}
-	if !utf8.Valid(patchBytes) {
-		return "provider input requires UTF-8 patch text"
-	}
-	return ""
+	return Budgets{}.PatchIssue(patchBytes)
 }
 
 // RunReview analyzes a snapshot and always returns a contract-valid result.
@@ -93,10 +117,11 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	if opts.Provider != nil {
 		providerID = opts.Provider.ID()
 	}
+	budgets := opts.Budgets.normalized()
 	policyRevision := PolicyRevisionFor(opts.Policy)
 	runID := strings.TrimSpace(opts.RunID)
 	if runID == "" {
-		runID = deriveRunID(snap, providerID, policyRevision)
+		runID = deriveRunID(snap, providerID, policyRevision, budgets)
 	}
 
 	r := review.Result{
@@ -129,7 +154,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	var providerDropped int
 	droppedPaths := map[string]struct{}{}
 	if opts.Provider != nil {
-		if issue := ProviderPatchIssue(snap.Patch); issue != "" {
+		if issue := budgets.PatchIssue(snap.Patch); issue != "" {
 			reasons = appendReason(reasons, issue)
 		} else {
 			response, err := opts.Provider.Review(ctx, Request{
@@ -139,12 +164,12 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 			if err != nil {
 				return failedResult(r, fmt.Sprintf("provider review failed: %s", err))
 			}
-			if len(response.Findings) > MaxProviderFindings {
+			if len(response.Findings) > budgets.MaxFindings {
 				reasons = appendReason(reasons, fmt.Sprintf(
 					"provider returned %d findings, limit %d; extra findings ignored",
-					len(response.Findings), MaxProviderFindings,
+					len(response.Findings), budgets.MaxFindings,
 				))
-				response.Findings = response.Findings[:MaxProviderFindings]
+				response.Findings = response.Findings[:budgets.MaxFindings]
 			}
 			for _, reason := range response.IncompleteReasons {
 				trimmed := strings.TrimSpace(reason)
@@ -279,11 +304,12 @@ func appendReason(reasons []string, reason string) []string {
 	return append(reasons, reason)
 }
 
-func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string) string {
+func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets) string {
 	h := sha256.New()
 	ref := snap.Ref()
 	for _, part := range []string{
 		"diffotter-run-v1", policyRevision, providerID,
+		fmt.Sprintf("%d", budgets.MaxPatchBytes), fmt.Sprintf("%d", budgets.MaxFindings),
 		ref.Source, string(ref.Mode), ref.Base, ref.Head,
 		fmt.Sprintf("%t", ref.Unborn), ref.PatchDigest,
 	} {

@@ -528,3 +528,70 @@ func TestRunPolicySuppressionAndRevision(t *testing.T) {
 		t.Fatalf("unmatched policy result = %+v", kept)
 	}
 }
+
+func TestRunBudgetsOverrideDefaults(t *testing.T) {
+	snap := testSnapshot(
+		"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -0,0 +1,2 @@\n+one\n+two\n",
+		snapshot.File{Path: "a.go", Status: snapshot.FileAdded, Added: 2},
+	)
+	candidates := []Candidate{
+		{
+			Severity: "warning",
+			Category: "correctness",
+			Message:  "First",
+			Evidence: []review.Evidence{{Path: "a.go", Side: review.SideNew, StartLine: 1, EndLine: 1}},
+		},
+		{
+			Severity: "warning",
+			Category: "correctness",
+			Message:  "Second",
+			Evidence: []review.Evidence{{Path: "a.go", Side: review.SideNew, StartLine: 2, EndLine: 2}},
+		},
+	}
+	result := Run(context.Background(), snap, Options{
+		Provider: &fakeProvider{response: Response{Findings: candidates}},
+		Budgets:  Budgets{MaxFindings: 1},
+	})
+	validateResult(t, result)
+	if result.State != review.StateIncomplete || len(result.Findings) != 1 {
+		t.Fatalf("custom finding budget result = %+v", result)
+	}
+	if !strings.Contains(strings.Join(result.IncompleteReasons, " "), "limit 1") {
+		t.Fatalf("reasons = %v", result.IncompleteReasons)
+	}
+
+	t.Run("patch budget prevents provider call", func(t *testing.T) {
+		provider := &fakeProvider{}
+		result := Run(context.Background(), snap, Options{
+			Provider: provider,
+			Budgets:  Budgets{MaxPatchBytes: 16},
+		})
+		validateResult(t, result)
+		if provider.calls != 0 {
+			t.Fatalf("provider called %d times over patch budget", provider.calls)
+		}
+		if result.State != review.StateIncomplete ||
+			!strings.Contains(strings.Join(result.IncompleteReasons, " "), "limit 16") {
+			t.Fatalf("patch budget result = %+v", result)
+		}
+	})
+
+	t.Run("budgets affect run id", func(t *testing.T) {
+		base := Run(context.Background(), snap, Options{}).RunID
+		same := Run(context.Background(), snap, Options{Budgets: Budgets{
+			MaxPatchBytes: MaxProviderPatchBytes,
+			MaxFindings:   MaxProviderFindings,
+		}}).RunID
+		if same != base {
+			t.Fatalf("explicit defaults changed run id: %q vs %q", same, base)
+		}
+		changed := Run(context.Background(), snap, Options{Budgets: Budgets{MaxFindings: 5}}).RunID
+		if changed == base {
+			t.Fatalf("finding budget did not change run id")
+		}
+		changedPatch := Run(context.Background(), snap, Options{Budgets: Budgets{MaxPatchBytes: 1024}}).RunID
+		if changedPatch == base || changedPatch == changed {
+			t.Fatalf("patch budget did not change run id")
+		}
+	})
+}
