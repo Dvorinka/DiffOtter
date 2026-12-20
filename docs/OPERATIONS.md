@@ -1,10 +1,20 @@
 # Deployment and operations
 
-## Local workflow requirements
+## Local workflow
 
-Provide published binaries and source-build instructions once the CLI exists. The local snapshot workflow works without an account. Document which commands stay offline, which connect only to a chosen server, and which transmit review context to a configured provider. Normal review commands preserve the checkout and index. Machine-readable output exposes empty, partial, and incompatible snapshots, including unsupported Git patch types.
+`diff`, local `review` modes, and `version` work from a source checkout without an account. `diff` and deterministic `review` stay offline. Only `review --model <name>` with a configured endpoint or `DIFFOTTER_PROVIDER_URL` transmits review context, and that egress notice goes to stderr before the request. The endpoint, model, API-key attachment state, and patch size are shown; the API key from `DIFFOTTER_PROVIDER_API_KEY` is never printed, logged, or included in the run ID. No telemetry or update checks exist.
 
-Provide a reproducible synthetic patch and debug checklist for first-time users. Use path scopes to keep oversized changes reviewable and identify skipped files explicitly in all export formats.
+Review captures and commands preserve the checkout and index. Machine-readable output exposes empty, partial, failed, and incompatible snapshots, and exits 2 for invalid input/configuration or 3 for incomplete/failed review. Provider input is bounded to 128 KiB of valid UTF-8 patch text, provider responses to 2 MiB, and accepted provider findings to 50; a default 60-second timeout bounds each explicit request. Oversized or non-UTF-8 provider input does not leave the machine and produces an incomplete result; provider outages and malformed responses fail closed with verdict `unknown`.
+
+Debug checklist for a surprising local result:
+
+1. Confirm the scope in the result's `snapshot.mode`, `base`, and `head`; untracked files are excluded unless staged.
+2. Check `state`, `verdict`, `coverage`, and `incompleteReasons` before reading findings. Incomplete and failed runs are not approvals.
+3. Use `--format json` for exact anchors and `--fail-on` only after choosing which severity gates CI.
+4. For provider runs, verify stderr shows the intended endpoint and model. Clear `DIFFOTTER_PROVIDER_URL` when offline behavior is required; an endpoint alone never enables egress.
+5. If a provider finding is dropped, the result is incomplete and names the count and paths. Re-run against a stable checkout rather than treating dropped evidence as clean.
+
+Use path scopes to keep oversized changes reviewable and identify skipped files explicitly in every export format. A published binary distribution and release runbook remain future work.
 
 ## Planned self-host procedures
 

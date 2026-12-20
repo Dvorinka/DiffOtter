@@ -17,7 +17,7 @@ The release order is local snapshot and review contracts, safe GitHub ingestion,
 
 | Capability | First usable | Depth after evidence |
 | --- | --- | --- |
-| Local terminal | `diff`, `version`, snapshot fixtures | `review`, `status`, `config validate`, `doctor`, JSON, CI thresholds, optional TUI |
+| Local terminal | `diff`, `review` (deterministic plus explicit provider), `version`, snapshot fixtures | `status`, `config validate`, `doctor`, SARIF, policy, optional TUI |
 | GitHub | Selected repos and read-only ingestion | Native batched review, checks, replies/re-run, draft controls, current-head deep links, permission-scoped comments, GHES |
 | Review intelligence | Deterministic and structured findings with a single BYOK provider | Evidence-backed scope selection, language-aware context, budget-level routing, opt-in learned rules, ACL-aware cross-repo relationships |
 | Human review tools | Clear snapshot scope, diff navigation, notes and file progress | Comparisons since last pass, progressive disclosure, finding queue, ready-to-publish drafts, stable permalink, accessible mobile triage |
@@ -27,6 +27,8 @@ The release order is local snapshot and review contracts, safe GitHub ingestion,
 | Operations and insight | Run status, delivery log, failure reasons | Cost budgets, latency and incident diagnosis, repo-level review metrics, release summaries, opt-in Slack and GitHub notifications |
 | Open source and ecosystem | Public docs, Apache-2.0 license and reproducible local CLI | Public specs, distributions, backup and migration guides, signed releases, contribution support, optional managed deployment |
 | Accessibility and performance | Keyboard, responsive and time-to-evidence requirements | Screen-reader validation, visual regression, large patch strategies, latency/cost SLOs, multilingual review output |
+
+Local review alpha capabilities now exist in the CLI: deterministic checks, explicit OpenAI-compatible provider, schema v1 outputs, evidence validation, and CI thresholds. The 0.3 exit gate still requires policy, budgets, evaluation fixtures, explainable suppressions, and the optional Mira adapter spike.
 
 ## First implementation
 

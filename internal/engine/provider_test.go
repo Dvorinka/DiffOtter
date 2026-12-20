@@ -1,0 +1,281 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+)
+
+func TestNewOpenAICompatibleValidatesConfiguration(t *testing.T) {
+	valid := OpenAIConfig{Endpoint: "https://provider.example/v1/chat/completions", Model: "model-a"}
+	if _, err := NewOpenAICompatible(valid); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	localHTTP := OpenAIConfig{Endpoint: "http://127.0.0.1:11434/v1/chat/completions", Model: "local"}
+	if _, err := NewOpenAICompatible(localHTTP); err != nil {
+		t.Fatalf("loopback http rejected: %v", err)
+	}
+	ipv6Local := OpenAIConfig{Endpoint: "http://[::1]:11434/v1/chat/completions", Model: "local"}
+	if _, err := NewOpenAICompatible(ipv6Local); err != nil {
+		t.Fatalf("ipv6 loopback http rejected: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		cfg  OpenAIConfig
+		want string
+	}{
+		{"empty endpoint", OpenAIConfig{Model: "m"}, "endpoint is required"},
+		{"empty model", OpenAIConfig{Endpoint: "https://example.test/v1"}, "model is required"},
+		{"bad url", OpenAIConfig{Endpoint: "://bad", Model: "m"}, "not a valid URL"},
+		{"userinfo", OpenAIConfig{Endpoint: "https://user:pass@example.test/v1", Model: "m"}, "must not contain credentials"},
+		{"query", OpenAIConfig{Endpoint: "https://example.test/v1?key=secret", Model: "m"}, "without query"},
+		{"fragment", OpenAIConfig{Endpoint: "https://example.test/v1#frag", Model: "m"}, "without query"},
+		{"missing host", OpenAIConfig{Endpoint: "https:///v1", Model: "m"}, "requires a host"},
+		{"ftp", OpenAIConfig{Endpoint: "ftp://example.test/v1", Model: "m"}, "must use https"},
+		{"plain http remote", OpenAIConfig{Endpoint: "http://example.test/v1", Model: "m"}, "loopback hosts"},
+		{"plain http lan", OpenAIConfig{Endpoint: "http://192.168.1.10:11434/v1", Model: "m"}, "loopback hosts"},
+		{"negative timeout", OpenAIConfig{Endpoint: "https://example.test/v1", Model: "m", Timeout: -time.Second}, "timeout must be positive"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewOpenAICompatible(tc.cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenAIProviderRequestAndResponse(t *testing.T) {
+	var gotAuth, gotContentType string
+	var gotBody chatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotContentType = r.Header.Get("Content-Type")
+		if r.Method != http.MethodPost {
+			t.Errorf("method = %s", r.Method)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		if err := json.Unmarshal(body, &gotBody); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		content := "```json\n" + `{"findings":[{"severity":"warning","category":"correctness","message":"Handle the empty case.","evidence":[{"path":"a.go","side":"new","startLine":2,"endLine":2}]}]}` + "\n```"
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{
+				"message": map[string]any{"content": content},
+			}},
+		})
+	}))
+	defer server.Close()
+
+	provider, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint: server.URL + "/v1/chat/completions",
+		Model:    "test-model",
+		APIKey:   "test-secret-key",
+		Timeout:  5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(provider.ID(), "test-secret-key") {
+		t.Fatalf("provider ID leaked API key: %q", provider.ID())
+	}
+	ref := snapshot.Ref{Source: "git", Mode: snapshot.ModeWorkingTree, Base: "base", Head: "head", PatchDigest: "sha256:abc"}
+	response, err := provider.Review(context.Background(), Request{Snapshot: ref, Patch: []byte("diff --git a/a.go b/a.go\n")})
+	if err != nil {
+		t.Fatalf("Review: %v", err)
+	}
+	if gotAuth != "Bearer test-secret-key" {
+		t.Fatalf("Authorization = %q", gotAuth)
+	}
+	if gotContentType != "application/json" {
+		t.Fatalf("Content-Type = %q", gotContentType)
+	}
+	if gotBody.Model != "test-model" || gotBody.Temperature != 0 || gotBody.Stream {
+		t.Fatalf("request body = %+v", gotBody)
+	}
+	if len(gotBody.Messages) != 2 || gotBody.Messages[0].Role != "system" || gotBody.Messages[1].Role != "user" {
+		t.Fatalf("messages = %+v", gotBody.Messages)
+	}
+	if !strings.Contains(gotBody.Messages[0].Content, "untrusted repository data") {
+		t.Fatalf("system prompt lacks safety framing")
+	}
+	if !strings.Contains(gotBody.Messages[1].Content, "diff --git a/a.go b/a.go") ||
+		!strings.Contains(gotBody.Messages[1].Content, "base=base") {
+		t.Fatalf("user prompt = %q", gotBody.Messages[1].Content)
+	}
+	if len(response.Findings) != 1 {
+		t.Fatalf("findings = %+v", response.Findings)
+	}
+	got := response.Findings[0]
+	if got.Severity != "warning" || got.Category != "correctness" || got.Message != "Handle the empty case." ||
+		len(got.Evidence) != 1 || got.Evidence[0].Path != "a.go" || got.Evidence[0].StartLine != 2 {
+		t.Fatalf("candidate = %+v", got)
+	}
+}
+
+func TestOpenAIProviderOmitsAuthWhenKeyMissingWithProxyFreeLoopback(t *testing.T) {
+	var gotAuth []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"findings\":[]}"}}]}`))
+	}))
+	defer server.Close()
+	provider, err := NewOpenAICompatible(OpenAIConfig{Endpoint: server.URL, Model: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := provider.Review(context.Background(), Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Findings) != 0 {
+		t.Fatalf("findings = %+v", response.Findings)
+	}
+	if len(gotAuth) != 1 || gotAuth[0] != "" {
+		t.Fatalf("Authorization headers = %#v", gotAuth)
+	}
+}
+
+func TestOpenAIProviderErrorsAndNoRedirects(t *testing.T) {
+	t.Run("HTTP error does not leak body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte("details with secret key"))
+		}))
+		defer server.Close()
+		provider, err := NewOpenAICompatible(OpenAIConfig{Endpoint: server.URL, Model: "m", APIKey: "top-secret-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.Review(context.Background(), Request{})
+		if err == nil || !strings.Contains(err.Error(), "HTTP 401") || strings.Contains(err.Error(), "secret key") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("redirect is not followed", func(t *testing.T) {
+		redirected := false
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			redirected = true
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"findings\":[]}"}}]}`))
+		}))
+		defer target.Close()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL+"/other", http.StatusTemporaryRedirect)
+		}))
+		defer server.Close()
+		provider, err := NewOpenAICompatible(OpenAIConfig{Endpoint: server.URL, Model: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.Review(context.Background(), Request{})
+		if err == nil || !strings.Contains(err.Error(), "HTTP 307") {
+			t.Fatalf("error = %v", err)
+		}
+		if redirected {
+			t.Fatalf("redirect target was contacted")
+		}
+	})
+
+	envelope := func(content string) string {
+		data, err := json.Marshal(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	errorBodies := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"invalid envelope JSON", `not json`, "not valid JSON"},
+		{"no choices", `{"choices":[]}`, "no choices"},
+		{"invalid content JSON", envelope("not json"), "single JSON object"},
+		{"missing findings", envelope(`{}`), "missing findings"},
+		{"null findings", envelope(`{"findings":null}`), "missing findings"},
+		{"bad evidence shape", envelope(`{"findings":[{"severity":"warning","category":"c","message":"m","evidence":{}}]}`), "not valid JSON"},
+		{"unsupported fence", envelope("```yaml\n{\"findings\":[]}\n```"), "unsupported code fence"},
+		{"unterminated fence", envelope("```json\n{\"findings\":[]}"), "unterminated code fence"},
+		{"empty fence", envelope("```json"), "empty code fence"},
+		{"prose around JSON", envelope(`Here is the result: {"findings":[]}`), "single JSON object"},
+	}
+	for _, tc := range errorBodies {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			provider, err := NewOpenAICompatible(OpenAIConfig{Endpoint: server.URL, Model: "m"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = provider.Review(context.Background(), Request{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("response too large", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(strings.Repeat("x", maxProviderResponse+1)))
+		}))
+		defer server.Close()
+		provider, err := NewOpenAICompatible(OpenAIConfig{Endpoint: server.URL, Model: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.Review(context.Background(), Request{})
+		if err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		release := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-release
+		}))
+		defer server.Close()
+		defer close(release)
+		provider, err := NewOpenAICompatible(OpenAIConfig{Endpoint: server.URL, Model: "m", Timeout: 10 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.Review(context.Background(), Request{})
+		if err == nil {
+			t.Fatal("timeout did not return error")
+		}
+	})
+}
+
+func TestProviderPatchIssueAndRunIDDoesNotExposeSecrets(t *testing.T) {
+	if issue := ProviderPatchIssue([]byte("diff --git a/a b/a\n")); issue != "" {
+		t.Fatalf("valid patch issue = %q", issue)
+	}
+	if issue := ProviderPatchIssue([]byte{0xff}); !strings.Contains(issue, "UTF-8") {
+		t.Fatalf("invalid UTF-8 issue = %q", issue)
+	}
+	if issue := ProviderPatchIssue(make([]byte, MaxProviderPatchBytes+1)); !strings.Contains(issue, "limit") {
+		t.Fatalf("oversized issue = %q", issue)
+	}
+	if !strings.Contains(providerSystemPrompt, `"findings"`) || !strings.Contains(providerSystemPrompt, "old side") {
+		t.Fatalf("system prompt missing response contract")
+	}
+}

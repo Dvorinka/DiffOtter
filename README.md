@@ -7,7 +7,7 @@ DiffOtter is a proposed open-source code review project. Its first goal is to ma
   <img src="assets/diffotter-logo.svg" alt="" width="360">
 </picture>
 
-The current build includes the local foundation: a read-only Go CLI for coherent Git snapshots and a versioned review result contract. The GitHub integration, review engine, and publishing are not implemented yet.
+The current build is a local Go CLI for coherent Git snapshots, versioned review results, deterministic review checks, and an optional explicit OpenAI-compatible review provider. The GitHub integration, server workflow, policy configuration, and publishing are not implemented yet.
 
 ## Project documents
 
@@ -25,7 +25,7 @@ The current build includes the local foundation: a read-only Go CLI for coherent
 | [Deployment and operations plan](docs/OPERATIONS.md) | Self-hosting, privacy, failure recovery, and upgrades |
 | [Contribution and release plan](CONTRIBUTING.md) | Proposed open-source license, provenance, community process, and releases |
 
-## Local foundation (0.1)
+## Local workflow
 
 Requires Go 1.27+ and Git. Build and run from a checkout:
 
@@ -36,6 +36,9 @@ just check                     # format, vet, lint, tests, build
 bin/diffotter diff                 # unstaged tracked changes
 bin/diffotter diff --staged        # index against HEAD, including staged new files
 bin/diffotter diff --base main     # committed HEAD against its merge base with main
+bin/diffotter review               # offline deterministic review of unstaged changes
+bin/diffotter review --staged --format json --fail-on warning
+bin/diffotter review --base main --format markdown
 bin/diffotter version              # binary and supported result schema versions
 bin/diffotter version --format json
 ```
@@ -44,9 +47,12 @@ bin/diffotter version --format json
 - Exit codes: 0 success (including an empty diff), 2 invalid input or environment, 1 Git failure or an incomplete capture.
 - Captures are read-only: optional locks, external diff drivers, and textconv are disabled. If the checkout or refs change during capture, the command emits no patch, explains the incomplete snapshot on stderr, and exits 1.
 - `--staged` and `--base` are mutually exclusive. `--base` validates the ref locally and reports a fetch example when it is missing. Path filters follow `--`, for example `diffotter diff -- internal/cli`.
-- The supported result schema is version 1 (`internal/review`), with completed and incomplete fixtures in `internal/review/testdata`. Validation rules and the Mira adapter evidence-loss boundary are in [Architecture](docs/ARCHITECTURE.md#implemented-result-contract).
+- `review` runs offline by default. It reports added merge-conflict markers, private-key blocks, and high-confidence provider/cloud token literals as `error` findings anchored to exact new-side lines. The default selector is unstaged tracked changes; `--staged` includes staged new files and `--base` uses merge-base semantics. `--format text|json|markdown` selects output and `--fail-on info|warning|error` controls the CI threshold.
+- Review exit codes: 0 completed below threshold, 1 completed with the threshold reached, 2 invalid input or configuration, 3 incomplete or failed review (including an incomplete capture or output failure). Incomplete, failed, and superseded states always use verdict `unknown` with explicit reasons so they cannot read as approval.
+- A provider is opt-in only. Passing `--model` enables an OpenAI-compatible chat completions request to `--provider-url` or `DIFFOTTER_PROVIDER_URL`; `DIFFOTTER_PROVIDER_API_KEY` is sent as a bearer token when set and is never printed. Plain HTTP is accepted only on loopback hosts, redirects are rejected, and stderr prints the endpoint, model, attachment state, and patch size before the request. The patch is capped at 128 KiB, responses at 2 MiB, and accepted provider findings at 50. Unsupported provider findings fail the run; unanchored evidence makes the result incomplete with the dropped count and paths.
+- The supported result schema is version 1 (`internal/review`), with completed and incomplete fixtures in `internal/review/testdata`. Validation rules, the local engine, and the Mira adapter evidence-loss boundary are in [Architecture](docs/ARCHITECTURE.md#implemented-result-contract).
 
-Limitations: untracked files are excluded, binary files appear only as `Binary files ... differ` and are marked skipped in snapshot metadata, and submodule contents are not diffed. `--base` requires the merge base to be available locally, so shallow clones may need a fetch. Renames use Git's default similarity detection; heavily modified moves may appear as a delete plus an add. No patch size cap or sparse-checkout handling exists yet. See the [CLI specification](docs/CLI.md#local-01-implementation) for the full list and the [roadmap](docs/ROADMAP.md) for what comes next.
+Limitations: untracked files are excluded, binary files appear only as `Binary files ... differ` and are marked skipped in snapshot metadata and review coverage, and submodule contents are not diffed. `--base` requires the merge base to be available locally, so shallow clones may need a fetch. Renames use Git's default similarity detection; heavily modified moves may appear as a delete plus an add. Deterministic checks are high-confidence line heuristics, not a full secret scanner. The provider protocol is a single non-streaming chat completion with a strict JSON response and no tools or retrieval. No full patch size cap or sparse-checkout handling exists yet for `diff`; review provider input is capped, but deterministic review and capture remain bounded only by available memory. See the [CLI specification](docs/CLI.md#local-implementation) for flags and behavior and the [roadmap](docs/ROADMAP.md) for what comes next.
 
 ## License
 

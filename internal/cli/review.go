@@ -1,0 +1,261 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+)
+
+const defaultProviderTimeout = 60 * time.Second
+
+func printReviewUsage(w io.Writer) {
+	write(w,
+		"Usage: diffotter review [--working-tree | --staged | --base <ref>] [options] [-- <path>...]",
+		"",
+		"Review local changes and write a versioned result to stdout.",
+		"With no selector, reviews tracked unstaged changes against the index.",
+		"Runs offline deterministic checks by default; --model explicitly opts into a provider.",
+		"",
+		"Options:",
+		"  --working-tree          review tracked unstaged changes (default scope)",
+		"  --staged                review the index against HEAD, including staged new files",
+		"  --base <ref>            review committed HEAD against its merge base with the local ref",
+		"  --format <format>       text, json, or markdown (default text)",
+		"  --fail-on <severity>    none, info, warning, or error (default none)",
+		"  --model <name>          enable an explicit OpenAI-compatible provider",
+		"  --provider-url <url>    full chat completions endpoint (or DIFFOTTER_PROVIDER_URL)",
+		"  --provider-timeout <d>  provider request timeout (default 60s)",
+		"  -h, --help              show this help",
+		"",
+		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY and are never printed.",
+		"Exit codes: 0 complete below threshold, 1 threshold reached, 2 invalid input or config,",
+		"3 incomplete or failed review, or an output/capture failure.",
+	)
+}
+
+func runReview(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("review", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { printReviewUsage(stderr) }
+
+	workingTree := fs.Bool("working-tree", false, "")
+	staged := fs.Bool("staged", false, "")
+	base := fs.String("base", "", "")
+	format := fs.String("format", "text", "")
+	failOn := fs.String("fail-on", "none", "")
+	model := fs.String("model", "", "")
+	providerURL := fs.String("provider-url", "", "")
+	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	workingSet, baseSet := false, false
+	modelSet, urlSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "working-tree":
+			workingSet = true
+		case "base":
+			baseSet = true
+		case "model":
+			modelSet = true
+		case "provider-url":
+			urlSet = true
+		}
+	})
+
+	if workingSet && !*workingTree {
+		write(stderr, "diffotter: --working-tree does not accept false; omit it for the default scope")
+		return 2
+	}
+	wtSelected := workingSet && *workingTree
+	selectorCount := 0
+	if wtSelected {
+		selectorCount++
+	}
+	if *staged {
+		selectorCount++
+	}
+	if baseSet {
+		selectorCount++
+	}
+	if selectorCount > 1 {
+		write(stderr, "diffotter: --working-tree, --staged, and --base are mutually exclusive")
+		return 2
+	}
+	baseRef := strings.TrimSpace(*base)
+	if baseSet && baseRef == "" {
+		write(stderr, "diffotter: base ref is required")
+		return 2
+	}
+
+	switch *format {
+	case "text", "json", "markdown":
+	default:
+		printf(stderr, "diffotter: unsupported format %q (want text, json, or markdown)\n", *format)
+		return 2
+	}
+	switch *failOn {
+	case "none", "info", "warning", "error":
+	default:
+		printf(stderr, "diffotter: unsupported --fail-on %q (want none, info, warning, or error)\n", *failOn)
+		return 2
+	}
+
+	modelName := strings.TrimSpace(*model)
+	modelRequested := modelName != ""
+	if modelSet && !modelRequested {
+		write(stderr, "diffotter: --model requires a non-empty model name")
+		return 2
+	}
+	endpoint := strings.TrimSpace(*providerURL)
+	if urlSet && endpoint == "" {
+		write(stderr, "diffotter: --provider-url requires a non-empty URL")
+		return 2
+	}
+	if !modelRequested && urlSet {
+		write(stderr, "diffotter: --provider-url requires --model to enable a provider")
+		return 2
+	}
+
+	var provider engine.Provider
+	apiKey := ""
+	if modelRequested {
+		if endpoint == "" {
+			endpoint = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
+		}
+		if endpoint == "" {
+			write(stderr, "diffotter: provider endpoint is required: set --provider-url or DIFFOTTER_PROVIDER_URL")
+			return 2
+		}
+		if *providerTimeout <= 0 {
+			write(stderr, "diffotter: provider timeout must be positive")
+			return 2
+		}
+		apiKey = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
+		client, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
+			Endpoint: endpoint,
+			Model:    modelName,
+			APIKey:   apiKey,
+			Timeout:  *providerTimeout,
+		})
+		if err != nil {
+			printf(stderr, "diffotter: invalid provider config: %v\n", err)
+			return 2
+		}
+		provider = client
+	}
+
+	mode := snapshot.ModeWorkingTree
+	switch {
+	case *staged:
+		mode = snapshot.ModeStaged
+	case baseSet:
+		mode = snapshot.ModeBase
+	case wtSelected:
+		mode = snapshot.ModeWorkingTree
+	}
+
+	snap, err := captureSnapshot(snapshot.Options{
+		Mode:    mode,
+		BaseRef: baseRef,
+		Paths:   fs.Args(),
+	})
+	if err != nil {
+		printf(stderr, "diffotter: %v\n", err)
+		var inputErr *snapshot.InputError
+		if errors.As(err, &inputErr) {
+			return 2
+		}
+		return 3
+	}
+
+	if provider != nil && snap.Complete && engine.ProviderPatchIssue(snap.Patch) == "" {
+		auth := "no API key attached"
+		if apiKey != "" {
+			auth = "API key from DIFFOTTER_PROVIDER_API_KEY attached"
+		}
+		printf(
+			stderr,
+			"diffotter: provider request: POST %s model %s (%s); sends snapshot identifiers and the %d-byte patch\n",
+			endpoint, modelName, auth, len(snap.Patch),
+		)
+	}
+
+	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider})
+	if err := writeReviewOutput(stdout, *format, result); err != nil {
+		printf(stderr, "diffotter: write review: %v\n", err)
+		return 3
+	}
+	return reviewExitCode(result, *failOn)
+}
+
+func writeReviewOutput(w io.Writer, format string, result review.Result) error {
+	if err := review.Validate(result); err != nil {
+		return fmt.Errorf("invalid review result: %w", err)
+	}
+	var buf bytes.Buffer
+	switch format {
+	case "text":
+		buf.WriteString(renderReviewText(result))
+	case "markdown":
+		buf.WriteString(renderReviewMarkdown(result))
+	case "json":
+		if err := review.EncodeJSON(&buf, result); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported format %q", format)
+	}
+	written, err := w.Write(buf.Bytes())
+	if err != nil {
+		return err
+	}
+	if written != buf.Len() {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+func reviewExitCode(result review.Result, failOn string) int {
+	if result.State != review.StateCompleted {
+		return 3
+	}
+	if failOn == "none" {
+		return 0
+	}
+	threshold := severityOrder(failOn)
+	for _, finding := range result.Findings {
+		if severityOrder(string(finding.Severity)) >= threshold {
+			return 1
+		}
+	}
+	return 0
+}
+
+func severityOrder(severity string) int {
+	switch severity {
+	case "info":
+		return 1
+	case "warning":
+		return 2
+	case "error":
+		return 3
+	default:
+		return 0
+	}
+}

@@ -138,7 +138,11 @@ func Validate(r Result) error {
 		add("snapshot.base is required")
 	}
 	if strings.TrimSpace(r.Snapshot.Head) == "" {
-		add("snapshot.head is required")
+		if !r.Snapshot.Unborn {
+			add("snapshot.head is required unless snapshot.unborn is true")
+		}
+	} else if r.Snapshot.Unborn {
+		add("snapshot.unborn true requires an empty snapshot.head")
 	}
 	if strings.TrimSpace(r.PolicyRevision) == "" {
 		add("policyRevision is required")

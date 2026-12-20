@@ -63,6 +63,7 @@ type Ref struct {
 	Mode        Mode   `json:"mode,omitempty"`
 	Base        string `json:"base"`
 	Head        string `json:"head"`
+	Unborn      bool   `json:"unborn,omitempty"`
 	PatchDigest string `json:"patchDigest,omitempty"`
 }
 
@@ -100,6 +101,7 @@ func (s *Snapshot) Ref() Ref {
 		Mode:        s.Mode,
 		Base:        s.Base,
 		Head:        s.Head,
+		Unborn:      s.Head == "",
 		PatchDigest: s.PatchDigest,
 	}
 }

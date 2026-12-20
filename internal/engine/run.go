@@ -1,0 +1,393 @@
+// Package engine runs DiffOtter's local review contract over a captured
+// snapshot using deterministic checks and an optional explicit provider.
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Dvorinka/DiffOtter/internal/patch"
+	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+)
+
+const (
+	// PolicyRevision identifies the built-in local review rules.
+	PolicyRevision = "local-review-v1"
+
+	// MaxProviderPatchBytes bounds the patch text sent to a provider.
+	MaxProviderPatchBytes = 128 * 1024
+	// MaxProviderFindings bounds accepted provider findings per run.
+	MaxProviderFindings = 50
+)
+
+// Request is the bounded input passed to an explicit review provider.
+type Request struct {
+	Snapshot snapshot.Ref
+	Patch    []byte
+}
+
+// Candidate is one provider finding before DiffOtter validates and anchors it.
+type Candidate struct {
+	Severity string
+	Category string
+	Message  string
+	Evidence []review.Evidence
+}
+
+// Response is a provider's structured contribution to a review run.
+type Response struct {
+	Findings          []Candidate
+	IncompleteReasons []string
+}
+
+// Provider is an explicit external review backend. The local deterministic
+// engine always runs; a provider only adds candidates that pass validation.
+type Provider interface {
+	ID() string
+	Review(ctx context.Context, req Request) (Response, error)
+}
+
+// Options controls one local review run.
+type Options struct {
+	RunID    string
+	Provider Provider
+}
+
+// ProviderPatchIssue explains why a patch cannot be sent to a provider, or
+// returns an empty string when it is within the explicit input contract.
+func ProviderPatchIssue(patchBytes []byte) string {
+	if len(patchBytes) > MaxProviderPatchBytes {
+		return fmt.Sprintf(
+			"provider input limit exceeded: patch is %d bytes (limit %d)",
+			len(patchBytes), MaxProviderPatchBytes,
+		)
+	}
+	if !utf8.Valid(patchBytes) {
+		return "provider input requires UTF-8 patch text"
+	}
+	return ""
+}
+
+// RunReview analyzes a snapshot and always returns a contract-valid result.
+// A non-completed state carries verdict unknown and explicit reasons.
+func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
+	providerID := ""
+	if opts.Provider != nil {
+		providerID = opts.Provider.ID()
+	}
+	runID := strings.TrimSpace(opts.RunID)
+	if runID == "" {
+		runID = deriveRunID(snap, providerID)
+	}
+
+	r := review.Result{
+		SchemaVersion:  review.SchemaVersion,
+		RunID:          runID,
+		Snapshot:       snap.Ref(),
+		State:          review.StateCompleted,
+		Verdict:        review.VerdictClean,
+		PolicyRevision: PolicyRevision,
+		Findings:       []review.Finding{},
+		Publication:    review.Publication{State: review.PublicationNotRequested},
+	}
+
+	if !snap.Complete {
+		r.State = review.StateIncomplete
+		r.Verdict = review.VerdictUnknown
+		r.Coverage = incompleteSnapshotCoverage(snap)
+		r.IncompleteReasons = snapshotReasons(snap)
+		return r
+	}
+
+	r.Coverage = snapshotCoverage(snap)
+	parsed := patch.Parse(snap.Patch)
+	validator := newAnchorValidator(snap, parsed)
+
+	detFindings, detIssues := deterministicFindings(parsed, validator)
+	r.Findings = append(r.Findings, detFindings...)
+	reasons := append([]string(nil), detIssues...)
+
+	var providerDropped int
+	droppedPaths := map[string]struct{}{}
+	if opts.Provider != nil {
+		if issue := ProviderPatchIssue(snap.Patch); issue != "" {
+			reasons = appendReason(reasons, issue)
+		} else {
+			response, err := opts.Provider.Review(ctx, Request{
+				Snapshot: snap.Ref(),
+				Patch:    snap.Patch,
+			})
+			if err != nil {
+				return failedResult(r, fmt.Sprintf("provider review failed: %s", err))
+			}
+			if len(response.Findings) > MaxProviderFindings {
+				reasons = appendReason(reasons, fmt.Sprintf(
+					"provider returned %d findings, limit %d; extra findings ignored",
+					len(response.Findings), MaxProviderFindings,
+				))
+				response.Findings = response.Findings[:MaxProviderFindings]
+			}
+			for _, reason := range response.IncompleteReasons {
+				trimmed := strings.TrimSpace(reason)
+				if trimmed == "" {
+					return failedResult(r, "provider returned an empty incomplete reason")
+				}
+				reasons = appendReason(reasons, trimmed)
+			}
+
+			seenSignatures := map[string]struct{}{}
+			for _, existing := range r.Findings {
+				seenSignatures[findingSignature(existing)] = struct{}{}
+			}
+			for _, candidate := range response.Findings {
+				finding, structuralReason, resolved := validateCandidate(candidate, validator)
+				if structuralReason != "" {
+					return failedResult(r, structuralReason)
+				}
+				if !resolved {
+					providerDropped++
+					for _, anchor := range candidate.Evidence {
+						path := anchor.Path
+						if strings.TrimSpace(path) == "" {
+							path = "<missing>"
+						}
+						droppedPaths[path] = struct{}{}
+					}
+					continue
+				}
+				if _, duplicate := seenSignatures[findingSignature(finding)]; duplicate {
+					continue
+				}
+				seenSignatures[findingSignature(finding)] = struct{}{}
+				r.Findings = append(r.Findings, finding)
+			}
+		}
+	}
+	if providerDropped > 0 {
+		paths := make([]string, 0, len(droppedPaths))
+		for path := range droppedPaths {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		reasons = appendReason(reasons, fmt.Sprintf(
+			"provider returned %d finding(s) with unresolved evidence (paths: %s)",
+			providerDropped, strings.Join(paths, ", "),
+		))
+	}
+
+	sortFindings(r.Findings)
+	if len(reasons) > 0 {
+		r.State = review.StateIncomplete
+		r.Verdict = review.VerdictUnknown
+		r.IncompleteReasons = reasons
+		return r
+	}
+
+	r.Verdict = review.VerdictClean
+	for _, finding := range r.Findings {
+		if finding.Severity == review.SeverityWarning || finding.Severity == review.SeverityError {
+			r.Verdict = review.VerdictNeedsAttention
+			break
+		}
+	}
+	return r
+}
+
+func failedResult(r review.Result, reason string) review.Result {
+	r.State = review.StateFailed
+	r.Verdict = review.VerdictUnknown
+	r.IncompleteReasons = []string{reason}
+	if r.Findings == nil {
+		r.Findings = []review.Finding{}
+	}
+	sortFindings(r.Findings)
+	return r
+}
+
+func snapshotCoverage(snap *snapshot.Snapshot) review.Coverage {
+	skipped := make([]review.SkippedFile, 0)
+	for _, file := range snap.Files {
+		if file.Skipped || file.Binary {
+			reason := file.SkipReason
+			if strings.TrimSpace(reason) == "" {
+				if file.Binary {
+					reason = "binary"
+				} else {
+					reason = "skipped"
+				}
+			}
+			skipped = append(skipped, review.SkippedFile{Path: file.Path, Reason: reason})
+		}
+	}
+	return review.Coverage{
+		FilesSeen:     len(snap.Files),
+		FilesAnalyzed: len(snap.Files) - len(skipped),
+		Skipped:       skipped,
+	}
+}
+
+func incompleteSnapshotCoverage(snap *snapshot.Snapshot) review.Coverage {
+	skipped := make([]review.SkippedFile, 0, len(snap.Files))
+	for _, file := range snap.Files {
+		skipped = append(skipped, review.SkippedFile{
+			Path:   file.Path,
+			Reason: "snapshot_incomplete",
+		})
+	}
+	return review.Coverage{FilesSeen: len(snap.Files), FilesAnalyzed: 0, Skipped: skipped}
+}
+
+func snapshotReasons(snap *snapshot.Snapshot) []string {
+	reasons := make([]string, 0, len(snap.IncompleteReasons))
+	for _, reason := range snap.IncompleteReasons {
+		reasons = appendReason(reasons, reason)
+	}
+	if len(reasons) == 0 {
+		reasons = append(reasons, "snapshot marked incomplete")
+	}
+	return reasons
+}
+
+func appendReason(reasons []string, reason string) []string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return reasons
+	}
+	if slices.Contains(reasons, reason) {
+		return reasons
+	}
+	return append(reasons, reason)
+}
+
+func deriveRunID(snap *snapshot.Snapshot, providerID string) string {
+	h := sha256.New()
+	ref := snap.Ref()
+	for _, part := range []string{
+		"diffotter-run-v1", PolicyRevision, providerID,
+		ref.Source, string(ref.Mode), ref.Base, ref.Head,
+		fmt.Sprintf("%t", ref.Unborn), ref.PatchDigest,
+	} {
+		_, _ = fmt.Fprintf(h, "%d:%s\x00", len(part), part)
+	}
+	return "run_" + hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+func validateCandidate(c Candidate, validator *anchorValidator) (review.Finding, string, bool) {
+	severity := strings.TrimSpace(c.Severity)
+	switch review.Severity(severity) {
+	case review.SeverityInfo, review.SeverityWarning, review.SeverityError:
+	default:
+		return review.Finding{}, fmt.Sprintf("provider returned unsupported severity %q", severity), false
+	}
+	category := strings.TrimSpace(c.Category)
+	if category == "" {
+		return review.Finding{}, "provider finding is missing category", false
+	}
+	message := strings.TrimSpace(c.Message)
+	if message == "" {
+		return review.Finding{}, "provider finding is missing message", false
+	}
+
+	if len(c.Evidence) == 0 {
+		return review.Finding{}, "", false
+	}
+	evidence := make([]review.Evidence, len(c.Evidence))
+	for i, anchor := range c.Evidence {
+		if !validator.valid(anchor) {
+			return review.Finding{}, "", false
+		}
+		evidence[i] = anchor
+	}
+	finding := review.Finding{
+		Severity: review.Severity(severity),
+		Category: category,
+		Message:  message,
+		Evidence: evidence,
+	}
+	finding.ID = findingID("provider_", finding)
+	return finding, "", true
+}
+
+func findingID(prefix string, finding review.Finding) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s", finding.Severity, finding.Category, finding.Message, evidenceSignature(finding.Evidence))
+	return prefix + hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+func findingSignature(f review.Finding) string {
+	payload := struct {
+		Severity review.Severity
+		Category string
+		Message  string
+		Evidence []review.Evidence
+	}{
+		Severity: f.Severity,
+		Category: f.Category,
+		Message:  f.Message,
+		Evidence: f.Evidence,
+	}
+	encoded, _ := json.Marshal(payload)
+	return string(encoded)
+}
+
+func evidenceSignature(evidence []review.Evidence) string {
+	var b strings.Builder
+	for _, anchor := range evidence {
+		fmt.Fprintf(
+			&b, "%d:%s|%s|%d|%d\x00",
+			len(anchor.Path), anchor.Path, anchor.Side, anchor.StartLine, anchor.EndLine,
+		)
+	}
+	return b.String()
+}
+
+func sortFindings(findings []review.Finding) {
+	sort.SliceStable(findings, func(i, j int) bool {
+		ri, rj := severityRank(findings[i].Severity), severityRank(findings[j].Severity)
+		if ri != rj {
+			return ri < rj
+		}
+		ai, aj := firstAnchor(findings[i]), firstAnchor(findings[j])
+		if ai.Path != aj.Path {
+			return ai.Path < aj.Path
+		}
+		if ai.Side != aj.Side {
+			return ai.Side < aj.Side
+		}
+		if ai.StartLine != aj.StartLine {
+			return ai.StartLine < aj.StartLine
+		}
+		if ai.EndLine != aj.EndLine {
+			return ai.EndLine < aj.EndLine
+		}
+		return findings[i].ID < findings[j].ID
+	})
+}
+
+func firstAnchor(f review.Finding) review.Evidence {
+	if len(f.Evidence) == 0 {
+		return review.Evidence{}
+	}
+	return f.Evidence[0]
+}
+
+func severityRank(severity review.Severity) int {
+	switch severity {
+	case review.SeverityError:
+		return 0
+	case review.SeverityWarning:
+		return 1
+	case review.SeverityInfo:
+		return 2
+	default:
+		return 3
+	}
+}

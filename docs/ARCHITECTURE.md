@@ -54,7 +54,7 @@ The GitHub App installation grants repository integration. Browser login is a se
 
 ## Review result contract
 
-The proposed schema shown below is implemented as version 1 in `internal/review`.
+The schema shown below is implemented as version 1 in `internal/review`.
 
 ```json
 {
@@ -94,7 +94,7 @@ Stable result fields carry explicit unavailable/incomplete states. Persist times
 
 `internal/review` validates and encodes schema version 1. Fixtures live in `internal/review/testdata/result.example.json` (completed) and `internal/review/testdata/result.incomplete.json` (incomplete). Validation enforces:
 
-- `schemaVersion` is 1; `runId`, snapshot `source`/`base`/`head`, and `policyRevision` are non-empty; snapshot `mode`, when present, is `working_tree`, `staged`, or `base`.
+- `schemaVersion` is 1; `runId`, snapshot `source`/`base`/`head`, and `policyRevision` are non-empty; snapshot `mode`, when present, is `working_tree`, `staged`, or `base`. Snapshot `head` may be empty only when the additive `snapshot.unborn` flag is true; `unborn: true` requires an empty `head`.
 - `state` is `completed`, `incomplete`, `failed`, or `superseded`. A `completed` result has verdict `clean` or `needs_attention` and no `incompleteReasons`. Every other state requires verdict `unknown` and at least one non-empty reason, so a failure or partial run never reads as approval.
 - `coverage.filesSeen` and `coverage.filesAnalyzed` are non-negative, `filesAnalyzed` never exceeds `filesSeen`, and skipped paths are unique with a non-empty reason. A `completed` result must account for every seen file: `filesAnalyzed + len(skipped) == filesSeen`. Non-completed results may leave files unaccounted but cannot over-account.
 - Finding IDs are unique. Each finding has a supported severity (`info`, `warning`, `error`), category, message, and at least one evidence anchor with a path, side (`old` or `new`), 1-based `startLine`, and `endLine` not before `startLine`.
@@ -102,18 +102,31 @@ Stable result fields carry explicit unavailable/incomplete states. Persist times
 - `publication.state` is `not_requested`, `pending`, `published`, `failed`, or `partial`, and remains independent of run state and verdict.
 - `EncodeJSON` validates before writing, emits deterministic two-space indented JSON with a trailing newline, disables HTML escaping, and normalizes `findings` and `coverage.skipped` to `[]` instead of `null`.
 
+### Implemented local review engine
+
+`internal/patch` parses the captured unified diff into per-file old and new paths, added new-side lines, and visible hunk line ranges. It handles CRLF lines, `\ No newline at end of file` markers, added/deleted/renamed/binary entries, and Git C-style quoted paths without trusting headers that occur as added content.
+
+`internal/engine` runs deterministic checks plus an optional explicit provider and always builds a validated schema version 1 result:
+
+- Deterministic checks inspect added new-side lines for merge-conflict markers (`<<<<<<<`, `|||||||`, `>>>>>>>`) and private-key blocks or high-confidence credential literals. They emit `error` findings in categories `merge-conflict` and `secret`, with deterministic `local_` IDs and exact new-side line anchors. They are heuristics, not exhaustive secret scanning.
+- Evidence anchoring is code-validated. On the new side, the path must name a non-deleted snapshot file; on the old side it must name a non-added snapshot file, using the old path for renames. The file must not be skipped or binary, and the inclusive start/end range must lie wholly inside a visible parsed hunk on that side. Range validation is against the hunks actually shown, not whole-file lengths.
+- Coverage counts every snapshot file as seen, and every file not marked binary or skipped as analyzed. Binary and skipped files carry their snapshot reason. A snapshot marked incomplete skips deterministic checks and provider calls, records the capture reasons, marks all captured files skipped as `snapshot_incomplete`, and returns `incomplete` with verdict `unknown`.
+- Provider input requires valid UTF-8 and is capped at 128 KiB. The only implemented provider is an explicit OpenAI-compatible chat completions client. It accepts HTTPS endpoints, or plain HTTP only on loopback hosts; rejects userinfo, query, fragment, opaque URLs, and redirects; caps responses at 2 MiB; applies a configurable timeout (default 60 seconds); and sends `DIFFOTTER_PROVIDER_API_KEY` only as a bearer header. An ambient endpoint never enables a provider without an explicit `--model`.
+- A provider response is a single non-streaming chat completion whose message content is one JSON object containing a `findings` array. The system prompt treats patch content as untrusted repository data. Provider findings are validated in code: unsupported severities or missing category/message fail the run; findings without resolvable evidence are dropped, and the run becomes `incomplete` with the dropped count and paths; accepted findings over the per-run cap of 50 are ignored, making the run `incomplete`; duplicates are removed. Accepted provider findings get deterministic `provider_` IDs and are merged with deterministic findings. Provider findings do not change coverage.
+- Transport, HTTP status, timeout, malformed response, and structural finding errors produce `failed` with verdict `unknown` and a bounded reason that never echoes the response body. Completed runs with only `info` findings are `clean`; any `warning` or `error` makes the result `needs_attention`. The policy revision is `local-review-v1`. Run IDs are derived deterministically from policy, snapshot identity, and provider identity, excluding credentials.
+
 ### Mira adapter translation and evidence loss
 
-A Mira adapter is a translation boundary, not a publisher. It runs the pinned engine without forge write credentials and maps its JSON into schema version 1 through fixture-tested rules:
+A future Mira adapter is a translation boundary, not a publisher. It runs the pinned engine without forge write credentials and maps its JSON into schema version 1 through fixture-tested rules. It is not implemented yet; the local engine applies the evidence, failure, and deduplication rules above to its own checks and explicit provider.
 
 - Keep execution state, policy verdict, and publication separate. Adapter runs emit `publication.state: "not_requested"`; only a separately authorized publisher changes it. A non-completed mapping always carries `verdict: "unknown"` and an `incompleteReasons` entry.
 - Severity and category mappings are pinned in adapter fixtures. Unrecognized severities or malformed provider fields fail translation as `state: "failed"` with an explicit reason rather than guessing a severity.
-- An evidence anchor is accepted only when its path resolves in the captured snapshot, its side is known, and its line range fits the file on that side. Anchors are validated against the snapshot, not trusted from the provider. Snapshot identity comes from DiffOtter's capture, never from provider output.
-- Files the provider reports as unreviewed or excluded go into `coverage.skipped` with the provider reason (`provider_skipped`, budget, binary, or normalized equivalent). If the provider does not report enough coverage to account for every seen file, the adapter cannot emit `completed`: it marks the result `incomplete` with a coverage reason and verdict `unknown`.
+- An evidence anchor is accepted only when its path resolves in the captured snapshot, its side is known, and its line range lies within a visible changed hunk on that side. Anchors are validated against the captured snapshot and patch, not trusted from the provider. Snapshot identity comes from DiffOtter's capture, never from provider output.
+- Files the provider reports as unreviewed or excluded go into `coverage.skipped` with the provider reason (`provider_skipped`, budget, binary, or normalized equivalent). The current OpenAI-compatible wire format has no provider coverage protocol; future adapters must not report full provider coverage unless the provider accounts for every seen file. If it does not, the adapter cannot emit `completed`: it marks the result `incomplete` with a coverage reason and verdict `unknown`.
 - Findings without resolvable evidence cannot become schema 1 findings, because every finding requires at least one exact anchor. The adapter does not drop them silently. It makes the loss visible by marking the result `incomplete` (or keeping an existing failure state) and naming the count and paths in `incompleteReasons`. A finding whose anchor is file-level but lacks line numbers is treated the same way until a later schema adds file-only anchors.
 - If the provider merges or splits findings, the adapter emits one finding per retained evidence group with a deterministic run-local ID. Provider-specific IDs and confidence values are adapter metadata; they do not replace DiffOtter's ID or severity in schema 1.
 
-The baseline manifest and paired Mira captures remain the next roadmap step; this boundary defines how translated output must behave when an adapter is implemented.
+The baseline manifest, evaluation harness, and paired Mira captures remain roadmap work; this boundary defines how translated output must behave when an adapter is implemented.
 
 ## Planned API and CLI
 
