@@ -7,7 +7,7 @@ DiffOtter is a proposed open-source code review project. Its first goal is to ma
   <img src="assets/diffotter-logo.svg" alt="" width="360">
 </picture>
 
-The current build is a local Go CLI for coherent Git snapshots, versioned review results, deterministic review checks, an optional explicit OpenAI-compatible review provider, repository policy with explainable suppressions, and SARIF output, plus a standard-library GitHub webhook ingress primitive (signature verification, bounded handler, and durable file-backed delivery store). The GitHub App integration, server workflow, and publishing are not implemented yet.
+The current build is a local Go CLI for coherent Git snapshots, versioned review results, deterministic review checks, an optional explicit OpenAI-compatible review provider, repository policy with explainable suppressions, and SARIF output, plus a standard-library GitHub webhook ingress primitive and `webhook serve` command (signature verification, bounded handler, and durable file-backed delivery store). The GitHub App integration, worker, and publishing are not implemented yet.
 
 ## Project documents
 
@@ -43,6 +43,7 @@ bin/diffotter review --format sarif  # SARIF 2.1.0 for CI code scanning
 bin/diffotter config validate      # validate .diffotter.json and show effective settings
 bin/diffotter doctor               # local Git, policy, and provider diagnostics (offline)
 bin/diffotter eval --manifest eval.json  # run an offline evaluation manifest
+DIFFOTTER_GITHUB_WEBHOOK_SECRET=change-me bin/diffotter webhook serve --store .diffotter-deliveries
 bin/diffotter version              # binary and supported result schema versions
 bin/diffotter version --format json
 ```
@@ -58,8 +59,9 @@ bin/diffotter version --format json
 - The supported result schema is version 1 (`internal/review`), with completed and incomplete fixtures in `internal/review/testdata`. Validation rules, the local engine, and the Mira adapter evidence-loss boundary are in [Architecture](docs/ARCHITECTURE.md#implemented-result-contract).
 - `diffotter doctor` checks local Git, worktree, policy, and provider configuration with text or JSON output, never prints the provider API key, and stays offline unless `--online` is passed; `--online` only dials the configured provider host without sending a request or credentials. Exit 0 means no failed checks, 1 means a failed check, 2 means invalid input.
 - `diffotter eval --manifest <path>` runs an offline JSON manifest of pinned local Git cases (working-tree, staged, or base scope) through the deterministic engine and compares state, verdict, and expected findings. It reports matched, missed, unexpected, and errored cases explicitly with text or JSON output. Exit 0 means all cases passed, 1 means a case failed or errored, 2 means invalid input, manifest, or policy.
+- `diffotter webhook serve --store <dir>` runs a local GitHub webhook ingress on `POST /v1/hooks/github` with `DIFFOTTER_GITHUB_WEBHOOK_SECRET` required. It verifies `X-Hub-Signature-256`, bounds the body (default 10 MiB), and records each delivery durably as a private file keyed by delivery ID before acknowledging (202 accepted, 200 duplicate). It makes no GitHub API calls or writes. Exit 0 clean shutdown, 1 listen or serve failure, 2 invalid input or configuration.
 
-Limitations: untracked files are excluded, binary files appear only as `Binary files ... differ` and are marked skipped in snapshot metadata and review coverage, and submodule contents are not diffed. `--base` requires the merge base to be available locally, so shallow clones may need a fetch. Renames use Git's default similarity detection; heavily modified moves may appear as a delete plus an add. Deterministic checks are high-confidence line heuristics, not a full secret scanner. The provider protocol is a single non-streaming chat completion with a strict JSON response and no tools or retrieval. No full patch size cap or sparse-checkout handling exists yet for `diff`; review provider input is capped, but deterministic review and capture remain bounded only by available memory. See the [CLI specification](docs/CLI.md#local-implementation) for flags and behavior and the [roadmap](docs/ROADMAP.md) for what comes next.
+Limitations: untracked files are excluded, binary files appear only as `Binary files ... differ` and are marked skipped in snapshot metadata and review coverage, and submodule contents are not diffed. `--base` requires the merge base to be available locally, so shallow clones may need a fetch. Renames use Git's default similarity detection; heavily modified moves may appear as a delete plus an add. Deterministic checks are high-confidence line heuristics, not a full secret scanner. The provider protocol is a single non-streaming chat completion with a strict JSON response and no tools or retrieval. No full patch size cap or sparse-checkout handling exists yet for `diff`; review provider input is capped, but deterministic review and capture remain bounded only by available memory. Webhook ingress only verifies and stores deliveries; no worker consumes them yet, and no GitHub App or API integration exists. See the [CLI specification](docs/CLI.md#local-implementation) for flags and behavior and the [roadmap](docs/ROADMAP.md) for what comes next.
 
 ## License
 

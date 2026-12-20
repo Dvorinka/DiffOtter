@@ -16,6 +16,7 @@ The CLI should be useful from an ordinary checkout before a GitHub App is instal
 | `diffotter status RUN_ID` | Read run state and delivery diagnostics from the configured instance |
 | `diffotter doctor` | Identify missing Git/provider configuration and connectivity issues, with opt-in online checks and redacted diagnostics. Implemented for local Git, worktree, policy, and provider configuration with text and JSON reports |
 | `diffotter eval --manifest <path>` | Run an offline evaluation manifest of pinned local Git cases and report matched, missed, unexpected, and errored cases |
+| `diffotter webhook serve` | Run the GitHub webhook ingress endpoint (`POST /v1/hooks/github`), verifying signatures and recording deliveries durably before acknowledgement. No GitHub API calls or writes |
 | `diffotter config validate` | Validate policy, report effective precedence with sources, and explain unrecognized or disallowed keys. Implemented for `.diffotter.json` or `--config <path>` with text and JSON reports |
 | `diffotter version` | Report the binary version and supported result schema versions |
 
@@ -23,7 +24,7 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 
 ## Local implementation
 
-`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, `diffotter doctor`, `diffotter eval`, and `diffotter version` are implemented. `review --pr` and `status` remain proposed.
+`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, `diffotter doctor`, `diffotter eval`, `diffotter webhook serve`, and `diffotter version` are implemented. `review --pr` and `status` remain proposed.
 
 - `diff` captures unstaged tracked changes; `--staged` captures the index against HEAD, including staged new files on an unborn branch; `--base <ref>` captures committed HEAD against its merge base with the locally resolved ref. `--staged` and `--base` are mutually exclusive. Path filters follow `--` and are passed to Git as pathspec arguments without a shell.
 - The snapshot model records source, mode, repository root, base and head commits, a SHA-256 patch digest, completeness, incomplete reasons, and per-file status and line counts. Working tree and staged snapshots on an unborn branch use the empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904` as base and leave head empty.
@@ -148,6 +149,16 @@ Local limitations:
 | Subdirectory | Running from a subdirectory still covers the whole checkout. Path filters are interpreted by Git relative to the current directory; snapshot paths and patch paths stay repository-relative |
 | Large patches | Buffered in memory with no configurable cap for `diff` or deterministic review; provider input is capped by `--max-patch-bytes` (default 128 KiB). Mid-capture edits mark the snapshot incomplete |
 | CRLF and encodings | Bytes and CRLF line endings are preserved; Git attributes still apply to line-ending normalization |
+
+### Webhook ingress
+
+`diffotter webhook serve --store <dir> [--addr 127.0.0.1:8787] [--max-bytes 10485760]` runs a local HTTP ingress for signed GitHub webhook deliveries. `DIFFOTTER_GITHUB_WEBHOOK_SECRET` is required and is never accepted as a flag or printed. No GitHub API calls are made, no outbound requests are sent, and no checks or comments are written.
+
+- The only route is `POST /v1/hooks/github`; other paths return 404 and other methods return 405 with `Allow: POST`.
+- Requests require `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` (`sha256=<hex>` HMAC-SHA256 over the raw body). `Content-Type` must be `application/json` when present; a missing content type is accepted. The body is capped at `--max-bytes` (default 10 MiB) and must be a JSON object without trailing data.
+- Deliveries are recorded durably before acknowledgement in `--store` as one private JSON file per delivery, keyed by the SHA-256 of the delivery ID. A new delivery returns `202 {"status":"accepted","deliveryId":"..."}`; a repeated delivery ID returns `200 {"status":"duplicate","deliveryId":"..."}` without a second file, including after a restart.
+- Rejections return JSON `{"error":...}` with `Cache-Control: no-store`: `401 unauthorized` for missing, malformed, or invalid signatures, `400 invalid_request` for invalid headers, content type, or payload, `413 payload_too_large` for oversized bodies, `503 delivery_not_recorded` when the store fails, and `500 internal_error` for missing server configuration. Nothing is acknowledged when recording fails. Responses never echo the secret, request body, or store error.
+- Startup and shutdown lines go to stderr and name the listen address, store directory, and max body bytes. SIGINT and SIGTERM trigger a graceful shutdown. Exit 0 means a clean shutdown, 1 a listen or serve failure, 2 invalid input or configuration.
 
 Review result validation, parser behavior, and machine-output invariants are in [Architecture](ARCHITECTURE.md#implemented-result-contract). The local review engine and provider boundary are also documented there.
 
