@@ -158,6 +158,16 @@ func (w *postgresWorker) supersedePending(ctx context.Context, snapshotID store.
 	return nil
 }
 
+func (w *postgresWorker) applyInstallation(ctx context.Context, plan *github.Plan) (int, error) {
+	event := plan.Installation
+	for _, repo := range event.Repositories {
+		if _, err := w.ensureRepository(ctx, event.InstallationID, repo, event.RepositorySelection); err != nil {
+			return 0, fmt.Errorf("ensure repository: %w", err)
+		}
+	}
+	return len(event.Repositories), nil
+}
+
 func (w *postgresWorker) applyCancel(ctx context.Context, plan *github.Plan) (int, error) {
 	event := plan.Installation
 	canceled := 0

@@ -19,7 +19,8 @@ func printWorkerUsage(w io.Writer) {
 		"Read stored GitHub deliveries from --store or Postgres (--dsn) and classify each into a",
 		"review, ignore, or cancel action. With --dsn, review deliveries persist an",
 		"incomplete snapshot and pending run (superseding stale heads for the same",
-		"pull request) and cancel deliveries cancel pending runs. Prints one line",
+		"pull request), cancel deliveries cancel pending runs, and installation",
+		"deliveries register their repositories. Prints one line",
 		"per delivery and a summary. No GitHub API calls are made. Exit codes: 0 all deliveries",
 		"processed, 1 a delivery failed to plan, 2 invalid input or configuration.",
 	)
@@ -87,6 +88,16 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 					continue
 				}
 				line += fmt.Sprintf(" canceled=%d", n)
+			default:
+				if plan.Installation != nil {
+					n, applyErr := worker.applyInstallation(ctx, plan)
+					if applyErr != nil {
+						printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
+						failed++
+						continue
+					}
+					line += fmt.Sprintf(" repositories=%d", n)
+				}
 			}
 		}
 		write(stdout, line)

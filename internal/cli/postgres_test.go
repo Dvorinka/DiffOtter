@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,32 @@ func TestWorkerPostgresPersistsSupersedesAndCancels(t *testing.T) {
 	}
 	if newRun.State != review.StateCanceled {
 		t.Fatalf("new run state = %q, want canceled", newRun.State)
+	}
+}
+
+func TestWorkerPostgresInstallationRegistersRepositories(t *testing.T) {
+	pgStore := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(700000000 + nano%100000000)
+	deliveryID := fmt.Sprintf("cli-inst-%d", nano)
+	body := []byte(fmt.Sprintf(`{"action":"created","installation":{"id":4242},"repository_selection":"selected","repositories":[{"id":%d,"full_name":"octo/install"}]}`, repoID))
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "installation", DeliveryID: deliveryID, Body: body}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN)
+	if code != 0 && code != 1 {
+		t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	want := "delivery " + deliveryID + " event=installation action=ignore"
+	if !strings.Contains(out, want) || !strings.Contains(out, want+" reason=installation action created does not cancel work repositories=1") {
+		t.Fatalf("stdout=%q missing %q", out, want)
+	}
+	found, err := pgStore.GetRepositoryByProvider(ctx, 4242, store.ID(strconv.FormatInt(repoID, 10)))
+	if err != nil {
+		t.Fatalf("GetRepositoryByProvider: %v", err)
+	}
+	if found.FullName != "octo/install" || found.RepositorySelection != "selected" || found.WorkspaceID == "" {
+		t.Fatalf("repository = %+v", found)
 	}
 }
