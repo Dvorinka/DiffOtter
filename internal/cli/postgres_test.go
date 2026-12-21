@@ -482,3 +482,80 @@ func mustListWorkspaces(t *testing.T, s *postgres.Store) []*store.Workspace {
 	}
 	return workspaces
 }
+
+func TestInstallationsCommandInputAndListing(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+		want string
+	}{
+		{"missing dsn", []string{"installations"}, 2, "--dsn is required"},
+		{"empty dsn", []string{"installations", "--dsn="}, 2, "--dsn is required"},
+		{"extra argument", []string{"installations", "--dsn", "x", "extra"}, 2, "unexpected argument"},
+		{"help", []string{"installations", "--help"}, 0, "Usage: diffotter installations"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, errOut := runCLI(t, dir, tc.args...)
+			if code != tc.code || !strings.Contains(out+errOut, tc.want) {
+				t.Fatalf("code=%d stdout=%q stderr=%q missing %q", code, out, errOut, tc.want)
+			}
+		})
+	}
+
+	pgStore := openTestPostgres(t)
+	ctx := context.Background()
+	var ws *store.Workspace
+	for _, existing := range mustListWorkspaces(t, pgStore) {
+		if existing.Name == "shadow" {
+			ws = existing
+			break
+		}
+	}
+	if ws == nil {
+		ws = &store.Workspace{Name: "shadow"}
+		if err := pgStore.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatalf("CreateWorkspace: %v", err)
+		}
+	}
+	nano := time.Now().UnixNano()
+	instID := int64(300000 + nano%1000000)
+	repo := &store.Repository{
+		WorkspaceID:         ws.ID,
+		InstallationID:      instID,
+		ProviderRepository:  store.ID(strconv.FormatInt(200000000+nano%100000000, 10)),
+		Owner:               "octo",
+		Name:                "health",
+		FullName:            "octo/health",
+		RepositorySelection: "selected",
+	}
+	if err := pgStore.CreateRepository(ctx, repo); err != nil {
+		t.Fatalf("CreateRepository: %v", err)
+	}
+	snap := &store.Snapshot{
+		RepositoryID: repo.ID, PullRequestNumber: 7, Mode: snapshot.ModeBase,
+		Base: "1111111111111111111111111111111111111111", Head: "2222222222222222222222222222222222222222",
+		PatchDigest: "sha256:x", Complete: true, Patch: []byte("diff --git a/a b/a\n"),
+	}
+	if err := pgStore.CreateSnapshot(ctx, snap); err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+	run := &store.Run{SnapshotID: snap.ID, PolicyRevision: "local-review-v1", State: review.StatePending, Verdict: review.VerdictUnknown}
+	if err := pgStore.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	body := []byte(fmt.Sprintf(`{"action":"opened","installation":{"id":%d}}`, instID))
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: fmt.Sprintf("cli-health-%d", nano), Body: body}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+
+	code, out, errOut := runCLI(t, dir, "installations", "--dsn", testPostgresDSN)
+	if code != 0 {
+		t.Fatalf("installations: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	want := fmt.Sprintf("installation %d repos=1 (octo/health) selection=selected events=1 last_event=pull_request last_action=opened", instID)
+	if !strings.Contains(out, want) || !strings.Contains(out, "snapshots=1 runs_pending=1 runs_terminal=0") {
+		t.Fatalf("stdout missing health line:\n%s", out)
+	}
+}
