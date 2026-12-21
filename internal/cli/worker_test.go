@@ -21,6 +21,8 @@ func TestWorkerCommandInputAndHelp(t *testing.T) {
 		{"empty store", []string{"worker", "--store="}, 2, "--store or --dsn is required", false},
 		{"empty dsn", []string{"worker", "--dsn="}, 2, "--store or --dsn is required", false},
 		{"store and dsn", []string{"worker", "--store", dir, "--dsn", "host=x"}, 2, "--store and --dsn are mutually exclusive", false},
+		{"model requires dsn", []string{"worker", "--store", dir, "--model", "m"}, 2, "--model requires --dsn", false},
+		{"zero provider timeout", []string{"worker", "--dsn", "host=x", "--provider-timeout", "0"}, 2, "--provider-timeout must be positive", false},
 		{"extra argument", []string{"worker", "--store", dir, "extra"}, 2, "unexpected argument", false},
 		{"bad flag", []string{"worker", "--nope"}, 2, "flag provided but not defined", false},
 		{"help", []string{"worker", "--help"}, 0, "Usage: diffotter worker", false},

@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -569,5 +570,73 @@ func TestInstallationsCommandInputAndListing(t *testing.T) {
 	want := fmt.Sprintf("installation %d repos=1 (octo/health) selection=selected events=1 last_event=pull_request last_action=opened", instID)
 	if !strings.Contains(out, want) || !strings.Contains(out, "snapshots=1 runs_pending=1 runs_terminal=0") {
 		t.Fatalf("stdout missing health line:\n%s", out)
+	}
+}
+
+func TestWorkerPostgresProviderExecutes(t *testing.T) {
+	pgStore := openTestPostgres(t)
+	ctx := context.Background()
+	filePatch := "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n one\n+two"
+	ghMux := http.NewServeMux()
+	ghMux.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"6666666666666666666666666666666666666666"},"base":{"sha":"1111111111111111111111111111111111111111"}}`))
+	})
+	ghMux.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"filename":"a.txt","status":"modified","patch":%q}]`, filePatch)
+	})
+	ghSrv := httptest.NewServer(ghMux)
+	defer ghSrv.Close()
+
+	var providerCalls int
+	var gotAuth string
+	providerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls++
+		gotAuth = r.Header.Get("Authorization")
+		content := `{"findings":[{"severity":"warning","category":"correctness","message":"Check the new value.","evidence":[{"path":"a.txt","side":"new","startLine":2,"endLine":2}]}]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer providerSrv.Close()
+
+	t.Setenv("DIFFOTTER_GITHUB_APP_ID", "")
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", ghSrv.URL)
+	t.Setenv("DIFFOTTER_PROVIDER_MODEL", "")
+	t.Setenv("DIFFOTTER_PROVIDER_URL", providerSrv.URL)
+	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "provider-secret-key")
+
+	nano := time.Now().UnixNano()
+	repoID := strconv.FormatInt(100000000+nano%100000000, 10)
+	deliveryID := fmt.Sprintf("cli-provider-%d", nano)
+	body := []byte(fmt.Sprintf(`{"action":"opened","installation":{"id":99},"repository":{"id":%s,"full_name":"octo/example"},"pull_request":{"number":42,"state":"open","draft":false,"merged":false,"base":{"ref":"main","sha":"1111111111111111111111111111111111111111"},"head":{"ref":"feature","sha":"6666666666666666666666666666666666666666"}}}`, repoID))
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: body}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN, "--model", "test-model")
+	if code != 0 && code != 1 {
+		t.Fatalf("worker provider: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	if !strings.Contains(errOut, "provider requests: POST "+providerSrv.URL+" model test-model") || strings.Contains(errOut, "provider-secret-key") {
+		t.Fatalf("provider notice wrong, stderr=%q", errOut)
+	}
+	_, runID := workerIDsForDelivery(t, out, deliveryID)
+	run, err := pgStore.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.State != review.StateCompleted || run.Verdict != review.VerdictNeedsAttention {
+		t.Fatalf("provider run = %+v, want completed/needs_attention", run)
+	}
+	findings, err := pgStore.ListFindings(ctx, runID)
+	if err != nil {
+		t.Fatalf("ListFindings: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Category != "correctness" || findings[0].Severity != review.SeverityWarning {
+		t.Fatalf("provider findings = %+v", findings)
+	}
+	if providerCalls != 1 || gotAuth != "Bearer provider-secret-key" {
+		t.Fatalf("provider calls=%d auth=%q", providerCalls, gotAuth)
 	}
 }

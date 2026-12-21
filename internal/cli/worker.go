@@ -6,8 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -23,16 +26,22 @@ func printWorkerUsage(w io.Writer) {
 		"deliveries register their repositories. When GitHub API credentials are",
 		"configured (DIFFOTTER_GITHUB_APP_ID with DIFFOTTER_GITHUB_APP_PRIVATE_KEY",
 		"or _FILE, or DIFFOTTER_GITHUB_TOKEN), the current pull request state is",
-		"rechecked and its bounded patch fetched read-only. Prints one line",
+		"rechecked and its bounded patch fetched read-only. --model (or",
+		"DIFFOTTER_PROVIDER_MODEL) additionally runs the configured provider",
+		"(--provider-url or DIFFOTTER_PROVIDER_URL, key from",
+		"DIFFOTTER_PROVIDER_API_KEY) on fetched patches. Prints one line",
 		"per delivery and a summary. Exit codes: 0 all deliveries",
 		"processed, 1 a delivery failed to plan, 2 invalid input or configuration.",
 	)
 }
 
 type workerConfig struct {
-	StoreDir      string
-	DSN           string
-	MaxPatchBytes int64
+	StoreDir        string
+	DSN             string
+	MaxPatchBytes   int64
+	Model           string
+	ProviderURL     string
+	ProviderTimeout time.Duration
 }
 
 func runWorker(args []string, stdout, stderr io.Writer) int {
@@ -56,7 +65,11 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			printf(stderr, "diffotter: %v\n", clientErr)
 			return 2
 		}
-		worker = &postgresWorker{store: pgStore, github: ghClient}
+		provider, providerErr := workerProvider(cfg, stderr)
+		if providerErr != nil {
+			return 2
+		}
+		worker = &postgresWorker{store: pgStore, github: ghClient, provider: provider}
 		deliveries, err = listPostgresDeliveries(ctx, pgStore)
 	} else {
 		fileStore, openErr := github.NewFileStore(cfg.StoreDir)
@@ -129,6 +142,37 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error) {
+	if cfg.Model == "" {
+		return nil, nil
+	}
+	endpoint := strings.TrimSpace(cfg.ProviderURL)
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
+	}
+	if endpoint == "" {
+		write(stderr, "diffotter: provider endpoint is required: set --provider-url or DIFFOTTER_PROVIDER_URL")
+		return nil, errors.New("provider endpoint is required")
+	}
+	apiKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
+	client, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
+		Endpoint: endpoint,
+		Model:    cfg.Model,
+		APIKey:   apiKey,
+		Timeout:  cfg.ProviderTimeout,
+	})
+	if err != nil {
+		printf(stderr, "diffotter: invalid provider config: %v\n", err)
+		return nil, err
+	}
+	auth := "no API key attached"
+	if apiKey != "" {
+		auth = "API key from DIFFOTTER_PROVIDER_API_KEY attached"
+	}
+	printf(stderr, "diffotter: provider requests: POST %s model %s (%s); sends snapshot identifiers and patches\n", endpoint, cfg.Model, auth)
+	return client, nil
+}
+
 func formatPlan(d *github.Delivery, p *github.Plan) string {
 	return fmt.Sprintf("delivery %s event=%s action=%s reason=%s", d.DeliveryID, d.Event, p.Action, p.Reason)
 }
@@ -140,6 +184,9 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	storeDir := fs.String("store", "", "")
 	dsn := fs.String("dsn", "", "")
 	maxPatchBytes := fs.Int64("max-patch-bytes", github.DefaultMaxWebhookBytes, "")
+	model := fs.String("model", strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_MODEL")), "")
+	providerURL := fs.String("provider-url", "", "")
+	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, 0
@@ -160,5 +207,21 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		write(stderr, "diffotter: --max-patch-bytes must be positive")
 		return nil, 2
 	}
-	return &workerConfig{StoreDir: storeValue, DSN: dsnValue, MaxPatchBytes: *maxPatchBytes}, 0
+	if *providerTimeout <= 0 {
+		write(stderr, "diffotter: --provider-timeout must be positive")
+		return nil, 2
+	}
+	modelValue := strings.TrimSpace(*model)
+	if modelValue != "" && dsnValue == "" {
+		write(stderr, "diffotter: --model requires --dsn")
+		return nil, 2
+	}
+	return &workerConfig{
+		StoreDir:        storeValue,
+		DSN:             dsnValue,
+		MaxPatchBytes:   *maxPatchBytes,
+		Model:           modelValue,
+		ProviderURL:     strings.TrimSpace(*providerURL),
+		ProviderTimeout: *providerTimeout,
+	}, 0
 }

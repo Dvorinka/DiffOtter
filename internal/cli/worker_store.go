@@ -21,8 +21,9 @@ import (
 const shadowWorkspaceName = "shadow"
 
 type postgresWorker struct {
-	store  store.Store
-	github *github.Client
+	store    store.Store
+	github   *github.Client
+	provider engine.Provider
 }
 
 func githubClientFromEnv(maxPatchBytes int64) (*github.Client, error) {
@@ -233,7 +234,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, snap *store.Snap
 			Added:   len(f.Added),
 		})
 	}
-	result := engine.Run(ctx, engineSnap, engine.Options{RunID: string(run.ID)})
+	result := engine.Run(ctx, engineSnap, engine.Options{RunID: string(run.ID), Provider: w.provider})
 	for _, f := range result.Findings {
 		if err := w.store.RecordFinding(ctx, &store.Finding{
 			RunID:    run.ID,
