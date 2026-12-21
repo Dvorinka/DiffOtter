@@ -10,14 +10,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
 const shadowWorkspaceName = "shadow"
-const shadowPolicyRevision = "shadow-v1"
 
 type postgresWorker struct {
 	store  store.Store
@@ -195,7 +196,71 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Deliv
 	if err != nil {
 		return "", "", "", err
 	}
-	return snap.ID, run.ID, "", nil
+	suffix, err := w.executePendingRun(ctx, snap, run)
+	if err != nil {
+		return "", "", "", err
+	}
+	return snap.ID, run.ID, suffix, nil
+}
+
+func (w *postgresWorker) executePendingRun(ctx context.Context, snap *store.Snapshot, run *store.Run) (string, error) {
+	if run.State != review.StatePending || !snap.Complete || len(snap.Patch) == 0 {
+		return "", nil
+	}
+	engineSnap := &snapshot.Snapshot{
+		Source:      "github",
+		Mode:        snapshot.ModeBase,
+		Base:        snap.Base,
+		Head:        snap.Head,
+		PatchDigest: snap.PatchDigest,
+		Complete:    true,
+		Patch:       snap.Patch,
+	}
+	for _, f := range patch.Parse(snap.Patch) {
+		path := f.Path
+		status := snapshot.FileModified
+		switch {
+		case path == "":
+			path = f.OldPath
+			status = snapshot.FileDeleted
+		case f.OldPath == "":
+			status = snapshot.FileAdded
+		}
+		engineSnap.Files = append(engineSnap.Files, snapshot.File{
+			Path:    path,
+			OldPath: f.OldPath,
+			Status:  status,
+			Added:   len(f.Added),
+		})
+	}
+	result := engine.Run(ctx, engineSnap, engine.Options{RunID: string(run.ID)})
+	for _, f := range result.Findings {
+		if err := w.store.RecordFinding(ctx, &store.Finding{
+			RunID:    run.ID,
+			Severity: f.Severity,
+			Category: f.Category,
+			Message:  f.Message,
+			Evidence: f.Evidence,
+		}); err != nil {
+			return "", fmt.Errorf("record finding: %w", err)
+		}
+	}
+	for _, sf := range result.Suppressed {
+		if err := w.store.RecordFinding(ctx, &store.Finding{
+			RunID:      run.ID,
+			Severity:   sf.Finding.Severity,
+			Category:   sf.Finding.Category,
+			Message:    sf.Finding.Message,
+			Evidence:   sf.Finding.Evidence,
+			Suppressed: true,
+		}); err != nil {
+			return "", fmt.Errorf("record suppressed finding: %w", err)
+		}
+	}
+	if err := w.store.UpdateRunState(ctx, run.ID, result.State, result.Verdict); err != nil {
+		return "", fmt.Errorf("update run state: %w", err)
+	}
+	return fmt.Sprintf(" outcome=%s/%s", result.State, result.Verdict), nil
 }
 
 func (w *postgresWorker) ensureRun(ctx context.Context, snap *store.Snapshot, isNew bool) (*store.Run, error) {
@@ -210,7 +275,7 @@ func (w *postgresWorker) ensureRun(ctx context.Context, snap *store.Snapshot, is
 	}
 	run := &store.Run{
 		SnapshotID:     snap.ID,
-		PolicyRevision: shadowPolicyRevision,
+		PolicyRevision: engine.PolicyRevisionFor(nil),
 		State:          review.StatePending,
 		Verdict:        review.VerdictUnknown,
 	}

@@ -293,7 +293,7 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 
 	delFetch := fmt.Sprintf("cli-fetch-%d", nano)
 	record(delFetch, prPayload("opened", "2222222222222222222222222222222222222222", repoID))
-	snapID, _ := workerIDsForDelivery(t, runWorker(), delFetch)
+	snapID, runID := workerIDsForDelivery(t, runWorker(), delFetch)
 	snap, err := pgStore.GetSnapshot(ctx, snapID)
 	if err != nil {
 		t.Fatalf("GetSnapshot: %v", err)
@@ -304,6 +304,20 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 	sum := sha256.Sum256([]byte(wantPatch))
 	if snap.PatchDigest != "sha256:"+hex.EncodeToString(sum[:]) {
 		t.Fatalf("patch digest = %q", snap.PatchDigest)
+	}
+	executedRun, err := pgStore.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("GetRun executed: %v", err)
+	}
+	if executedRun.State != review.StateCompleted || executedRun.Verdict != review.VerdictClean {
+		t.Fatalf("executed run = %+v, want completed/clean", executedRun)
+	}
+	findings, err := pgStore.ListFindings(ctx, runID)
+	if err != nil {
+		t.Fatalf("ListFindings: %v", err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("findings = %+v, want none for the clean fake patch", findings)
 	}
 
 	delStale := fmt.Sprintf("cli-stale-%d", nano)
@@ -323,6 +337,36 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 	}
 	if len(snaps) != 0 {
 		t.Fatalf("stale delivery created snapshots: %+v", snaps)
+	}
+
+	secretPatch := "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n one\n+AKIAIOSFODNN7EXAMPLE"
+	mux2 := http.NewServeMux()
+	mux2.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"5555555555555555555555555555555555555555"},"base":{"sha":"1111111111111111111111111111111111111111"}}`))
+	})
+	mux2.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"filename":"a.txt","status":"modified","patch":%q}]`, secretPatch)
+	})
+	srv2 := httptest.NewServer(mux2)
+	defer srv2.Close()
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv2.URL)
+	repoID3 := strconv.FormatInt(300000000+nano%100000000, 10)
+	delSecret := fmt.Sprintf("cli-secret-%d", nano)
+	record(delSecret, prPayload("opened", "5555555555555555555555555555555555555555", repoID3))
+	_, secretRunID := workerIDsForDelivery(t, runWorker(), delSecret)
+	secretRun, err := pgStore.GetRun(ctx, secretRunID)
+	if err != nil {
+		t.Fatalf("GetRun secret: %v", err)
+	}
+	if secretRun.State != review.StateCompleted || secretRun.Verdict != review.VerdictNeedsAttention {
+		t.Fatalf("secret run = %+v, want completed/needs_attention", secretRun)
+	}
+	secretFindings, err := pgStore.ListFindings(ctx, secretRunID)
+	if err != nil {
+		t.Fatalf("ListFindings secret: %v", err)
+	}
+	if len(secretFindings) != 1 || secretFindings[0].Severity != review.SeverityError || secretFindings[0].Category != "secret" {
+		t.Fatalf("secret findings = %+v, want one secret error", secretFindings)
 	}
 }
 
