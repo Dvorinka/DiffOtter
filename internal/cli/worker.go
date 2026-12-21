@@ -20,15 +20,19 @@ func printWorkerUsage(w io.Writer) {
 		"review, ignore, or cancel action. With --dsn, review deliveries persist an",
 		"incomplete snapshot and pending run (superseding stale heads for the same",
 		"pull request), cancel deliveries cancel pending runs, and installation",
-		"deliveries register their repositories. Prints one line",
-		"per delivery and a summary. No GitHub API calls are made. Exit codes: 0 all deliveries",
+		"deliveries register their repositories. When GitHub API credentials are",
+		"configured (DIFFOTTER_GITHUB_APP_ID with DIFFOTTER_GITHUB_APP_PRIVATE_KEY",
+		"or _FILE, or DIFFOTTER_GITHUB_TOKEN), the current pull request state is",
+		"rechecked and its bounded patch fetched read-only. Prints one line",
+		"per delivery and a summary. Exit codes: 0 all deliveries",
 		"processed, 1 a delivery failed to plan, 2 invalid input or configuration.",
 	)
 }
 
 type workerConfig struct {
-	StoreDir string
-	DSN      string
+	StoreDir      string
+	DSN           string
+	MaxPatchBytes int64
 }
 
 func runWorker(args []string, stdout, stderr io.Writer) int {
@@ -47,7 +51,12 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		defer func() { _ = pgStore.Close() }()
-		worker = &postgresWorker{store: pgStore}
+		ghClient, clientErr := githubClientFromEnv(cfg.MaxPatchBytes)
+		if clientErr != nil {
+			printf(stderr, "diffotter: %v\n", clientErr)
+			return 2
+		}
+		worker = &postgresWorker{store: pgStore, github: ghClient}
 		deliveries, err = listPostgresDeliveries(ctx, pgStore)
 	} else {
 		fileStore, openErr := github.NewFileStore(cfg.StoreDir)
@@ -73,13 +82,16 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		if worker != nil {
 			switch plan.Action {
 			case github.ActionReview:
-				snapshotID, runID, applyErr := worker.applyReview(ctx, d, plan)
+				snapshotID, runID, suffix, applyErr := worker.applyReview(ctx, d, plan)
 				if applyErr != nil {
 					printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
 					failed++
 					continue
 				}
-				line += fmt.Sprintf(" snapshot=%s run=%s", snapshotID, runID)
+				if snapshotID != "" {
+					line += fmt.Sprintf(" snapshot=%s run=%s", snapshotID, runID)
+				}
+				line += suffix
 			case github.ActionCancel:
 				n, applyErr := worker.applyCancel(ctx, plan)
 				if applyErr != nil {
@@ -127,6 +139,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	fs.Usage = func() { printWorkerUsage(stderr) }
 	storeDir := fs.String("store", "", "")
 	dsn := fs.String("dsn", "", "")
+	maxPatchBytes := fs.Int64("max-patch-bytes", github.DefaultMaxWebhookBytes, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, 0
@@ -143,5 +156,9 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		write(stderr, "diffotter: "+msg)
 		return nil, 2
 	}
-	return &workerConfig{StoreDir: storeValue, DSN: dsnValue}, 0
+	if *maxPatchBytes <= 0 {
+		write(stderr, "diffotter: --max-patch-bytes must be positive")
+		return nil, 2
+	}
+	return &workerConfig{StoreDir: storeValue, DSN: dsnValue, MaxPatchBytes: *maxPatchBytes}, 0
 }

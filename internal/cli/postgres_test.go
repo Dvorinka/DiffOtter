@@ -243,3 +243,84 @@ func TestWorkerPostgresInstallationRegistersRepositories(t *testing.T) {
 		t.Fatalf("repository = %+v", found)
 	}
 }
+
+func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
+	pgStore := openTestPostgres(t)
+	ctx := context.Background()
+	filePatch := "@@ -1 +1 @@\n-old\n+new"
+	wantPatch := "diff --git a/a.go b/a.go\n" + filePatch + "\n"
+	newFake := func(headSHA string) *httptest.Server {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer fake-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":"1111111111111111111111111111111111111111"}}`, headSHA)
+		})
+		mux.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, `[{"filename":"a.go","status":"modified","patch":%q}]`, filePatch)
+		})
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	prPayload := func(action, head, repoID string) []byte {
+		return []byte(fmt.Sprintf(`{"action":%q,"installation":{"id":99},"repository":{"id":%s,"full_name":"octo/example"},"pull_request":{"number":42,"state":"open","draft":false,"merged":false,"base":{"ref":"main","sha":"1111111111111111111111111111111111111111"},"head":{"ref":"feature","sha":%q}}}`, action, repoID, head))
+	}
+	record := func(deliveryID string, body []byte) {
+		t.Helper()
+		if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: body}); err != nil {
+			t.Fatalf("RecordDelivery %s: %v", deliveryID, err)
+		}
+	}
+	runWorker := func() string {
+		t.Helper()
+		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN)
+		if code != 0 && code != 1 {
+			t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
+		}
+		return out
+	}
+
+	nano := time.Now().UnixNano()
+	repoID := strconv.FormatInt(600000000+nano%100000000, 10)
+	srv := newFake("2222222222222222222222222222222222222222")
+	t.Setenv("DIFFOTTER_GITHUB_APP_ID", "")
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
+
+	delFetch := fmt.Sprintf("cli-fetch-%d", nano)
+	record(delFetch, prPayload("opened", "2222222222222222222222222222222222222222", repoID))
+	snapID, _ := workerIDsForDelivery(t, runWorker(), delFetch)
+	snap, err := pgStore.GetSnapshot(ctx, snapID)
+	if err != nil {
+		t.Fatalf("GetSnapshot: %v", err)
+	}
+	if !snap.Complete || string(snap.Patch) != wantPatch || len(snap.IncompleteReasons) != 0 {
+		t.Fatalf("snapshot complete=%v patch=%q reasons=%v", snap.Complete, snap.Patch, snap.IncompleteReasons)
+	}
+	sum := sha256.Sum256([]byte(wantPatch))
+	if snap.PatchDigest != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("patch digest = %q", snap.PatchDigest)
+	}
+
+	delStale := fmt.Sprintf("cli-stale-%d", nano)
+	repoID2 := strconv.FormatInt(500000000+nano%100000000, 10)
+	record(delStale, prPayload("opened", "4444444444444444444444444444444444444444", repoID2))
+	out := runWorker()
+	if !strings.Contains(out, "delivery "+delStale+" event=pull_request action=review") || !strings.Contains(out, "stale=true") {
+		t.Fatalf("stale line missing in:\n%s", out)
+	}
+	repoRow, err := pgStore.GetRepositoryByProvider(ctx, 99, store.ID(repoID2))
+	if err != nil {
+		t.Fatalf("GetRepositoryByProvider: %v", err)
+	}
+	snaps, err := pgStore.ListSnapshots(ctx, repoRow.ID)
+	if err != nil {
+		t.Fatalf("ListSnapshots: %v", err)
+	}
+	if len(snaps) != 0 {
+		t.Fatalf("stale delivery created snapshots: %+v", snaps)
+	}
+}

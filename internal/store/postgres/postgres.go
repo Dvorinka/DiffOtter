@@ -236,11 +236,32 @@ func (s *Store) CreateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 		prNumber = sql.NullInt64{Int64: sn.PullRequestNumber, Valid: true}
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO snapshots (id, repository_id, pull_request_number, mode, base, head, patch_digest, complete, incomplete_reasons, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		sn.ID, sn.RepositoryID, prNumber, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Complete, reasons, sn.CreatedAt)
+		`INSERT INTO snapshots (id, repository_id, pull_request_number, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		sn.ID, sn.RepositoryID, prNumber, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create snapshot: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) UpdateSnapshot(ctx context.Context, sn *store.Snapshot) error {
+	if err := sn.Validate(); err != nil {
+		return err
+	}
+	reasons, err := json.Marshal(sn.IncompleteReasons)
+	if err != nil {
+		return fmt.Errorf("marshal incomplete reasons: %w", err)
+	}
+	var prNumber sql.NullInt64
+	if sn.PullRequestNumber != 0 {
+		prNumber = sql.NullInt64{Int64: sn.PullRequestNumber, Valid: true}
+	}
+	_, err = s.db.ExecContext(ctx,
+		`UPDATE snapshots SET pull_request_number=$1, mode=$2, base=$3, head=$4, patch_digest=$5, patch=$6, complete=$7, incomplete_reasons=$8 WHERE id=$9`,
+		prNumber, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.ID)
+	if err != nil {
+		return fmt.Errorf("update snapshot: %w", err)
 	}
 	return nil
 }
@@ -250,8 +271,8 @@ func (s *Store) GetSnapshot(ctx context.Context, id store.ID) (*store.Snapshot, 
 	var reasons []byte
 	var prNumber sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, repository_id, pull_request_number, mode, base, head, patch_digest, complete, incomplete_reasons, created_at FROM snapshots WHERE id=$1`,
-		id).Scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt)
+		`SELECT id, repository_id, pull_request_number, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at FROM snapshots WHERE id=$1`,
+		id).Scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Patch, &sn.Complete, &reasons, &sn.CreatedAt)
 	sn.PullRequestNumber = prNumber.Int64
 	if err == sql.ErrNoRows {
 		return nil, store.ErrNotFound
@@ -267,7 +288,7 @@ func (s *Store) GetSnapshot(ctx context.Context, id store.ID) (*store.Snapshot, 
 
 func (s *Store) ListSnapshots(ctx context.Context, repositoryID store.ID) ([]*store.Snapshot, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, repository_id, pull_request_number, mode, base, head, patch_digest, complete, incomplete_reasons, created_at FROM snapshots WHERE repository_id=$1 ORDER BY created_at`,
+		`SELECT id, repository_id, pull_request_number, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at FROM snapshots WHERE repository_id=$1 ORDER BY created_at`,
 		repositoryID)
 	if err != nil {
 		return nil, fmt.Errorf("list snapshots: %w", err)
@@ -278,7 +299,7 @@ func (s *Store) ListSnapshots(ctx context.Context, repositoryID store.ID) ([]*st
 		sn := &store.Snapshot{}
 		var reasons []byte
 		var prNumber sql.NullInt64
-		if err := rows.Scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt); err != nil {
+		if err := rows.Scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Patch, &sn.Complete, &reasons, &sn.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan snapshot: %w", err)
 		}
 		sn.PullRequestNumber = prNumber.Int64

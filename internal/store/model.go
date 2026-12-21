@@ -63,6 +63,7 @@ type Snapshot struct {
 	Base              string        `json:"base"`
 	Head              string        `json:"head"`
 	PatchDigest       string        `json:"patchDigest"`
+	Patch             []byte        `json:"-"`
 	Complete          bool          `json:"complete"`
 	IncompleteReasons []string      `json:"incompleteReasons,omitempty"`
 	CreatedAt         time.Time     `json:"createdAt"`
@@ -122,6 +123,7 @@ type Store interface {
 
 	// Snapshots
 	CreateSnapshot(ctx Context, s *Snapshot) error
+	UpdateSnapshot(ctx Context, s *Snapshot) error
 	GetSnapshot(ctx Context, id ID) (*Snapshot, error)
 	ListSnapshots(ctx Context, repositoryID ID) ([]*Snapshot, error)
 

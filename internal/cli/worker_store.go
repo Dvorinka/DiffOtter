@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,45 @@ const shadowWorkspaceName = "shadow"
 const shadowPolicyRevision = "shadow-v1"
 
 type postgresWorker struct {
-	store store.Store
+	store  store.Store
+	github *github.Client
+}
+
+func githubClientFromEnv(maxPatchBytes int64) (*github.Client, error) {
+	baseURL := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_API_URL"))
+	if baseURL == "" {
+		baseURL = github.DefaultAPIBaseURL
+	}
+	if appID := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_APP_ID")); appID != "" {
+		keyPEM := os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY")
+		if keyPEM == "" {
+			keyFile := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE"))
+			if keyFile == "" {
+				return nil, errors.New("DIFFOTTER_GITHUB_APP_PRIVATE_KEY or DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE is required when DIFFOTTER_GITHUB_APP_ID is set")
+			}
+			data, err := os.ReadFile(keyFile)
+			if err != nil {
+				return nil, fmt.Errorf("read GitHub App private key file: %w", err)
+			}
+			keyPEM = string(data)
+		}
+		key, err := github.ParseAppPrivateKey([]byte(keyPEM))
+		if err != nil {
+			return nil, err
+		}
+		source := &github.AppTokenSource{BaseURL: baseURL, AppID: appID, PrivateKey: key}
+		return &github.Client{BaseURL: baseURL, Token: source.Token, MaxPatchBytes: maxPatchBytes}, nil
+	}
+	if token := os.Getenv("DIFFOTTER_GITHUB_TOKEN"); token != "" {
+		return &github.Client{
+			BaseURL:       baseURL,
+			MaxPatchBytes: maxPatchBytes,
+			Token: func(context.Context, int64) (string, error) {
+				return token, nil
+			},
+		}, nil
+	}
+	return nil, nil
 }
 
 func (w *postgresWorker) ensureWorkspace(ctx context.Context) (*store.Workspace, error) {
@@ -71,15 +110,15 @@ func (w *postgresWorker) ensureRepository(ctx context.Context, installationID in
 	return r, nil
 }
 
-func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Delivery, plan *github.Plan) (store.ID, store.ID, error) {
+func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Delivery, plan *github.Plan) (store.ID, store.ID, string, error) {
 	event := plan.PullRequest
 	repo, err := w.ensureRepository(ctx, event.InstallationID, event.Repository, "selected")
 	if err != nil {
-		return "", "", fmt.Errorf("ensure repository: %w", err)
+		return "", "", "", fmt.Errorf("ensure repository: %w", err)
 	}
 	existing, err := w.store.ListSnapshots(ctx, repo.ID)
 	if err != nil {
-		return "", "", fmt.Errorf("list snapshots: %w", err)
+		return "", "", "", fmt.Errorf("list snapshots: %w", err)
 	}
 	var snap *store.Snapshot
 	for _, s := range existing {
@@ -88,36 +127,75 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Deliv
 			break
 		}
 	}
+
+	var fetchedPatch []byte
+	var fetchErr error
+	if w.github != nil {
+		owner, name, _ := strings.Cut(event.Repository.FullName, "/")
+		pull, fetchPullErr := w.github.FetchPull(ctx, event.InstallationID, owner, name, event.PullRequest.Number)
+		switch {
+		case fetchPullErr != nil:
+			fetchErr = fetchPullErr
+		case pull.HeadSHA != event.PullRequest.HeadSHA:
+			return "", "", " stale=true", nil
+		case pull.State != "open":
+			return "", "", " current=" + pull.State, nil
+		case pull.Draft:
+			return "", "", " current=draft", nil
+		default:
+			fetchedPatch, fetchErr = w.github.FetchPullPatch(ctx, event.InstallationID, owner, name, event.PullRequest.Number)
+		}
+	}
+
 	isNew := snap == nil
 	if isNew {
-		sum := sha256.Sum256(delivery.Body)
 		snap = &store.Snapshot{
 			RepositoryID:      repo.ID,
 			PullRequestNumber: int64(event.PullRequest.Number),
 			Mode:              snapshot.ModeBase,
 			Base:              event.PullRequest.BaseSHA,
 			Head:              event.PullRequest.HeadSHA,
-			PatchDigest:       "delivery-sha256:" + hex.EncodeToString(sum[:]),
-			Complete:          false,
-			IncompleteReasons: []string{"patch not fetched in shadow mode"},
+		}
+		if fetchedPatch != nil {
+			sum := sha256.Sum256(fetchedPatch)
+			snap.Patch = fetchedPatch
+			snap.PatchDigest = "sha256:" + hex.EncodeToString(sum[:])
+			snap.Complete = true
+		} else {
+			sum := sha256.Sum256(delivery.Body)
+			snap.PatchDigest = "delivery-sha256:" + hex.EncodeToString(sum[:])
+			reason := "patch not fetched in shadow mode"
+			if fetchErr != nil {
+				reason = "patch not fetched: " + fetchErr.Error()
+			}
+			snap.IncompleteReasons = []string{reason}
 		}
 		if err := w.store.CreateSnapshot(ctx, snap); err != nil {
-			return "", "", fmt.Errorf("create snapshot: %w", err)
+			return "", "", "", fmt.Errorf("create snapshot: %w", err)
 		}
 		for _, s := range existing {
 			if s.PullRequestNumber != int64(event.PullRequest.Number) {
 				continue
 			}
 			if err := w.supersedePending(ctx, s.ID); err != nil {
-				return "", "", err
+				return "", "", "", err
 			}
+		}
+	} else if fetchedPatch != nil && !snap.Complete {
+		sum := sha256.Sum256(fetchedPatch)
+		snap.Patch = fetchedPatch
+		snap.PatchDigest = "sha256:" + hex.EncodeToString(sum[:])
+		snap.Complete = true
+		snap.IncompleteReasons = nil
+		if err := w.store.UpdateSnapshot(ctx, snap); err != nil {
+			return "", "", "", fmt.Errorf("update snapshot: %w", err)
 		}
 	}
 	run, err := w.ensureRun(ctx, snap, isNew)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	return snap.ID, run.ID, nil
+	return snap.ID, run.ID, "", nil
 }
 
 func (w *postgresWorker) ensureRun(ctx context.Context, snap *store.Snapshot, isNew bool) (*store.Run, error) {
