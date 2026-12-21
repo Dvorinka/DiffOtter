@@ -9,13 +9,14 @@ import (
 	"strings"
 
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
 
 func printWorkerUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter worker --store <dir>",
+		"Usage: diffotter worker (--store <dir> | --dsn <dsn>)",
 		"",
-		"Read stored GitHub deliveries from --store and classify each into a",
+		"Read stored GitHub deliveries from --store or Postgres (--dsn) and classify each into a",
 		"review, ignore, or cancel action. Prints one line per delivery and a",
 		"summary. No GitHub API calls are made. Exit codes: 0 all deliveries",
 		"processed, 1 a delivery failed to plan, 2 invalid input or configuration.",
@@ -24,6 +25,7 @@ func printWorkerUsage(w io.Writer) {
 
 type workerConfig struct {
 	StoreDir string
+	DSN      string
 }
 
 func runWorker(args []string, stdout, stderr io.Writer) int {
@@ -31,13 +33,25 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
-	store, err := github.NewFileStore(cfg.StoreDir)
-	if err != nil {
-		printf(stderr, "diffotter: %v\n", err)
-		return 2
-	}
 	ctx := context.Background()
-	deliveries, err := store.List(ctx)
+	var deliveries []*github.Delivery
+	var err error
+	if cfg.DSN != "" {
+		pgStore, openErr := postgres.Open(cfg.DSN)
+		if openErr != nil {
+			printf(stderr, "diffotter: open postgres store: %s\n", redactedDSNError(openErr, cfg.DSN))
+			return 2
+		}
+		defer func() { _ = pgStore.Close() }()
+		deliveries, err = listPostgresDeliveries(ctx, pgStore)
+	} else {
+		fileStore, openErr := github.NewFileStore(cfg.StoreDir)
+		if openErr != nil {
+			printf(stderr, "diffotter: %v\n", openErr)
+			return 2
+		}
+		deliveries, err = fileStore.List(ctx)
+	}
 	if err != nil {
 		printf(stderr, "diffotter: list deliveries: %v\n", err)
 		return 1
@@ -76,6 +90,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { printWorkerUsage(stderr) }
 	storeDir := fs.String("store", "", "")
+	dsn := fs.String("dsn", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, 0
@@ -87,9 +102,10 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		return nil, 2
 	}
 	storeValue := strings.TrimSpace(*storeDir)
-	if storeValue == "" {
-		write(stderr, "diffotter: --store is required")
+	dsnValue := strings.TrimSpace(*dsn)
+	if msg := validateStoreFlags(storeValue, dsnValue); msg != "" {
+		write(stderr, "diffotter: "+msg)
 		return nil, 2
 	}
-	return &workerConfig{StoreDir: storeValue}, 0
+	return &workerConfig{StoreDir: storeValue, DSN: dsnValue}, 0
 }

@@ -17,7 +17,7 @@ The CLI should be useful from an ordinary checkout before a GitHub App is instal
 | `diffotter doctor` | Identify missing Git/provider configuration and connectivity issues, with opt-in online checks and redacted diagnostics. Implemented for local Git, worktree, policy, and provider configuration with text and JSON reports |
 | `diffotter eval --manifest <path>` | Run an offline evaluation manifest of pinned local Git cases and report matched, missed, unexpected, and errored cases |
 | `diffotter webhook serve` | Run the GitHub webhook ingress endpoint (`POST /v1/hooks/github`), verifying signatures and recording deliveries durably before acknowledgement. No GitHub API calls or writes |
-| `diffotter worker --store <dir>` | Read stored GitHub webhook deliveries from `--store` and classify each into a review, ignore, or cancel action. Prints one line per delivery and a summary. No GitHub API calls or writes |
+| `diffotter worker (--store <dir> \| --dsn <dsn>)` | Read stored GitHub webhook deliveries from `--store` or Postgres (`--dsn`) and classify each into a review, ignore, or cancel action. Prints one line per delivery and a summary. No GitHub API calls or writes |
 | `diffotter config validate` | Validate policy, report effective precedence with sources, and explain unrecognized or disallowed keys. Implemented for `.diffotter.json` or `--config <path>` with text and JSON reports |
 | `diffotter version` | Report the binary version and supported result schema versions |
 
@@ -153,19 +153,19 @@ Local limitations:
 
 ### Webhook ingress
 
-`diffotter webhook serve --store <dir> [--addr 127.0.0.1:8787] [--max-bytes 10485760]` runs a local HTTP ingress for signed GitHub webhook deliveries. `DIFFOTTER_GITHUB_WEBHOOK_SECRET` is required and is never accepted as a flag or printed. No GitHub API calls are made, no outbound requests are sent, and no checks or comments are written.
+`diffotter webhook serve (--store <dir> | --dsn <dsn>) [--addr 127.0.0.1:8787] [--max-bytes 10485760]` runs a local HTTP ingress for signed GitHub webhook deliveries. Exactly one of `--store` and `--dsn` is required; with `--dsn` deliveries are recorded in Postgres (schema applied beforehand) and the DSN is never printed. `DIFFOTTER_GITHUB_WEBHOOK_SECRET` is required and is never accepted as a flag or printed. No GitHub API calls are made, no outbound requests are sent, and no checks or comments are written.
 
 - The only route is `POST /v1/hooks/github`; other paths return 404 and other methods return 405 with `Allow: POST`.
 - Requests require `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` (`sha256=<hex>` HMAC-SHA256 over the raw body). `Content-Type` must be `application/json` when present; a missing content type is accepted. The body is capped at `--max-bytes` (default 10 MiB) and must be a JSON object without trailing data.
-- Deliveries are recorded durably before acknowledgement in `--store` as one private JSON file per delivery, keyed by the SHA-256 of the delivery ID. A new delivery returns `202 {"status":"accepted","deliveryId":"..."}`; a repeated delivery ID returns `200 {"status":"duplicate","deliveryId":"..."}` without a second file, including after a restart.
+- Deliveries are recorded durably before acknowledgement: in `--store` as one private JSON file per delivery, keyed by the SHA-256 of the delivery ID, or in Postgres with `--dsn` as one row per delivery ID (the row is the pending processing intent). A new delivery returns `202 {"status":"accepted","deliveryId":"..."}`; a repeated delivery ID returns `200 {"status":"duplicate","deliveryId":"..."}` without a second record, including after a restart.
 - Rejections return JSON `{"error":...}` with `Cache-Control: no-store`: `401 unauthorized` for missing, malformed, or invalid signatures, `400 invalid_request` for invalid headers, content type, or payload, `413 payload_too_large` for oversized bodies, `503 delivery_not_recorded` when the store fails, and `500 internal_error` for missing server configuration. Nothing is acknowledged when recording fails. Responses never echo the secret, request body, or store error.
 - Startup and shutdown lines go to stderr and name the listen address, store directory, and max body bytes. SIGINT and SIGTERM trigger a graceful shutdown. Exit 0 means a clean shutdown, 1 a listen or serve failure, 2 invalid input or configuration.
 
 ### Webhook worker
 
-`diffotter worker --store <dir>` reads stored deliveries from `--store` (the same directory used by `webhook serve`) and classifies each one with `PlanDelivery`. It prints one line per delivery (`delivery <id> event=<event> action=<action> reason=<reason>`) followed by a summary line (`processed <n> deliveries: <r> review, <i> ignore, <c> cancel`). No GitHub API calls are made and no outbound requests are sent.
+`diffotter worker (--store <dir> | --dsn <dsn>)` reads stored deliveries from `--store` (the same directory used by `webhook serve`) or from Postgres with `--dsn`, and classifies each one with `PlanDelivery`. It prints one line per delivery (`delivery <id> event=<event> action=<action> reason=<reason>`) followed by a summary line (`processed <n> deliveries: <r> review, <i> ignore, <c> cancel`). No GitHub API calls are made and no outbound requests are sent.
 
-- `--store` is required and must be a directory.
+- Exactly one of `--store` (must be a directory) and `--dsn` is required.
 - Deliveries are listed in deterministic order by delivery ID; leftover temporary files are ignored.
 - Each delivery is classified into `review` (open non-draft `opened`/`reopened`/`ready_for_review`/`synchronize` pull requests), `ignore` (all other supported events), or `cancel` (`deleted`/`suspend` installations). Unsupported event names are ignored with an explicit reason.
 - A delivery that fails to plan is reported on stderr and counted as failed; processing continues for the remaining deliveries.

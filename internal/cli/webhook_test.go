@@ -38,8 +38,10 @@ func TestWebhookCommandInputAndHelp(t *testing.T) {
 		{"help topic", []string{"help", "webhook"}, 0, "Usage: diffotter webhook", true},
 		{"help serve topic", []string{"help", "webhook", "serve"}, 0, "Usage: diffotter webhook serve", true},
 		{"missing secret", []string{"webhook", "serve", "--store", "deliveries"}, 2, webhookWebhookSecretEnv, false},
-		{"missing store", []string{"webhook", "serve"}, 2, "--store is required", false},
-		{"empty store", []string{"webhook", "serve", "--store="}, 2, "--store is required", false},
+		{"missing store", []string{"webhook", "serve"}, 2, "--store or --dsn is required", false},
+		{"empty store", []string{"webhook", "serve", "--store="}, 2, "--store or --dsn is required", false},
+		{"empty dsn", []string{"webhook", "serve", "--dsn="}, 2, "--store or --dsn is required", false},
+		{"store and dsn", []string{"webhook", "serve", "--store", "deliveries", "--dsn", "host=x"}, 2, "--store and --dsn are mutually exclusive", false},
 		{"empty addr", []string{"webhook", "serve", "--store", "deliveries", "--addr="}, 2, "--addr requires", false},
 		{"zero max bytes", []string{"webhook", "serve", "--store", "deliveries", "--max-bytes", "0"}, 2, "--max-bytes must be positive", false},
 		{"negative max bytes", []string{"webhook", "serve", "--store", "deliveries", "--max-bytes", "-1"}, 2, "--max-bytes must be positive", false},
@@ -77,6 +79,11 @@ func TestWebhookCommandInputAndHelp(t *testing.T) {
 	}
 	if strings.Contains(errOut, "test-secret") {
 		t.Fatalf("stderr leaked secret: %q", errOut)
+	}
+	badDSN := "host=127.0.0.1 port=1 user=x password=hunter2 dbname=x sslmode=disable connect_timeout=1"
+	code, out, errOut = runCLI(t, dir, "webhook", "serve", "--dsn", badDSN)
+	if code != 2 || out != "" || !strings.Contains(errOut, "open postgres store") || strings.Contains(errOut, "hunter2") {
+		t.Fatalf("bad dsn: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }
 

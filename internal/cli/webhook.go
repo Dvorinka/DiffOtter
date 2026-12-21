@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
 
 const webhookWebhookSecretEnv = "DIFFOTTER_GITHUB_WEBHOOK_SECRET"
@@ -31,11 +32,11 @@ func printWebhookUsage(w io.Writer) {
 
 func printWebhookServeUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter webhook serve --store <dir> [--addr 127.0.0.1:8787] [--max-bytes 10485760]",
+		"Usage: diffotter webhook serve (--store <dir> | --dsn <dsn>) [--addr 127.0.0.1:8787] [--max-bytes 10485760]",
 		"",
 		"Run the GitHub webhook ingress on POST /v1/hooks/github. Deliveries are",
 		"verified with DIFFOTTER_GITHUB_WEBHOOK_SECRET and recorded durably in the",
-		"store directory before acknowledgement. No GitHub API calls are made.",
+		"store directory or Postgres database before acknowledgement. No GitHub API calls are made.",
 		"Exit codes: 0 clean shutdown, 1 listen or serve failure, 2 invalid input or configuration.",
 	)
 }
@@ -43,6 +44,7 @@ func printWebhookServeUsage(w io.Writer) {
 type webhookServeConfig struct {
 	Addr     string
 	StoreDir string
+	DSN      string
 	MaxBytes int64
 	Secret   []byte
 }
@@ -75,10 +77,24 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
-	store, err := github.NewFileStore(cfg.StoreDir)
-	if err != nil {
-		printf(stderr, "diffotter: %v\n", err)
-		return 2
+	var deliveryStore github.DeliveryStore
+	storeLabel := cfg.StoreDir
+	if cfg.DSN != "" {
+		pgStore, err := postgres.Open(cfg.DSN)
+		if err != nil {
+			printf(stderr, "diffotter: open postgres store: %s\n", redactedDSNError(err, cfg.DSN))
+			return 2
+		}
+		defer func() { _ = pgStore.Close() }()
+		deliveryStore = postgresDeliveryStore{store: pgStore}
+		storeLabel = "postgres"
+	} else {
+		fileStore, err := github.NewFileStore(cfg.StoreDir)
+		if err != nil {
+			printf(stderr, "diffotter: %v\n", err)
+			return 2
+		}
+		deliveryStore = fileStore
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -90,9 +106,9 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 	printf(
 		stderr,
 		"diffotter: GitHub webhook ingress listening on http://%s/v1/hooks/github (store %s, max body %d bytes)\n",
-		ln.Addr().String(), cfg.StoreDir, cfg.MaxBytes,
+		ln.Addr().String(), storeLabel, cfg.MaxBytes,
 	)
-	handler := &github.Handler{Secret: cfg.Secret, MaxBytes: cfg.MaxBytes, Store: store}
+	handler := &github.Handler{Secret: cfg.Secret, MaxBytes: cfg.MaxBytes, Store: deliveryStore}
 	return serveWebhook(ctx, ln, handler, stderr)
 }
 
@@ -103,6 +119,7 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 
 	addr := fs.String("addr", "127.0.0.1:8787", "")
 	storeDir := fs.String("store", "", "")
+	dsn := fs.String("dsn", "", "")
 	maxBytes := fs.Int64("max-bytes", github.DefaultMaxWebhookBytes, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -120,8 +137,9 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 		return nil, 2
 	}
 	storeValue := strings.TrimSpace(*storeDir)
-	if storeValue == "" {
-		write(stderr, "diffotter: --store is required")
+	dsnValue := strings.TrimSpace(*dsn)
+	if msg := validateStoreFlags(storeValue, dsnValue); msg != "" {
+		write(stderr, "diffotter: "+msg)
 		return nil, 2
 	}
 	if *maxBytes <= 0 {
@@ -136,6 +154,7 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 	return &webhookServeConfig{
 		Addr:     addrValue,
 		StoreDir: storeValue,
+		DSN:      dsnValue,
 		MaxBytes: *maxBytes,
 		Secret:   []byte(secret),
 	}, 0
