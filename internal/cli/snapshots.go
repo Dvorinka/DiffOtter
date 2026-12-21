@@ -18,7 +18,8 @@ func printSnapshotsUsage(w io.Writer) {
 		"",
 		"List snapshots stored by `worker --dsn` in the shadow workspace, newest",
 		"head per pull request marked latest=true. Each line shows the snapshot",
-		"completeness, incomplete reasons, and latest run state. Read-only; no",
+		"completeness, incomplete reasons, and latest run state, followed by the",
+		"latest run's findings indented underneath. Read-only; no",
 		"GitHub API calls are made. Exit codes: 0 listed, 1 a store read failed,",
 		"2 invalid input or configuration.",
 	)
@@ -91,21 +92,46 @@ func runSnapshots(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			runState := "none"
+			var findings []*store.Finding
 			if len(runs) > 0 {
-				runState = string(runs[len(runs)-1].State)
+				latestRun := runs[len(runs)-1]
+				runState = string(latestRun.State)
+				findings, err = pgStore.ListFindings(ctx, latestRun.ID)
+				if err != nil {
+					printf(stderr, "diffotter: list findings: %v\n", err)
+					return 1
+				}
 			}
-			line := fmt.Sprintf("snapshot %s repo=%s pr=%d head=%s complete=%t latest=%t run=%s",
+			line := fmt.Sprintf("snapshot %s repo=%s pr=%d head=%s complete=%t latest=%t run=%s findings=%d",
 				s.ID, repo.FullName, s.PullRequestNumber, shortSHA(s.Head), s.Complete,
-				latestByPR[s.PullRequestNumber] == s.ID, runState)
+				latestByPR[s.PullRequestNumber] == s.ID, runState, len(findings))
 			if len(s.IncompleteReasons) > 0 {
 				line += fmt.Sprintf(" reasons=[%s]", strings.Join(s.IncompleteReasons, ";"))
 			}
 			write(stdout, line)
+			for _, f := range findings {
+				write(stdout, formatFinding(f))
+			}
 			count++
 		}
 	}
 	write(stdout, fmt.Sprintf("diffotter: processed %d snapshots", count))
 	return 0
+}
+
+func formatFinding(f *store.Finding) string {
+	path := "-"
+	side := "-"
+	lines := "-"
+	if len(f.Evidence) > 0 {
+		ev := f.Evidence[0]
+		path = ev.Path
+		side = string(ev.Side)
+		lines = fmt.Sprintf("%d-%d", ev.StartLine, ev.EndLine)
+	}
+	line := fmt.Sprintf("  finding severity=%s category=%s path=%s side=%s lines=%s suppressed=%t message=%s",
+		f.Severity, f.Category, path, side, lines, f.Suppressed, f.Message)
+	return line
 }
 
 func shortSHA(sha string) string {

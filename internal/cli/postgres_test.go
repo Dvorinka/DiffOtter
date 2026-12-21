@@ -459,14 +459,26 @@ func TestSnapshotsListsLatestAndHistorical(t *testing.T) {
 	if err := pgStore.CreateRun(ctx, newRun); err != nil {
 		t.Fatalf("CreateRun new: %v", err)
 	}
+	finding := &store.Finding{
+		RunID:      newRun.ID,
+		Severity:   review.SeverityError,
+		Category:   "secret",
+		Message:    "hardcoded credential",
+		Evidence:   []review.Evidence{{Path: "a.txt", Side: review.SideNew, StartLine: 2, EndLine: 2}},
+		Suppressed: false,
+	}
+	if err := pgStore.RecordFinding(ctx, finding); err != nil {
+		t.Fatalf("RecordFinding: %v", err)
+	}
 
 	code, out, errOut := runCLI(t, t.TempDir(), "snapshots", "--dsn", testPostgresDSN)
 	if code != 0 {
 		t.Fatalf("snapshots: code=%d stderr=%q stdout=%q", code, errOut, out)
 	}
 	for _, want := range []string{
-		fmt.Sprintf("snapshot %s repo=octo/listed pr=%d head=222222222222 complete=false latest=false run=superseded reasons=[patch not fetched in shadow mode]", oldSnap.ID, prNumber),
-		fmt.Sprintf("snapshot %s repo=octo/listed pr=%d head=333333333333 complete=true latest=true run=pending", newSnap.ID, prNumber),
+		fmt.Sprintf("snapshot %s repo=octo/listed pr=%d head=222222222222 complete=false latest=false run=superseded findings=0 reasons=[patch not fetched in shadow mode]", oldSnap.ID, prNumber),
+		fmt.Sprintf("snapshot %s repo=octo/listed pr=%d head=333333333333 complete=true latest=true run=pending findings=1", newSnap.ID, prNumber),
+		"finding severity=error category=secret path=a.txt side=new lines=2-2 suppressed=false message=hardcoded credential",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("stdout missing %q:\n%s", want, out)
