@@ -27,6 +27,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runWebhook(args[1:], stdout, stderr)
 	case "worker":
 		return runWorker(args[1:], stdout, stderr)
+	case "snapshots":
+		return runSnapshots(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -62,6 +64,7 @@ func printUsage(w io.Writer) {
 		"  eval     Run an offline evaluation manifest of pinned local cases",
 		"  webhook  Run the GitHub webhook ingress endpoint",
 		"  worker   Classify stored GitHub deliveries",
+		"  snapshots List stored snapshots with latest run state",
 		"  version  Print the version and supported result schema versions",
 		"",
 		`Run "diffotter <command> --help" for command options.`,
@@ -98,6 +101,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "worker":
 		printWorkerUsage(stdout)
+		return 0
+	case "snapshots":
+		printSnapshotsUsage(stdout)
 		return 0
 	case "version":
 		printVersionUsage(stdout)

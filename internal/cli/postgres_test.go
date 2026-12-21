@@ -17,6 +17,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -323,4 +324,117 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 	if len(snaps) != 0 {
 		t.Fatalf("stale delivery created snapshots: %+v", snaps)
 	}
+}
+
+func TestSnapshotsCommandInput(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		args []string
+		code int
+		want string
+	}{
+		{"missing dsn", []string{"snapshots"}, 2, "--dsn is required"},
+		{"empty dsn", []string{"snapshots", "--dsn="}, 2, "--dsn is required"},
+		{"extra argument", []string{"snapshots", "--dsn", "x", "extra"}, 2, "unexpected argument"},
+		{"bad flag", []string{"snapshots", "--nope"}, 2, "flag provided but not defined"},
+		{"help", []string{"snapshots", "--help"}, 0, "Usage: diffotter snapshots"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, errOut := runCLI(t, dir, tc.args...)
+			if code != tc.code {
+				t.Fatalf("code = %d, want %d, stdout=%q stderr=%q", code, tc.code, out, errOut)
+			}
+			if !strings.Contains(out+errOut, tc.want) {
+				t.Fatalf("output=%q stderr=%q missing %q", out, errOut, tc.want)
+			}
+		})
+	}
+	badDSN := "host=127.0.0.1 port=1 user=x password=hunter2 dbname=x sslmode=disable connect_timeout=1"
+	code, out, errOut := runCLI(t, dir, "snapshots", "--dsn", badDSN)
+	if code != 2 || out != "" || !strings.Contains(errOut, "open postgres store") || strings.Contains(errOut, "hunter2") {
+		t.Fatalf("bad dsn: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+}
+
+func TestSnapshotsListsLatestAndHistorical(t *testing.T) {
+	pgStore := openTestPostgres(t)
+	ctx := context.Background()
+	ws := &store.Workspace{Name: "shadow"}
+	// Reuse the worker-created shadow workspace when present.
+	found := false
+	for _, existing := range mustListWorkspaces(t, pgStore) {
+		if existing.Name == "shadow" {
+			ws = existing
+			found = true
+			break
+		}
+	}
+	if !found {
+		if err := pgStore.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatalf("CreateWorkspace: %v", err)
+		}
+	}
+	nano := time.Now().UnixNano()
+	repo := &store.Repository{
+		WorkspaceID:         ws.ID,
+		InstallationID:      99,
+		ProviderRepository:  store.ID(strconv.FormatInt(400000000+nano%100000000, 10)),
+		Owner:               "octo",
+		Name:                "listed",
+		FullName:            "octo/listed",
+		RepositorySelection: "selected",
+	}
+	if err := pgStore.CreateRepository(ctx, repo); err != nil {
+		t.Fatalf("CreateRepository: %v", err)
+	}
+	prNumber := int64(2000000 + nano%100000000)
+	oldSnap := &store.Snapshot{
+		RepositoryID: repo.ID, PullRequestNumber: prNumber, Mode: snapshot.ModeBase,
+		Base: "1111111111111111111111111111111111111111", Head: "2222222222222222222222222222222222222222",
+		PatchDigest: "delivery-sha256:old", Complete: false,
+		IncompleteReasons: []string{"patch not fetched in shadow mode"},
+	}
+	if err := pgStore.CreateSnapshot(ctx, oldSnap); err != nil {
+		t.Fatalf("CreateSnapshot old: %v", err)
+	}
+	oldRun := &store.Run{SnapshotID: oldSnap.ID, PolicyRevision: "shadow-v1", State: review.StateSuperseded, Verdict: review.VerdictUnknown}
+	if err := pgStore.CreateRun(ctx, oldRun); err != nil {
+		t.Fatalf("CreateRun old: %v", err)
+	}
+	newSnap := &store.Snapshot{
+		RepositoryID: repo.ID, PullRequestNumber: prNumber, Mode: snapshot.ModeBase,
+		Base: "1111111111111111111111111111111111111111", Head: "3333333333333333333333333333333333333333",
+		PatchDigest: "sha256:new", Patch: []byte("diff --git a/a.go b/a.go\n"), Complete: true,
+	}
+	if err := pgStore.CreateSnapshot(ctx, newSnap); err != nil {
+		t.Fatalf("CreateSnapshot new: %v", err)
+	}
+	newRun := &store.Run{SnapshotID: newSnap.ID, PolicyRevision: "shadow-v1", State: review.StatePending, Verdict: review.VerdictUnknown}
+	if err := pgStore.CreateRun(ctx, newRun); err != nil {
+		t.Fatalf("CreateRun new: %v", err)
+	}
+
+	code, out, errOut := runCLI(t, t.TempDir(), "snapshots", "--dsn", testPostgresDSN)
+	if code != 0 {
+		t.Fatalf("snapshots: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("snapshot %s repo=octo/listed pr=%d head=222222222222 complete=false latest=false run=superseded reasons=[patch not fetched in shadow mode]", oldSnap.ID, prNumber),
+		fmt.Sprintf("snapshot %s repo=octo/listed pr=%d head=333333333333 complete=true latest=true run=pending", newSnap.ID, prNumber),
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("stdout missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func mustListWorkspaces(t *testing.T, s *postgres.Store) []*store.Workspace {
+	t.Helper()
+	workspaces, err := s.ListWorkspaces(context.Background())
+	if err != nil {
+		t.Fatalf("ListWorkspaces: %v", err)
+	}
+	return workspaces
 }

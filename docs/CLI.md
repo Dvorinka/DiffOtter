@@ -18,6 +18,7 @@ The CLI should be useful from an ordinary checkout before a GitHub App is instal
 | `diffotter eval --manifest <path>` | Run an offline evaluation manifest of pinned local Git cases and report matched, missed, unexpected, and errored cases |
 | `diffotter webhook serve` | Run the GitHub webhook ingress endpoint (`POST /v1/hooks/github`), verifying signatures and recording deliveries durably before acknowledgement. No GitHub API calls or writes |
 | `diffotter worker (--store <dir> \| --dsn <dsn>)` | Read stored GitHub webhook deliveries from `--store` or Postgres (`--dsn`) and classify each into a review, ignore, or cancel action. Prints one line per delivery and a summary. No GitHub API calls or writes |
+| `diffotter snapshots --dsn <dsn>` | List snapshots stored by `worker --dsn` with completeness, incomplete reasons, latest run state, and latest-vs-historical marking per pull request. Read-only |
 | `diffotter config validate` | Validate policy, report effective precedence with sources, and explain unrecognized or disallowed keys. Implemented for `.diffotter.json` or `--config <path>` with text and JSON reports |
 | `diffotter version` | Report the binary version and supported result schema versions |
 
@@ -25,7 +26,7 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 
 ## Local implementation
 
-`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, `diffotter doctor`, `diffotter eval`, `diffotter webhook serve`, `diffotter worker`, and `diffotter version` are implemented. `review --pr` and `status` remain proposed.
+`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, `diffotter doctor`, `diffotter eval`, `diffotter webhook serve`, `diffotter worker`, `diffotter snapshots`, and `diffotter version` are implemented. `review --pr` and `status` remain proposed.
 
 - `diff` captures unstaged tracked changes; `--staged` captures the index against HEAD, including staged new files on an unborn branch; `--base <ref>` captures committed HEAD against its merge base with the locally resolved ref. `--staged` and `--base` are mutually exclusive. Path filters follow `--` and are passed to Git as pathspec arguments without a shell.
 - The snapshot model records source, mode, repository root, base and head commits, a SHA-256 patch digest, completeness, incomplete reasons, and per-file status and line counts. Working tree and staged snapshots on an unborn branch use the empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904` as base and leave head empty.
@@ -170,6 +171,10 @@ Local limitations:
 - Each delivery is classified into `review` (open non-draft `opened`/`reopened`/`ready_for_review`/`synchronize` pull requests), `ignore` (all other supported events), or `cancel` (`deleted`/`suspend` installations). Unsupported event names are ignored with an explicit reason.
 - A delivery that fails to plan is reported on stderr and counted as failed; processing continues for the remaining deliveries.
 - Exit 0 means every delivery was planned, 1 means at least one delivery failed to plan, 2 means invalid input or configuration.
+
+### Snapshots
+
+`diffotter snapshots --dsn <dsn>` lists snapshots stored by `worker --dsn` in the `shadow` workspace, one line per snapshot followed by a summary (`processed <n> snapshots`). Each line shows the repository, pull request number, short head SHA, completeness, latest run state (`pending`, `superseded`, `canceled`, `incomplete`, `failed`, `completed`, or `none`), incomplete reasons when present, and whether the snapshot is the latest head for its pull request (`latest=true`) or historical (`latest=false`). Exit 0 means listed, 1 means a store read failed, 2 means invalid input or configuration.
 
 Review result validation, parser behavior, and machine-output invariants are in [Architecture](ARCHITECTURE.md#implemented-result-contract). The local review engine and provider boundary are also documented there.
 

@@ -1,0 +1,116 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/Dvorinka/DiffOtter/internal/store"
+	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
+)
+
+func printSnapshotsUsage(w io.Writer) {
+	write(w,
+		"Usage: diffotter snapshots --dsn <dsn>",
+		"",
+		"List snapshots stored by `worker --dsn` in the shadow workspace, newest",
+		"head per pull request marked latest=true. Each line shows the snapshot",
+		"completeness, incomplete reasons, and latest run state. Read-only; no",
+		"GitHub API calls are made. Exit codes: 0 listed, 1 a store read failed,",
+		"2 invalid input or configuration.",
+	)
+}
+
+func runSnapshots(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("snapshots", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { printSnapshotsUsage(stderr) }
+	dsn := fs.String("dsn", "", "")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		printf(stderr, "diffotter: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	dsnValue := strings.TrimSpace(*dsn)
+	if dsnValue == "" {
+		write(stderr, "diffotter: --dsn is required")
+		return 2
+	}
+	pgStore, err := postgres.Open(dsnValue)
+	if err != nil {
+		printf(stderr, "diffotter: open postgres store: %s\n", redactedDSNError(err, dsnValue))
+		return 2
+	}
+	defer func() { _ = pgStore.Close() }()
+
+	ctx := context.Background()
+	workspaces, err := pgStore.ListWorkspaces(ctx)
+	if err != nil {
+		printf(stderr, "diffotter: list workspaces: %v\n", err)
+		return 1
+	}
+	var shadow *store.Workspace
+	for _, ws := range workspaces {
+		if ws.Name == shadowWorkspaceName {
+			shadow = ws
+			break
+		}
+	}
+	if shadow == nil {
+		write(stdout, "diffotter: processed 0 snapshots")
+		return 0
+	}
+	repos, err := pgStore.ListRepositories(ctx, shadow.ID)
+	if err != nil {
+		printf(stderr, "diffotter: list repositories: %v\n", err)
+		return 1
+	}
+	count := 0
+	for _, repo := range repos {
+		snapshots, err := pgStore.ListSnapshots(ctx, repo.ID)
+		if err != nil {
+			printf(stderr, "diffotter: list snapshots: %v\n", err)
+			return 1
+		}
+		latestByPR := make(map[int64]store.ID)
+		for _, s := range snapshots {
+			latestByPR[s.PullRequestNumber] = s.ID
+		}
+		for _, s := range snapshots {
+			runs, err := pgStore.ListRunsBySnapshot(ctx, s.ID)
+			if err != nil {
+				printf(stderr, "diffotter: list runs: %v\n", err)
+				return 1
+			}
+			runState := "none"
+			if len(runs) > 0 {
+				runState = string(runs[len(runs)-1].State)
+			}
+			line := fmt.Sprintf("snapshot %s repo=%s pr=%d head=%s complete=%t latest=%t run=%s",
+				s.ID, repo.FullName, s.PullRequestNumber, shortSHA(s.Head), s.Complete,
+				latestByPR[s.PullRequestNumber] == s.ID, runState)
+			if len(s.IncompleteReasons) > 0 {
+				line += fmt.Sprintf(" reasons=[%s]", strings.Join(s.IncompleteReasons, ";"))
+			}
+			write(stdout, line)
+			count++
+		}
+	}
+	write(stdout, fmt.Sprintf("diffotter: processed %d snapshots", count))
+	return 0
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
