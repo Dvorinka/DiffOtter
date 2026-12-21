@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -114,5 +116,102 @@ func TestWorkerPostgresDSNClassifies(t *testing.T) {
 	want := "delivery " + deliveryID + " event=pull_request action=review"
 	if !strings.Contains(out, want) {
 		t.Fatalf("stdout=%q missing %q (code=%d stderr=%q)", out, want, code, errOut)
+	}
+}
+
+var workerLineIDs = regexp.MustCompile(`snapshot=(\S+) run=(\S+)`)
+
+func workerIDsForDelivery(t *testing.T, out, deliveryID string) (store.ID, store.ID) {
+	t.Helper()
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, "delivery "+deliveryID+" ") {
+			continue
+		}
+		m := workerLineIDs.FindStringSubmatch(line)
+		if m == nil {
+			t.Fatalf("line %q missing snapshot/run ids", line)
+		}
+		return store.ID(m[1]), store.ID(m[2])
+	}
+	t.Fatalf("stdout missing delivery %q:\n%s", deliveryID, out)
+	return "", ""
+}
+
+func TestWorkerPostgresPersistsSupersedesAndCancels(t *testing.T) {
+	pgStore := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	prNumber := int(nano%1000000000) + 1000000
+	repoID := int64(800000000 + nano%100000000)
+	head1 := "2222222222222222222222222222222222222222"
+	head2 := "3333333333333333333333333333333333333333"
+	prPayload := func(action, head string) []byte {
+		return []byte(fmt.Sprintf(`{"action":%q,"installation":{"id":99},"repository":{"id":%d,"full_name":"octo/example"},"pull_request":{"number":%d,"state":"open","draft":false,"merged":false,"base":{"ref":"main","sha":"1111111111111111111111111111111111111111"},"head":{"ref":"feature","sha":%q}}}`, action, repoID, prNumber, head))
+	}
+	record := func(event, deliveryID string, body []byte) {
+		t.Helper()
+		if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: event, DeliveryID: deliveryID, Body: body}); err != nil {
+			t.Fatalf("RecordDelivery %s: %v", deliveryID, err)
+		}
+	}
+	runWorker := func() string {
+		t.Helper()
+		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN)
+		if code != 0 && code != 1 {
+			t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
+		}
+		return out
+	}
+
+	del1 := fmt.Sprintf("cli-w1-%d", nano)
+	record("pull_request", del1, prPayload("opened", head1))
+	snap1, run1 := workerIDsForDelivery(t, runWorker(), del1)
+
+	snap2, run2 := workerIDsForDelivery(t, runWorker(), del1)
+	if snap1 != snap2 || run1 != run2 {
+		t.Fatalf("retry duplicated work: first (%s,%s), second (%s,%s)", snap1, run1, snap2, run2)
+	}
+	gotRun, err := pgStore.GetRun(ctx, run1)
+	if err != nil {
+		t.Fatalf("GetRun %s: %v", run1, err)
+	}
+	if gotRun.State != review.StatePending {
+		t.Fatalf("run state = %q, want pending", gotRun.State)
+	}
+	gotSnap, err := pgStore.GetSnapshot(ctx, snap1)
+	if err != nil {
+		t.Fatalf("GetSnapshot %s: %v", snap1, err)
+	}
+	if gotSnap.Complete || gotSnap.Head != head1 || gotSnap.PullRequestNumber != int64(prNumber) || len(gotSnap.IncompleteReasons) != 1 {
+		t.Fatalf("snapshot = %+v", gotSnap)
+	}
+
+	del2 := fmt.Sprintf("cli-w2-%d", nano)
+	record("pull_request", del2, prPayload("synchronize", head2))
+	snap3, run3 := workerIDsForDelivery(t, runWorker(), del2)
+	if snap3 == snap1 || run3 == run1 {
+		t.Fatalf("new head reused old snapshot/run: (%s,%s)", snap3, run3)
+	}
+	oldRun, err := pgStore.GetRun(ctx, run1)
+	if err != nil {
+		t.Fatalf("GetRun old: %v", err)
+	}
+	if oldRun.State != review.StateSuperseded {
+		t.Fatalf("old run state = %q, want superseded", oldRun.State)
+	}
+
+	del3 := fmt.Sprintf("cli-w3-%d", nano)
+	cancelBody := []byte(fmt.Sprintf(`{"action":"deleted","installation":{"id":99},"repository_selection":"selected","repositories":[{"id":%d,"full_name":"octo/example"}]}`, repoID))
+	record("installation", del3, cancelBody)
+	out := runWorker()
+	if !strings.Contains(out, "delivery "+del3+" event=installation action=cancel") || !strings.Contains(out, "canceled=1") {
+		t.Fatalf("cancel line missing in:\n%s", out)
+	}
+	newRun, err := pgStore.GetRun(ctx, run3)
+	if err != nil {
+		t.Fatalf("GetRun new: %v", err)
+	}
+	if newRun.State != review.StateCanceled {
+		t.Fatalf("new run state = %q, want canceled", newRun.State)
 	}
 }

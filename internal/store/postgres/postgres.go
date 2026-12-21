@@ -231,10 +231,14 @@ func (s *Store) CreateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 	if err != nil {
 		return fmt.Errorf("marshal incomplete reasons: %w", err)
 	}
+	var prNumber sql.NullInt64
+	if sn.PullRequestNumber != 0 {
+		prNumber = sql.NullInt64{Int64: sn.PullRequestNumber, Valid: true}
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO snapshots (id, repository_id, mode, base, head, patch_digest, complete, incomplete_reasons, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		sn.ID, sn.RepositoryID, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Complete, reasons, sn.CreatedAt)
+		`INSERT INTO snapshots (id, repository_id, pull_request_number, mode, base, head, patch_digest, complete, incomplete_reasons, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		sn.ID, sn.RepositoryID, prNumber, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Complete, reasons, sn.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create snapshot: %w", err)
 	}
@@ -244,9 +248,11 @@ func (s *Store) CreateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 func (s *Store) GetSnapshot(ctx context.Context, id store.ID) (*store.Snapshot, error) {
 	sn := &store.Snapshot{}
 	var reasons []byte
+	var prNumber sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, repository_id, mode, base, head, patch_digest, complete, incomplete_reasons, created_at FROM snapshots WHERE id=$1`,
-		id).Scan(&sn.ID, &sn.RepositoryID, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt)
+		`SELECT id, repository_id, pull_request_number, mode, base, head, patch_digest, complete, incomplete_reasons, created_at FROM snapshots WHERE id=$1`,
+		id).Scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt)
+	sn.PullRequestNumber = prNumber.Int64
 	if err == sql.ErrNoRows {
 		return nil, store.ErrNotFound
 	}
@@ -261,7 +267,7 @@ func (s *Store) GetSnapshot(ctx context.Context, id store.ID) (*store.Snapshot, 
 
 func (s *Store) ListSnapshots(ctx context.Context, repositoryID store.ID) ([]*store.Snapshot, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, repository_id, mode, base, head, patch_digest, complete, incomplete_reasons, created_at FROM snapshots WHERE repository_id=$1 ORDER BY created_at`,
+		`SELECT id, repository_id, pull_request_number, mode, base, head, patch_digest, complete, incomplete_reasons, created_at FROM snapshots WHERE repository_id=$1 ORDER BY created_at`,
 		repositoryID)
 	if err != nil {
 		return nil, fmt.Errorf("list snapshots: %w", err)
@@ -271,9 +277,11 @@ func (s *Store) ListSnapshots(ctx context.Context, repositoryID store.ID) ([]*st
 	for rows.Next() {
 		sn := &store.Snapshot{}
 		var reasons []byte
-		if err := rows.Scan(&sn.ID, &sn.RepositoryID, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt); err != nil {
+		var prNumber sql.NullInt64
+		if err := rows.Scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan snapshot: %w", err)
 		}
+		sn.PullRequestNumber = prNumber.Int64
 		if err := json.Unmarshal(reasons, &sn.IncompleteReasons); err != nil {
 			return nil, fmt.Errorf("unmarshal incomplete reasons: %w", err)
 		}
@@ -319,6 +327,32 @@ func (s *Store) GetRun(ctx context.Context, id store.ID) (*store.Run, error) {
 		r.CompletedAt = &completedAt.Time
 	}
 	return r, nil
+}
+
+func (s *Store) ListRunsBySnapshot(ctx context.Context, snapshotID store.ID) ([]*store.Run, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, snapshot_id, policy_revision, state, verdict, created_at, completed_at FROM runs WHERE snapshot_id=$1 ORDER BY created_at`,
+		snapshotID)
+	if err != nil {
+		return nil, fmt.Errorf("list runs by snapshot: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*store.Run
+	for rows.Next() {
+		r := &store.Run{}
+		var completedAt sql.NullTime
+		if err := rows.Scan(&r.ID, &r.SnapshotID, &r.PolicyRevision, &r.State, &r.Verdict, &r.CreatedAt, &completedAt); err != nil {
+			return nil, fmt.Errorf("scan run: %w", err)
+		}
+		if completedAt.Valid {
+			r.CompletedAt = &completedAt.Time
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate runs: %w", err)
+	}
+	return out, nil
 }
 
 func (s *Store) UpdateRunState(ctx context.Context, id store.ID, state review.State, verdict review.Verdict) error {

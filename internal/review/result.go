@@ -23,10 +23,12 @@ func SupportedSchemaVersions() []int {
 type State string
 
 const (
+	StatePending    State = "pending"
 	StateCompleted  State = "completed"
 	StateIncomplete State = "incomplete"
 	StateFailed     State = "failed"
 	StateSuperseded State = "superseded"
+	StateCanceled   State = "canceled"
 )
 
 // Verdict is the policy conclusion of a completed review.
@@ -335,14 +337,14 @@ func validSnapshotMode(mode snapshot.Mode) bool {
 
 func validState(state State) bool {
 	switch state {
-	case StateCompleted, StateIncomplete, StateFailed, StateSuperseded:
+	case StatePending, StateCompleted, StateIncomplete, StateFailed, StateSuperseded, StateCanceled:
 		return true
 	default:
 		return false
 	}
 }
 
-// Valid reports whether the state is completed, incomplete, failed, or superseded.
+// Valid reports whether the state is pending, completed, incomplete, failed, superseded, or canceled.
 func (s State) Valid() bool {
 	return validState(s)
 }

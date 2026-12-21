@@ -58,6 +58,7 @@ type Delivery struct {
 type Snapshot struct {
 	ID                ID            `json:"id"`
 	RepositoryID      ID            `json:"repositoryId"`
+	PullRequestNumber int64         `json:"pullRequestNumber,omitempty"`
 	Mode              snapshot.Mode `json:"mode"`
 	Base              string        `json:"base"`
 	Head              string        `json:"head"`
@@ -127,6 +128,7 @@ type Store interface {
 	// Runs
 	CreateRun(ctx Context, r *Run) error
 	GetRun(ctx Context, id ID) (*Run, error)
+	ListRunsBySnapshot(ctx Context, snapshotID ID) ([]*Run, error)
 	UpdateRunState(ctx Context, id ID, state review.State, verdict review.Verdict) error
 
 	// Findings

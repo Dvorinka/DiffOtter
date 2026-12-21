@@ -242,6 +242,14 @@ func TestStoreSnapshotRunFindingLifecycle(t *testing.T) {
 		t.Fatalf("run = %+v", gotRun)
 	}
 
+	runsBySnapshot, err := s.ListRunsBySnapshot(ctx, sn.ID)
+	if err != nil {
+		t.Fatalf("ListRunsBySnapshot: %v", err)
+	}
+	if len(runsBySnapshot) != 1 || runsBySnapshot[0].ID != run.ID {
+		t.Fatalf("runs by snapshot = %+v, want the created run", runsBySnapshot)
+	}
+
 	if err := s.UpdateRunState(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown); err != nil {
 		t.Fatalf("UpdateRunState: %v", err)
 	}

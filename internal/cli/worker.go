@@ -17,8 +17,10 @@ func printWorkerUsage(w io.Writer) {
 		"Usage: diffotter worker (--store <dir> | --dsn <dsn>)",
 		"",
 		"Read stored GitHub deliveries from --store or Postgres (--dsn) and classify each into a",
-		"review, ignore, or cancel action. Prints one line per delivery and a",
-		"summary. No GitHub API calls are made. Exit codes: 0 all deliveries",
+		"review, ignore, or cancel action. With --dsn, review deliveries persist an",
+		"incomplete snapshot and pending run (superseding stale heads for the same",
+		"pull request) and cancel deliveries cancel pending runs. Prints one line",
+		"per delivery and a summary. No GitHub API calls are made. Exit codes: 0 all deliveries",
 		"processed, 1 a delivery failed to plan, 2 invalid input or configuration.",
 	)
 }
@@ -36,6 +38,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	var deliveries []*github.Delivery
 	var err error
+	var worker *postgresWorker
 	if cfg.DSN != "" {
 		pgStore, openErr := postgres.Open(cfg.DSN)
 		if openErr != nil {
@@ -43,6 +46,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		defer func() { _ = pgStore.Close() }()
+		worker = &postgresWorker{store: pgStore}
 		deliveries, err = listPostgresDeliveries(ctx, pgStore)
 	} else {
 		fileStore, openErr := github.NewFileStore(cfg.StoreDir)
@@ -64,7 +68,28 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			failed++
 			continue
 		}
-		write(stdout, formatPlan(d, plan))
+		line := formatPlan(d, plan)
+		if worker != nil {
+			switch plan.Action {
+			case github.ActionReview:
+				snapshotID, runID, applyErr := worker.applyReview(ctx, d, plan)
+				if applyErr != nil {
+					printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
+					failed++
+					continue
+				}
+				line += fmt.Sprintf(" snapshot=%s run=%s", snapshotID, runID)
+			case github.ActionCancel:
+				n, applyErr := worker.applyCancel(ctx, plan)
+				if applyErr != nil {
+					printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
+					failed++
+					continue
+				}
+				line += fmt.Sprintf(" canceled=%d", n)
+			}
+		}
+		write(stdout, line)
 		switch plan.Action {
 		case github.ActionReview:
 			review++
