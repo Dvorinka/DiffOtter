@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/api"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
@@ -80,6 +82,7 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	var deliveryStore github.DeliveryStore
+	var readyFn func(context.Context) error
 	storeLabel := cfg.StoreDir
 	if cfg.DSN != "" {
 		if cfg.AutoMigrate {
@@ -95,6 +98,16 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 		}
 		defer func() { _ = pgStore.Close() }()
 		deliveryStore = postgresDeliveryStore{store: pgStore}
+		readyFn = func(ctx context.Context) error {
+			stats, err := pgStore.DBStats(ctx)
+			if err != nil {
+				return errors.New("database readiness check failed")
+			}
+			if stats.PendingMigrations > 0 {
+				return errors.New("database migrations pending")
+			}
+			return nil
+		}
 		storeLabel = "postgres"
 	} else {
 		fileStore, err := github.NewFileStore(cfg.StoreDir)
@@ -103,6 +116,12 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		deliveryStore = fileStore
+		readyFn = func(context.Context) error {
+			if _, err := os.Stat(cfg.StoreDir); err != nil {
+				return errors.New("store directory unavailable")
+			}
+			return nil
+		}
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -117,7 +136,7 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 		ln.Addr().String(), storeLabel, cfg.MaxBytes,
 	)
 	handler := &github.Handler{Secret: cfg.Secret, MaxBytes: cfg.MaxBytes, Store: deliveryStore}
-	return serveWebhook(ctx, ln, handler, stderr)
+	return serveWebhookWithReady(ctx, ln, handler, readyFn, stderr)
 }
 
 func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConfig, int) {
@@ -184,10 +203,33 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 }
 
 func serveWebhook(ctx context.Context, ln net.Listener, handler http.Handler, stderr io.Writer) int {
+	return serveWebhookWithReady(ctx, ln, handler, nil, stderr)
+}
+
+func serveWebhookWithReady(ctx context.Context, ln net.Listener, handler http.Handler, readyFn func(context.Context) error, stderr io.Writer) int {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/hooks/github", handler)
+	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": Version})
+	})
+	mux.HandleFunc("GET /v1/readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if readyFn != nil {
+			rctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			if err := readyFn(rctx); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": "not_ready", "version": Version, "reason": err.Error()})
+				return
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready", "version": Version})
+	})
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           api.WithSecurityHeaders(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

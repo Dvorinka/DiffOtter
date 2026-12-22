@@ -270,7 +270,7 @@ export function SetupPage({
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel flex flex-col" data-testid="setup-provider-panel">
           <PanelHead title="AI provider" hint="Any OpenAI-compatible open-weight endpoint: Ollama, vLLM, llama.cpp, or a self-hosted proxy.">
-            <CloudCog className="size-4 text-ink-subtle" aria-hidden />
+            <CloudCog className="size-4 shrink-0 text-ink-subtle" aria-hidden />
           </PanelHead>
           <div className="flex flex-col gap-3 p-4">
             <div className="flex flex-col gap-1.5">
@@ -379,7 +379,7 @@ export function SetupPage({
 
         <section className="panel flex flex-col" data-testid="setup-github-panel">
           <PanelHead title="GitHub App" hint="Least privilege: read-only for shadow mode. Add checks/pull_requests write before publishing.">
-            <ShieldCheck className="size-4 text-ink-subtle" aria-hidden />
+            <ShieldCheck className="size-4 shrink-0 text-ink-subtle" aria-hidden />
           </PanelHead>
           <div className="flex flex-col gap-3 p-4">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -475,7 +475,7 @@ export function SetupPage({
 
         <section className="panel flex flex-col" data-testid="setup-db-panel">
           <PanelHead title="Database, API, and publishing" hint="Postgres for shadow/webhook persistence. Local and demo modes do not need it.">
-            <CloudOff className="size-4 text-ink-subtle" aria-hidden />
+            <CloudOff className="size-4 shrink-0 text-ink-subtle" aria-hidden />
           </PanelHead>
           <div className="flex flex-col gap-3 p-4">
             <div className="flex flex-col gap-1.5">
@@ -534,6 +534,7 @@ export function SetupPage({
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="setup-auto-publish">Auto-publish mode</Label>
               <SelectField
+                id="setup-auto-publish"
                 data-testid="setup-auto-publish"
                 value={cfg.autoPublishMode}
                 onChange={(e) => setField("autoPublishMode", e.target.value)}
@@ -559,7 +560,7 @@ export function SetupPage({
 
         <section className="panel flex flex-col" data-testid="setup-summary-panel">
           <PanelHead title="What you just configured" hint={`Saved to ${cfg.configFile || ".diffotter.config.json"} (0600). Do not commit it.`}>
-            <Sparkles className="size-4 text-ink-subtle" aria-hidden />
+            <Sparkles className="size-4 shrink-0 text-ink-subtle" aria-hidden />
           </PanelHead>
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2.5 p-4 text-[13px]">
             <SummaryRow label="Provider" value={cfg.providerModel ? `${cfg.providerModel} @ ${cfg.providerUrl}` : "not set"} />
@@ -596,7 +597,7 @@ export function SetupPage({
           title="Data hygiene and retention"
           hint="Prunes old terminal webhook deliveries and clears raw patch bytes on superseded or canceled snapshots."
         >
-          <Trash2 className="size-4 text-ink-subtle" aria-hidden />
+          <Trash2 className="size-4 shrink-0 text-ink-subtle" aria-hidden />
         </PanelHead>
         <div className="flex flex-col gap-3 p-4">
           {!isPostgres ? (

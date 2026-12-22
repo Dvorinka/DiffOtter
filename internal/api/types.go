@@ -1250,3 +1250,12 @@ type RetentionPruneResponse struct {
 	DeliveriesCount int64     `json:"deliveriesCount"`
 	PatchesCleared  int64     `json:"patchesCleared"`
 }
+
+// ReadyResponse is returned by GET /v1/readyz.
+type ReadyResponse struct {
+	Status            string `json:"status"`
+	Version           string `json:"version"`
+	Reason            string `json:"reason,omitempty"`
+	AppliedMigrations int    `json:"appliedMigrations,omitempty"`
+	PendingMigrations int    `json:"pendingMigrations,omitempty"`
+}

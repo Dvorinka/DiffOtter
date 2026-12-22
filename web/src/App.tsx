@@ -462,6 +462,11 @@ export function App(): React.ReactElement {
               navigate("inbox");
             }}
             onOpenSetup={() => navigate("setup")}
+            onRepositoryDataDeleted={(repo) => {
+              if (selectedRepo === repo.fullName) {
+                void loadRevisions(repo.fullName, workspace);
+              }
+            }}
           />
         ) : null}
 

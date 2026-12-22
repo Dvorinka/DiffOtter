@@ -65,5 +65,8 @@ qa-local:
 backup-drill:
     bash scripts/backup_restore_drill.sh
 
+bench:
+    GOTMPDIR="$HOME/.cache/gotmp" go test -bench=. -benchtime=200ms ./internal/patch ./internal/engine
+
 sbom:
-    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 0.9.0
+    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 1.0.0

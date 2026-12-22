@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DiffOtter Read API
-  version: 0.9.0
+  version: 1.0.0
   description: |
     Read-only API for DiffOtter shadow-mode review data. Every resource is
     authorized by workspace/repository. Cross-repo reads are denied with 403.
@@ -1014,7 +1014,43 @@ paths:
                     example: ok
                   version:
                     type: string
-                    example: 0.9.0
+                    example: 1.0.0
+
+  /v1/readyz:
+    get:
+      summary: Readiness check
+      description: |
+        Returns 200 when Postgres is reachable and schema migrations are current,
+        or 503 when not ready. No authentication required.
+      responses:
+        '200':
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+        '503':
+          description: Service is not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+
+  /v1/metrics:
+    get:
+      summary: Prometheus metrics
+      description: |
+        Prometheus text exposition format with HTTP request counters, migration
+        state, delivery queue depths, and installation/repository counts.
+      responses:
+        '200':
+          description: Metrics exposition text
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /v1/repos/{owner}/{repo}/export:
     get:
@@ -2974,3 +3010,20 @@ components:
         patchesCleared:
           type: integer
           format: int64
+
+    ReadyResponse:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        version:
+          type: string
+          example: 1.0.0
+        reason:
+          type: string
+        appliedMigrations:
+          type: integer
+        pendingMigrations:
+          type: integer

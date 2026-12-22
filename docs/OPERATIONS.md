@@ -44,9 +44,37 @@ For retention hygiene and scoped data removal:
 Rehearse backup/restore parity on disposable databases with `bash scripts/backup_restore_drill.sh` (or `just backup-drill`), and generate a CycloneDX 1.5 dependency SBOM with `just sbom`.
 
 Optional API and publication guards:
-- `DIFFOTTER_API_TOKEN`: enables constant-time bearer authentication on `/v1/*` (except `/v1/health` and `/v1/meta`). The embedded web UI shows a Riverbed Sign-in screen on `401` and stores the token in `sessionStorage` only.
+- `DIFFOTTER_API_TOKEN`: enables constant-time bearer authentication on `/v1/*` (except `/v1/health`, `/v1/readyz`, and `/v1/meta`). Note that `/v1/metrics` requires the bearer token whenever `DIFFOTTER_API_TOKEN` is set. The embedded web UI shows a Riverbed Sign-in screen on `401` and stores the token in `sessionStorage` only.
 - `DIFFOTTER_PUBLISH_ENABLED`: defaults to `false` (shadow mode). Live publishing (`POST /v1/runs/{runId}/publish`) requires both this global opt-in and per-repository opt-in (`repositories.publish_enabled = TRUE` via `PATCH /v1/repos/{owner}/{repo}`), matching write scopes, and a complete matched snapshot.
 - `DIFFOTTER_PROVIDER_INPUT_COST_PER_1M` / `DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M`: optional pricing inputs for worker token cost calculation; omitted values keep `costKnown: false`.
+
+## Readiness, metrics, logging, and security headers (v1.0.0)
+
+- **Readiness and health probes:** both `diffotter api serve` and `diffotter webhook serve` expose `GET /v1/health` (liveness) and `GET /v1/readyz` (readiness). In Postgres mode `/v1/readyz` returns HTTP `200 {"status":"ready",...}` only when the database responds and `PendingMigrations == 0`, and HTTP `503 {"status":"not_ready",...}` otherwise without echoing raw database errors. Docker Compose and the image `HEALTHCHECK` probe `/v1/readyz`.
+- **Prometheus metrics:** `GET /v1/metrics` emits Prometheus text exposition (`diffotter_info`, `diffotter_http_requests_total`, `diffotter_migrations_applied`, `diffotter_migrations_pending`, `diffotter_deliveries`, `diffotter_installations_total`, `diffotter_repositories_total`). Protect it with `DIFFOTTER_API_TOKEN` in production:
+
+```yaml
+scrape_configs:
+  - job_name: diffotter
+    metrics_path: /v1/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/diffotter_api_token
+    static_configs:
+      - targets: ["diffotter-api:8080"]
+```
+
+- **Structured request logging:** pass `--log-format text|json|off` (default `text`) to `diffotter api serve`. Logs record HTTP method, path only (never query strings, headers, tokens, or bodies), status code, bytes written, and duration in milliseconds.
+- **HTTP security headers:** all API and webhook responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and a strict `Content-Security-Policy` with `script-src 'self'` (the dark-mode bootstrap runs from `/theme-init.js` rather than an inline script).
+- **Large-PR benchmarks:** run `just bench` (`go test -bench=. -benchtime=200ms ./internal/patch ./internal/engine`) to verify parser and engine throughput on 100-file diffs.
+
+## Upgrade and rollback runbook
+
+1. **Back up first:** capture `pg_dump` (or verify restore parity via `bash scripts/backup_restore_drill.sh`) and save the current image tag (`ghcr.io/dvorinka/diffotter:<prev-tag>`).
+2. **Pause publishing (if enabled):** keep `DIFFOTTER_PUBLISH_ENABLED=false` or switch `DIFFOTTER_AUTO_PUBLISH_MODE=off` before upgrading if you need a zero-write window.
+3. **Upgrade:** pin the new release tag in `docker-compose.yml` (avoid unpinned `:latest` in production), pull, and restart. `--auto-migrate` applies pending embedded migrations idempotently before serving traffic.
+4. **Verify:** check `GET /v1/readyz` (`200`, `"status":"ready"`, expected `"version"`), `GET /v1/metrics`, and `diffotter doctor --dsn "$DIFFOTTER_DSN" --format json`.
+5. **Rollback:** stop the worker, re-pin the previous container image tag, restore the pre-upgrade database backup if a future migration dropped columns (migrations `0001..0010` are strictly additive), and confirm `/v1/readyz` returns `200`. If live publishing had been enabled, disable DiffOtter publishing per repo and restore the prior publisher.
 
 ## Embedded Review Desk UI and Docker Compose
 

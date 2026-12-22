@@ -38,6 +38,44 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Version: ver})
 }
 
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	s.metaMu.RLock()
+	ver := s.meta.Version
+	s.metaMu.RUnlock()
+	dbr, ok := s.store.(dbStatsReader)
+	if !ok {
+		writeJSON(w, http.StatusOK, ReadyResponse{Status: "ready", Version: ver})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	stats, err := dbr.DBStats(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, ReadyResponse{
+			Status:  "not_ready",
+			Version: ver,
+			Reason:  "database readiness check failed",
+		})
+		return
+	}
+	if stats.PendingMigrations > 0 {
+		writeJSON(w, http.StatusServiceUnavailable, ReadyResponse{
+			Status:            "not_ready",
+			Version:           ver,
+			Reason:            fmt.Sprintf("%d migration(s) pending", stats.PendingMigrations),
+			AppliedMigrations: stats.AppliedMigrations,
+			PendingMigrations: stats.PendingMigrations,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadyResponse{
+		Status:            "ready",
+		Version:           ver,
+		AppliedMigrations: stats.AppliedMigrations,
+		PendingMigrations: 0,
+	})
+}
+
 func (s *Server) handleListInstallations(w http.ResponseWriter, r *http.Request) {
 	workspace, prob := s.authRequired(r)
 	if prob != nil {

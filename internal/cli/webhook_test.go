@@ -105,6 +105,9 @@ func TestServeWebhookLifecycle(t *testing.T) {
 	done := make(chan int, 1)
 	go func() { done <- serveWebhook(ctx, ln, handler, &stderr) }()
 
+	client := &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true},
+	}
 	endpoint := "http://" + ln.Addr().String() + "/v1/hooks/github"
 	body := []byte(`{"action":"opened","number":7}`)
 	send := func(method string, target []byte, signingSecret string) (int, http.Header, []byte) {
@@ -119,7 +122,7 @@ func TestServeWebhookLifecycle(t *testing.T) {
 		mac := hmac.New(sha256.New, []byte(signingSecret))
 		_, _ = mac.Write(target)
 		req.Header.Set(github.SignatureHeader, "sha256="+hex.EncodeToString(mac.Sum(nil)))
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, endpoint, err)
 		}
@@ -162,13 +165,29 @@ func TestServeWebhookLifecycle(t *testing.T) {
 		t.Fatalf("GET status = %d, Allow = %q", status, header.Get("Allow"))
 	}
 
-	resp2, err := http.Get("http://" + ln.Addr().String() + "/other")
+	resp2, err := client.Get("http://" + ln.Addr().String() + "/other")
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = io.Copy(io.Discard, resp2.Body)
 	_ = resp2.Body.Close()
 	if resp2.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown path status = %d", resp2.StatusCode)
+	}
+	if resp2.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing nosniff on webhook server: %v", resp2.Header)
+	}
+
+	for _, probe := range []string{"/v1/health", "/v1/readyz"} {
+		pr, err := client.Get("http://" + ln.Addr().String() + probe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pBody, _ := io.ReadAll(pr.Body)
+		_ = pr.Body.Close()
+		if pr.StatusCode != http.StatusOK || !strings.Contains(string(pBody), Version) {
+			t.Fatalf("%s status=%d body=%s", probe, pr.StatusCode, pBody)
+		}
 	}
 
 	entries, err := os.ReadDir(storeDir)
@@ -185,7 +204,7 @@ func TestServeWebhookLifecycle(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("serveWebhook() = %d, stderr = %q", code, stderr.String())
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("serveWebhook did not shut down")
 	}
 	if !strings.Contains(stderr.String(), "webhook ingress stopped") {

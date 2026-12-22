@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, Copy, Download, RefreshCw, Search, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { api, type DeliveryInfo, type Installation, type Repository } from "@/api/client";
 import { EmptyState, PageHead, PanelHead } from "@/components/Page";
 import { Button } from "@/components/ui/button";
-import { Alert, Input, SelectField } from "@/components/ui/primitives";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Alert, Input, Label, SelectField } from "@/components/ui/primitives";
 import { AccessBadge } from "@/components/StatusBadges";
 import { asSentence, cn, formatRelativeTime } from "@/lib/utils";
 import { plural } from "@/lib/verdict";
@@ -17,6 +24,7 @@ interface InstallationsPageProps {
   onNotify?: (msg: string, kind?: "ok" | "error") => void;
   onOpenRepo: (fullName: string) => void;
   onOpenSetup?: () => void;
+  onRepositoryDataDeleted?: (repo: Repository) => void;
 }
 
 function appManifest(): string {
@@ -68,6 +76,7 @@ export function InstallationsPage({
   onNotify,
   onOpenRepo,
   onOpenSetup,
+  onRepositoryDataDeleted,
 }: InstallationsPageProps): React.ReactElement {
   const [accessFilter, setAccessFilter] = useState<"all" | "active" | "inactive">("all");
   const [search, setSearch] = useState("");
@@ -77,6 +86,9 @@ export function InstallationsPage({
   const [copiedManifest, setCopiedManifest] = useState(false);
   const [togglingRepo, setTogglingRepo] = useState<string | null>(null);
   const [exportingRepo, setExportingRepo] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Repository | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingRepo, setDeletingRepo] = useState(false);
 
   const loadDeliveries = useCallback(async () => {
     try {
@@ -118,6 +130,26 @@ export function InstallationsPage({
       onNotify?.(err instanceof Error ? err.message : "Failed to export repository", "error");
     } finally {
       setExportingRepo(null);
+    }
+  }
+
+  async function confirmDeleteRepoData() {
+    if (!deleteTarget || deleteConfirmText.trim() !== deleteTarget.fullName) return;
+    setDeletingRepo(true);
+    try {
+      const res = await api.deleteRepoData(deleteTarget.owner, deleteTarget.name, deleteConfirmText.trim(), workspace);
+      onNotify?.(
+        `Deleted ${res.snapshotsDeleted} snapshot(s) and ${res.learnedRulesDeleted} learned rule(s) for ${deleteTarget.fullName}`,
+        "ok",
+      );
+      const removed = deleteTarget;
+      setDeleteTarget(null);
+      setDeleteConfirmText("");
+      onRepositoryDataDeleted?.(removed);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Failed to delete repository data", "error");
+    } finally {
+      setDeletingRepo(false);
     }
   }
 
@@ -296,6 +328,19 @@ export function InstallationsPage({
                     <Download className="size-3.5" />
                     <span className="hidden md:inline">{exportingRepo === repo.id ? "Exporting" : "Export JSON"}</span>
                   </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete stored data for ${repo.fullName}`}
+                    data-testid={`repo-delete-${repo.id}`}
+                    onClick={() => {
+                      setDeleteTarget(repo);
+                      setDeleteConfirmText("");
+                    }}
+                  >
+                    <Trash2 className="size-3.5 text-danger" />
+                    <span className="hidden xl:inline text-danger">Delete data</span>
+                  </Button>
                   <Button variant="ghost" size="sm" onClick={() => onOpenRepo(repo.fullName)}>
                     Open inbox
                   </Button>
@@ -394,6 +439,62 @@ export function InstallationsPage({
           </div>
         ) : null}
       </section>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null);
+            setDeleteConfirmText("");
+          }
+        }}
+      >
+        <DialogContent data-testid="repo-delete-dialog">
+          <DialogHeader>
+            <DialogTitle>Delete stored data for {deleteTarget?.fullName}</DialogTitle>
+            <DialogDescription>
+              This permanently removes stored snapshots, runs, findings, audit history, file reviews, inline notes, publish intents, and repo-scoped learned rules while keeping the repository record.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="repo-delete-confirm-input">
+                Type <span className="font-mono text-xs">{deleteTarget?.fullName}</span> to confirm
+              </Label>
+              <Input
+                id="repo-delete-confirm-input"
+                data-testid="repo-delete-confirm-input"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder={deleteTarget?.fullName ?? "owner/repo"}
+                autoComplete="off"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmText("");
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                data-testid="repo-delete-confirm-btn"
+                disabled={deletingRepo || !deleteTarget || deleteConfirmText.trim() !== deleteTarget.fullName}
+                onClick={() => void confirmDeleteRepoData()}
+              >
+                {deletingRepo ? "Deleting" : "Delete stored data"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

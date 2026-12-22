@@ -32,8 +32,8 @@ export function PanelHead({
   children?: React.ReactNode;
 }): React.ReactElement {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3">
-      <div className="min-w-0">
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3">
+      <div className="min-w-0 flex-1">
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
         {hint ? <p className="text-[13px] text-ink-subtle">{hint}</p> : null}
       </div>

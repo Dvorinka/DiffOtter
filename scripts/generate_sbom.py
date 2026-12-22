@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 out_path = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".cache/diffotter-sbom.cdx.json")
-version = sys.argv[2] if len(sys.argv) > 2 else "0.9.0"
+version = sys.argv[2] if len(sys.argv) > 2 else "1.0.0"
 out_path.parent.mkdir(parents=True, exist_ok=True)
 
 mods = []

@@ -5,7 +5,7 @@
   <img src="assets/diffotter-logo.svg" alt="DiffOtter" width="320">
 </picture>
 
-DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v0.9.0), and an embedded React 19 Review Desk web UI.
+DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v1.0.0), and an embedded React 19 Review Desk web UI.
 
 - **100% open source, never paid:** Apache-2.0 licensed, self-hosted and local-first, with zero paid tiers, zero hosted lock-in, and zero paid API requirements (optional local/self-hosted open-weight models via Ollama, vLLM, or llama.cpp over OpenAI-compatible HTTP).
 - **Offline by default:** zero outbound source egress unless you explicitly opt in to a local/self-hosted OpenAI-compatible endpoint or GitHub App credentials.
@@ -23,7 +23,9 @@ DiffOtter is an open-source, self-hostable code review tool for local Git change
 | --- | --- |
 | ![DiffOtter Review Inbox grouped by who acts next: needs you, waiting on the machine, settled](docs/screenshots/inbox-overview-light.png) | ![DiffOtter Patch Workbench analyzing a Go AST preset offline with its findings marked on the file ribbon](docs/screenshots/patch-workbench-light.png) |
 
-![The Review Desk on a phone: reading a file, deciding a finding by swiping its card, and the files as a river](docs/screenshots/review-desk-phone.png)
+| Guided Instance Setup | Review Desk on a phone |
+| --- | --- |
+| ![DiffOtter Setup page configuring provider chain, GitHub App, Postgres DSN, retention hygiene, and live verification](docs/screenshots/setup-light.png) | ![The Review Desk on a phone: reading a file, deciding a finding by swiping its card, and the files as a river](docs/screenshots/review-desk-phone.png) |
 
 ## Quickstart (30 seconds)
 
@@ -54,9 +56,10 @@ bin/diffotter review --pr owner/repo#42         # submit/view PR review via conf
 
 Key UI capabilities:
 - **Review Inbox:** snapshots grouped by who acts next with PR titles, authors, branches, and GitHub links, each with its outcome written as a sentence, mini-ribbons loaded from `/pulls` without an N*3 waterfall, silent 4s polling on pending runs, a quick peek (`Space`), Card / Compact rows, keyboard triage (`j`/`k`/`Enter`/`r`), and a `/` or `Cmd+K` jump palette.
-- **Review Desk:** the current, a ribbon with one segment per file sized by lines changed, filled as you read and hatched where nothing was checked, with every finding marked in place. Per-file continuity highlights unchanged prior-reviewed files (`Carry over unchanged`) and changed files. Unified and split diffs with syntax and intraline highlighting, in-file search, collapse-all hunks (multi-hunk files), findings stitched under their line with `Accept` / `Dismiss` / `Resolve` and `Copy fix prompt`, a deck that shows one finding at a time (swipe or arrow keys, with undo), a phone layout built for one thumb, links to a file or finding, focus mode, an interactive change flow diagram, notes, a 4-gate Publish preview sheet, and authenticated SARIF / Markdown / JSON / Agent prompt downloads.
+- **Review Desk:** the current, a ribbon with one segment per file sized by lines changed, filled as you read and hatched where nothing was checked, with every finding marked in place. Per-file continuity highlights unchanged prior-reviewed files (`Carry over unchanged`) and changed files. Unified and split diffs with syntax and intraline highlighting, in-file search (with Split-view match highlights and prev/next navigation), a large-file render guard for huge diffs, collapse-all hunks (multi-hunk files), findings stitched under their line with `Accept` / `Dismiss` / `Resolve` and `Copy fix prompt`, a deck that shows one finding at a time (swipe or arrow keys, with undo), a phone layout built for one thumb, links to a file or finding, focus mode, an interactive change flow diagram, notes, a 4-gate Publish preview sheet, and authenticated SARIF / Markdown / JSON / Agent prompt downloads.
 - **Patch Workbench:** stateless offline playground (`POST /v1/review/patch`) with 4 curated presets (`Go service`, `CI and Docker`, `Web and SQL`, `Python and CORS`), `.patch`/`.diff` upload, optional inline policy JSON, live Change Flow map, and Markdown/SARIF/JSON/Agent prompt downloads.
-- **Digest, Installations, Policy & Pilot Lab:** workspace rollup of runs and decisions, GitHub App permission health, per-repo publish opt-in toggles, redacted recent webhook deliveries, a copyable least-privilege GitHub App manifest, strict v1 policy validator + hierarchy waterfall + opt-in learned rules, an in-browser paired ledger comparator backed by `internal/pilot`, and a Riverbed Sign-in screen when `DIFFOTTER_API_TOKEN` is set.
+- **Digest, Installations, Policy, Setup & Pilot Lab:** workspace rollup of runs and decisions, GitHub App permission health, per-repo publish opt-in toggles, per-repo typed-confirmation data deletion, redacted recent webhook deliveries, a copyable least-privilege GitHub App manifest, strict v1 policy validator + hierarchy waterfall + opt-in learned rules, guided Setup with live verification and retention pruning, an in-browser paired ledger comparator backed by `internal/pilot`, and a Riverbed Sign-in screen when `DIFFOTTER_API_TOKEN` is set.
+- **Production hardening (v1.0.0):** unauthenticated `/v1/readyz` readiness probes on both API and webhook listeners (checking Postgres and pending migrations), auth-gated Prometheus `/v1/metrics`, `--log-format text|json|off` structured path-only request logging, and strict HTTP security headers including `script-src 'self'` CSP with external `/theme-init.js`.
 
 ## Native offline analyzers (28 checks)
 

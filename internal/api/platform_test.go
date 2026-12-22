@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +26,7 @@ import (
 func TestGzipMiddlewareAndConstantTimeAuth(t *testing.T) {
 	t.Setenv("DIFFOTTER_API_TOKEN", "super-secret-tok")
 	ms := NewDemoStore()
-	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.9.0", Workspace: "shadow"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "1.0.0", Workspace: "shadow"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(WithGzip(mux))
@@ -130,7 +132,7 @@ func TestPerFileContinuityLearnedRuleRerunAndPromptExport(t *testing.T) {
 		PatchDigest: digestOf(patch2), Patch: patch2, Complete: true, CreatedAt: now,
 	}
 
-	srv := New(ms, WithMeta(ServerMeta{Mode: "postgres", Workspace: "ws1", Version: "0.9.0"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "postgres", Workspace: "ws1", Version: "1.0.0"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(mux)
@@ -319,7 +321,7 @@ func TestSetupRedactionPreservationSecurityAndVerify(t *testing.T) {
 	}
 	cfgPath := filepath.Join(t.TempDir(), "op.config.json")
 	ms := NewDemoStore()
-	srv := New(ms, WithConfigPath(cfgPath), WithAPIToken("setup-tok"), WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.9.0", Workspace: "shadow"}))
+	srv := New(ms, WithConfigPath(cfgPath), WithAPIToken("setup-tok"), WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "1.0.0", Workspace: "shadow"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(mux)
@@ -470,7 +472,7 @@ func TestSetupRedactionPreservationSecurityAndVerify(t *testing.T) {
 
 func TestRepoExportDeleteAndRetentionPruneHandlers(t *testing.T) {
 	ms := NewDemoStore()
-	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.9.0", Workspace: "shadow"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "1.0.0", Workspace: "shadow"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(mux)
@@ -516,5 +518,78 @@ func TestRepoExportDeleteAndRetentionPruneHandlers(t *testing.T) {
 	}
 	if delResp.SnapshotsDeleted == 0 || delResp.FullName != "octo/payments-api" {
 		t.Fatalf("unexpected delete response: %+v", delResp)
+	}
+}
+
+type fakeReadyStore struct {
+	*MemStore
+	stats *store.DBStats
+	err   error
+}
+
+func (f *fakeReadyStore) DBStats(context.Context) (*store.DBStats, error) {
+	return f.stats, f.err
+}
+
+func TestReadyMetricsSecurityHeadersAndLogger(t *testing.T) {
+	ms := NewDemoStore()
+	srv := New(ms, WithAPIToken("obs-tok"), WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "1.0.0", Workspace: "shadow"}))
+	mux := http.NewServeMux()
+	srv.Mux(mux)
+	var logBuf bytes.Buffer
+	ts := httptest.NewServer(WithSecurityHeaders(srv.WithMetrics(WithRequestLogger(mux, "json", &logBuf))))
+	defer ts.Close()
+
+	// Readyz is unauthenticated and reports ready in demo mode with security headers.
+	resp, body := get(t, ts.URL+"/v1/readyz?secret=should-not-log", nil)
+	requireStatus(t, resp, 200)
+	if !strings.Contains(string(body), `"status":"ready"`) || !strings.Contains(string(body), `"version":"1.0.0"`) {
+		t.Fatalf("unexpected readyz body: %s", body)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing security headers: %v", resp.Header)
+	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("unexpected CSP header: %q", csp)
+	}
+
+	// Metrics requires bearer auth when configured.
+	resp, _ = get(t, ts.URL+"/v1/metrics", nil)
+	requireStatus(t, resp, 401)
+	resp, body = get(t, ts.URL+"/v1/metrics", map[string]string{"Authorization": "Bearer obs-tok"})
+	requireStatus(t, resp, 200)
+	text := string(body)
+	if !strings.Contains(text, `diffotter_info{version="1.0.0",mode="demo"} 1`) || !strings.Contains(text, `diffotter_http_requests_total{status_class="2xx"} 1`) || !strings.Contains(text, `diffotter_http_requests_total{status_class="4xx"} 1`) {
+		t.Fatalf("unexpected metrics output:\n%s", text)
+	}
+
+	// Logger writes valid JSON and never leaks query strings or bearer tokens.
+	logs := logBuf.String()
+	if strings.Contains(logs, "should-not-log") || strings.Contains(logs, "obs-tok") {
+		t.Fatalf("request log leaked query param or token: %s", logs)
+	}
+	if !strings.Contains(logs, `"path":"/v1/readyz"`) {
+		t.Fatalf("missing readyz JSON log entry: %s", logs)
+	}
+
+	// Readyz returns 503 on pending migrations or DB error without leaking raw errors.
+	pendingStore := &fakeReadyStore{MemStore: ms, stats: &store.DBStats{AppliedMigrations: 9, PendingMigrations: 1}}
+	pSrv := New(pendingStore, WithMeta(ServerMeta{Mode: "postgres", Version: "1.0.0"}))
+	pMux := http.NewServeMux()
+	pSrv.Mux(pMux)
+	pTS := httptest.NewServer(pMux)
+	defer pTS.Close()
+	resp, body = get(t, pTS.URL+"/v1/readyz", nil)
+	requireStatus(t, resp, 503)
+	if !strings.Contains(string(body), "1 migration(s) pending") {
+		t.Fatalf("unexpected pending readyz body: %s", body)
+	}
+
+	pendingStore.err = errors.New("dial tcp password=secret123")
+	resp, body = get(t, pTS.URL+"/v1/readyz", nil)
+	requireStatus(t, resp, 503)
+	if strings.Contains(string(body), "secret123") {
+		t.Fatalf("readyz leaked raw DB error: %s", body)
 	}
 }

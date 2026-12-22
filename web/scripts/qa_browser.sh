@@ -31,7 +31,21 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_URL}/v1/health" >/dev/null
+curl -sf "${BASE_URL}/v1/health" | grep '"version":"1.0.0"' >/dev/null
+curl -sf "${BASE_URL}/v1/readyz" | grep '"status":"ready"' >/dev/null
+curl -sf "${BASE_URL}/v1/metrics" | grep 'diffotter_info' >/dev/null
+curl -sf "${BASE_URL}/theme-init.js" >/dev/null
+HEADERS="$(curl -sI "${BASE_URL}/")"
+echo "$HEADERS" | grep -iq '^x-content-type-options: nosniff'
+echo "$HEADERS" | grep -iq '^x-frame-options: DENY'
+echo "$HEADERS" | grep -iq '^referrer-policy: no-referrer'
+CSP_HEADER="$(echo "$HEADERS" | grep -i '^content-security-policy:' | head -n1)"
+echo "$CSP_HEADER" | grep -q "script-src 'self'"
+if echo "$CSP_HEADER" | grep -qE "script-src[^;]*'unsafe-inline'"; then
+  echo "FAIL: CSP script-src must not allow 'unsafe-inline': $CSP_HEADER" >&2
+  exit 1
+fi
+echo "readyz_metrics_csp: OK"
 
 # Verify run export endpoints directly against the live HTTP server
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=sarif&workspace=shadow" | grep '"version": "2.1.0"' >/dev/null
@@ -39,6 +53,49 @@ curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=markdown&workspace=s
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=json&workspace=shadow" | grep '"runId"' >/dev/null
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=prompt&workspace=shadow" | grep 'DiffOtter' >/dev/null
 echo "export_endpoints: OK (sarif, markdown, json, prompt)"
+
+check_a11y() {
+  local label="$1"
+  local out
+  out="$($AB eval "(() => {
+    const main = document.querySelector('main');
+    if (!main) throw new Error('A11Y ${label}: missing <main> landmark');
+    const h1s = [...document.querySelectorAll('h1')].filter((el) => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+    });
+    if (h1s.length !== 1) throw new Error('A11Y ${label}: expected 1 visible <h1>, got ' + h1s.length);
+    const badBtns = [];
+    for (const el of document.querySelectorAll('button')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const txt = (el.textContent || '').trim();
+      const label = (el.getAttribute('aria-label') || '').trim();
+      const lby = (el.getAttribute('aria-labelledby') || '').trim();
+      const title = (el.getAttribute('title') || '').trim();
+      if (!txt && !label && !lby && !title) badBtns.push(el.dataset.testid || el.outerHTML.slice(0, 80));
+    }
+    if (badBtns.length) throw new Error('A11Y ${label}: unlabeled buttons: ' + badBtns.join(', '));
+    const badFields = [];
+    for (const el of document.querySelectorAll('input, select, textarea')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || el.type === 'hidden') continue;
+      const hasLabel = (el.labels && el.labels.length > 0);
+      const label = (el.getAttribute('aria-label') || '').trim();
+      const lby = (el.getAttribute('aria-labelledby') || '').trim();
+      const title = (el.getAttribute('title') || '').trim();
+      if (!hasLabel && !label && !lby && !title) badFields.push(el.dataset.testid || el.id || el.tagName);
+    }
+    if (badFields.length) throw new Error('A11Y ${label}: unlabeled fields: ' + badFields.join(', '));
+    return 'OK h1=1 btns=ok fields=ok';
+  })()")"
+  echo "a11y[$label]: $out"
+  if [[ "$out" != *"OK "* ]]; then
+    echo "FAIL: a11y check failed for $label" >&2
+    exit 1
+  fi
+}
 
 check_no_overflow() {
   local label="$1"
@@ -86,6 +143,14 @@ fi
 ensure_theme light
 $AB wait 350 >/dev/null
 check_no_overflow inbox-desktop-light
+check_a11y inbox
+$AB press Tab >/dev/null
+TAB_ACTIVE="$($AB eval "document.activeElement ? document.activeElement.tagName : 'NONE'")"
+echo "keyboard_tab_focus: $TAB_ACTIVE"
+if [[ "$TAB_ACTIVE" == "BODY" || "$TAB_ACTIVE" == "NONE" ]]; then
+  echo "FAIL: keyboard Tab did not move focus off document.body" >&2
+  exit 1
+fi
 $AB screenshot --full "$OUT_DIR/inbox-desktop-light.png"
 
 $AB click '[data-testid="sidebar-collapse-btn"]' >/dev/null
@@ -295,6 +360,7 @@ $AB click '[data-testid="diff-wrap-toggle"]' >/dev/null
 $AB wait 150 >/dev/null
 
 check_no_overflow desk-unified-desktop-light
+check_a11y desk
 $AB screenshot --full "$OUT_DIR/desk-unified-desktop-light.png"
 
 ensure_theme dark
@@ -440,8 +506,22 @@ $AB wait '[data-testid="github-app-manifest-panel"]' >/dev/null
 $AB eval "document.querySelector('[data-testid=\"github-app-manifest-panel\"] button')?.click()" >/dev/null
 $AB wait '[data-testid="copy-manifest-btn"]' >/dev/null
 echo "installations_deliveries_and_manifest: OK"
+$AB click '[data-testid^="repo-delete-"]' >/dev/null
+$AB wait '[data-testid="repo-delete-dialog"]' >/dev/null
+DEL_EMPTY_DISABLED="$($AB eval "document.querySelector('[data-testid=\"repo-delete-confirm-btn\"]')?.disabled === true")"
+$AB fill '[data-testid="repo-delete-confirm-input"]' 'wrong/repo' >/dev/null
+$AB wait 100 >/dev/null
+DEL_WRONG_DISABLED="$($AB eval "document.querySelector('[data-testid=\"repo-delete-confirm-btn\"]')?.disabled === true")"
+echo "repo_delete_guard: empty_disabled=$DEL_EMPTY_DISABLED wrong_disabled=$DEL_WRONG_DISABLED"
+if [[ "$DEL_EMPTY_DISABLED" != "true" || "$DEL_WRONG_DISABLED" != "true" ]]; then
+  echo "FAIL: repo delete confirm button must stay disabled until exact fullName matches" >&2
+  exit 1
+fi
+$AB press Escape >/dev/null
+$AB wait 180 >/dev/null
 $AB wait 250 >/dev/null
 check_no_overflow installations-desktop-light
+check_a11y installations
 $AB screenshot --full "$OUT_DIR/installations-desktop-light.png"
 
 # Policy Dark (Validator, Hierarchy, Learned Rules)
@@ -506,6 +586,7 @@ if [[ "$SETUP_BAD_PH" != "false" ]]; then
   exit 1
 fi
 check_no_overflow setup-desktop-light
+check_a11y setup
 $AB screenshot --full "$OUT_DIR/setup-desktop-light.png"
 $AB click '[data-testid="setup-verify"]' >/dev/null
 $AB wait '[data-testid="setup-result"]' >/dev/null
@@ -617,6 +698,30 @@ $AB wait 250 >/dev/null
 check_no_overflow setup-mobile-dark
 $AB screenshot --full "$OUT_DIR/setup-mobile-dark.png"
 ensure_theme light
+
+# Reduced-motion & 320x640 WCAG 2.2 AA reflow checks
+$AB set media light reduced-motion >/dev/null
+$AB set viewport 320 640 >/dev/null
+$AB open "${BASE_URL}/#/inbox" >/dev/null
+$AB wait '[data-testid="inbox-list"]' >/dev/null
+$AB wait 250 >/dev/null
+REDUCED_MOTION="$($AB eval "matchMedia('(prefers-reduced-motion: reduce)').matches")"
+echo "prefers_reduced_motion: $REDUCED_MOTION"
+if [[ "$REDUCED_MOTION" != "true" ]]; then
+  echo "FAIL: expected prefers-reduced-motion media emulation to be active" >&2
+  exit 1
+fi
+check_no_overflow inbox-reflow-320
+
+$AB open "${BASE_URL}/#/desk/snap_pr42_head" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait 250 >/dev/null
+check_no_overflow desk-reflow-320
+
+$AB open "${BASE_URL}/#/setup" >/dev/null
+$AB wait '[data-testid="setup-page"]' >/dev/null
+$AB wait 250 >/dev/null
+check_no_overflow setup-reflow-320
 
 echo "=== CONSOLE ERRORS ==="
 $AB errors
