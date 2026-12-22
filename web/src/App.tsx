@@ -395,6 +395,7 @@ export function App(): React.ReactElement {
           onRefresh={(silent) => void loadRevisions(selectedRepo, workspace, silent)}
           onOpenRevision={openRevision}
           onNavigate={(next) => navigate(next)}
+          onOpenSetup={() => navigate("setup")}
           dark={dark}
           sampleData={Boolean(meta?.sampleData)}
           localMode={meta?.mode === "local"}
@@ -418,6 +419,7 @@ export function App(): React.ReactElement {
           localMode={meta?.mode === "local"}
           publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
           repoPublishEnabled={Boolean(repositories.find((r) => r.fullName === selectedRepo)?.publishEnabled)}
+          autoPublishMode={meta?.autoPublishMode}
           installations={installations}
           repoObj={repositories.find((r) => r.fullName === selectedRepo)}
         />
@@ -459,6 +461,7 @@ export function App(): React.ReactElement {
               setSelectedRepo(fullName);
               navigate("inbox");
             }}
+            onOpenSetup={() => navigate("setup")}
           />
         ) : null}
 
@@ -470,7 +473,7 @@ export function App(): React.ReactElement {
           <PilotPage demo={meta?.mode === "demo"} onJumpToState={handleJumpToState} />
         ) : null}
 
-        {route === "setup" ? <SetupPage onNotify={notify} /> : null}
+        {route === "setup" ? <SetupPage mode={meta?.mode} onNotify={notify} /> : null}
       </Suspense>
 
       {toast ? (

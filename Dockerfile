@@ -16,13 +16,15 @@ RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY --from=web-builder /src/web/dist/ ./internal/webui/dist/
-ARG VERSION=0.8.0
+ARG VERSION=0.9.0
 ARG BUILD_SHA=unknown
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/Dvorinka/DiffOtter/internal/cli.Version=${VERSION} -X github.com/Dvorinka/DiffOtter/internal/cli.BuildSHA=${BUILD_SHA}" -o /out/diffotter ./cmd/diffotter
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates git \
-    && adduser -D -u 10001 diffotter
+    && adduser -D -u 10001 diffotter \
+    && mkdir -p /data \
+    && chown diffotter:diffotter /data
 COPY --from=go-builder /out/diffotter /usr/local/bin/diffotter
 USER diffotter
 EXPOSE 8080 8787

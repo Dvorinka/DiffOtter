@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DiffOtter Read API
-  version: 0.8.0
+  version: 0.9.0
   description: |
     Read-only API for DiffOtter shadow-mode review data. Every resource is
     authorized by workspace/repository. Cross-repo reads are denied with 403.
@@ -1014,7 +1014,149 @@ paths:
                     example: ok
                   version:
                     type: string
-                    example: 0.8.0
+                    example: 0.9.0
+
+  /v1/repos/{owner}/{repo}/export:
+    get:
+      summary: Export a workspace-scoped JSON audit bundle for a repository
+      tags: [repositories]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Repository JSON audit bundle (no secrets, raw patches, or webhook bodies)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoExportBundle'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/repos/{owner}/{repo}/data:
+    delete:
+      summary: Delete stored snapshots, runs, findings, notes, and repo-scoped learned rules
+      tags: [repositories]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepoDeleteRequest'
+      responses:
+        '200':
+          description: Deletion summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoDeleteResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/admin/retention/prune:
+    post:
+      summary: Dry-run or apply retention pruning for terminal deliveries and superseded/canceled patches
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionPruneRequest'
+      responses:
+        '200':
+          description: Prune report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionPruneResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/setup:
+    get:
+      summary: Read redacted operator setup configuration and secret status flags
+      tags: [workspace]
+      responses:
+        '200':
+          description: Redacted setup configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupConfigResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Save operator setup configuration preserving omitted secrets unless cleared
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupConfigUpdateRequest'
+      responses:
+        '200':
+          description: Save result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupVerifyResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/setup/verify:
+    post:
+      summary: Verify effective operator configuration (provider chain, GitHub App, webhook secret, database, publishing)
+      tags: [workspace]
+      responses:
+        '200':
+          description: Verification checklist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupVerifyResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /v1/deliveries:
     get:
@@ -1132,6 +1274,18 @@ components:
             $ref: '#/components/schemas/Problem'
     NotFound:
       description: Requested resource does not exist
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InvalidInput:
+      description: Request payload or query parameter is invalid
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Operation conflicts with current state or mode
       content:
         application/problem+json:
           schema:
@@ -1263,9 +1417,10 @@ components:
           example: example
         fullName:
           type: string
+          example: octo/example
         publishEnabled:
           type: boolean
-          example: octo/example
+          example: false
         repositorySelection:
           type: string
           enum: [all, selected]
@@ -1319,6 +1474,10 @@ components:
           type: string
         headRef:
           type: string
+        issueContext:
+          type: array
+          items:
+            $ref: '#/components/schemas/IssueRef'
         ribbon:
           $ref: '#/components/schemas/RevisionRibbon'
         snapshotId:
@@ -1388,6 +1547,10 @@ components:
           type: string
         headRef:
           type: string
+        issueContext:
+          type: array
+          items:
+            $ref: '#/components/schemas/IssueRef'
         id:
           type: string
           example: s20261221...
@@ -2525,3 +2688,289 @@ components:
       properties:
         publishEnabled:
           type: boolean
+
+    IssueRef:
+      type: object
+      required: [number, title, state]
+      properties:
+        number:
+          type: integer
+        title:
+          type: string
+        state:
+          type: string
+        htmlUrl:
+          type: string
+        labels:
+          type: array
+          items:
+            type: string
+        bodyExcerpt:
+          type: string
+
+    ClearSecrets:
+      type: object
+      properties:
+        providerApiKey:
+          type: boolean
+        fallbackProviderApiKey:
+          type: boolean
+        githubAppPrivateKey:
+          type: boolean
+        githubWebhookSecret:
+          type: boolean
+        apiToken:
+          type: boolean
+        dsn:
+          type: boolean
+
+    SetupConfigResponse:
+      type: object
+      required:
+        - providerUrl
+        - providerModel
+        - providerAllowPrivateHttp
+        - fallbackModels
+        - fallbackProviderUrl
+        - githubAppId
+        - githubApiBaseUrl
+        - githubInstallationId
+        - dsn
+        - apiBaseUrl
+        - publishEnabled
+        - autoPublishMode
+        - providerApiKeySet
+        - fallbackProviderApiKeySet
+        - githubAppPrivateKeySet
+        - githubWebhookSecretSet
+        - apiTokenSet
+        - dsnSet
+        - configFile
+      properties:
+        providerUrl:
+          type: string
+        providerModel:
+          type: string
+        providerApiKey:
+          type: string
+        providerAllowPrivateHttp:
+          type: boolean
+        fallbackModels:
+          type: array
+          items:
+            type: string
+        fallbackProviderUrl:
+          type: string
+        fallbackProviderApiKey:
+          type: string
+        githubAppId:
+          type: string
+        githubAppPrivateKey:
+          type: string
+        githubWebhookSecret:
+          type: string
+        githubApiBaseUrl:
+          type: string
+        githubInstallationId:
+          type: integer
+          format: int64
+        dsn:
+          type: string
+        apiToken:
+          type: string
+        apiBaseUrl:
+          type: string
+        publishEnabled:
+          type: boolean
+        autoPublishMode:
+          type: string
+        providerApiKeySet:
+          type: boolean
+        fallbackProviderApiKeySet:
+          type: boolean
+        githubAppPrivateKeySet:
+          type: boolean
+        githubWebhookSecretSet:
+          type: boolean
+        apiTokenSet:
+          type: boolean
+        dsnSet:
+          type: boolean
+        configFile:
+          type: string
+
+    SetupConfigUpdateRequest:
+      type: object
+      required:
+        - providerUrl
+        - providerModel
+        - providerAllowPrivateHttp
+        - fallbackModels
+        - fallbackProviderUrl
+        - githubAppId
+        - githubApiBaseUrl
+        - githubInstallationId
+        - dsn
+        - apiBaseUrl
+        - publishEnabled
+        - autoPublishMode
+      properties:
+        providerUrl:
+          type: string
+        providerModel:
+          type: string
+        providerApiKey:
+          type: string
+        providerAllowPrivateHttp:
+          type: boolean
+        fallbackModels:
+          type: array
+          items:
+            type: string
+        fallbackProviderUrl:
+          type: string
+        fallbackProviderApiKey:
+          type: string
+        githubAppId:
+          type: string
+        githubAppPrivateKey:
+          type: string
+        githubWebhookSecret:
+          type: string
+        githubApiBaseUrl:
+          type: string
+        githubInstallationId:
+          type: integer
+          format: int64
+        dsn:
+          type: string
+        apiToken:
+          type: string
+        apiBaseUrl:
+          type: string
+        publishEnabled:
+          type: boolean
+        autoPublishMode:
+          type: string
+        clearSecrets:
+          $ref: '#/components/schemas/ClearSecrets'
+
+    SetupCheck:
+      type: object
+      required: [name, status, detail]
+      properties:
+        name:
+          type: string
+        status:
+          type: string
+          enum: [ok, warn, fail]
+        detail:
+          type: string
+
+    SetupVerifyResponse:
+      type: object
+      required: [healthy, checks]
+      properties:
+        healthy:
+          type: boolean
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/SetupCheck'
+
+    RepoExportBundle:
+      type: object
+      required:
+        - exportedAt
+        - repository
+        - snapshots
+        - runs
+        - findings
+        - fileReviews
+        - notes
+        - publishIntents
+        - learnedRules
+      properties:
+        exportedAt:
+          type: string
+          format: date-time
+        repository:
+          $ref: '#/components/schemas/Repository'
+        snapshots:
+          type: array
+          items:
+            $ref: '#/components/schemas/Snapshot'
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Run'
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        fileReviews:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileReview'
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewNote'
+        publishIntents:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublishIntent'
+        learnedRules:
+          type: array
+          items:
+            $ref: '#/components/schemas/LearnedRule'
+
+    RepoDeleteRequest:
+      type: object
+      required: [confirmRepo]
+      properties:
+        confirmRepo:
+          type: string
+
+    RepoDeleteResponse:
+      type: object
+      required: [repositoryId, fullName, snapshotsDeleted, learnedRulesDeleted, deletedAt]
+      properties:
+        repositoryId:
+          type: string
+        fullName:
+          type: string
+        snapshotsDeleted:
+          type: integer
+          format: int64
+        learnedRulesDeleted:
+          type: integer
+          format: int64
+        deletedAt:
+          type: string
+
+    RetentionPruneRequest:
+      type: object
+      required: [olderThan]
+      properties:
+        olderThan:
+          type: string
+          example: 30d
+        apply:
+          type: boolean
+
+    RetentionPruneResponse:
+      type: object
+      required: [dryRun, cutoff, deliveriesCount, patchesCleared]
+      properties:
+        dryRun:
+          type: boolean
+        cutoff:
+          type: string
+          format: date-time
+        deliveriesCount:
+          type: integer
+          format: int64
+        patchesCleared:
+          type: integer
+          format: int64

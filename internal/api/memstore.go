@@ -161,6 +161,18 @@ func (m *MemStore) GetRepositoryByProvider(_ context.Context, installationID int
 	return nil, store.ErrNotFound
 }
 
+func cloneIssueRefs(in []store.IssueRef) []store.IssueRef {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]store.IssueRef, len(in))
+	for i, ref := range in {
+		ref.Labels = append([]string(nil), ref.Labels...)
+		out[i] = ref
+	}
+	return out
+}
+
 func (m *MemStore) GetSnapshot(_ context.Context, id store.ID) (*store.Snapshot, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -170,6 +182,7 @@ func (m *MemStore) GetSnapshot(_ context.Context, id store.ID) (*store.Snapshot,
 	}
 	cp := *sn
 	cp.IncompleteReasons = append([]string(nil), sn.IncompleteReasons...)
+	cp.IssueContext = cloneIssueRefs(sn.IssueContext)
 	cp.Patch = append([]byte(nil), sn.Patch...)
 	return &cp, nil
 }
@@ -182,12 +195,62 @@ func (m *MemStore) ListSnapshots(_ context.Context, repositoryID store.ID) ([]*s
 		if sn.RepositoryID == repositoryID {
 			cp := *sn
 			cp.IncompleteReasons = append([]string(nil), sn.IncompleteReasons...)
+			cp.IssueContext = cloneIssueRefs(sn.IssueContext)
 			cp.Patch = append([]byte(nil), sn.Patch...)
 			out = append(out, &cp)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+// DeleteRepositoryData removes all snapshots (cascading runs, findings,
+// audits, file reviews, notes, and publish intents) and repo-scoped learned
+// rules for repositoryID.
+func (m *MemStore) DeleteRepositoryData(_ context.Context, repositoryID store.ID) (*store.RepoDeleteReport, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var snapsDeleted, rulesDeleted int64
+	snapIDs := map[store.ID]bool{}
+	for id, sn := range m.snapshots {
+		if sn.RepositoryID == repositoryID {
+			snapIDs[id] = true
+			delete(m.snapshots, id)
+			delete(m.fileReviews, id)
+			snapsDeleted++
+		}
+	}
+	for id, n := range m.notes {
+		if snapIDs[n.SnapshotID] {
+			delete(m.notes, id)
+		}
+	}
+	runIDs := map[store.ID]bool{}
+	for id, r := range m.runs {
+		if snapIDs[r.SnapshotID] {
+			runIDs[id] = true
+			delete(m.runs, id)
+			delete(m.publish, id)
+		}
+	}
+	for id, f := range m.findings {
+		if runIDs[f.RunID] {
+			delete(m.findings, id)
+			delete(m.audits, id)
+		}
+	}
+	for id, lr := range m.learnedRules {
+		if lr.RepositoryID == repositoryID {
+			delete(m.learnedRules, id)
+			rulesDeleted++
+		}
+	}
+	return &store.RepoDeleteReport{
+		RepositoryID:        repositoryID,
+		SnapshotsDeleted:    snapsDeleted,
+		LearnedRulesDeleted: rulesDeleted,
+		DeletedAt:           time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }
 
 func (m *MemStore) CreateRun(_ context.Context, r *store.Run) error {
@@ -819,13 +882,21 @@ func NewDemoStore() *MemStore {
 		PRURL:             "https://github.com/octo/payments-api/pull/42",
 		BaseRef:           "main",
 		HeadRef:           "feat/webhook-timeout",
-		Mode:              snapshot.ModeBase,
-		Base:              "1111111111111111111111111111111111111111",
-		Head:              "a94f3c2d88b1e60722c3481a95d11e8f7b02c410",
-		PatchDigest:       digestOf(pr42Patch),
-		Patch:             pr42Patch,
-		Complete:          true,
-		CreatedAt:         now.Add(-4 * time.Minute),
+		IssueContext: []store.IssueRef{{
+			Number:      108,
+			Title:       "Webhook client hangs indefinitely on stalled TLS endpoints",
+			State:       "open",
+			HTMLURL:     "https://github.com/octo/payments-api/issues/108",
+			Labels:      []string{"reliability", "webhooks"},
+			BodyExcerpt: "Set an explicit HTTP timeout of 30s without disabling TLS certificate verification.",
+		}},
+		Mode:        snapshot.ModeBase,
+		Base:        "1111111111111111111111111111111111111111",
+		Head:        "a94f3c2d88b1e60722c3481a95d11e8f7b02c410",
+		PatchDigest: digestOf(pr42Patch),
+		Patch:       pr42Patch,
+		Complete:    true,
+		CreatedAt:   now.Add(-4 * time.Minute),
 	}
 	m.snapshots[pr42Snap.ID] = pr42Snap
 

@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
+### Added
+
+- Hardened shared operator configuration (`internal/configstore`): `apiToken`/`apiBaseUrl` fields, `RedactDSN` masking libpq and postgres URL passwords, `SecretStatus`/`ClearSecrets`/`MergeUpdate` (preserving secrets on blank or redacted updates unless explicitly cleared), strict env-over-file `ResolveEnv`, `LoadEffective`, and `Validate` with SSRF endpoint guards. Wired across `setup`, `api`, `worker`, `webhook`, `migrate`, `snapshots`, `installations`, `status`, `doctor`, `retention`, and opt-in `--model` paths on `review`/`eval` (offline by default).
+- Shared provider chain builder (`engine.BuildProviderChain`) reused by CLI and HTTP API setup verification, enforcing the cross-host key separation rule.
+- New CLI commands and flags: `diffotter completion bash|zsh|fish`, `diffotter review --pr <url|owner/repo#n>` (with `--api-url`, `--workspace`, `--rerun`, `-q`/`--quiet`), `diffotter retention export --repo owner/repo`, and `diffotter retention delete-repo --repo owner/repo --confirm owner/repo`.
+- Migration `0010_issue_context.sql` adding `snapshots.issue_context` (preserving the exact 12 base tables), bounded same-repo GitHub issue extraction (`ExtractLinkedIssueNumbers`, `Client.FetchIssue`), untrusted `<<<LINKED_ISSUES ... LINKED_ISSUES>>>` provider prompt block, and API/UI linked-issue display on the Review Desk.
+- Batch/aggregate Postgres queries eliminating N+1 waterfalls across pulls listing, installation stats, and workspace digest (`ListLatestRunsBySnapshots`, `ListFindingsByRuns`, `ListFileReviewsBySnapshots`, `ListInstallationStatsBatch`, `GetWorkspaceDigestStats`, `DeleteRepositoryData`).
+- 6 additional native offline analyzers (28 built-in checks total) plus Postgres URL credential detection in `builtin.secret.extended` and remediation guidance in `web/src/lib/remediation.ts`: `builtin.go.tls-min-version`, `builtin.go.exec-shell-concat`, `builtin.js.sql-template`, `builtin.rust.sql-format`, `builtin.k8s.privileged-container`, and `builtin.gha.write-all-perms`.
+- HTTP API and OpenAPI 3.0.3 v0.9.0 completion: full schemas for `GET/POST /v1/setup` (LFI guard, SSRF guard, secret preservation/clear, safe config basename, thread-safe live server hot-reload), `POST /v1/setup/verify`, `GET /v1/repos/{owner}/{repo}/export`, `DELETE /v1/repos/{owner}/{repo}/data`, and `POST /v1/admin/retention/prune`.
+- Riverbed web UI polish: generated OpenAPI setup types, open-weight placeholders, `"Stored safely"` badges with explicit Clear toggles, client-side `.pem` file picker, API token/URL fields, **Data hygiene and retention** panel in Setup, `"Open Setup"` CTAs in empty Inbox/Installations states, per-repo `"Export JSON"` button, linked-issue badges and token/cost telemetry on Review Desk, Rust/TOML diff syntax highlighting, and match prev/next navigation in `DiffViewer`.
+- Ops and supply-chain hardening: shared `diffotter_config:/data` volume across Compose services (`DIFFOTTER_CONFIG=/data/.diffotter.config.json`), SLSA build provenance attestation (`actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8`) in `.github/workflows/release.yml`, `just` recipes (`test-db`, `qa-browser`, `qa-local`, `backup-drill`), and expanded browser QA checks for Setup, linked issues, and diff search navigation.
+
+### Changed
+
+- Version aligned to `0.9.0` across CLI, API, OpenAPI, web package, SBOM script, Dockerfile, and justfile.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

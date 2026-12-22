@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -222,8 +223,13 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	}
 	var provider engine.Provider
 	if modelName != "" {
+		opCfg, cfgErr := configstore.LoadEffective("")
+		if cfgErr != nil {
+			printf(stderr, "diffotter: %v\n", cfgErr)
+			return 2
+		}
 		if endpoint == "" {
-			endpoint = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
+			endpoint = opCfg.ProviderURL
 		}
 		if endpoint == "" {
 			write(stderr, "diffotter: provider endpoint is required: set --provider-url or DIFFOTTER_PROVIDER_URL")
@@ -233,13 +239,27 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			write(stderr, "diffotter: provider timeout must be positive")
 			return 2
 		}
-		apiKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
+		apiKey := opCfg.ProviderAPIKey
+		allowPriv := *allowPrivateHTTP
+		allowPrivateSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "allow-private-http" {
+				allowPrivateSet = true
+			}
+		})
+		if !allowPrivateSet {
+			allowPriv = opCfg.ProviderAllowPrivate
+		}
+		fbModels := splitCSV(*fallbackModel)
+		if !fallbackSet && len(fbModels) == 0 {
+			fbModels = opCfg.FallbackModels
+		}
 		fbURL := strings.TrimSpace(*fallbackURL)
 		if fbURL == "" {
-			fbURL = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"))
+			fbURL = opCfg.FallbackURL
 		}
-		fbKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"))
-		built, provErr := buildOpenAIProvider(endpoint, modelName, apiKey, *providerTimeout, *allowPrivateHTTP, splitCSV(*fallbackModel), fbURL, fbKey)
+		fbKey := opCfg.FallbackAPIKey
+		built, provErr := buildOpenAIProvider(endpoint, modelName, apiKey, *providerTimeout, allowPriv, fbModels, fbURL, fbKey)
 		if provErr != nil {
 			printf(stderr, "diffotter: invalid provider config: %v\n", provErr)
 			return 2

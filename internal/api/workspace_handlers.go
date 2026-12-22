@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -119,44 +120,48 @@ func severityPriority(sev review.Severity) int {
 }
 
 func buildRevisionRibbon(ctx context.Context, st ReadStore, snap *store.Snapshot, latestRun *RunSummary) *RevisionRibbon {
+	var fileReviews []*store.FileReview
+	if ws, ok := st.(WorkspaceStore); ok {
+		fileReviews, _ = ws.ListFileReviews(ctx, snap.ID)
+	}
+	var findings []*store.Finding
+	if latestRun != nil {
+		findings, _ = st.ListFindings(ctx, store.ID(latestRun.ID))
+	}
+	return buildRevisionRibbonFromData(snap, fileReviews, findings)
+}
+
+func buildRevisionRibbonFromData(snap *store.Snapshot, fileReviews []*store.FileReview, findings []*store.Finding) *RevisionRibbon {
 	parsed := patch.Parse(snap.Patch)
 	if len(parsed) == 0 {
 		return nil
 	}
 	reviewed := map[string]bool{}
-	if ws, ok := st.(WorkspaceStore); ok {
-		if frs, err := ws.ListFileReviews(ctx, snap.ID); err == nil {
-			for _, fr := range frs {
-				if fr.Reviewed {
-					reviewed[fr.Path] = true
-				}
-			}
+	for _, fr := range fileReviews {
+		if fr.Reviewed {
+			reviewed[fr.Path] = true
 		}
 	}
 	fileFindings := map[string]int{}
 	fileWorst := map[string]review.Severity{}
 	openTotal := 0
-	if latestRun != nil {
-		if stored, err := st.ListFindings(ctx, store.ID(latestRun.ID)); err == nil {
-			for _, f := range stored {
-				if f.Suppressed {
-					continue
-				}
-				disp := f.Disposition
-				if disp == "" {
-					disp = store.DispositionOpen
-				}
-				if disp != store.DispositionOpen {
-					continue
-				}
-				openTotal++
-				if len(f.Evidence) > 0 && f.Evidence[0].Path != "" {
-					p := f.Evidence[0].Path
-					fileFindings[p]++
-					if severityPriority(f.Severity) > severityPriority(fileWorst[p]) {
-						fileWorst[p] = f.Severity
-					}
-				}
+	for _, f := range findings {
+		if f.Suppressed {
+			continue
+		}
+		disp := f.Disposition
+		if disp == "" {
+			disp = store.DispositionOpen
+		}
+		if disp != store.DispositionOpen {
+			continue
+		}
+		openTotal++
+		if len(f.Evidence) > 0 && f.Evidence[0].Path != "" {
+			p := f.Evidence[0].Path
+			fileFindings[p]++
+			if severityPriority(f.Severity) > severityPriority(fileWorst[p]) {
+				fileWorst[p] = f.Severity
 			}
 		}
 	}
@@ -1083,72 +1088,96 @@ func (s *Server) handleGetWorkspaceDigest(w http.ResponseWriter, r *http.Request
 	}
 	displayWS := r.URL.Query().Get("workspace")
 	if displayWS == "" {
+		s.metaMu.RLock()
 		displayWS = s.meta.Workspace
+		s.metaMu.RUnlock()
 	}
 	if workspaceID == "" {
 		workspaceID = s.resolveWorkspace(r.Context(), displayWS)
 	}
-	repos, err := s.store.ListRepositories(r.Context(), store.ID(workspaceID))
-	if err != nil {
-		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list repositories: %v", err)))
-		return
-	}
+	var totalRepos, totalSnaps, totalRuns, totalFindings, suppressed int
+	var openF, acceptedF, dismissedF, resolvedF int
+	var proposedRules, approvedRules int
 	verdictCounts := map[string]int{}
 	stateCounts := map[string]int{}
 	categoryCounts := map[string]int{}
-	totalSnaps, totalRuns, totalFindings, suppressed := 0, 0, 0, 0
-	openF, acceptedF, dismissedF, resolvedF := 0, 0, 0, 0
 
-	for _, repo := range repos {
-		snaps, err := s.listSnapshotsMeta(r.Context(), repo.ID)
+	if agg, ok := s.store.(workspaceDigestAggregator); ok {
+		stats, err := agg.GetWorkspaceDigestStats(r.Context(), store.ID(workspaceID))
 		if err != nil {
-			continue
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("aggregate workspace digest: %v", err)))
+			return
 		}
-		totalSnaps += len(snaps)
-		for _, snap := range snaps {
-			runs, err := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
+		totalRepos = stats.TotalRepositories
+		totalSnaps = stats.TotalSnapshots
+		totalRuns = stats.TotalRuns
+		totalFindings = stats.TotalFindings
+		suppressed = stats.SuppressedFindings
+		openF = stats.OpenFindings
+		acceptedF = stats.AcceptedFindings
+		dismissedF = stats.DismissedFindings
+		resolvedF = stats.ResolvedFindings
+		proposedRules = stats.LearnedRulesProposed
+		approvedRules = stats.LearnedRulesApproved
+		verdictCounts = stats.VerdictCounts
+		stateCounts = stats.StateCounts
+		categoryCounts = stats.CategoryCounts
+	} else {
+		repos, err := s.store.ListRepositories(r.Context(), store.ID(workspaceID))
+		if err != nil {
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list repositories: %v", err)))
+			return
+		}
+		totalRepos = len(repos)
+		for _, repo := range repos {
+			snaps, err := s.listSnapshotsMeta(r.Context(), repo.ID)
 			if err != nil {
 				continue
 			}
-			totalRuns += len(runs)
-			for _, run := range runs {
-				verdictCounts[string(run.Verdict)]++
-				stateCounts[string(run.State)]++
-				findings, err := s.store.ListFindings(r.Context(), run.ID)
+			totalSnaps += len(snaps)
+			for _, snap := range snaps {
+				runs, err := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
 				if err != nil {
 					continue
 				}
-				for _, f := range findings {
-					if f.Suppressed {
-						suppressed++
+				totalRuns += len(runs)
+				for _, run := range runs {
+					verdictCounts[string(run.Verdict)]++
+					stateCounts[string(run.State)]++
+					findings, err := s.store.ListFindings(r.Context(), run.ID)
+					if err != nil {
 						continue
 					}
-					totalFindings++
-					categoryCounts[f.Category]++
-					switch f.Disposition {
-					case store.DispositionAccepted:
-						acceptedF++
-					case store.DispositionDismissed:
-						dismissedF++
-					case store.DispositionResolved:
-						resolvedF++
-					default:
-						openF++
+					for _, f := range findings {
+						if f.Suppressed {
+							suppressed++
+							continue
+						}
+						totalFindings++
+						categoryCounts[f.Category]++
+						switch f.Disposition {
+						case store.DispositionAccepted:
+							acceptedF++
+						case store.DispositionDismissed:
+							dismissedF++
+						case store.DispositionResolved:
+							resolvedF++
+						default:
+							openF++
+						}
 					}
 				}
 			}
 		}
-	}
-
-	proposedRules, approvedRules := 0, 0
-	if ws, ok := s.workspaceStore(); ok {
-		if rules, err := ws.ListLearnedRules(r.Context(), store.ID(workspaceID)); err == nil {
-			for _, lr := range rules {
-				switch lr.Status {
-				case store.LearnedRuleProposed:
-					proposedRules++
-				case store.LearnedRuleApproved:
-					approvedRules++
+		if ws, ok := s.workspaceStore(); ok {
+			if rules, err := ws.ListLearnedRules(r.Context(), store.ID(workspaceID)); err == nil {
+				for _, lr := range rules {
+					switch lr.Status {
+					case store.LearnedRuleProposed:
+						proposedRules++
+					case store.LearnedRuleApproved:
+						approvedRules++
+					}
 				}
 			}
 		}
@@ -1180,7 +1209,7 @@ func (s *Server) handleGetWorkspaceDigest(w http.ResponseWriter, r *http.Request
 
 	var md strings.Builder
 	fmt.Fprintf(&md, "# DiffOtter Workspace Digest (%s)\n\n", displayWS)
-	fmt.Fprintf(&md, "- Repositories: %d\n- Snapshots: %d\n- Runs: %d\n", len(repos), totalSnaps, totalRuns)
+	fmt.Fprintf(&md, "- Repositories: %d\n- Snapshots: %d\n- Runs: %d\n", totalRepos, totalSnaps, totalRuns)
 	fmt.Fprintf(&md, "- Active findings: %d (suppressed: %d)\n", totalFindings, suppressed)
 	fmt.Fprintf(&md, "- Dispositions: open=%d, accepted=%d, dismissed=%d, resolved=%d\n", openF, acceptedF, dismissedF, resolvedF)
 	if acceptanceRate != nil {
@@ -1200,7 +1229,7 @@ func (s *Server) handleGetWorkspaceDigest(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, WorkspaceDigest{
 		Workspace:            displayWS,
 		GeneratedAt:          time.Now().UTC(),
-		TotalRepositories:    len(repos),
+		TotalRepositories:    totalRepos,
 		TotalSnapshots:       totalSnaps,
 		TotalRuns:            totalRuns,
 		TotalFindings:        totalFindings,
@@ -1243,7 +1272,10 @@ func (s *Server) handleListLearnedRules(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if workspace == "" {
-		workspace = s.resolveWorkspace(r.Context(), s.meta.Workspace)
+		s.metaMu.RLock()
+		defaultWS := s.meta.Workspace
+		s.metaMu.RUnlock()
+		workspace = s.resolveWorkspace(r.Context(), defaultWS)
 	}
 	ws, ok := s.workspaceStore()
 	if !ok {
@@ -1269,7 +1301,10 @@ func (s *Server) handleCreateLearnedRule(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if workspace == "" {
-		workspace = s.resolveWorkspace(r.Context(), s.meta.Workspace)
+		s.metaMu.RLock()
+		defaultWS := s.meta.Workspace
+		s.metaMu.RUnlock()
+		workspace = s.resolveWorkspace(r.Context(), defaultWS)
 	}
 	ws, ok := s.workspaceStore()
 	if !ok {
@@ -1551,7 +1586,10 @@ func (s *Server) handleReviewPatch(w http.ResponseWriter, r *http.Request) {
 	for _, g := range engSummary.Subsystems {
 		subsystems = append(subsystems, SubsystemGroupDTO{Name: g.Name, Files: g.Files, Added: g.Added, Deleted: g.Deleted, FindingCount: g.FindingCount})
 	}
-	sarifBytes, err := review.RenderSARIF(result, s.meta.Version)
+	s.metaMu.RLock()
+	ver := s.meta.Version
+	s.metaMu.RUnlock()
+	sarifBytes, err := review.RenderSARIF(result, ver)
 	if err != nil {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("render sarif: %v", err)))
 		return
@@ -1793,11 +1831,15 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, InvalidInput(routeOf(r), "mode must be advisory_check or review_comment"))
 		return
 	}
-	if !s.publishGloballyEnabled || !repo.PublishEnabled {
+	s.metaMu.RLock()
+	globalEnabled := s.publishGloballyEnabled
+	ghClient := s.github
+	s.metaMu.RUnlock()
+	if !globalEnabled || !repo.PublishEnabled {
 		writeProblem(w, Conflict(routeOf(r), "GitHub publishing is disabled (shadow mode): requires both global DIFFOTTER_PUBLISH_ENABLED=true and repository opt-in"))
 		return
 	}
-	if s.github == nil {
+	if ghClient == nil {
 		writeProblem(w, Conflict(routeOf(r), "GitHub publisher client is not configured"))
 		return
 	}
@@ -1815,7 +1857,7 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gate := github.PublishGate{
-		GlobalEnabled: s.publishGloballyEnabled,
+		GlobalEnabled: globalEnabled,
 		RepoEnabled:   repo.PublishEnabled,
 		Permissions:   inst.Permissions,
 	}
@@ -1853,12 +1895,12 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 		if run.Verdict == review.VerdictNeedsAttention {
 			conclusion = "neutral"
 		}
-		outcome, err = s.github.ReconcileCheckRun(
+		outcome, err = ghClient.ReconcileCheckRun(
 			r.Context(), gate, repo.InstallationID, repo.Owner, repo.Name, int(snap.PullRequestNumber),
 			string(run.ID), snap.Head, "DiffOtter", fmt.Sprintf("DiffOtter: %s", run.Verdict), body.String(), conclusion,
 		)
 	} else {
-		outcome, err = s.github.ReconcilePullReview(
+		outcome, err = ghClient.ReconcilePullReview(
 			r.Context(), gate, repo.InstallationID, repo.Owner, repo.Name, int(snap.PullRequestNumber),
 			string(run.ID), snap.Head, body.String(), comments,
 		)
@@ -1954,5 +1996,294 @@ func (s *Server) handleLocalRefresh(w http.ResponseWriter, r *http.Request) {
 		Complete:    snap.Complete,
 		Mode:        string(mode),
 		BaseRef:     baseRef,
+	})
+}
+
+func safeFilenameSegment(raw string) string {
+	return strings.Map(func(c rune) rune {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			return c
+		}
+		return '_'
+	}, raw)
+}
+
+func (s *Server) handleExportRepository(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	owner := pathValue(r, "owner")
+	name := pathValue(r, "repo")
+	repo, err := s.store.FindRepository(r.Context(), owner, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("repository %s/%s not found", owner, name)))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
+		return
+	}
+	if workspace != "" && string(repo.WorkspaceID) != workspace {
+		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+		return
+	}
+	snaps, err := s.listSnapshotsMeta(r.Context(), repo.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list snapshots: %v", err)))
+		return
+	}
+	bundle := RepoExportBundle{
+		ExportedAt:     time.Now().UTC(),
+		Repository:     toAPIRepository(repo),
+		Snapshots:      make([]*Snapshot, 0, len(snaps)),
+		Runs:           []*Run{},
+		Findings:       []*Finding{},
+		FileReviews:    []*FileReview{},
+		Notes:          []*ReviewNote{},
+		PublishIntents: []*PublishIntent{},
+		LearnedRules:   []*LearnedRule{},
+	}
+	ws, hasWS := s.workspaceStore()
+	for _, sn := range snaps {
+		runs, err := s.store.ListRunsBySnapshot(r.Context(), sn.ID)
+		if err != nil {
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list runs: %v", err)))
+			return
+		}
+		apiSnap := &Snapshot{
+			ID:                string(sn.ID),
+			RepositoryID:      string(sn.RepositoryID),
+			PullRequestNumber: sn.PullRequestNumber,
+			PRTitle:           sn.PRTitle,
+			PRAuthor:          sn.PRAuthor,
+			PRURL:             sn.PRURL,
+			BaseRef:           sn.BaseRef,
+			HeadRef:           sn.HeadRef,
+			IssueContext:      toAPIIssueRefs(sn.IssueContext),
+			Mode:              Mode(sn.Mode),
+			Base:              sn.Base,
+			Head:              sn.Head,
+			PatchDigest:       sn.PatchDigest,
+			Complete:          sn.Complete,
+			IncompleteReasons: sn.IncompleteReasons,
+			CreatedAt:         sn.CreatedAt,
+		}
+		var latest *store.Run
+		for _, ru := range runs {
+			if latest == nil || ru.CreatedAt.After(latest.CreatedAt) {
+				latest = ru
+			}
+			findings, err := s.store.ListFindings(r.Context(), ru.ID)
+			if err != nil {
+				writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list findings: %v", err)))
+				return
+			}
+			apiRun := &Run{
+				ID:                string(ru.ID),
+				SnapshotID:        string(ru.SnapshotID),
+				PolicyRevision:    ru.PolicyRevision,
+				PolicySource:      ru.PolicySource,
+				State:             State(ru.State),
+				Verdict:           Verdict(ru.Verdict),
+				IncompleteReasons: ru.IncompleteReasons,
+				CreatedAt:         ru.CreatedAt,
+				CompletedAt:       ru.CompletedAt,
+			}
+			if ru.Coverage != nil {
+				cov := FromReviewCoverage(*ru.Coverage)
+				apiRun.Coverage = &cov
+			}
+			if ru.Usage != nil {
+				apiRun.Usage = &RunUsage{
+					Provider:          ru.Usage.Provider,
+					InputTokens:       ru.Usage.InputTokens,
+					OutputTokens:      ru.Usage.OutputTokens,
+					UsageKnown:        ru.Usage.UsageKnown,
+					UnknownReason:     ru.Usage.UnknownReason,
+					CostKnown:         ru.Usage.CostKnown,
+					CostUSD:           ru.Usage.CostUSD,
+					UnknownCostReason: ru.Usage.UnknownCostReason,
+					Basis:             ru.Usage.Basis,
+				}
+			}
+			for _, f := range findings {
+				if f.Suppressed {
+					apiRun.SuppressedCount++
+				} else {
+					apiRun.FindingsCount++
+				}
+				bundle.Findings = append(bundle.Findings, toAPIFinding(f))
+			}
+			bundle.Runs = append(bundle.Runs, apiRun)
+			if hasWS {
+				if intents, err := ws.ListPublishIntents(r.Context(), ru.ID); err == nil {
+					for _, pi := range intents {
+						bundle.PublishIntents = append(bundle.PublishIntents, toAPIPublishIntent(pi))
+					}
+				}
+			}
+		}
+		if latest != nil {
+			apiSnap.LatestRun = &RunSummary{
+				ID:        string(latest.ID),
+				State:     State(latest.State),
+				Verdict:   Verdict(latest.Verdict),
+				CreatedAt: latest.CreatedAt,
+			}
+		}
+		bundle.Snapshots = append(bundle.Snapshots, apiSnap)
+		if hasWS {
+			if frs, err := ws.ListFileReviews(r.Context(), sn.ID); err == nil {
+				for _, fr := range frs {
+					bundle.FileReviews = append(bundle.FileReviews, &FileReview{
+						ID:            string(fr.ID),
+						SnapshotID:    string(fr.SnapshotID),
+						Path:          fr.Path,
+						ContentDigest: fr.ContentDigest,
+						Reviewed:      fr.Reviewed,
+						Reviewer:      fr.Reviewer,
+						ReviewedAt:    fr.ReviewedAt,
+					})
+				}
+			}
+			if notes, err := ws.ListReviewNotes(r.Context(), sn.ID); err == nil {
+				for _, n := range notes {
+					bundle.Notes = append(bundle.Notes, &ReviewNote{
+						ID:         string(n.ID),
+						SnapshotID: string(n.SnapshotID),
+						Path:       n.Path,
+						Side:       Side(n.Side),
+						StartLine:  n.StartLine,
+						EndLine:    n.EndLine,
+						Author:     n.Author,
+						Body:       n.Body,
+						Resolved:   n.Resolved,
+						CreatedAt:  n.CreatedAt,
+						UpdatedAt:  n.UpdatedAt,
+					})
+				}
+			}
+		}
+	}
+	if hasWS {
+		if rules, err := ws.ListLearnedRules(r.Context(), repo.WorkspaceID); err == nil {
+			for _, lr := range rules {
+				if lr.RepositoryID == "" || lr.RepositoryID == repo.ID {
+					bundle.LearnedRules = append(bundle.LearnedRules, toAPILearnedRule(lr))
+				}
+			}
+		}
+	}
+	fname := fmt.Sprintf("diffotter-repo-export-%s-%s.json", safeFilenameSegment(owner), safeFilenameSegment(name))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(bundle)
+}
+
+func (s *Server) handleDeleteRepositoryData(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	owner := pathValue(r, "owner")
+	name := pathValue(r, "repo")
+	repo, err := s.store.FindRepository(r.Context(), owner, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("repository %s/%s not found", owner, name)))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
+		return
+	}
+	if workspace != "" && string(repo.WorkspaceID) != workspace {
+		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+		return
+	}
+	var req RepoDeleteRequest
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	if strings.TrimSpace(req.ConfirmRepo) != repo.FullName {
+		writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("confirmRepo must exactly match %q", repo.FullName)))
+		return
+	}
+	deleter, ok := s.store.(repoDataDeleter)
+	if !ok {
+		writeProblem(w, Conflict(routeOf(r), "configured store does not support repository data deletion"))
+		return
+	}
+	rep, err := deleter.DeleteRepositoryData(r.Context(), repo.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("delete repository data: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, RepoDeleteResponse{
+		RepositoryID:        string(rep.RepositoryID),
+		FullName:            repo.FullName,
+		SnapshotsDeleted:    rep.SnapshotsDeleted,
+		LearnedRulesDeleted: rep.LearnedRulesDeleted,
+		DeletedAt:           rep.DeletedAt,
+	})
+}
+
+func parseRetentionDuration(raw string) (time.Duration, error) {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	if s == "" {
+		return 0, errors.New("olderThan is required (for example 30d or 720h)")
+	}
+	if strings.HasSuffix(s, "d") {
+		numStr := strings.TrimSuffix(s, "d")
+		days, err := strconv.Atoi(numStr)
+		if err != nil || days <= 0 {
+			return 0, fmt.Errorf("invalid duration %q (expected positive days like 30d)", raw)
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid duration %q (expected positive duration like 30d or 720h)", raw)
+	}
+	return d, nil
+}
+
+func (s *Server) handlePruneRetention(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req RetentionPruneRequest
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	dur, err := parseRetentionDuration(req.OlderThan)
+	if err != nil {
+		writeProblem(w, InvalidInput(routeOf(r), err.Error()))
+		return
+	}
+	pruner, ok := s.store.(retentionPruner)
+	if !ok {
+		writeProblem(w, Conflict(routeOf(r), "retention pruning requires Postgres storage (not available in demo or local mode)"))
+		return
+	}
+	cutoff := time.Now().UTC().Add(-dur)
+	rep, err := pruner.PruneOldData(r.Context(), cutoff, req.Apply)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("prune retention data: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, RetentionPruneResponse{
+		DryRun:          rep.DryRun,
+		Cutoff:          rep.Cutoff,
+		DeliveriesCount: rep.DeliveriesCount,
+		PatchesCleared:  rep.PatchesCleared,
 	})
 }

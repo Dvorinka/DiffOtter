@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ type Client struct {
 type PullState struct {
 	Number  int
 	Title   string
+	Body    string
 	Author  string
 	HTMLURL string
 	State   string
@@ -49,6 +51,41 @@ type PullState struct {
 	BaseSHA string
 	HeadRef string
 	BaseRef string
+}
+
+// IssueSummary holds bounded same-repo issue context fetched via GitHub REST.
+type IssueSummary struct {
+	Number      int
+	Title       string
+	State       string
+	HTMLURL     string
+	Labels      []string
+	BodyExcerpt string
+}
+
+var reLinkedIssueRef = regexp.MustCompile(`(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)\s+#([1-9][0-9]*)\b`)
+
+// ExtractLinkedIssueNumbers parses unique same-repo issue references such as
+// "Fixes #42" or "Closes #17" from PR text, capped at maxCount.
+func ExtractLinkedIssueNumbers(text string, maxCount int) []int {
+	if maxCount <= 0 {
+		maxCount = 3
+	}
+	matches := reLinkedIssueRef.FindAllStringSubmatch(text, -1)
+	seen := make(map[int]bool, len(matches))
+	out := make([]int, 0, min(len(matches), maxCount))
+	for _, m := range matches {
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n <= 0 || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+		if len(out) >= maxCount {
+			break
+		}
+	}
+	return out
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -156,6 +193,7 @@ func (c *Client) FetchPull(ctx context.Context, installationID int64, owner, rep
 	var raw struct {
 		Number  int    `json:"number"`
 		Title   string `json:"title"`
+		Body    string `json:"body"`
 		HTMLURL string `json:"html_url"`
 		User    struct {
 			Login string `json:"login"`
@@ -182,9 +220,14 @@ func (c *Client) FetchPull(ctx context.Context, installationID int64, owner, rep
 	if len(title) > 512 {
 		title = title[:512]
 	}
+	body := strings.TrimSpace(raw.Body)
+	if len(body) > 16384 {
+		body = body[:16384]
+	}
 	return &PullState{
 		Number:  raw.Number,
 		Title:   title,
+		Body:    body,
 		Author:  strings.TrimSpace(raw.User.Login),
 		HTMLURL: strings.TrimSpace(raw.HTMLURL),
 		State:   raw.State,
@@ -193,6 +236,57 @@ func (c *Client) FetchPull(ctx context.Context, installationID int64, owner, rep
 		BaseSHA: raw.Base.SHA,
 		HeadRef: raw.Head.Ref,
 		BaseRef: raw.Base.Ref,
+	}, nil
+}
+
+// FetchIssue fetches bounded metadata for one same-repo issue. If the issue
+// number refers to a pull request (pull_request object present), it returns nil, nil.
+func (c *Client) FetchIssue(ctx context.Context, installationID int64, owner, repo string, number int) (*IssueSummary, error) {
+	if number <= 0 {
+		return nil, nil
+	}
+	var raw struct {
+		Number      int             `json:"number"`
+		Title       string          `json:"title"`
+		State       string          `json:"state"`
+		HTMLURL     string          `json:"html_url"`
+		Body        string          `json:"body"`
+		PullRequest json.RawMessage `json:"pull_request"`
+		Labels      []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	}
+	path := repoPath(owner, repo, "issues", strconv.Itoa(number))
+	if err := c.doGet(ctx, installationID, path, "application/vnd.github+json", &raw); err != nil {
+		return nil, err
+	}
+	if len(raw.PullRequest) > 0 && string(raw.PullRequest) != "null" {
+		return nil, nil
+	}
+	title := strings.TrimSpace(raw.Title)
+	if len(title) > 512 {
+		title = title[:512]
+	}
+	excerpt := strings.TrimSpace(raw.Body)
+	if len(excerpt) > 2048 {
+		excerpt = excerpt[:2048]
+	}
+	labels := make([]string, 0, len(raw.Labels))
+	for _, lbl := range raw.Labels {
+		if name := strings.TrimSpace(lbl.Name); name != "" {
+			labels = append(labels, name)
+		}
+		if len(labels) >= 8 {
+			break
+		}
+	}
+	return &IssueSummary{
+		Number:      raw.Number,
+		Title:       title,
+		State:       strings.TrimSpace(raw.State),
+		HTMLURL:     strings.TrimSpace(raw.HTMLURL),
+		Labels:      labels,
+		BodyExcerpt: excerpt,
 	}, nil
 }
 

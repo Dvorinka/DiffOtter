@@ -1763,7 +1763,7 @@ export interface paths {
                              * @enum {string}
                              */
                             status?: "ok";
-                            /** @example 0.8.0 */
+                            /** @example 0.9.0 */
                             version?: string;
                         };
                     };
@@ -1772,6 +1772,253 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/repos/{owner}/{repo}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export a workspace-scoped JSON audit bundle for a repository */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    owner: string;
+                    repo: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Repository JSON audit bundle (no secrets, raw patches, or webhook bodies) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RepoExportBundle"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/repos/{owner}/{repo}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete stored snapshots, runs, findings, notes, and repo-scoped learned rules */
+        delete: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    owner: string;
+                    repo: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RepoDeleteRequest"];
+                };
+            };
+            responses: {
+                /** @description Deletion summary */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RepoDeleteResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/retention/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dry-run or apply retention pruning for terminal deliveries and superseded/canceled patches */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RetentionPruneRequest"];
+                };
+            };
+            responses: {
+                /** @description Prune report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionPruneResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read redacted operator setup configuration and secret status flags */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redacted setup configuration */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupConfigResponse"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+            };
+        };
+        put?: never;
+        /** Save operator setup configuration preserving omitted secrets unless cleared */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SetupConfigUpdateRequest"];
+                };
+            };
+            responses: {
+                /** @description Save result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupVerifyResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/setup/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify effective operator configuration (provider chain, GitHub App, webhook secret, database, publishing) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Verification checklist */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupVerifyResponse"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -1971,8 +2218,9 @@ export interface components {
             owner: string;
             /** @example example */
             name: string;
-            fullName: string;
             /** @example octo/example */
+            fullName: string;
+            /** @example false */
             publishEnabled?: boolean;
             /**
              * @example selected
@@ -2007,6 +2255,7 @@ export interface components {
             prUrl?: string;
             baseRef?: string;
             headRef?: string;
+            issueContext?: components["schemas"]["IssueRef"][];
             ribbon?: components["schemas"]["RevisionRibbon"];
             /** @example s20261221... */
             snapshotId: string;
@@ -2049,6 +2298,7 @@ export interface components {
             prUrl?: string;
             baseRef?: string;
             headRef?: string;
+            issueContext?: components["schemas"]["IssueRef"][];
             /** @example s20261221... */
             id: string;
             /** @example r20261221... */
@@ -2601,6 +2851,118 @@ export interface components {
         RepositoryUpdateRequest: {
             publishEnabled: boolean;
         };
+        IssueRef: {
+            number: number;
+            title: string;
+            state: string;
+            htmlUrl?: string;
+            labels?: string[];
+            bodyExcerpt?: string;
+        };
+        ClearSecrets: {
+            providerApiKey?: boolean;
+            fallbackProviderApiKey?: boolean;
+            githubAppPrivateKey?: boolean;
+            githubWebhookSecret?: boolean;
+            apiToken?: boolean;
+            dsn?: boolean;
+        };
+        SetupConfigResponse: {
+            providerUrl: string;
+            providerModel: string;
+            providerApiKey?: string;
+            providerAllowPrivateHttp: boolean;
+            fallbackModels: string[];
+            fallbackProviderUrl: string;
+            fallbackProviderApiKey?: string;
+            githubAppId: string;
+            githubAppPrivateKey?: string;
+            githubWebhookSecret?: string;
+            githubApiBaseUrl: string;
+            /** Format: int64 */
+            githubInstallationId: number;
+            dsn: string;
+            apiToken?: string;
+            apiBaseUrl: string;
+            publishEnabled: boolean;
+            autoPublishMode: string;
+            providerApiKeySet: boolean;
+            fallbackProviderApiKeySet: boolean;
+            githubAppPrivateKeySet: boolean;
+            githubWebhookSecretSet: boolean;
+            apiTokenSet: boolean;
+            dsnSet: boolean;
+            configFile: string;
+        };
+        SetupConfigUpdateRequest: {
+            providerUrl: string;
+            providerModel: string;
+            providerApiKey?: string;
+            providerAllowPrivateHttp: boolean;
+            fallbackModels: string[];
+            fallbackProviderUrl: string;
+            fallbackProviderApiKey?: string;
+            githubAppId: string;
+            githubAppPrivateKey?: string;
+            githubWebhookSecret?: string;
+            githubApiBaseUrl: string;
+            /** Format: int64 */
+            githubInstallationId: number;
+            dsn: string;
+            apiToken?: string;
+            apiBaseUrl: string;
+            publishEnabled: boolean;
+            autoPublishMode: string;
+            clearSecrets?: components["schemas"]["ClearSecrets"];
+        };
+        SetupCheck: {
+            name: string;
+            /** @enum {string} */
+            status: "ok" | "warn" | "fail";
+            detail: string;
+        };
+        SetupVerifyResponse: {
+            healthy: boolean;
+            checks: components["schemas"]["SetupCheck"][];
+        };
+        RepoExportBundle: {
+            /** Format: date-time */
+            exportedAt: string;
+            repository: components["schemas"]["Repository"];
+            snapshots: components["schemas"]["Snapshot"][];
+            runs: components["schemas"]["Run"][];
+            findings: components["schemas"]["Finding"][];
+            fileReviews: components["schemas"]["FileReview"][];
+            notes: components["schemas"]["ReviewNote"][];
+            publishIntents: components["schemas"]["PublishIntent"][];
+            learnedRules: components["schemas"]["LearnedRule"][];
+        };
+        RepoDeleteRequest: {
+            confirmRepo: string;
+        };
+        RepoDeleteResponse: {
+            repositoryId: string;
+            fullName: string;
+            /** Format: int64 */
+            snapshotsDeleted: number;
+            /** Format: int64 */
+            learnedRulesDeleted: number;
+            deletedAt: string;
+        };
+        RetentionPruneRequest: {
+            /** @example 30d */
+            olderThan: string;
+            apply?: boolean;
+        };
+        RetentionPruneResponse: {
+            dryRun: boolean;
+            /** Format: date-time */
+            cutoff: string;
+            /** Format: int64 */
+            deliveriesCount: number;
+            /** Format: int64 */
+            patchesCleared: number;
+        };
     };
     responses: {
         /** @description Missing or invalid authentication */
@@ -2623,6 +2985,24 @@ export interface components {
         };
         /** @description Requested resource does not exist */
         NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Request payload or query parameter is invalid */
+        InvalidInput: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Operation conflicts with current state or mode */
+        Conflict: {
             headers: {
                 [name: string]: unknown;
             };

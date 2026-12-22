@@ -53,5 +53,17 @@ ui-demo:
 ui-local:
     bin/diffotter ui --local --listen 127.0.0.1:8080
 
+test-db:
+    GOTMPDIR="$HOME/.cache/gotmp" DIFFOTTER_TEST_DSN="${DIFFOTTER_TEST_DSN:-host=127.0.0.1 port=5434 user=diffotter password=diffotter dbname=diffotter sslmode=disable}" go test -race -count=1 ./internal/store/postgres ./internal/cli
+
+qa-browser:
+    bash web/scripts/qa_browser.sh
+
+qa-local:
+    bash web/scripts/qa_local_mode.sh
+
+backup-drill:
+    bash scripts/backup_restore_drill.sh
+
 sbom:
-    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 0.8.0
+    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 0.9.0

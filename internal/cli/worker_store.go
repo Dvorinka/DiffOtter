@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
@@ -32,23 +33,15 @@ type postgresWorker struct {
 	autoPublishMode        string
 }
 
-func githubClientFromEnv(maxPatchBytes int64) (*github.Client, error) {
-	baseURL := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_API_URL"))
+func githubClientFromConfig(cfg configstore.Config, maxPatchBytes int64) (*github.Client, error) {
+	baseURL := strings.TrimSpace(cfg.GitHubAPIBaseURL)
 	if baseURL == "" {
 		baseURL = github.DefaultAPIBaseURL
 	}
-	if appID := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_APP_ID")); appID != "" {
-		keyPEM := os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY")
+	if appID := strings.TrimSpace(cfg.GitHubAppID); appID != "" {
+		keyPEM := cfg.GitHubAppPrivateKey
 		if keyPEM == "" {
-			keyFile := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE"))
-			if keyFile == "" {
-				return nil, errors.New("DIFFOTTER_GITHUB_APP_PRIVATE_KEY or DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE is required when DIFFOTTER_GITHUB_APP_ID is set")
-			}
-			data, err := os.ReadFile(keyFile)
-			if err != nil {
-				return nil, fmt.Errorf("read GitHub App private key file: %w", err)
-			}
-			keyPEM = string(data)
+			return nil, errors.New("DIFFOTTER_GITHUB_APP_PRIVATE_KEY or DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE (or githubAppPrivateKey in config) is required when GitHub App ID is set")
 		}
 		key, err := github.ParseAppPrivateKey([]byte(keyPEM))
 		if err != nil {
@@ -177,13 +170,70 @@ func (w *postgresWorker) recordReviewSuccess(ctx context.Context, inst *store.In
 	return nil
 }
 
+type snapshotMetaStore interface {
+	ListSnapshotsMeta(ctx context.Context, repositoryID store.ID) ([]*store.Snapshot, error)
+}
+
+func (w *postgresWorker) listSnapshotsMeta(ctx context.Context, repoID store.ID) ([]*store.Snapshot, error) {
+	if ml, ok := w.store.(snapshotMetaStore); ok {
+		return ml.ListSnapshotsMeta(ctx, repoID)
+	}
+	return w.store.ListSnapshots(ctx, repoID)
+}
+
+func (w *postgresWorker) fetchLinkedIssues(ctx context.Context, inst *store.Installation, installationID int64, owner, name string, pull *github.PullState) []store.IssueRef {
+	if w.github == nil || inst == nil || pull == nil {
+		return nil
+	}
+	if perm := inst.Permissions["issues"]; perm != "read" && perm != "write" {
+		return nil
+	}
+	nums := github.ExtractLinkedIssueNumbers(pull.Title+"\n"+pull.Body, 3)
+	if len(nums) == 0 {
+		return nil
+	}
+	out := make([]store.IssueRef, 0, len(nums))
+	for _, n := range nums {
+		summary, err := w.github.FetchIssue(ctx, installationID, owner, name, n)
+		if err != nil || summary == nil {
+			continue
+		}
+		out = append(out, store.IssueRef{
+			Number:      summary.Number,
+			Title:       summary.Title,
+			State:       summary.State,
+			HTMLURL:     summary.HTMLURL,
+			Labels:      summary.Labels,
+			BodyExcerpt: summary.BodyExcerpt,
+		})
+	}
+	return out
+}
+
+func toEngineIssueContext(issues []store.IssueRef) []engine.IssueContextItem {
+	if len(issues) == 0 {
+		return nil
+	}
+	out := make([]engine.IssueContextItem, 0, len(issues))
+	for _, iss := range issues {
+		out = append(out, engine.IssueContextItem{
+			Number:      iss.Number,
+			Title:       iss.Title,
+			State:       iss.State,
+			Labels:      iss.Labels,
+			BodyExcerpt: iss.BodyExcerpt,
+		})
+	}
+	return out
+}
+
 func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Delivery, plan *github.Plan) (reviewOutcome, error) {
 	event := plan.PullRequest
 	repo, inst, suffix, ok := w.reviewTarget(ctx, event)
 	if !ok {
 		return reviewOutcome{suffix: suffix, deferred: true}, nil
 	}
-	existing, err := w.store.ListSnapshots(ctx, repo.ID)
+	existing, err := w.listSnapshotsMeta(ctx, repo.ID)
 	if err != nil {
 		return reviewOutcome{}, fmt.Errorf("list snapshots: %w", err)
 	}
@@ -198,6 +248,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Deliv
 	var fetchedPatch []byte
 	var fetchErr error
 	patchFetched := false
+	var issueCtx []store.IssueRef
 	prTitle := event.PullRequest.Title
 	prAuthor := event.PullRequest.Author
 	prURL := event.PullRequest.HTMLURL
@@ -231,6 +282,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Deliv
 			if pull.HeadRef != "" {
 				headRef = pull.HeadRef
 			}
+			issueCtx = w.fetchLinkedIssues(ctx, inst, event.InstallationID, owner, name, pull)
 			fetchedPatch, fetchErr = w.github.FetchPullPatch(ctx, event.InstallationID, owner, name, event.PullRequest.Number, event.PullRequest.BaseSHA, event.PullRequest.HeadSHA)
 			if errors.Is(fetchErr, github.ErrPullChanged) {
 				return w.reviewSkipped(ctx, inst, repo, event.Action, delivery.DeliveryID, " stale=true")
@@ -249,6 +301,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Deliv
 			PRURL:             prURL,
 			BaseRef:           baseRef,
 			HeadRef:           headRef,
+			IssueContext:      issueCtx,
 			Mode:              snapshot.ModeBase,
 			Base:              event.PullRequest.BaseSHA,
 			Head:              event.PullRequest.HeadSHA,
@@ -298,6 +351,10 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *github.Deliv
 		}
 		if headRef != "" && snap.HeadRef == "" {
 			snap.HeadRef = headRef
+			dirty = true
+		}
+		if len(issueCtx) > 0 && len(snap.IssueContext) == 0 {
+			snap.IssueContext = issueCtx
 			dirty = true
 		}
 		if patchFetched && !snap.Complete {
@@ -381,7 +438,8 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *github.Deli
 	if fetchErr != nil {
 		return reviewOutcome{}, fmt.Errorf("fetch pull patch #%d: %w", event.IssueNumber, fetchErr)
 	}
-	existing, err := w.store.ListSnapshots(ctx, repo.ID)
+	issueCtx := w.fetchLinkedIssues(ctx, inst, event.InstallationID, owner, name, pull)
+	existing, err := w.listSnapshotsMeta(ctx, repo.ID)
 	if err != nil {
 		return reviewOutcome{}, fmt.Errorf("list snapshots: %w", err)
 	}
@@ -402,6 +460,7 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *github.Deli
 			PRURL:             pull.HTMLURL,
 			BaseRef:           pull.BaseRef,
 			HeadRef:           pull.HeadRef,
+			IssueContext:      issueCtx,
 			Mode:              snapshot.ModeBase,
 			Base:              pull.BaseSHA,
 			Head:              pull.HeadSHA,
@@ -425,6 +484,9 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *github.Deli
 		snap.PRURL = firstNonEmpty(pull.HTMLURL, snap.PRURL)
 		snap.BaseRef = firstNonEmpty(pull.BaseRef, snap.BaseRef)
 		snap.HeadRef = firstNonEmpty(pull.HeadRef, snap.HeadRef)
+		if len(issueCtx) > 0 {
+			snap.IssueContext = issueCtx
+		}
 		snap.Patch = fetchedPatch
 		snap.PatchDigest = "sha256:" + hex.EncodeToString(sum[:])
 		snap.Complete = true
@@ -553,6 +615,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		Provider:     w.provider,
 		Policy:       effPolicy,
 		PolicySource: effSource,
+		IssueContext: toEngineIssueContext(snap.IssueContext),
 	})
 	findings := make([]*store.Finding, 0, len(result.Findings)+len(result.Suppressed))
 	for _, f := range result.Findings {
@@ -1063,7 +1126,7 @@ func (w *postgresWorker) cancelPendingRunsForRepo(ctx context.Context, repoID st
 }
 
 func (w *postgresWorker) cancelPendingRunsForRepoCount(ctx context.Context, repoID store.ID) (int, error) {
-	snaps, err := w.store.ListSnapshots(ctx, repoID)
+	snaps, err := w.listSnapshotsMeta(ctx, repoID)
 	if err != nil {
 		return 0, fmt.Errorf("list snapshots: %w", err)
 	}
@@ -1097,7 +1160,7 @@ func (w *postgresWorker) cancelPendingPRRuns(ctx context.Context, event *github.
 	if err != nil {
 		return 0, fmt.Errorf("get repository: %w", err)
 	}
-	snaps, err := w.store.ListSnapshots(ctx, repo.ID)
+	snaps, err := w.listSnapshotsMeta(ctx, repo.ID)
 	if err != nil {
 		return 0, fmt.Errorf("list snapshots: %w", err)
 	}

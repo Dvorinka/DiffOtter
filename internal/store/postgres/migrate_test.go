@@ -15,11 +15,11 @@ func TestMigrateEmptyAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
-	if len(applied) < 9 {
-		t.Fatalf("applied = %d migrations, want >= 9: %v", len(applied), applied)
+	if len(applied) < 10 {
+		t.Fatalf("applied = %d migrations, want >= 10: %v", len(applied), applied)
 	}
-	if applied[len(applied)-1] != "0009_pr_metadata_and_indexes.sql" {
-		t.Fatalf("last applied = %q, want 0009_pr_metadata_and_indexes.sql", applied[len(applied)-1])
+	if applied[len(applied)-1] != "0010_issue_context.sql" {
+		t.Fatalf("last applied = %q, want 0010_issue_context.sql", applied[len(applied)-1])
 	}
 
 	// Second call is a no-op.
@@ -79,8 +79,8 @@ func TestMigrateConcurrentCallers(t *testing.T) {
 func TestMigrateBaselinesPreMigratedSchema(t *testing.T) {
 	dsn := createTestDatabase(t)
 	db := openRawDB(t, dsn)
-	// Apply 0001..0008 via raw SQL without creating diffotter_schema_migrations.
-	applyMigrationUps(t, db, 0, 8)
+	// Apply 0001..0009 via raw SQL without creating diffotter_schema_migrations.
+	applyMigrationUps(t, db, 0, 9)
 	if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-pre', 'pre-existing')`); err != nil {
 		_ = db.Close()
 		t.Fatalf("seed workspace: %v", err)
@@ -91,8 +91,8 @@ func TestMigrateBaselinesPreMigratedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate on pre-migrated DB: %v", err)
 	}
-	if len(applied) != 1 || applied[0] != "0009_pr_metadata_and_indexes.sql" {
-		t.Fatalf("applied = %v, want [0009_pr_metadata_and_indexes.sql]", applied)
+	if len(applied) != 1 || applied[0] != "0010_issue_context.sql" {
+		t.Fatalf("applied = %v, want [0010_issue_context.sql]", applied)
 	}
 
 	s, err := Open(dsn)

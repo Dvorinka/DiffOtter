@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -127,6 +128,7 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 	addr := fs.String("addr", "127.0.0.1:8787", "")
 	storeDir := fs.String("store", "", "")
 	dsn := fs.String("dsn", "", "")
+	configPath := fs.String("config", "", "")
 	autoMigrate := fs.Bool("auto-migrate", false, "")
 	maxBytes := fs.Int64("max-bytes", github.DefaultMaxWebhookBytes, "")
 	if err := fs.Parse(args); err != nil {
@@ -139,6 +141,15 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 		printf(stderr, "diffotter: unexpected argument %q\n", fs.Arg(0))
 		return nil, 2
 	}
+	cfgPath := strings.TrimSpace(*configPath)
+	if cfgPath == "" {
+		cfgPath = configstore.DefaultPath()
+	}
+	opCfg, cfgErr := configstore.LoadEffective(cfgPath)
+	if cfgErr != nil {
+		printf(stderr, "diffotter: %v\n", cfgErr)
+		return nil, 2
+	}
 	addrValue := strings.TrimSpace(*addr)
 	if addrValue == "" {
 		write(stderr, "diffotter: --addr requires a non-empty value")
@@ -146,6 +157,9 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 	}
 	storeValue := strings.TrimSpace(*storeDir)
 	dsnValue := strings.TrimSpace(*dsn)
+	if storeValue == "" && dsnValue == "" && strings.TrimSpace(opCfg.DSN) != "" {
+		dsnValue = strings.TrimSpace(opCfg.DSN)
+	}
 	if msg := validateStoreFlags(storeValue, dsnValue); msg != "" {
 		write(stderr, "diffotter: "+msg)
 		return nil, 2
@@ -154,9 +168,9 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 		write(stderr, "diffotter: --max-bytes must be positive")
 		return nil, 2
 	}
-	secret := os.Getenv(webhookWebhookSecretEnv)
+	secret := opCfg.GitHubWebhookSecret
 	if secret == "" {
-		printf(stderr, "diffotter: %s is required\n", webhookWebhookSecretEnv)
+		printf(stderr, "diffotter: %s is required (or set githubWebhookSecret via diffotter setup)\n", webhookWebhookSecretEnv)
 		return nil, 2
 	}
 	return &webhookServeConfig{

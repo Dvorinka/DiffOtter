@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -27,13 +27,14 @@ func printSetupUsage(w io.Writer) {
 		"",
 		"Verify a DiffOtter instance is fully configured: AI provider (incl. fallback",
 		"chain rules), GitHub App credentials (live JWT + optional installation token",
-		"exchange), and Postgres migration state. Secrets are never printed.",
+		"exchange), webhook secret, API bearer token posture, and Postgres migration",
+		"state. Secrets are never printed.",
 		"",
 		"With --interactive, prompts for any missing values and writes them to the",
 		"config file (.diffotter.config.json by default, or DIFFOTTER_CONFIG / --config),",
 		"so no env vars are required. Without --interactive it verifies config file +",
-		"env vars and reports status. Exit codes: 0 no failed checks, 1 a check failed,",
-		"2 invalid input.",
+		"env vars (flags > env > file) and reports status. Exit codes: 0 no failed",
+		"checks, 1 a check failed, 2 invalid input.",
 	)
 }
 
@@ -90,33 +91,20 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	resolved := resolveSetupConfig(fileCfg, *dsnFlag, *instFlag)
 
 	if *interactive {
-		if err := promptInteractiveSetup(stdout, stderr, &resolved); err != nil {
+		if err := promptInteractiveSetup(stdout, &resolved); err != nil {
 			printf(stderr, "diffotter: interactive setup: %v\n", err)
 			return 2
 		}
+		if err := configstore.Validate(resolved); err != nil {
+			printf(stderr, "diffotter: invalid config: %v\n", err)
+			return 2
+		}
 		if *writeConfig {
-			out := configstore.Config{
-				ProviderURL:          resolved.ProviderURL,
-				ProviderModel:        resolved.ProviderModel,
-				ProviderAPIKey:       resolved.ProviderAPIKey,
-				ProviderAllowPrivate: resolved.ProviderAllowPrivate,
-				FallbackModels:       resolved.FallbackModels,
-				FallbackURL:          resolved.FallbackURL,
-				FallbackAPIKey:       resolved.FallbackAPIKey,
-				GitHubAppID:          resolved.GitHubAppID,
-				GitHubAppPrivateKey:  resolved.GitHubAppPrivateKey,
-				GitHubWebhookSecret:  resolved.GitHubWebhookSecret,
-				GitHubAPIBaseURL:     resolved.GitHubAPIBaseURL,
-				GitHubInstallationID: resolved.GitHubInstallationID,
-				DSN:                  resolved.DSN,
-				PublishEnabled:       resolved.PublishEnabled,
-				AutoPublishMode:      resolved.AutoPublishMode,
-			}
-			if err := configstore.Write(cfgPath, out); err != nil {
+			if err := configstore.Write(cfgPath, resolved); err != nil {
 				printf(stderr, "diffotter: write config: %v\n", err)
 				return 1
 			}
-			write(stdout, fmt.Sprintf("Config written to %s (0o600). Secrets are stored in this file; do not commit it.", cfgPath))
+			printf(stdout, "Config written to %s (0o600). Secrets are stored in this file; do not commit it.\n", cfgPath)
 		}
 	}
 
@@ -129,8 +117,23 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	add("version", "ok", Version+" (result schema v1)")
 
+	if err := configstore.Validate(resolved); err != nil {
+		add("config", "fail", err.Error())
+	} else {
+		add("config", "ok", fmt.Sprintf("resolved from %s (flags > env > file)", filepath.Base(cfgPath)))
+	}
 	checkProviderSetup(resolved, add)
 	checkGitHubAppSetup(ctx, resolved, add)
+	if strings.TrimSpace(resolved.GitHubWebhookSecret) != "" {
+		add("webhook-secret", "ok", "webhook secret configured (value redacted)")
+	} else {
+		add("webhook-secret", "warn", "not configured; required before running webhook serve")
+	}
+	if strings.TrimSpace(resolved.APIToken) != "" {
+		add("api-token", "ok", "bearer auth enabled for API and Review Desk (value redacted)")
+	} else {
+		add("api-token", "warn", "not configured; API runs unauthenticated (loopback dev only)")
+	}
 	checkDatabaseSetup(ctx, resolved.DSN, add)
 	publishNote := "publish disabled (shadow)"
 	if resolved.PublishEnabled {
@@ -168,51 +171,17 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// resolveSetupConfig merges config file values with env vars and CLI flags;
-// env vars and explicit flags take precedence over the config file.
+// resolveSetupConfig merges config file, env vars, and CLI flags with strict
+// precedence: flags > env > config file.
 func resolveSetupConfig(fileCfg configstore.Config, dsnFlag string, instFlag int64) configstore.Config {
-	s := configstore.Config{}
-
-	s.ProviderURL = firstSet(os.Getenv("DIFFOTTER_PROVIDER_URL"), fileCfg.ProviderURL)
-	s.ProviderModel = firstSet(os.Getenv("DIFFOTTER_PROVIDER_MODEL"), fileCfg.ProviderModel)
-	if fileCfg.ProviderAPIKey != "" {
-		s.ProviderAPIKey = fileCfg.ProviderAPIKey
-	} else {
-		s.ProviderAPIKey = os.Getenv("DIFFOTTER_PROVIDER_API_KEY")
+	s := configstore.ResolveEnv(fileCfg)
+	if strings.TrimSpace(dsnFlag) != "" {
+		s.DSN = strings.TrimSpace(dsnFlag)
 	}
-	s.ProviderAllowPrivate = envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP") || fileCfg.ProviderAllowPrivate
-	s.FallbackModels = mergeStringSlice(envFallbackModelsRaw(), fileCfg.FallbackModels)
-	s.FallbackURL = firstSet(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"), fileCfg.FallbackURL)
-	if fileCfg.FallbackAPIKey != "" {
-		s.FallbackAPIKey = fileCfg.FallbackAPIKey
-	} else {
-		s.FallbackAPIKey = os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY")
+	if instFlag > 0 {
+		s.GitHubInstallationID = instFlag
 	}
-
-	s.GitHubAppID = firstSet(os.Getenv("DIFFOTTER_GITHUB_APP_ID"), fileCfg.GitHubAppID)
-	s.GitHubAppPrivateKey = resolveAppPrivateKey(fileCfg, os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY"), os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE"))
-	s.GitHubWebhookSecret = firstSet(os.Getenv("DIFFOTTER_GITHUB_WEBHOOK_SECRET"), fileCfg.GitHubWebhookSecret)
-	s.GitHubAPIBaseURL = firstSet(os.Getenv("DIFFOTTER_GITHUB_API_URL"), fileCfg.GitHubAPIBaseURL)
-	s.GitHubInstallationID = instFlag
-	if s.GitHubInstallationID <= 0 {
-		s.GitHubInstallationID = fileCfg.GitHubInstallationID
-	}
-
-	s.DSN = firstSet(dsnFlag, fileCfg.DSN, os.Getenv("DIFFOTTER_DSN"))
-
-	s.PublishEnabled = envBool("DIFFOTTER_PUBLISH_ENABLED") || fileCfg.PublishEnabled
-	s.AutoPublishMode = firstSet(autoPublishModeEnv(), fileCfg.AutoPublishMode)
-
 	return s
-}
-
-func firstSet(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
 }
 
 func formatInt64(v int64) string {
@@ -222,59 +191,35 @@ func formatInt64(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
 
-func mergeStringSlice(envVal string, fileVals []string) []string {
-	envParts := splitCSV(envVal)
-	if len(envParts) > 0 {
-		return envParts
-	}
-	return fileVals
-}
-
-// resolveAppPrivateKey resolves the private key: direct value wins, then the
-// _FILE variant is read from disk. Config file value is checked before env.
-func resolveAppPrivateKey(fileCfg configstore.Config, directEnv, fileEnv string) string {
-	if fileCfg.GitHubAppPrivateKey != "" {
-		return fileCfg.GitHubAppPrivateKey
-	}
-	if directEnv != "" {
-		return directEnv
-	}
-	if fileEnv != "" {
-		data, err := os.ReadFile(fileEnv)
-		if err == nil {
-			return string(data)
-		}
-	}
-	return ""
-}
-
 // promptInteractiveSetup walks the operator through each setting, reading from
 // stdin. Blank answers keep the current (config file / env) value.
-func promptInteractiveSetup(stdout, stderr io.Writer, cfg *configstore.Config) error {
-	rd := bufio.NewReader(os.Stdin)
+func promptInteractiveSetup(stdout io.Writer, cfg *configstore.Config) error {
+	rd := newLineReader(os.Stdin)
 	prompt := func(label, current string) (string, error) {
 		display := current
 		if isSecret(label) {
-			display = "***"
-		} else if display != "" {
-			display = current
+			if current != "" {
+				display = configstore.RedactedPlaceholder
+			} else {
+				display = ""
+			}
 		}
 		printf(stdout, "%s [%s]: ", label, display)
-		line, err := rd.ReadString('\n')
-		if err != nil {
+		line, err := rd.readLine()
+		if err != nil && !errors.Is(err, io.EOF) {
 			return "", err
 		}
 		return strings.TrimSpace(strings.TrimRight(line, "\r\n")), nil
 	}
 
-	write(stdout, "diffotter setup — interactive configuration (blank keeps current value)")
+	write(stdout, "diffotter setup - interactive configuration (blank keeps current value)")
 	write(stdout, "")
 
-	v, _ := prompt("AI provider URL (e.g. https://openrouter.ai/api/v1)", cfg.ProviderURL)
+	v, _ := prompt("AI provider URL (e.g. http://127.0.0.1:11434/v1/chat/completions)", cfg.ProviderURL)
 	if v != "" {
 		cfg.ProviderURL = v
 	}
-	v, _ = prompt("AI model (e.g. devin/claude-sonnet-4-6)", cfg.ProviderModel)
+	v, _ = prompt("AI model (e.g. qwen2.5-coder:32b)", cfg.ProviderModel)
 	if v != "" {
 		cfg.ProviderModel = v
 	}
@@ -282,7 +227,7 @@ func promptInteractiveSetup(stdout, stderr io.Writer, cfg *configstore.Config) e
 	if v != "" {
 		cfg.ProviderAPIKey = v
 	}
-	v, _ = prompt("Fallback models (comma-separated, e.g. openrouter/mira-fallback)", strings.Join(cfg.FallbackModels, ","))
+	v, _ = prompt("Fallback models (comma-separated, e.g. llama3.3:70b)", strings.Join(cfg.FallbackModels, ","))
 	if v != "" {
 		cfg.FallbackModels = splitCSV(v)
 	}
@@ -295,18 +240,17 @@ func promptInteractiveSetup(stdout, stderr io.Writer, cfg *configstore.Config) e
 		cfg.FallbackAPIKey = v
 	}
 	printf(stdout, "Allow plain HTTP to private LAN IPs? (true/false) [%t]: ", cfg.ProviderAllowPrivate)
-	line, _ := rd.ReadString('\n')
-	if trimmed := strings.TrimSpace(strings.TrimRight(line, "\r\n")); trimmed != "" {
-		cfg.ProviderAllowPrivate = strings.EqualFold(trimmed, "true")
+	if line, _ := rd.readLine(); strings.TrimSpace(strings.TrimRight(line, "\r\n")) != "" {
+		cfg.ProviderAllowPrivate = strings.EqualFold(strings.TrimSpace(line), "true")
 	}
 
 	write(stdout, "")
 	write(stdout, "GitHub App:")
-	v, _ = prompt("GitHub App ID", cfg.GitHubAppID)
+	v, _ = prompt("GitHub App ID (e.g. 123456)", cfg.GitHubAppID)
 	if v != "" {
 		cfg.GitHubAppID = v
 	}
-	v, _ = prompt("GitHub App private key (or path to .pem file)", cfg.GitHubAppPrivateKey)
+	v, _ = prompt("GitHub App private key (PEM or path to .pem file)", cfg.GitHubAppPrivateKey)
 	if v != "" {
 		if strings.HasPrefix(v, "/") || strings.HasPrefix(v, "./") || strings.HasPrefix(v, "../") || strings.Contains(v, ".pem") {
 			if data, err := os.ReadFile(v); err == nil {
@@ -326,7 +270,7 @@ func promptInteractiveSetup(stdout, stderr io.Writer, cfg *configstore.Config) e
 	if v != "" {
 		cfg.GitHubAPIBaseURL = v
 	}
-	v, _ = prompt("GitHub App installation ID (optional; for token exchange verification)", formatInt64(cfg.GitHubInstallationID))
+	v, _ = prompt("GitHub App installation ID (optional, e.g. 98765432)", formatInt64(cfg.GitHubInstallationID))
 	if v != "" {
 		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil {
 			cfg.GitHubInstallationID = parsed
@@ -334,22 +278,29 @@ func promptInteractiveSetup(stdout, stderr io.Writer, cfg *configstore.Config) e
 	}
 
 	write(stdout, "")
-	write(stdout, "Database (Postgres):")
-	v, _ = prompt("Postgres DSN (optional; local/demo modes do not need it)", cfg.DSN)
-	if v != "" {
+	write(stdout, "Database and API:")
+	v, _ = prompt("Postgres DSN (optional; local/demo modes do not need it)", configstore.RedactDSN(cfg.DSN))
+	if v != "" && v != configstore.RedactDSN(cfg.DSN) {
 		cfg.DSN = v
+	}
+	v, _ = prompt("API bearer token (recommended outside loopback dev)", cfg.APIToken)
+	if v != "" {
+		cfg.APIToken = v
+	}
+	v, _ = prompt("API base URL (optional, e.g. http://127.0.0.1:8080)", cfg.APIBaseURL)
+	if v != "" {
+		cfg.APIBaseURL = v
 	}
 
 	write(stdout, "")
 	write(stdout, "Publishing:")
 	printf(stdout, "Enable publishing to GitHub? (true/false) [%t]: ", cfg.PublishEnabled)
-	line, _ = rd.ReadString('\n')
-	if trimmed := strings.TrimSpace(strings.TrimRight(line, "\r\n")); trimmed != "" {
-		cfg.PublishEnabled = strings.EqualFold(trimmed, "true")
+	if line, _ := rd.readLine(); strings.TrimSpace(strings.TrimRight(line, "\r\n")) != "" {
+		cfg.PublishEnabled = strings.EqualFold(strings.TrimSpace(line), "true")
 	}
-	v, _ = prompt("Auto-publish mode (advisory_check|review_comment|both|off)", cfg.AutoPublishMode)
+	v, _ = prompt("Auto-publish mode (off|advisory_check|review_comment|both)", cfg.AutoPublishMode)
 	if v != "" {
-		cfg.AutoPublishMode = v
+		cfg.AutoPublishMode = strings.ToLower(v)
 	}
 
 	write(stdout, "")
@@ -358,17 +309,32 @@ func promptInteractiveSetup(stdout, stderr io.Writer, cfg *configstore.Config) e
 	return nil
 }
 
+type lineReader struct {
+	r *os.File
+}
+
+func newLineReader(f *os.File) *lineReader { return &lineReader{r: f} }
+
+func (l *lineReader) readLine() (string, error) {
+	var buf []byte
+	var one [1]byte
+	for {
+		n, err := l.r.Read(one[:])
+		if n > 0 {
+			buf = append(buf, one[0])
+			if one[0] == '\n' {
+				return string(buf), nil
+			}
+		}
+		if err != nil {
+			return string(buf), err
+		}
+	}
+}
+
 func isSecret(label string) bool {
 	l := strings.ToLower(label)
 	return strings.Contains(l, "key") || strings.Contains(l, "secret") || strings.Contains(l, "token")
-}
-
-func autoPublishModeEnv() string {
-	m := strings.ToLower(strings.TrimSpace(os.Getenv("DIFFOTTER_AUTO_PUBLISH_MODE")))
-	if m == "" {
-		return "off"
-	}
-	return m
 }
 
 // checkProviderSetup validates endpoint/model/fallback wiring by constructing
@@ -499,13 +465,13 @@ func checkDatabaseSetup(ctx context.Context, dsn string, add func(name, status, 
 	}
 	store, err := postgres.Open(dsn)
 	if err != nil {
-		add("database", "fail", err.Error())
+		add("database", "fail", redactedDSNError(err, dsn))
 		return
 	}
 	defer func() { _ = store.Close() }()
 	stats, err := store.DBStats(ctx)
 	if err != nil {
-		add("database", "fail", err.Error())
+		add("database", "fail", redactedDSNError(err, dsn))
 		return
 	}
 	if stats.PendingMigrations > 0 {

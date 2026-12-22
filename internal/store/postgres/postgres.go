@@ -719,18 +719,18 @@ func (s *Store) RecordInstallationEvent(ctx context.Context, installationID int6
 
 // Snapshots
 
-const snapshotMetaColumns = `id, repository_id, pull_request_number, pr_title, pr_author, pr_url, base_ref, head_ref, mode, base, head, patch_digest, complete, incomplete_reasons, created_at`
-const snapshotFullColumns = `id, repository_id, pull_request_number, pr_title, pr_author, pr_url, base_ref, head_ref, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at`
+const snapshotMetaColumns = `id, repository_id, pull_request_number, pr_title, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, complete, incomplete_reasons, created_at`
+const snapshotFullColumns = `id, repository_id, pull_request_number, pr_title, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at`
 
 func scanSnapshot(scan func(...any) error, withPatch bool) (*store.Snapshot, error) {
 	sn := &store.Snapshot{}
-	var reasons []byte
+	var reasons, issueRaw []byte
 	var prNumber sql.NullInt64
 	var err error
 	if withPatch {
-		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Patch, &sn.Complete, &reasons, &sn.CreatedAt)
+		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &issueRaw, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Patch, &sn.Complete, &reasons, &sn.CreatedAt)
 	} else {
-		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt)
+		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &issueRaw, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt)
 	}
 	if err != nil {
 		return nil, err
@@ -739,7 +739,19 @@ func scanSnapshot(scan func(...any) error, withPatch bool) (*store.Snapshot, err
 	if err := json.Unmarshal(reasons, &sn.IncompleteReasons); err != nil {
 		return nil, fmt.Errorf("unmarshal incomplete reasons: %w", err)
 	}
+	if len(issueRaw) > 0 {
+		if err := json.Unmarshal(issueRaw, &sn.IssueContext); err != nil {
+			return nil, fmt.Errorf("unmarshal issue context: %w", err)
+		}
+	}
 	return sn, nil
+}
+
+func marshalIssueContext(items []store.IssueRef) ([]byte, error) {
+	if len(items) == 0 {
+		return []byte("[]"), nil
+	}
+	return json.Marshal(items)
 }
 
 func (s *Store) CreateSnapshot(ctx context.Context, sn *store.Snapshot) error {
@@ -752,14 +764,18 @@ func (s *Store) CreateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 	if err != nil {
 		return fmt.Errorf("marshal incomplete reasons: %w", err)
 	}
+	issueJSON, err := marshalIssueContext(sn.IssueContext)
+	if err != nil {
+		return fmt.Errorf("marshal issue context: %w", err)
+	}
 	var prNumber sql.NullInt64
 	if sn.PullRequestNumber != 0 {
 		prNumber = sql.NullInt64{Int64: sn.PullRequestNumber, Valid: true}
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_author, pr_url, base_ref, head_ref, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		sn.ID, sn.RepositoryID, prNumber, sn.PRTitle, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.CreatedAt)
+		`INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		sn.ID, sn.RepositoryID, prNumber, sn.PRTitle, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, issueJSON, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create snapshot: %w", err)
 	}
@@ -774,13 +790,17 @@ func (s *Store) UpdateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 	if err != nil {
 		return fmt.Errorf("marshal incomplete reasons: %w", err)
 	}
+	issueJSON, err := marshalIssueContext(sn.IssueContext)
+	if err != nil {
+		return fmt.Errorf("marshal issue context: %w", err)
+	}
 	var prNumber sql.NullInt64
 	if sn.PullRequestNumber != 0 {
 		prNumber = sql.NullInt64{Int64: sn.PullRequestNumber, Valid: true}
 	}
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE snapshots SET pull_request_number=$1, pr_title=$2, pr_author=$3, pr_url=$4, base_ref=$5, head_ref=$6, mode=$7, base=$8, head=$9, patch_digest=$10, patch=$11, complete=$12, incomplete_reasons=$13 WHERE id=$14`,
-		prNumber, sn.PRTitle, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.ID)
+		`UPDATE snapshots SET pull_request_number=$1, pr_title=$2, pr_author=$3, pr_url=$4, base_ref=$5, head_ref=$6, issue_context=$7, mode=$8, base=$9, head=$10, patch_digest=$11, patch=$12, complete=$13, incomplete_reasons=$14 WHERE id=$15`,
+		prNumber, sn.PRTitle, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, issueJSON, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.ID)
 	if err != nil {
 		return fmt.Errorf("update snapshot: %w", err)
 	}
@@ -1606,4 +1626,287 @@ func (s *Store) UpdateLearnedRuleStatus(ctx context.Context, id store.ID, status
 		out.RepositoryID = store.ID(scannedRepo.String)
 	}
 	return out, nil
+}
+
+func idsToStrings(ids []store.ID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = string(id)
+	}
+	return out
+}
+
+// ListLatestRunsBySnapshots returns the newest run for each snapshot ID in one query.
+func (s *Store) ListLatestRunsBySnapshots(ctx context.Context, snapshotIDs []store.ID) (map[store.ID]*store.Run, error) {
+	out := make(map[store.ID]*store.Run, len(snapshotIDs))
+	if len(snapshotIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT ON (snapshot_id) `+runColumns+`
+		 FROM runs
+		 WHERE snapshot_id = ANY($1::text[])
+		 ORDER BY snapshot_id, created_at DESC`,
+		idsToStrings(snapshotIDs))
+	if err != nil {
+		return nil, fmt.Errorf("list latest runs by snapshots: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		r, err := scanRun(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out[r.SnapshotID] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate latest runs by snapshots: %w", err)
+	}
+	return out, nil
+}
+
+// ListFindingsByRuns returns findings grouped by run ID in one query.
+func (s *Store) ListFindingsByRuns(ctx context.Context, runIDs []store.ID) (map[store.ID][]*store.Finding, error) {
+	out := make(map[store.ID][]*store.Finding, len(runIDs))
+	if len(runIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+findingColumns+`
+		 FROM findings
+		 WHERE run_id = ANY($1::text[])
+		 ORDER BY created_at`,
+		idsToStrings(runIDs))
+	if err != nil {
+		return nil, fmt.Errorf("list findings by runs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		f, err := scanFinding(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out[f.RunID] = append(out[f.RunID], f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate findings by runs: %w", err)
+	}
+	return out, nil
+}
+
+// ListFileReviewsBySnapshots returns file reviews grouped by snapshot ID in one query.
+func (s *Store) ListFileReviewsBySnapshots(ctx context.Context, snapshotIDs []store.ID) (map[store.ID][]*store.FileReview, error) {
+	out := make(map[store.ID][]*store.FileReview, len(snapshotIDs))
+	if len(snapshotIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, snapshot_id, path, content_digest, reviewed, reviewer, reviewed_at
+		 FROM file_reviews
+		 WHERE snapshot_id = ANY($1::text[])
+		 ORDER BY path`,
+		idsToStrings(snapshotIDs))
+	if err != nil {
+		return nil, fmt.Errorf("list file reviews by snapshots: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		fr := &store.FileReview{}
+		if err := rows.Scan(&fr.ID, &fr.SnapshotID, &fr.Path, &fr.ContentDigest, &fr.Reviewed, &fr.Reviewer, &fr.ReviewedAt); err != nil {
+			return nil, fmt.Errorf("scan file review: %w", err)
+		}
+		out[fr.SnapshotID] = append(out[fr.SnapshotID], fr)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate file reviews by snapshots: %w", err)
+	}
+	return out, nil
+}
+
+// ListInstallationStatsBatch aggregates repository, snapshot, and latest-run
+// counts across all installations in a single SQL query.
+func (s *Store) ListInstallationStatsBatch(ctx context.Context) (map[int64]store.InstallationStats, error) {
+	out := map[int64]store.InstallationStats{}
+	rows, err := s.db.QueryContext(ctx, `
+		WITH latest_runs AS (
+			SELECT DISTINCT ON (snapshot_id) snapshot_id, state
+			FROM runs
+			ORDER BY snapshot_id, created_at DESC
+		),
+		repo_counts AS (
+			SELECT installation_id,
+			       COUNT(*) FILTER (WHERE access_state = 'active') AS active_repos,
+			       COUNT(*) FILTER (WHERE access_state = 'inactive') AS inactive_repos
+			FROM repositories
+			GROUP BY installation_id
+		),
+		snap_counts AS (
+			SELECT r.installation_id,
+			       COUNT(sn.id) AS snapshots,
+			       COUNT(lr.snapshot_id) FILTER (WHERE lr.state = 'pending') AS runs_pending,
+			       COUNT(lr.snapshot_id) FILTER (WHERE lr.state IS NOT NULL AND lr.state <> 'pending') AS runs_terminal
+			FROM repositories r
+			JOIN snapshots sn ON sn.repository_id = r.id
+			LEFT JOIN latest_runs lr ON lr.snapshot_id = sn.id
+			GROUP BY r.installation_id
+		)
+		SELECT rc.installation_id,
+		       rc.active_repos,
+		       rc.inactive_repos,
+		       COALESCE(sc.snapshots, 0),
+		       COALESCE(sc.runs_pending, 0),
+		       COALESCE(sc.runs_terminal, 0)
+		FROM repo_counts rc
+		LEFT JOIN snap_counts sc ON sc.installation_id = rc.installation_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list installation stats batch: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var instID int64
+		var st store.InstallationStats
+		if err := rows.Scan(&instID, &st.ActiveRepos, &st.InactiveRepos, &st.Snapshots, &st.RunsPending, &st.RunsTerminal); err != nil {
+			return nil, fmt.Errorf("scan installation stats: %w", err)
+		}
+		out[instID] = st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate installation stats: %w", err)
+	}
+	return out, nil
+}
+
+// GetWorkspaceDigestStats aggregates review health metrics for workspaceID
+// (or all workspaces when workspaceID is empty) using SQL aggregates.
+func (s *Store) GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID) (*store.WorkspaceDigestStats, error) {
+	stats := &store.WorkspaceDigestStats{
+		VerdictCounts:  map[string]int{},
+		StateCounts:    map[string]int{},
+		CategoryCounts: map[string]int{},
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM repositories WHERE ($1 = '' OR workspace_id = $1)),
+			(SELECT COUNT(*) FROM snapshots sn JOIN repositories r ON r.id = sn.repository_id WHERE ($1 = '' OR r.workspace_id = $1)),
+			(SELECT COUNT(*) FROM runs ru JOIN snapshots sn ON sn.id = ru.snapshot_id JOIN repositories r ON r.id = sn.repository_id WHERE ($1 = '' OR r.workspace_id = $1)),
+			(SELECT COUNT(*) FROM learned_rules WHERE ($1 = '' OR workspace_id = $1) AND status = 'proposed'),
+			(SELECT COUNT(*) FROM learned_rules WHERE ($1 = '' OR workspace_id = $1) AND status = 'approved')`,
+		string(workspaceID)).Scan(
+		&stats.TotalRepositories,
+		&stats.TotalSnapshots,
+		&stats.TotalRuns,
+		&stats.LearnedRulesProposed,
+		&stats.LearnedRulesApproved,
+	); err != nil {
+		return nil, fmt.Errorf("workspace digest core counts: %w", err)
+	}
+
+	runRows, err := s.db.QueryContext(ctx, `
+		SELECT ru.verdict, ru.state, COUNT(*)
+		FROM runs ru
+		JOIN snapshots sn ON sn.id = ru.snapshot_id
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1)
+		GROUP BY ru.verdict, ru.state`, string(workspaceID))
+	if err != nil {
+		return nil, fmt.Errorf("workspace digest run counts: %w", err)
+	}
+	defer func() { _ = runRows.Close() }()
+	for runRows.Next() {
+		var verdict, state string
+		var count int
+		if err := runRows.Scan(&verdict, &state, &count); err != nil {
+			return nil, fmt.Errorf("scan workspace digest run counts: %w", err)
+		}
+		stats.VerdictCounts[verdict] += count
+		stats.StateCounts[state] += count
+	}
+	if err := runRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workspace digest run counts: %w", err)
+	}
+
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE NOT f.suppressed),
+			COUNT(*) FILTER (WHERE f.suppressed),
+			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition = 'accepted'),
+			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition = 'dismissed'),
+			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition = 'resolved'),
+			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition NOT IN ('accepted','dismissed','resolved'))
+		FROM findings f
+		JOIN runs ru ON ru.id = f.run_id
+		JOIN snapshots sn ON sn.id = ru.snapshot_id
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1)`,
+		string(workspaceID)).Scan(
+		&stats.TotalFindings,
+		&stats.SuppressedFindings,
+		&stats.AcceptedFindings,
+		&stats.DismissedFindings,
+		&stats.ResolvedFindings,
+		&stats.OpenFindings,
+	); err != nil {
+		return nil, fmt.Errorf("workspace digest finding counts: %w", err)
+	}
+
+	catRows, err := s.db.QueryContext(ctx, `
+		SELECT f.category, COUNT(*)
+		FROM findings f
+		JOIN runs ru ON ru.id = f.run_id
+		JOIN snapshots sn ON sn.id = ru.snapshot_id
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1) AND NOT f.suppressed
+		GROUP BY f.category`, string(workspaceID))
+	if err != nil {
+		return nil, fmt.Errorf("workspace digest category counts: %w", err)
+	}
+	defer func() { _ = catRows.Close() }()
+	for catRows.Next() {
+		var cat string
+		var count int
+		if err := catRows.Scan(&cat, &count); err != nil {
+			return nil, fmt.Errorf("scan workspace digest category: %w", err)
+		}
+		stats.CategoryCounts[cat] = count
+	}
+	if err := catRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workspace digest categories: %w", err)
+	}
+	return stats, nil
+}
+
+// DeleteRepositoryData transactionally deletes all snapshots for repositoryID
+// (cascading runs, findings, audits, file reviews, notes, and publish intents)
+// plus repo-scoped learned rules while retaining the repository row itself.
+func (s *Store) DeleteRepositoryData(ctx context.Context, repositoryID store.ID) (*store.RepoDeleteReport, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin delete repository data: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	snapRes, err := tx.ExecContext(ctx, `DELETE FROM snapshots WHERE repository_id=$1`, repositoryID)
+	if err != nil {
+		return nil, fmt.Errorf("delete repository snapshots: %w", err)
+	}
+	snapsDeleted, err := snapRes.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("snapshots rows affected: %w", err)
+	}
+	ruleRes, err := tx.ExecContext(ctx, `DELETE FROM learned_rules WHERE repository_id=$1`, repositoryID)
+	if err != nil {
+		return nil, fmt.Errorf("delete repository learned rules: %w", err)
+	}
+	rulesDeleted, err := ruleRes.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("learned rules rows affected: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit delete repository data: %w", err)
+	}
+	return &store.RepoDeleteReport{
+		RepositoryID:        repositoryID,
+		SnapshotsDeleted:    snapsDeleted,
+		LearnedRulesDeleted: rulesDeleted,
+		DeletedAt:           time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }

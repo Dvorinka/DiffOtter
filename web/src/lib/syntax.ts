@@ -1,4 +1,4 @@
-export type SyntaxLang = "go" | "ts" | "python" | "sql" | "yaml" | "json" | "bash" | "dockerfile" | "plain";
+export type SyntaxLang = "go" | "ts" | "python" | "rust" | "toml" | "sql" | "yaml" | "json" | "bash" | "dockerfile" | "plain";
 
 export type TokenKind = "plain" | "kw" | "str" | "num" | "cmt" | "type" | "fn" | "key";
 
@@ -14,6 +14,8 @@ export function detectLanguage(filePath: string): SyntaxLang {
   if (lower.endsWith(".go")) return "go";
   if (lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "ts";
   if (lower.endsWith(".py")) return "python";
+  if (lower.endsWith(".rs")) return "rust";
+  if (lower.endsWith(".toml")) return "toml";
   if (lower.endsWith(".sql")) return "sql";
   if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "yaml";
   if (lower.endsWith(".json")) return "json";
@@ -36,6 +38,11 @@ const KEYWORDS: Record<Exclude<SyntaxLang, "plain" | "json">, Set<string>> = {
     "def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "in", "while",
     "try", "except", "finally", "with", "raise", "pass", "break", "continue", "and", "or", "not", "None", "True", "False", "lambda", "async", "await",
   ]),
+  rust: new Set([
+    "fn", "let", "mut", "const", "struct", "enum", "trait", "impl", "pub", "use", "mod", "crate",
+    "match", "if", "else", "for", "in", "while", "loop", "return", "async", "await", "where", "type", "as", "ref", "move", "unsafe", "true", "false", "Some", "None", "Ok", "Err", "Self",
+  ]),
+  toml: new Set(["true", "false"]),
   sql: new Set([
     "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "DROP", "TABLE", "ALTER", "ADD",
     "CREATE", "INDEX", "IF", "EXISTS", "NOT", "NULL", "PRIMARY", "KEY", "DEFAULT", "CHECK", "REFERENCES", "ON", "AND", "OR",
@@ -67,9 +74,10 @@ export function tokenizeLine(text: string, lang: SyntaxLang): SyntaxToken[] {
   let i = 0;
   const n = text.length;
   const trimmedStart = text.search(/\S/);
-  if (lang === "yaml" && trimmedStart >= 0) {
+  if ((lang === "yaml" || lang === "toml") && trimmedStart >= 0) {
     const rest = text.slice(trimmedStart);
-    const keyMatch = rest.match(/^(-?\s*)([A-Za-z0-9_.-]+)(\s*:)/);
+    const sep = lang === "toml" ? "=" : ":";
+    const keyMatch = rest.match(new RegExp(`^(-?\\s*)([A-Za-z0-9_.-]+)(\\s*${sep})`));
     if (keyMatch) {
       push("plain", text.slice(0, trimmedStart) + (keyMatch[1] ?? ""));
       push("key", keyMatch[2] ?? "");
@@ -84,9 +92,9 @@ export function tokenizeLine(text: string, lang: SyntaxLang): SyntaxToken[] {
 
     // Single-line comments
     if (
-      ((lang === "go" || lang === "ts") && ch === "/" && next === "/") ||
+      ((lang === "go" || lang === "ts" || lang === "rust") && ch === "/" && next === "/") ||
       (lang === "sql" && ch === "-" && next === "-") ||
-      ((lang === "python" || lang === "yaml" || lang === "bash" || lang === "dockerfile") && ch === "#")
+      ((lang === "python" || lang === "yaml" || lang === "toml" || lang === "bash" || lang === "dockerfile") && ch === "#")
     ) {
       push("cmt", text.slice(i));
       break;

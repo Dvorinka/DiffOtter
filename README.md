@@ -5,7 +5,7 @@
   <img src="assets/diffotter-logo.svg" alt="DiffOtter" width="320">
 </picture>
 
-DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v0.8.0), and an embedded React 19 Review Desk web UI.
+DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v0.9.0), and an embedded React 19 Review Desk web UI.
 
 - **100% open source, never paid:** Apache-2.0 licensed, self-hosted and local-first, with zero paid tiers, zero hosted lock-in, and zero paid API requirements (optional local/self-hosted open-weight models via Ollama, vLLM, or llama.cpp over OpenAI-compatible HTTP).
 - **Offline by default:** zero outbound source egress unless you explicitly opt in to a local/self-hosted OpenAI-compatible endpoint or GitHub App credentials.
@@ -43,10 +43,13 @@ Launch the embedded web UI directly from the single binary (no separate Node ser
 ```sh
 bin/diffotter ui --local --listen 127.0.0.1:8080  # review your working tree, staged changes, or merge-base live
 bin/diffotter ui --demo --listen 127.0.0.1:8080   # explore all 9 inbox states with synthetic sample data
-bin/diffotter migrate --dsn "$DIFFOTTER_DSN"    # apply embedded Postgres migrations (0001..0009)
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"    # apply embedded Postgres migrations (0001..0010)
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN"  # Postgres-backed API and Review Desk (add --auto-migrate if desired)
 bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
 bin/diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d # dry-run default; add --apply to delete
+bin/diffotter retention export --repo owner/repo --dsn "$DIFFOTTER_DSN" # scoped JSON audit bundle
+bin/diffotter completion bash                   # bash, zsh, or fish shell completions
+bin/diffotter review --pr owner/repo#42         # submit/view PR review via configured API
 ```
 
 Key UI capabilities:
@@ -55,18 +58,20 @@ Key UI capabilities:
 - **Patch Workbench:** stateless offline playground (`POST /v1/review/patch`) with 4 curated presets (`Go service`, `CI and Docker`, `Web and SQL`, `Python and CORS`), `.patch`/`.diff` upload, optional inline policy JSON, live Change Flow map, and Markdown/SARIF/JSON/Agent prompt downloads.
 - **Digest, Installations, Policy & Pilot Lab:** workspace rollup of runs and decisions, GitHub App permission health, per-repo publish opt-in toggles, redacted recent webhook deliveries, a copyable least-privilege GitHub App manifest, strict v1 policy validator + hierarchy waterfall + opt-in learned rules, an in-browser paired ledger comparator backed by `internal/pilot`, and a Riverbed Sign-in screen when `DIFFOTTER_API_TOKEN` is set.
 
-## Native offline analyzers (22 checks)
+## Native offline analyzers (28 checks)
 
-All 22 built-in checks execute locally inside the Go binary with zero network egress and zero model spend:
+All 28 built-in checks execute locally inside the Go binary with zero network egress and zero model spend:
 
 | Scope | Checks covered |
 | --- | --- |
-| `line` | Merge conflict markers, core secret literals & PEM keys, extended package/VCS tokens & non-loopback URL passwords, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
-| `go-ast` | `defer` inside loops, SQL string concatenation / `fmt.Sprintf`, `http.Client{}` / `http.ListenAndServe` without timeout, empty `if err != nil {}` branches, `context.Background()`/`TODO()` inside request handlers, `time.After()` inside loops, unchecked `rows.Err()` after `rows.Next()` (Go stdlib `go/parser` + `go/ast`) |
-| `workflow` | Unpinned GitHub Actions `uses:` references, PR/issue/comment expression injection in `run:` blocks |
+| `line` | Merge conflict markers, core secret literals & PEM keys, extended package/VCS tokens & non-loopback HTTP/Postgres URL passwords, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
+| `go-ast` | `defer` inside loops, SQL string concatenation / `fmt.Sprintf`, `http.Client{}` / `http.ListenAndServe` without timeout, empty `if err != nil {}` branches, `context.Background()`/`TODO()` inside request handlers, `time.After()` inside loops, unchecked `rows.Err()` after `rows.Next()`, weak TLS `MinVersion` (`SSL30`/`TLS10`/`TLS11`), `exec.Command` shell concatenation (Go stdlib `go/parser` + `go/ast`) |
+| `workflow` | Unpinned GitHub Actions `uses:` references, PR/issue/comment expression injection in `run:` blocks, `permissions: write-all` |
 | `dockerfile` | `:latest` base images, `USER root`, piped remote script execution (`curl|sh`) |
+| `k8s` | `privileged: true` and `allowPrivilegeEscalation: true` in non-workflow YAML manifests |
 | `sql` | Destructive up-only migration statements (`DROP TABLE`, `TRUNCATE`, unfiltered `DELETE`), ignoring `-- +goose Down` |
-| `js-ts` | `eval()`, `new Function()`, raw `innerHTML` assignment, shell `exec` template interpolation |
+| `js-ts` | `eval()`, `new Function()`, raw `innerHTML` assignment, shell `exec` template interpolation, SQL template literal interpolation |
+| `rust` | `format!` SQL query interpolation (excluding `*_test.rs`) |
 | `python` | `subprocess` with `shell=True`, unsafe `yaml.load()`, `pickle.load()`/`loads()`, bare `except:` blocks |
 | `http` | Wildcard CORS `Access-Control-Allow-Origin: *` combined with credentials enabled |
 
@@ -94,7 +99,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The default stack serves Postgres 17 plus the API and embedded Review Desk (`diffotter api serve --auto-migrate`). Add `--profile shadow` to include webhook ingress and the continuous worker (`worker --watch --auto-migrate`). Generate a CycloneDX 1.5 SBOM with `just sbom`. Release builds are configured in [.github/workflows/release.yml](.github/workflows/release.yml) for `v*.*.*` tags (`linux`, `darwin`, `windows`, CycloneDX SBOM, plus `SHA256SUMS`).
+The default stack serves Postgres 17 plus the API and embedded Review Desk (`diffotter api serve --auto-migrate`) sharing a persistent `/data` volume for `.diffotter.config.json`. Add `--profile shadow` to include webhook ingress and the continuous worker (`worker --watch --auto-migrate`). Generate a CycloneDX 1.5 SBOM with `just sbom`. Release builds are configured in [.github/workflows/release.yml](.github/workflows/release.yml) for `v*.*.*` tags (`linux`, `darwin`, `windows`, CycloneDX SBOM, SLSA build provenance attestation, GHCR multi-arch images, plus `SHA256SUMS`).
 
 ## Documentation & community
 

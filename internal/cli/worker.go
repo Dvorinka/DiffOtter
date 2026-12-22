@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/mira"
@@ -63,6 +64,8 @@ func printWorkerUsage(w io.Writer) {
 type workerConfig struct {
 	StoreDir            string
 	DSN                 string
+	ConfigPath          string
+	OperatorConfig      configstore.Config
 	AutoMigrate         bool
 	Watch               bool
 	PollInterval        time.Duration
@@ -101,7 +104,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		defer func() { _ = pgStore.Close() }()
-		ghClient, clientErr := githubClientFromEnv(cfg.MaxPatchBytes)
+		ghClient, clientErr := githubClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
 		if clientErr != nil {
 			printf(stderr, "diffotter: %v\n", clientErr)
 			return 2
@@ -370,18 +373,18 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 	}
 	endpoint := strings.TrimSpace(cfg.ProviderURL)
 	if endpoint == "" {
-		endpoint = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
+		endpoint = strings.TrimSpace(cfg.OperatorConfig.ProviderURL)
 	}
 	if endpoint == "" {
 		write(stderr, "diffotter: provider endpoint is required: set --provider-url or DIFFOTTER_PROVIDER_URL")
 		return nil, errors.New("provider endpoint is required")
 	}
-	apiKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
+	apiKey := strings.TrimSpace(cfg.OperatorConfig.ProviderAPIKey)
 	fbURL := strings.TrimSpace(cfg.FallbackProviderURL)
 	if fbURL == "" {
-		fbURL = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"))
+		fbURL = strings.TrimSpace(cfg.OperatorConfig.FallbackURL)
 	}
-	fbKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"))
+	fbKey := strings.TrimSpace(cfg.OperatorConfig.FallbackAPIKey)
 	client, err := buildOpenAIProvider(endpoint, cfg.Model, apiKey, cfg.ProviderTimeout, cfg.AllowPrivateHTTP, cfg.FallbackModels, fbURL, fbKey)
 	if err != nil {
 		printf(stderr, "diffotter: invalid provider config: %v\n", err)
@@ -409,26 +412,23 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	fs.Usage = func() { printWorkerUsage(stderr) }
 	storeDir := fs.String("store", "", "")
 	dsn := fs.String("dsn", "", "")
+	configPath := fs.String("config", "", "")
 	autoMigrate := fs.Bool("auto-migrate", false, "")
 	watch := fs.Bool("watch", false, "")
 	pollInterval := fs.Duration("poll-interval", 3*time.Second, "")
 	policyPath := fs.String("policy", "", "")
 	maxPatchBytes := fs.Int64("max-patch-bytes", github.DefaultMaxWebhookBytes, "")
-	model := fs.String("model", strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_MODEL")), "")
+	model := fs.String("model", "", "")
 	mira := fs.Bool("mira", false, "")
 	miraCommand := fs.String("mira-command", "", "")
 	miraTimeout := fs.Duration("mira-timeout", 0, "")
 	providerURL := fs.String("provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
-	allowPrivateHTTP := fs.Bool("allow-private-http", envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP"), "")
-	fallbackModel := fs.String("fallback-model", envFallbackModelsRaw(), "")
+	allowPrivateHTTP := fs.Bool("allow-private-http", false, "")
+	fallbackModel := fs.String("fallback-model", "", "")
 	fallbackURL := fs.String("fallback-provider-url", "", "")
-	publishEnabled := fs.Bool("publish-enabled", envBool("DIFFOTTER_PUBLISH_ENABLED"), "")
-	defaultAutoPublish := strings.TrimSpace(os.Getenv("DIFFOTTER_AUTO_PUBLISH_MODE"))
-	if defaultAutoPublish == "" {
-		defaultAutoPublish = "off"
-	}
-	autoPublishMode := fs.String("auto-publish-mode", defaultAutoPublish, "")
+	publishEnabled := fs.Bool("publish-enabled", false, "")
+	autoPublishMode := fs.String("auto-publish-mode", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, 0
@@ -439,8 +439,22 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		printf(stderr, "diffotter: unexpected argument %q\n", fs.Arg(0))
 		return nil, 2
 	}
+	setFlags := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+	cfgPath := strings.TrimSpace(*configPath)
+	if cfgPath == "" {
+		cfgPath = configstore.DefaultPath()
+	}
+	opCfg, cfgErr := configstore.LoadEffective(cfgPath)
+	if cfgErr != nil {
+		printf(stderr, "diffotter: %v\n", cfgErr)
+		return nil, 2
+	}
 	storeValue := strings.TrimSpace(*storeDir)
 	dsnValue := strings.TrimSpace(*dsn)
+	if storeValue == "" && dsnValue == "" && strings.TrimSpace(opCfg.DSN) != "" {
+		dsnValue = strings.TrimSpace(opCfg.DSN)
+	}
 	if msg := validateStoreFlags(storeValue, dsnValue); msg != "" {
 		write(stderr, "diffotter: "+msg)
 		return nil, 2
@@ -454,6 +468,9 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		return nil, 2
 	}
 	modelValue := strings.TrimSpace(*model)
+	if !setFlags["model"] && dsnValue != "" && !*mira {
+		modelValue = opCfg.ProviderModel
+	}
 	if modelValue != "" && dsnValue == "" {
 		write(stderr, "diffotter: --model requires --dsn")
 		return nil, 2
@@ -474,7 +491,22 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		write(stderr, "diffotter: --policy requires --dsn")
 		return nil, 2
 	}
+	allowPriv := *allowPrivateHTTP
+	if !setFlags["allow-private-http"] {
+		allowPriv = opCfg.ProviderAllowPrivate
+	}
+	fbModels := splitCSV(*fallbackModel)
+	if !setFlags["fallback-model"] {
+		fbModels = opCfg.FallbackModels
+	}
+	pubEnabled := *publishEnabled
+	if !setFlags["publish-enabled"] {
+		pubEnabled = opCfg.PublishEnabled
+	}
 	autoMode := strings.ToLower(strings.TrimSpace(*autoPublishMode))
+	if !setFlags["auto-publish-mode"] {
+		autoMode = opCfg.AutoPublishMode
+	}
 	switch autoMode {
 	case "", "off":
 		autoMode = "off"
@@ -486,6 +518,8 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	return &workerConfig{
 		StoreDir:            storeValue,
 		DSN:                 dsnValue,
+		ConfigPath:          cfgPath,
+		OperatorConfig:      opCfg,
 		AutoMigrate:         *autoMigrate,
 		Watch:               *watch,
 		PollInterval:        *pollInterval,
@@ -497,10 +531,10 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		MiraTimeout:         *miraTimeout,
 		ProviderURL:         strings.TrimSpace(*providerURL),
 		ProviderTimeout:     *providerTimeout,
-		AllowPrivateHTTP:    *allowPrivateHTTP,
-		FallbackModels:      splitCSV(*fallbackModel),
+		AllowPrivateHTTP:    allowPriv,
+		FallbackModels:      fbModels,
 		FallbackProviderURL: strings.TrimSpace(*fallbackURL),
-		PublishEnabled:      *publishEnabled,
+		PublishEnabled:      pubEnabled,
 		AutoPublishMode:     autoMode,
 	}, 0
 }

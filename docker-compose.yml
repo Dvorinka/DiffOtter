@@ -19,10 +19,13 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      DIFFOTTER_CONFIG: /data/.diffotter.config.json
       DIFFOTTER_API_TOKEN: ${DIFFOTTER_API_TOKEN:-}
       DIFFOTTER_PUBLISH_ENABLED: ${DIFFOTTER_PUBLISH_ENABLED:-false}
       DIFFOTTER_AUTO_PUBLISH_MODE: ${DIFFOTTER_AUTO_PUBLISH_MODE:-off}
       DIFFOTTER_PROVIDER_FALLBACK_MODELS: ${DIFFOTTER_PROVIDER_FALLBACK_MODELS:-}
+    volumes:
+      - diffotter_config:/data
     command:
       - api
       - serve
@@ -46,7 +49,10 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      DIFFOTTER_CONFIG: /data/.diffotter.config.json
       DIFFOTTER_GITHUB_WEBHOOK_SECRET: ${DIFFOTTER_GITHUB_WEBHOOK_SECRET:-}
+    volumes:
+      - diffotter_config:/data
     command:
       - webhook
       - serve
@@ -70,6 +76,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      DIFFOTTER_CONFIG: /data/.diffotter.config.json
       DIFFOTTER_GITHUB_APP_ID: ${DIFFOTTER_GITHUB_APP_ID:-}
       DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE: ${DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE:-}
       DIFFOTTER_GITHUB_TOKEN: ${DIFFOTTER_GITHUB_TOKEN:-}
@@ -85,6 +92,8 @@ services:
       DIFFOTTER_AUTO_PUBLISH_MODE: ${DIFFOTTER_AUTO_PUBLISH_MODE:-off}
       DIFFOTTER_PROVIDER_INPUT_COST_PER_1M: ${DIFFOTTER_PROVIDER_INPUT_COST_PER_1M:-}
       DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M: ${DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M:-}
+    volumes:
+      - diffotter_config:/data
     command:
       - worker
       - --auto-migrate
@@ -96,3 +105,4 @@ services:
 
 volumes:
   diffotter_pgdata:
+  diffotter_config:

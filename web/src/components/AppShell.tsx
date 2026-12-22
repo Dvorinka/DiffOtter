@@ -374,6 +374,9 @@ export function AppShell({
               }}
               className="truncate border-transparent bg-transparent font-medium"
             >
+              {repositories.length === 0 && meta?.mode !== "demo" ? (
+                <option value="" disabled>No repositories</option>
+              ) : null}
               {repositories.map((r) => (
                 <option key={r.id} value={r.fullName}>
                   {r.fullName}

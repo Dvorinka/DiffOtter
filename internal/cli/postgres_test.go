@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/api"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
@@ -1049,5 +1050,89 @@ func TestWorkerPostgresPolicyAppliesAndRecordsSource(t *testing.T) {
 	}
 	if len(findings) != 1 || !findings[0].Suppressed || findings[0].Category != "merge-conflict" {
 		t.Fatalf("findings = %+v, want one suppressed merge-conflict finding", findings)
+	}
+}
+
+func TestRetentionAPIAndCLIScopedExportAndDelete(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+
+	ws := &store.Workspace{Name: "ret-ws"}
+	if err := pgStore.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+	inst := &store.Installation{ID: 888, AccountLogin: "octo", AccountType: "Organization", RepositorySelection: "all", AccessState: store.InstallationActive}
+	if err := pgStore.UpsertInstallation(ctx, inst); err != nil {
+		t.Fatalf("UpsertInstallation: %v", err)
+	}
+	repo := &store.Repository{
+		WorkspaceID: ws.ID, InstallationID: inst.ID, ProviderRepository: "repo-ret-1",
+		Owner: "octo", Name: "ret-app", FullName: "octo/ret-app",
+		RepositorySelection: "all", AccessState: store.RepositoryActive,
+	}
+	if err := pgStore.CreateRepository(ctx, repo); err != nil {
+		t.Fatalf("CreateRepository: %v", err)
+	}
+	snap := &store.Snapshot{
+		RepositoryID: repo.ID, PullRequestNumber: 9, PRTitle: "Retention test",
+		Mode: snapshot.ModeBase, Base: "aaa", Head: "bbb", PatchDigest: "sha256:ret9",
+		Patch: []byte("diff --git a/a.go b/a.go\n"), Complete: true,
+	}
+	if err := pgStore.CreateSnapshot(ctx, snap); err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+	run := &store.Run{SnapshotID: snap.ID, PolicyRevision: "v1", State: review.StateSuperseded, Verdict: review.VerdictUnknown}
+	if err := pgStore.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	// Postgres retention prune API dry-run and apply return 200.
+	srv := api.New(pgStore, api.WithMeta(api.ServerMeta{Mode: "postgres", Workspace: "ret-ws", Version: "0.9.0"}))
+	mux := http.NewServeMux()
+	srv.Mux(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	for _, apply := range []bool{false, true} {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/admin/retention/prune", strings.NewReader(fmt.Sprintf(`{"olderThan":"1s","apply":%t}`, apply)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pr api.RetentionPruneResponse
+		if err := json.NewDecoder(resp.Body).Decode(&pr); err != nil {
+			_ = resp.Body.Close()
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 || pr.DryRun != !apply {
+			t.Fatalf("prune apply=%t status=%d resp=%+v", apply, resp.StatusCode, pr)
+		}
+	}
+
+	// CLI retention export outputs valid JSON bundle for octo/ret-app.
+	code, out, errOut := runCLI(t, t.TempDir(), "retention", "export", "--dsn", testDSN, "--repo", "octo/ret-app")
+	if code != 0 {
+		t.Fatalf("retention export failed: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	if !strings.Contains(out, `"octo/ret-app"`) || !strings.Contains(out, `"snapshots"`) {
+		t.Fatalf("unexpected retention export output: %s", out)
+	}
+
+	// CLI retention delete-repo refuses mismatch and deletes on exact match.
+	code, _, _ = runCLI(t, t.TempDir(), "retention", "delete-repo", "--dsn", testDSN, "--repo", "octo/ret-app", "--confirm", "wrong/repo")
+	if code == 0 {
+		t.Fatal("expected non-zero exit for mismatched --confirm")
+	}
+	code, out, errOut = runCLI(t, t.TempDir(), "retention", "delete-repo", "--dsn", testDSN, "--repo", "octo/ret-app", "--confirm", "octo/ret-app")
+	if code != 0 {
+		t.Fatalf("retention delete-repo failed: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	if snaps, err := pgStore.ListSnapshotsMeta(ctx, repo.ID); err != nil || len(snaps) != 0 {
+		t.Fatalf("expected 0 snapshots after delete-repo, got %d (err=%v)", len(snaps), err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 var (
 	reGHAUnpinned       = regexp.MustCompile(`^\s*(?:-\s*)?uses:\s*[^@\s]+@(?:main|master|latest|HEAD)\b`)
 	reGHAScriptInject   = regexp.MustCompile(`\$\{\{\s*(?:github\.event\.pull_request\.(?:title|body)|github\.event\.issue\.(?:title|body)|github\.event\.comment\.body|github\.head_ref)\s*\}\}`)
+	reGHAWriteAll       = regexp.MustCompile(`(?i)^\s*permissions\s*:\s*write-all\b`)
 	reDockerLatest      = regexp.MustCompile(`(?i)^\s*FROM\s+[^\s]+:latest(?:\s|$)`)
 	reDockerUserRoot    = regexp.MustCompile(`(?i)^\s*USER\s+(?:root|0)(?:\s|$)`)
 	reDockerCurlPipe    = regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^|]*\|\s*(?:sh|bash)\b`)
@@ -25,6 +26,9 @@ var (
 	reJSNewFunction     = regexp.MustCompile(`\bnew\s+Function\s*\(`)
 	reJSInnerHTML       = regexp.MustCompile(`\.innerHTML\s*=`)
 	reJSChildExec       = regexp.MustCompile("\\bexec\\s*\\(\\s*`[^`]*\\$\\{")
+	reJSSQLTemplate     = regexp.MustCompile("(?i)\\b(?:SELECT|INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\b[^`]*\\$\\{")
+	reRustSQLFormat     = regexp.MustCompile(`(?i)\bformat!\s*\(\s*"[^"]*\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b[^"]*\{[^}]*\}`)
+	reK8sPrivileged     = regexp.MustCompile(`^\s*(?:privileged|allowPrivilegeEscalation)\s*:\s*true\b`)
 	rePySubprocessShell = regexp.MustCompile(`\bsubprocess\.[A-Za-z_]+\([^)]*\bshell\s*=\s*True\b`)
 	rePyYAMLLoad        = regexp.MustCompile(`\byaml\.load\s*\(`)
 	rePyYAMLSafeLoader  = regexp.MustCompile(`\b(?:SafeLoader|CSafeLoader)\b`)
@@ -60,6 +64,29 @@ func filePatchFindings(file patch.File) []astCandidate {
 					severity: review.SeverityError,
 					category: "security",
 					message:  "Untrusted GitHub event expression interpolated directly; pass via an environment variable.",
+				})
+			}
+			if reGHAWriteAll.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityError,
+					category: "security",
+					message:  "Workflow grants permissions: write-all; restrict to least-privilege explicit scopes.",
+				})
+			}
+		}
+	case !strings.Contains(lowerPath, ".github/workflows/") && (ext == ".yml" || ext == ".yaml"):
+		for _, line := range file.Added {
+			trimmed := strings.TrimSpace(line.Text)
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if reK8sPrivileged.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "Container manifest enables privileged or allowPrivilegeEscalation; drop unnecessary privileges.",
 				})
 			}
 		}
@@ -169,6 +196,28 @@ func filePatchFindings(file patch.File) []astCandidate {
 					severity: review.SeverityError,
 					category: "security",
 					message:  "Shell exec() called with template interpolation; pass argument arrays instead.",
+				})
+			case strings.Contains(line.Text, "`") && reJSSQLTemplate.MatchString(line.Text):
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityError,
+					category: "security",
+					message:  "SQL query constructed with template literal interpolation; use parameterized queries.",
+				})
+			}
+		}
+	case ext == ".rs" && !strings.HasSuffix(lowerPath, "_test.rs"):
+		for _, line := range file.Added {
+			trimmed := strings.TrimSpace(line.Text)
+			if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") {
+				continue
+			}
+			if reRustSQLFormat.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityError,
+					category: "security",
+					message:  "SQL query built with format! interpolation; use bound query parameters instead.",
 				})
 			}
 		}

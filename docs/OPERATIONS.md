@@ -34,9 +34,14 @@ On an **empty disposable database**, apply the Up sections of all migrations in 
 )
 ```
 
-The current base schema has 12 tables and reaches `0009_pr_metadata_and_indexes.sql`, which builds on `0008_team_workflows.sql` by adding PR metadata columns (`pr_title`, `pr_author`, `pr_url`, `base_ref`, `head_ref`) and 7 B-tree indexes to `snapshots` and hot query paths. Migrations are embedded via `internal/store/migrations/embed.go` and applied idempotently with `diffotter migrate --dsn "$DIFFOTTER_DSN"` (creating `diffotter_schema_migrations` and auto-baselining pre-migrated raw-SQL schemas) or by passing `--auto-migrate` to `api serve`, `webhook serve`, or `worker`. Verify database health and migration count with `diffotter doctor --dsn "$DIFFOTTER_DSN" --format json`.
+The current base schema has 12 tables and reaches `0010_issue_context.sql`, which adds bounded `issue_context JSONB` to `snapshots` on top of `0009_pr_metadata_and_indexes.sql` (PR metadata columns and 7 B-tree indexes). Migrations are embedded via `internal/store/migrations/embed.go` and applied idempotently with `diffotter migrate --dsn "$DIFFOTTER_DSN"` (creating `diffotter_schema_migrations` and auto-baselining pre-migrated raw-SQL schemas) or by passing `--auto-migrate` to `api serve`, `webhook serve`, or `worker`. Verify database health and migration count with `diffotter doctor --dsn "$DIFFOTTER_DSN" --format json`.
 
-For retention hygiene, `diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d` runs in dry-run mode by default; pass `--apply` to remove old terminal deliveries and clear patch bytes on superseded/canceled snapshots while preserving metadata, findings, and audit history. Rehearse backup/restore parity on disposable databases with `bash scripts/backup_restore_drill.sh`, and generate a CycloneDX 1.5 dependency SBOM with `just sbom`.
+For retention hygiene and scoped data removal:
+- `diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d` (or `POST /v1/admin/retention/prune`) runs in dry-run mode by default; pass `--apply` (or `apply: true`) to remove old terminal deliveries and clear patch bytes on superseded/canceled snapshots while preserving metadata, findings, and audit history.
+- `diffotter retention export --repo owner/repo --dsn "$DIFFOTTER_DSN"` (or `GET /v1/repos/{owner}/{repo}/export`) outputs a workspace-scoped JSON audit bundle excluding secrets, raw patches, and webhook bodies.
+- `diffotter retention delete-repo --repo owner/repo --confirm owner/repo --dsn "$DIFFOTTER_DSN"` (or `DELETE /v1/repos/{owner}/{repo}/data`) deletes snapshots (cascading runs, findings, notes, reviews, intents) and repo-scoped learned rules while retaining the repository row.
+
+Rehearse backup/restore parity on disposable databases with `bash scripts/backup_restore_drill.sh` (or `just backup-drill`), and generate a CycloneDX 1.5 dependency SBOM with `just sbom`.
 
 Optional API and publication guards:
 - `DIFFOTTER_API_TOKEN`: enables constant-time bearer authentication on `/v1/*` (except `/v1/health` and `/v1/meta`). The embedded web UI shows a Riverbed Sign-in screen on `401` and stores the token in `sessionStorage` only.
@@ -54,7 +59,7 @@ bin/diffotter ui --local --listen 127.0.0.1:8080  # live local Git checkout capt
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN" --listen 127.0.0.1:8080
 ```
 
-For containerized deployment, copy `.env.example` to `.env`, set `POSTGRES_PASSWORD`, and run `docker compose up --build` (add `--profile shadow` to run webhook ingress and the continuous `worker --watch` service alongside Postgres and the API, all with `--auto-migrate`).
+For containerized deployment, copy `.env.example` to `.env`, set `POSTGRES_PASSWORD`, and run `docker compose up --build` (add `--profile shadow` to run webhook ingress and the continuous `worker --watch` service alongside Postgres and the API, all with `--auto-migrate` and sharing the `diffotter_config:/data` volume via `DIFFOTTER_CONFIG=/data/.diffotter.config.json`).
 
 Release tags also publish a multi-arch container image to GHCR (`ghcr.io/dvorinka/diffotter:<version>` and `:latest`, OCI-labelled with Watchtower opt-in) from the `publish-container` job in `.github/workflows/release.yml`, so a self-hosted Watchtower can pull updates without a local build. Pin a version tag in production; `:latest` follows the newest release.
 

@@ -220,6 +220,16 @@ type RepositoryPage struct {
 	NextCursor   string        `json:"nextCursor,omitempty"`
 }
 
+// IssueRef holds authorized, bounded same-repo issue metadata linked from a PR.
+type IssueRef struct {
+	Number      int      `json:"number"`
+	Title       string   `json:"title"`
+	State       string   `json:"state"`
+	HTMLURL     string   `json:"htmlUrl,omitempty"`
+	Labels      []string `json:"labels,omitempty"`
+	BodyExcerpt string   `json:"bodyExcerpt,omitempty"`
+}
+
 // Snapshot is an immutable capture of one diff scope.
 type Snapshot struct {
 	ID                string      `json:"id"`
@@ -230,6 +240,7 @@ type Snapshot struct {
 	PRURL             string      `json:"prUrl,omitempty"`
 	BaseRef           string      `json:"baseRef,omitempty"`
 	HeadRef           string      `json:"headRef,omitempty"`
+	IssueContext      []IssueRef  `json:"issueContext,omitempty"`
 	Mode              Mode        `json:"mode"`
 	Base              string      `json:"base"`
 	Head              string      `json:"head"`
@@ -761,6 +772,7 @@ type PullRequestRevision struct {
 	PRURL             string          `json:"prUrl,omitempty"`
 	BaseRef           string          `json:"baseRef,omitempty"`
 	HeadRef           string          `json:"headRef,omitempty"`
+	IssueContext      []IssueRef      `json:"issueContext,omitempty"`
 	Base              string          `json:"base"`
 	Head              string          `json:"head"`
 	Mode              Mode            `json:"mode"`
@@ -1195,4 +1207,46 @@ func FromAPIState(s State) (review.State, error) {
 		return "", fmt.Errorf("api: unknown run state %q", s)
 	}
 	return review.State(s), nil
+}
+
+// RepoExportBundle is a workspace-scoped JSON audit export for one repository.
+// It excludes secrets, raw webhook bodies, and raw patch payloads.
+type RepoExportBundle struct {
+	ExportedAt     time.Time        `json:"exportedAt"`
+	Repository     *Repository      `json:"repository"`
+	Snapshots      []*Snapshot      `json:"snapshots"`
+	Runs           []*Run           `json:"runs"`
+	Findings       []*Finding       `json:"findings"`
+	FileReviews    []*FileReview    `json:"fileReviews"`
+	Notes          []*ReviewNote    `json:"notes"`
+	PublishIntents []*PublishIntent `json:"publishIntents"`
+	LearnedRules   []*LearnedRule   `json:"learnedRules"`
+}
+
+// RepoDeleteRequest requires exact owner/repo confirmation before deleting repo data.
+type RepoDeleteRequest struct {
+	ConfirmRepo string `json:"confirmRepo"`
+}
+
+// RepoDeleteResponse summarizes scoped repository data deletion.
+type RepoDeleteResponse struct {
+	RepositoryID        string `json:"repositoryId"`
+	FullName            string `json:"fullName"`
+	SnapshotsDeleted    int64  `json:"snapshotsDeleted"`
+	LearnedRulesDeleted int64  `json:"learnedRulesDeleted"`
+	DeletedAt           string `json:"deletedAt"`
+}
+
+// RetentionPruneRequest configures dry-run or destructive retention pruning.
+type RetentionPruneRequest struct {
+	OlderThan string `json:"olderThan"`
+	Apply     bool   `json:"apply"`
+}
+
+// RetentionPruneResponse summarizes matched or removed rows from retention pruning.
+type RetentionPruneResponse struct {
+	DryRun          bool      `json:"dryRun"`
+	Cutoff          time.Time `json:"cutoff"`
+	DeliveriesCount int64     `json:"deliveriesCount"`
+	PatchesCleared  int64     `json:"patchesCleared"`
 }

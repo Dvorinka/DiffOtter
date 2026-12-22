@@ -7,9 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -20,7 +24,7 @@ import (
 func TestGzipMiddlewareAndConstantTimeAuth(t *testing.T) {
 	t.Setenv("DIFFOTTER_API_TOKEN", "super-secret-tok")
 	ms := NewDemoStore()
-	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.8.0", Workspace: "shadow"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.9.0", Workspace: "shadow"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(WithGzip(mux))
@@ -126,7 +130,7 @@ func TestPerFileContinuityLearnedRuleRerunAndPromptExport(t *testing.T) {
 		PatchDigest: digestOf(patch2), Patch: patch2, Complete: true, CreatedAt: now,
 	}
 
-	srv := New(ms, WithMeta(ServerMeta{Mode: "postgres", Workspace: "ws1", Version: "0.8.0"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "postgres", Workspace: "ws1", Version: "0.9.0"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(mux)
@@ -298,5 +302,219 @@ func TestPublishRunFailClosedAndDualOptInLoopback(t *testing.T) {
 	}
 	if intent.State != "published" || intent.ExternalID != "9001" {
 		t.Fatalf("unexpected intent = %+v", intent)
+	}
+}
+
+func TestSetupRedactionPreservationSecurityAndVerify(t *testing.T) {
+	// Ensure ambient env vars do not bleed into this test.
+	for _, k := range []string{
+		"DIFFOTTER_PROVIDER_URL", "DIFFOTTER_PROVIDER_MODEL", "DIFFOTTER_PROVIDER_API_KEY",
+		"DIFFOTTER_PROVIDER_FALLBACK_MODELS", "DIFFOTTER_PROVIDER_FALLBACK_URL", "DIFFOTTER_PROVIDER_FALLBACK_API_KEY",
+		"DIFFOTTER_GITHUB_APP_ID", "DIFFOTTER_GITHUB_APP_PRIVATE_KEY", "DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE",
+		"DIFFOTTER_GITHUB_WEBHOOK_SECRET", "DIFFOTTER_GITHUB_API_URL", "DIFFOTTER_GITHUB_INSTALLATION_ID",
+		"DIFFOTTER_DSN", "DIFFOTTER_API_TOKEN", "DIFFOTTER_API_URL",
+		"DIFFOTTER_PUBLISH_ENABLED", "DIFFOTTER_AUTO_PUBLISH_MODE",
+	} {
+		t.Setenv(k, "")
+	}
+	cfgPath := filepath.Join(t.TempDir(), "op.config.json")
+	ms := NewDemoStore()
+	srv := New(ms, WithConfigPath(cfgPath), WithAPIToken("setup-tok"), WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.9.0", Workspace: "shadow"}))
+	mux := http.NewServeMux()
+	srv.Mux(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	doAuthJSON := func(method, url string, payload any) (*http.Response, []byte) {
+		t.Helper()
+		var body io.Reader
+		if payload != nil {
+			b, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = strings.NewReader(string(b))
+		}
+		req, err := http.NewRequest(method, url, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer setup-tok")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp, raw
+	}
+
+	// Unauthenticated requests fail closed with 401.
+	resp, _ := get(t, ts.URL+"/v1/setup", nil)
+	requireStatus(t, resp, 401)
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/admin/retention/prune", map[string]any{"olderThan": "30d", "apply": false})
+	requireStatus(t, resp, 401)
+
+	// Reject LFI path in githubAppPrivateKey.
+	resp, _ = doAuthJSON(http.MethodPost, ts.URL+"/v1/setup", map[string]any{
+		"githubAppPrivateKey": "/etc/passwd",
+		"autoPublishMode":     "off",
+	})
+	requireStatus(t, resp, 400)
+
+	// Reject SSRF metadata URL.
+	resp, _ = doAuthJSON(http.MethodPost, ts.URL+"/v1/setup", map[string]any{
+		"githubApiBaseUrl": "http://169.254.169.254/latest/meta-data",
+		"autoPublishMode":  "off",
+	})
+	requireStatus(t, resp, 400)
+
+	// Save initial config with secrets and verify redaction on GET.
+	resp, _ = doAuthJSON(http.MethodPost, ts.URL+"/v1/setup", map[string]any{
+		"providerUrl":         "http://127.0.0.1:11434/v1/chat/completions",
+		"providerModel":       "qwen2.5-coder:32b",
+		"providerApiKey":      "primary-secret-value",
+		"fallbackModels":      []string{"llama3.3:70b"},
+		"fallbackProviderUrl": "https://fallback.example.org/v1/chat/completions",
+		"githubWebhookSecret": "whsec-initial",
+		"dsn":                 "host=127.0.0.1 port=5434 user=diffotter password=supersecret dbname=diffotter sslmode=disable",
+		"apiToken":            "api-initial",
+		"apiBaseUrl":          "http://127.0.0.1:8080",
+		"autoPublishMode":     "off",
+	})
+	requireStatus(t, resp, 200)
+	info, err := os.Stat(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("config perms = %o, want 0600", info.Mode().Perm())
+	}
+
+	resp, body := doAuthJSON(http.MethodGet, ts.URL+"/v1/setup", nil)
+	requireStatus(t, resp, 200)
+	if strings.Contains(string(body), "primary-secret-value") || strings.Contains(string(body), "supersecret") || strings.Contains(string(body), "whsec-initial") || strings.Contains(string(body), cfgPath) {
+		t.Fatalf("GET /v1/setup leaked secret or full server path: %s", body)
+	}
+	var got SetupConfigResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.ProviderAPIKeySet || !got.GitHubWebhookSecretSet || !got.DSNSet || !got.APITokenSet || got.ConfigFile != "op.config.json" {
+		t.Fatalf("unexpected setup response flags/basename: %+v", got)
+	}
+
+	// Blank/redacted update preserves existing secrets.
+	resp, _ = doAuthJSON(http.MethodPost, ts.URL+"/v1/setup", map[string]any{
+		"providerUrl":         "http://127.0.0.1:11434/v1/chat/completions",
+		"providerModel":       "qwen2.5-coder:32b",
+		"providerApiKey":      configstore.RedactedPlaceholder,
+		"fallbackModels":      []string{"llama3.3:70b"},
+		"fallbackProviderUrl": "https://fallback.example.org/v1/chat/completions",
+		"dsn":                 got.DSN,
+		"autoPublishMode":     "off",
+	})
+	requireStatus(t, resp, 200)
+	saved, err := configstore.Read(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ProviderAPIKey != "primary-secret-value" || saved.GitHubWebhookSecret != "whsec-initial" || !strings.Contains(saved.DSN, "supersecret") {
+		t.Fatalf("blank/redacted update wiped secrets: %+v", configstore.Redacted(saved))
+	}
+
+	// Verify rejects fallback URL on different host without a separate fallback key when primary key is set.
+	resp, vBody := doAuthJSON(http.MethodPost, ts.URL+"/v1/setup/verify", nil)
+	requireStatus(t, resp, 200)
+	var vr setupVerifyResponse
+	if err := json.Unmarshal(vBody, &vr); err != nil {
+		t.Fatal(err)
+	}
+	foundProviderFail := false
+	for _, c := range vr.Checks {
+		if c.Name == "provider" && c.Status == "fail" {
+			foundProviderFail = true
+		}
+	}
+	if !foundProviderFail {
+		t.Fatalf("expected provider fail for cross-host fallback missing separate key, got %+v", vr)
+	}
+
+	// Explicit clearSecrets removes webhook secret and clears fallback URL so provider check passes.
+	resp, _ = doAuthJSON(http.MethodPost, ts.URL+"/v1/setup", map[string]any{
+		"providerUrl":     "http://127.0.0.1:11434/v1/chat/completions",
+		"providerModel":   "qwen2.5-coder:32b",
+		"autoPublishMode": "off",
+		"clearSecrets":    map[string]bool{"githubWebhookSecret": true, "dsn": true},
+	})
+	requireStatus(t, resp, 200)
+	afterClear, err := configstore.Read(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterClear.GitHubWebhookSecret != "" || afterClear.DSN != "" || afterClear.ProviderAPIKey != "primary-secret-value" {
+		t.Fatalf("clearSecrets behaved unexpectedly: %+v", configstore.StatusOf(afterClear))
+	}
+	resp, vBody = doAuthJSON(http.MethodPost, ts.URL+"/v1/setup/verify", nil)
+	requireStatus(t, resp, 200)
+	if err := json.Unmarshal(vBody, &vr); err != nil {
+		t.Fatal(err)
+	}
+	if !vr.Healthy {
+		t.Fatalf("expected healthy verify after clearing cross-host fallback and DSN, got %+v", vr)
+	}
+}
+
+func TestRepoExportDeleteAndRetentionPruneHandlers(t *testing.T) {
+	ms := NewDemoStore()
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.9.0", Workspace: "shadow"}))
+	mux := http.NewServeMux()
+	srv.Mux(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	// Cross-workspace export denied with 403.
+	resp, _ := get(t, ts.URL+"/v1/repos/restricted/secret-core/export?workspace=shadow", nil)
+	requireStatus(t, resp, 403)
+
+	// Authorized export succeeds without secrets or raw webhook payloads.
+	resp, body := get(t, ts.URL+"/v1/repos/octo/payments-api/export?workspace=shadow", nil)
+	requireStatus(t, resp, 200)
+	if !strings.Contains(resp.Header.Get("Content-Disposition"), "diffotter-repo-export-octo-payments-api.json") {
+		t.Fatalf("unexpected Content-Disposition: %q", resp.Header.Get("Content-Disposition"))
+	}
+	if strings.Contains(string(body), `"patch"`) {
+		t.Fatalf("repo export must not include raw patch payloads")
+	}
+	var bundle RepoExportBundle
+	if err := json.Unmarshal(body, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Repository == nil || bundle.Repository.FullName != "octo/payments-api" || len(bundle.Snapshots) == 0 {
+		t.Fatalf("unexpected export bundle: %+v", bundle.Repository)
+	}
+
+	// Retention prune: invalid duration 400, MemStore 409.
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/admin/retention/prune", map[string]any{"olderThan": "nope", "apply": false})
+	requireStatus(t, resp, 400)
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/admin/retention/prune", map[string]any{"olderThan": "30d", "apply": false})
+	requireStatus(t, resp, 409)
+
+	// Repo delete: cross-workspace 403, mismatched confirm 400, exact match 200.
+	resp, _ = doJSON(t, http.MethodDelete, ts.URL+"/v1/repos/restricted/secret-core/data?workspace=shadow", map[string]any{"confirmRepo": "restricted/secret-core"})
+	requireStatus(t, resp, 403)
+	resp, _ = doJSON(t, http.MethodDelete, ts.URL+"/v1/repos/octo/payments-api/data?workspace=shadow", map[string]any{"confirmRepo": "wrong/repo"})
+	requireStatus(t, resp, 400)
+	resp, body = doJSON(t, http.MethodDelete, ts.URL+"/v1/repos/octo/payments-api/data?workspace=shadow", map[string]any{"confirmRepo": "octo/payments-api"})
+	requireStatus(t, resp, 200)
+	var delResp RepoDeleteResponse
+	if err := json.Unmarshal(body, &delResp); err != nil {
+		t.Fatal(err)
+	}
+	if delResp.SnapshotsDeleted == 0 || delResp.FullName != "octo/payments-api" {
+		t.Fatalf("unexpected delete response: %+v", delResp)
 	}
 }
