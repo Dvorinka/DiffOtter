@@ -20,7 +20,7 @@ import (
 func TestGzipMiddlewareAndConstantTimeAuth(t *testing.T) {
 	t.Setenv("DIFFOTTER_API_TOKEN", "super-secret-tok")
 	ms := NewDemoStore()
-	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.7.0", Workspace: "shadow"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.8.0", Workspace: "shadow"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(WithGzip(mux))
@@ -126,7 +126,7 @@ func TestPerFileContinuityLearnedRuleRerunAndPromptExport(t *testing.T) {
 		PatchDigest: digestOf(patch2), Patch: patch2, Complete: true, CreatedAt: now,
 	}
 
-	srv := New(ms, WithMeta(ServerMeta{Mode: "postgres", Workspace: "ws1", Version: "0.7.0"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "postgres", Workspace: "ws1", Version: "0.8.0"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(mux)

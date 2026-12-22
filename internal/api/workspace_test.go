@@ -39,7 +39,7 @@ func doJSON(t *testing.T, method, url string, payload any) (*http.Response, []by
 
 func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	ms := NewDemoStore()
-	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.7.0", Workspace: "shadow"}))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.8.0", Workspace: "shadow"}))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	ts := httptest.NewServer(mux)

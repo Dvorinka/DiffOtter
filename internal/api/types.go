@@ -723,16 +723,18 @@ type PolicyValidateResponse struct {
 
 // ServerMeta describes the running API instance mode and safety boundaries.
 type ServerMeta struct {
-	Mode                   string `json:"mode"` // "postgres", "demo", or "local"
-	SampleData             bool   `json:"sampleData"`
-	ShadowOnly             bool   `json:"shadowOnly"`
-	AuthRequired           bool   `json:"authRequired"`
-	PublishGloballyEnabled bool   `json:"publishGloballyEnabled"`
-	Version                string `json:"version"`
-	Workspace              string `json:"workspace"`
-	LocalMode              string `json:"localMode,omitempty"`
-	LocalBaseRef           string `json:"localBaseRef,omitempty"`
-	RepoName               string `json:"repoName,omitempty"`
+	Mode                   string   `json:"mode"` // "postgres", "demo", or "local"
+	SampleData             bool     `json:"sampleData"`
+	ShadowOnly             bool     `json:"shadowOnly"`
+	AuthRequired           bool     `json:"authRequired"`
+	PublishGloballyEnabled bool     `json:"publishGloballyEnabled"`
+	AutoPublishMode        string   `json:"autoPublishMode,omitempty"`
+	FallbackModels         []string `json:"fallbackModels,omitempty"`
+	Version                string   `json:"version"`
+	Workspace              string   `json:"workspace"`
+	LocalMode              string   `json:"localMode,omitempty"`
+	LocalBaseRef           string   `json:"localBaseRef,omitempty"`
+	RepoName               string   `json:"repoName,omitempty"`
 }
 
 // SuppressedFinding is a finding withheld by policy with the matching reason.
