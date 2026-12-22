@@ -42,6 +42,31 @@ export type LocalRefreshResponse = components["schemas"]["LocalRefreshResponse"]
 export type PatchReviewResponse = components["schemas"]["PatchReviewResponse"];
 export type Problem = components["schemas"]["Problem"];
 
+export type SetupCheck = { name: string; status: "ok" | "warn" | "fail"; detail: string };
+
+export interface SetupConfig {
+  providerUrl: string;
+  providerModel: string;
+  providerApiKey?: string;
+  providerAllowPrivateHttp: boolean;
+  fallbackModels: string[];
+  fallbackProviderUrl: string;
+  fallbackProviderApiKey?: string;
+  githubAppId: string;
+  githubAppPrivateKey?: string;
+  githubWebhookSecret?: string;
+  githubApiBaseUrl: string;
+  githubInstallationId: number;
+  dsn: string;
+  publishEnabled: boolean;
+  autoPublishMode: string;
+}
+
+export interface SetupVerifyResponse {
+  healthy: boolean;
+  checks: SetupCheck[];
+}
+
 export interface PilotCompareSummary {
   cases: number;
   comparableCases: number;
@@ -408,6 +433,10 @@ export const api = {
       withQuery(`/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, { workspace }),
       { method: "PATCH", body: JSON.stringify({ publishEnabled }) },
     ),
+  getSetup: () => request<SetupConfig>("/v1/setup"),
+  putSetup: (body: SetupConfig) =>
+    request<SetupVerifyResponse>("/v1/setup", { method: "POST", body: JSON.stringify(body) }),
+  verifySetup: () => request<SetupVerifyResponse>("/v1/setup/verify", { method: "POST" }),
   publishRun: (
     runId: string,
     body: { mode: "advisory_check" | "review_comment"; confirmHeadSha: string; actor?: string },

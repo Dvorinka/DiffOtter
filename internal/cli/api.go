@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/api"
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
@@ -265,7 +266,7 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 			return 2
 		}
 	}
-	server := api.New(store, api.WithMeta(meta), api.WithPublisher(ghClient, publishEnabled))
+	server := api.New(store, api.WithMeta(meta), api.WithPublisher(ghClient, publishEnabled), api.WithConfigPath(configstore.DefaultPath()))
 	mux := http.NewServeMux()
 	server.Mux(mux)
 	if uiHandler, err := webui.Handler(); err == nil {

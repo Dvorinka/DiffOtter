@@ -69,6 +69,7 @@ type Server struct {
 	token                  string // bearer token; empty means auth is bypassed (local dev)
 	github                 *github.Client
 	publishGloballyEnabled bool
+	configPath             string // operator config file path (.diffotter.config.json)
 	metaMu                 sync.RWMutex
 	meta                   ServerMeta
 }
@@ -90,6 +91,14 @@ func WithPublisher(gh *github.Client, globalEnabled bool) ServerOption {
 	return func(s *Server) {
 		s.github = gh
 		s.publishGloballyEnabled = globalEnabled
+	}
+}
+
+// WithConfigPath sets the operator config file path used by the setup
+// endpoints to read/write .diffotter.config.json.
+func WithConfigPath(path string) ServerOption {
+	return func(s *Server) {
+		s.configPath = strings.TrimSpace(path)
 	}
 }
 
@@ -336,6 +345,9 @@ func (s *Server) Mux(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/pilot/compare", s.handlePilotCompare)
 	mux.HandleFunc("POST /v1/review/patch", s.handleReviewPatch)
 	mux.HandleFunc("POST /v1/local/refresh", s.handleLocalRefresh)
+	mux.HandleFunc("GET /v1/setup", s.handleGetSetup)
+	mux.HandleFunc("POST /v1/setup", s.handlePutSetup)
+	mux.HandleFunc("POST /v1/setup/verify", s.handleVerifySetup)
 }
 
 // pathValue extracts a path variable from the request context (Go 1.22+ mux).

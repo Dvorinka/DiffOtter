@@ -4,7 +4,7 @@
 // excluded from the repository policy file (.diffotter.json) and should not be
 // committed to version control. Env vars take precedence over config file
 // values; the setup command writes this file interactively.
-package cli
+package configstore
 
 import (
 	"encoding/json"

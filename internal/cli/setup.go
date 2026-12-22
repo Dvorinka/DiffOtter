@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -78,10 +79,10 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 
 	cfgPath := strings.TrimSpace(*configFlag)
 	if cfgPath == "" {
-		cfgPath = DefaultPath()
+		cfgPath = configstore.DefaultPath()
 	}
 
-	fileCfg, err := Read(cfgPath)
+	fileCfg, err := configstore.Read(cfgPath)
 	if err != nil {
 		printf(stderr, "diffotter: %v\n", err)
 		return 2
@@ -94,7 +95,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if *writeConfig {
-			out := Config{
+			out := configstore.Config{
 				ProviderURL:          resolved.ProviderURL,
 				ProviderModel:        resolved.ProviderModel,
 				ProviderAPIKey:       resolved.ProviderAPIKey,
@@ -111,7 +112,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 				PublishEnabled:       resolved.PublishEnabled,
 				AutoPublishMode:      resolved.AutoPublishMode,
 			}
-			if err := Write(cfgPath, out); err != nil {
+			if err := configstore.Write(cfgPath, out); err != nil {
 				printf(stderr, "diffotter: write config: %v\n", err)
 				return 1
 			}
@@ -169,8 +170,8 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 
 // resolveSetupConfig merges config file values with env vars and CLI flags;
 // env vars and explicit flags take precedence over the config file.
-func resolveSetupConfig(fileCfg Config, dsnFlag string, instFlag int64) Config {
-	s := Config{}
+func resolveSetupConfig(fileCfg configstore.Config, dsnFlag string, instFlag int64) configstore.Config {
+	s := configstore.Config{}
 
 	s.ProviderURL = firstSet(os.Getenv("DIFFOTTER_PROVIDER_URL"), fileCfg.ProviderURL)
 	s.ProviderModel = firstSet(os.Getenv("DIFFOTTER_PROVIDER_MODEL"), fileCfg.ProviderModel)
@@ -231,7 +232,7 @@ func mergeStringSlice(envVal string, fileVals []string) []string {
 
 // resolveAppPrivateKey resolves the private key: direct value wins, then the
 // _FILE variant is read from disk. Config file value is checked before env.
-func resolveAppPrivateKey(fileCfg Config, directEnv, fileEnv string) string {
+func resolveAppPrivateKey(fileCfg configstore.Config, directEnv, fileEnv string) string {
 	if fileCfg.GitHubAppPrivateKey != "" {
 		return fileCfg.GitHubAppPrivateKey
 	}
@@ -249,7 +250,7 @@ func resolveAppPrivateKey(fileCfg Config, directEnv, fileEnv string) string {
 
 // promptInteractiveSetup walks the operator through each setting, reading from
 // stdin. Blank answers keep the current (config file / env) value.
-func promptInteractiveSetup(stdout, stderr io.Writer, cfg *Config) error {
+func promptInteractiveSetup(stdout, stderr io.Writer, cfg *configstore.Config) error {
 	rd := bufio.NewReader(os.Stdin)
 	prompt := func(label, current string) (string, error) {
 		display := current
@@ -373,7 +374,7 @@ func autoPublishModeEnv() string {
 // checkProviderSetup validates endpoint/model/fallback wiring by constructing
 // the provider chain (no request is sent), so misconfigurations such as a
 // primary key reused across endpoints fail here instead of at review time.
-func checkProviderSetup(cfg Config, add func(name, status, detail string)) {
+func checkProviderSetup(cfg configstore.Config, add func(name, status, detail string)) {
 	endpoint := cfg.ProviderURL
 	model := cfg.ProviderModel
 	fallbacks := cfg.FallbackModels
@@ -404,7 +405,7 @@ func checkProviderSetup(cfg Config, add func(name, status, detail string)) {
 // checkGitHubAppSetup parses the App private key, mints a JWT, and verifies it
 // against GET /app. With an installation ID it also exchanges an installation
 // token and lists its repositories, proving end-to-end GitHub read access.
-func checkGitHubAppSetup(ctx context.Context, cfg Config, add func(name, status, detail string)) {
+func checkGitHubAppSetup(ctx context.Context, cfg configstore.Config, add func(name, status, detail string)) {
 	appID := cfg.GitHubAppID
 	if appID == "" {
 		add("github-app", "warn", "not configured; run diffotter setup --interactive to configure GitHub App credentials")

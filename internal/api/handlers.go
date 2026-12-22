@@ -2,13 +2,25 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
+	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/store"
+	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
+)
+
+const (
+	setupHTTPTimeout      = 15 * time.Second
+	defaultProviderTimeout = 60 * time.Second
 )
 
 // ID extractors for api contract types (used by paginate).
@@ -835,4 +847,261 @@ func toAPIFinding(f *store.Finding) *Finding {
 		})
 	}
 	return out
+}
+
+// setupConfigPayload is the JSON body for setup GET/PUT. Secrets are redacted
+// on GET and accepted in full on PUT.
+type setupConfigPayload struct {
+	ProviderURL          string   `json:"providerUrl"`
+	ProviderModel        string   `json:"providerModel"`
+	ProviderAPIKey       string   `json:"providerApiKey,omitempty"`
+	ProviderAllowPrivate bool     `json:"providerAllowPrivateHttp"`
+	FallbackModels       []string `json:"fallbackModels"`
+	FallbackURL          string   `json:"fallbackProviderUrl"`
+	FallbackAPIKey       string   `json:"fallbackProviderApiKey,omitempty"`
+	GitHubAppID          string   `json:"githubAppId"`
+	GitHubAppPrivateKey  string   `json:"githubAppPrivateKey,omitempty"`
+	GitHubWebhookSecret  string   `json:"githubWebhookSecret,omitempty"`
+	GitHubAPIBaseURL     string   `json:"githubApiBaseUrl"`
+	GitHubInstallationID int64    `json:"githubInstallationId"`
+	DSN                  string   `json:"dsn"`
+	PublishEnabled       bool     `json:"publishEnabled"`
+	AutoPublishMode      string   `json:"autoPublishMode"`
+}
+
+type setupVerifyResponse struct {
+	Healthy bool              `json:"healthy"`
+	Checks  []setupCheck      `json:"checks"`
+}
+
+type setupCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+}
+
+func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	path := s.configPath
+	if path == "" {
+		path = configstore.DefaultPath()
+	}
+	cfg, err := configstore.Read(path)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("read config: %v", err)))
+		return
+	}
+	red := configstore.Redacted(cfg)
+	writeJSON(w, http.StatusOK, setupConfigPayload{
+		ProviderURL:          red.ProviderURL,
+		ProviderModel:        red.ProviderModel,
+		ProviderAPIKey:       red.ProviderAPIKey,
+		ProviderAllowPrivate: red.ProviderAllowPrivate,
+		FallbackModels:       red.FallbackModels,
+		FallbackURL:          red.FallbackURL,
+		FallbackAPIKey:       red.FallbackAPIKey,
+		GitHubAppID:          red.GitHubAppID,
+		GitHubAppPrivateKey:  red.GitHubAppPrivateKey,
+		GitHubWebhookSecret:  red.GitHubWebhookSecret,
+		GitHubAPIBaseURL:     red.GitHubAPIBaseURL,
+		GitHubInstallationID: red.GitHubInstallationID,
+		DSN:                  red.DSN,
+		PublishEnabled:       red.PublishEnabled,
+		AutoPublishMode:      red.AutoPublishMode,
+	})
+}
+
+func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	path := s.configPath
+	if path == "" {
+		path = configstore.DefaultPath()
+	}
+	var payload setupConfigPayload
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("read body: %v", err)))
+		return
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("invalid config JSON: %v", err)))
+		return
+	}
+	cfg := configstore.Config{
+		ProviderURL:          payload.ProviderURL,
+		ProviderModel:        payload.ProviderModel,
+		ProviderAPIKey:       payload.ProviderAPIKey,
+		ProviderAllowPrivate: payload.ProviderAllowPrivate,
+		FallbackModels:       payload.FallbackModels,
+		FallbackURL:          payload.FallbackURL,
+		FallbackAPIKey:       payload.FallbackAPIKey,
+		GitHubAppID:          payload.GitHubAppID,
+		GitHubAppPrivateKey:  payload.GitHubAppPrivateKey,
+		GitHubWebhookSecret:  payload.GitHubWebhookSecret,
+		GitHubAPIBaseURL:     payload.GitHubAPIBaseURL,
+		GitHubInstallationID: payload.GitHubInstallationID,
+		DSN:                  payload.DSN,
+		PublishEnabled:       payload.PublishEnabled,
+		AutoPublishMode:      payload.AutoPublishMode,
+	}
+	if err := configstore.Write(path, cfg); err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("write config: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, setupVerifyResponse{Healthy: true, Checks: []setupCheck{{Name: "config", Status: "ok", Detail: fmt.Sprintf("written to %s", path)}}})
+}
+
+func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	path := s.configPath
+	if path == "" {
+		path = configstore.DefaultPath()
+	}
+	fileCfg, err := configstore.Read(path)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("read config: %v", err)))
+		return
+	}
+
+	var checks []setupCheck
+	add := func(name, status, detail string) {
+		checks = append(checks, setupCheck{Name: name, Status: status, Detail: detail})
+	}
+	add("version", "ok", "0.8.0 (result schema v1)")
+
+	// Provider check: validate by constructing the provider (no request sent).
+	endpoint := fileCfg.ProviderURL
+	model := fileCfg.ProviderModel
+	if endpoint == "" && model == "" && len(fileCfg.FallbackModels) == 0 {
+		add("provider", "warn", "not configured (offline deterministic review only); configure in Setup")
+	} else if endpoint == "" || model == "" {
+		add("provider", "fail", "provider URL and model are both required")
+	} else {
+		_, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
+			Endpoint:         endpoint,
+			Model:            model,
+			APIKey:           fileCfg.ProviderAPIKey,
+			Timeout:          defaultProviderTimeout,
+			AllowPrivateHTTP: fileCfg.ProviderAllowPrivate,
+		})
+		if err != nil {
+			add("provider", "fail", err.Error())
+		} else {
+			detail := "endpoint configured; primary key never sent to a different endpoint"
+			if len(fileCfg.FallbackModels) > 0 {
+				detail = fmt.Sprintf("endpoint configured with %d fallback model(s)", len(fileCfg.FallbackModels))
+			}
+			if fileCfg.ProviderAllowPrivate {
+				detail += "; private-LAN HTTP enabled"
+			}
+			add("provider", "ok", detail)
+		}
+	}
+
+	// GitHub App check: mint JWT and call GET /app.
+	if fileCfg.GitHubAppID == "" {
+		add("github-app", "warn", "not configured; configure in Setup")
+	} else if fileCfg.GitHubAppPrivateKey == "" {
+		add("github-app", "fail", "GitHub App ID set but no private key")
+	} else {
+		key, err := github.ParseAppPrivateKey([]byte(fileCfg.GitHubAppPrivateKey))
+		if err != nil {
+			add("github-app", "fail", err.Error())
+		} else {
+			baseURL := fileCfg.GitHubAPIBaseURL
+			if baseURL == "" {
+				baseURL = github.DefaultAPIBaseURL
+			}
+			baseURL = strings.TrimRight(baseURL, "/")
+			source := &github.AppTokenSource{BaseURL: baseURL, AppID: fileCfg.GitHubAppID, PrivateKey: key}
+			jwt, err := source.MintJWT()
+			if err != nil {
+				add("github-app", "fail", fmt.Sprintf("mint app JWT: %v", err))
+			} else {
+				client := &http.Client{Timeout: setupHTTPTimeout}
+				req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, baseURL+"/app", nil)
+				if err != nil {
+					add("github-app", "fail", fmt.Sprintf("build request: %v", err))
+				} else {
+					req.Header.Set("Authorization", "Bearer "+jwt)
+					req.Header.Set("Accept", "application/vnd.github+json")
+					resp, err := client.Do(req)
+					if err != nil {
+						add("github-app", "fail", fmt.Sprintf("GET /app: %v", err))
+					} else {
+						defer func() { _ = resp.Body.Close() }()
+						if resp.StatusCode != http.StatusOK {
+							add("github-app", "fail", fmt.Sprintf("GET /app returned HTTP %d", resp.StatusCode))
+						} else {
+							add("github-app", "ok", fmt.Sprintf("GitHub accepted JWT for app %s", fileCfg.GitHubAppID))
+							if fileCfg.GitHubInstallationID > 0 {
+								tok, err := source.Token(r.Context(), fileCfg.GitHubInstallationID)
+								if err != nil {
+									add("github-installation", "fail", fmt.Sprintf("exchange installation token: %v", err))
+								} else {
+									req2, err := http.NewRequestWithContext(r.Context(), http.MethodGet, baseURL+"/installation/repositories?per_page=1", nil)
+									if err != nil {
+										add("github-installation", "fail", fmt.Sprintf("build request: %v", err))
+									} else {
+										req2.Header.Set("Authorization", "Bearer "+tok)
+										req2.Header.Set("Accept", "application/vnd.github+json")
+										resp2, err := client.Do(req2)
+										if err != nil {
+											add("github-installation", "fail", fmt.Sprintf("GET /installation/repositories: %v", err))
+										} else {
+											defer func() { _ = resp2.Body.Close() }()
+											if resp2.StatusCode != http.StatusOK {
+												add("github-installation", "fail", fmt.Sprintf("installation token rejected (HTTP %d)", resp2.StatusCode))
+											} else {
+												add("github-installation", "ok", fmt.Sprintf("installation %d token exchange OK", fileCfg.GitHubInstallationID))
+											}
+										}
+									}
+								}
+							} else {
+								add("github-installation", "warn", "no installation ID configured")
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Database check.
+	if fileCfg.DSN == "" {
+		add("database", "warn", "no DSN configured; local/demo modes do not need Postgres")
+	} else {
+		store, err := postgres.Open(fileCfg.DSN)
+		if err != nil {
+			add("database", "fail", err.Error())
+		} else {
+			defer func() { _ = store.Close() }()
+			stats, err := store.DBStats(r.Context())
+			if err != nil {
+				add("database", "fail", err.Error())
+			} else if stats.PendingMigrations > 0 {
+				add("database", "fail", fmt.Sprintf("%d migration(s) pending", stats.PendingMigrations))
+			} else {
+				add("database", "ok", fmt.Sprintf("migrations current (%d applied)", stats.AppliedMigrations))
+			}
+		}
+	}
+
+	healthy := true
+	for _, c := range checks {
+		if c.Status == "fail" {
+			healthy = false
+		}
+	}
+	writeJSON(w, http.StatusOK, setupVerifyResponse{Healthy: healthy, Checks: checks})
 }

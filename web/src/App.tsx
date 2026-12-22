@@ -25,6 +25,7 @@ const DigestPage = lazy(() => import("@/pages/DigestPage").then((m) => ({ defaul
 const InstallationsPage = lazy(() => import("@/pages/InstallationsPage").then((m) => ({ default: m.InstallationsPage })));
 const PolicyPage = lazy(() => import("@/pages/PolicyPage").then((m) => ({ default: m.PolicyPage })));
 const PilotPage = lazy(() => import("@/pages/PilotPage").then((m) => ({ default: m.PilotPage })));
+const SetupPage = lazy(() => import("@/pages/SetupPage").then((m) => ({ default: m.SetupPage })));
 
 export interface DeskTarget {
   file?: string;
@@ -47,6 +48,7 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
     case "installations":
     case "policy":
     case "pilot":
+    case "setup":
       return { route: raw };
     default:
       return { route: "missing" };
@@ -467,6 +469,8 @@ export function App(): React.ReactElement {
         {route === "pilot" ? (
           <PilotPage demo={meta?.mode === "demo"} onJumpToState={handleJumpToState} />
         ) : null}
+
+        {route === "setup" ? <SetupPage onNotify={notify} /> : null}
       </Suspense>
 
       {toast ? (
