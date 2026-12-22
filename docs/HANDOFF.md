@@ -44,7 +44,7 @@ This is the checkout's continuation checkpoint. The [roadmap](ROADMAP.md) owns m
   - Built binary CLI smokes (`version --format json`, `completion bash|zsh|fish`, `setup --format json` with temp config, `review --pr octo/payments-api#42` + `--quiet` against loopback demo) -> PASS (`0.9.0`).
   - `docker build -t diffotter:local-check .` + `--demo` container smoke -> PASS (35.4 MB image, `/v1/health` returned `{"status":"ok","version":"0.9.0"}`, `/` HTML verified).
   - Minor visual note: on `setup-desktop-light.png` / `setup-desktop-dark.png`, the `CloudCog` icon in the AI provider panel header wraps beneath the long hint text (zero overflow).
-  - Not pushed, PR not opened, no commit or tag created yet (awaiting user authorization). Physical-phone verification and live GitHub App sandbox soak remain deferred as external gates.
+  - Pushed, tagged `v0.9.0`, released with both `build-and-release` and `publish-container` green. Physical-phone verification and live GitHub App sandbox soak remain deferred as external gates.
 
 ## Previous checkpoint (v0.8.0)
 
@@ -92,9 +92,25 @@ Not tried on a physical phone. Database integration tests skip themselves when `
 
 Note on `GOTMPDIR`: Go 1.27 puts `t.TempDir()` under `GOTMPDIR`. Always point `GOTMPDIR` outside the repo (`$HOME/.cache/gotmp`).
 
-## External blockers and next actions
+## External gates remaining (require operator authorization/credentials)
 
-- **Live GitHub App sandbox pilot (R02-06):** requires approved sandbox installation and secured App/webhook credentials.
-- **Paired Mira comparison and local/open-weight model runs (R03-01 / R03-02):** DiffOtter is permanently free and open source (never paid); paired live runs use only deterministic checks or local/self-hosted open-weight models (e.g., Ollama, vLLM, llama.cpp) plus authorized paired inputs.
-- **Live publishing switchover (R04-02):** gated behind sandbox/pilot promotion; Mira remains sole live publisher.
-- **Release hardening (R10-01 / R10-02):** SBOM generator, backup/restore drill, and GHCR image publishing are done (v0.8.0); signed tag releases and two-week pilot run remain open. Physical-phone verification remains open (device held by another thread at last attempt).
+All code-local work for v1.0.0 is complete and verified. The following gates cannot proceed without external resources:
+
+| Gate | ID | What's needed | Why it's blocked |
+|---|---|---|---|
+| Live GitHub App sandbox pilot | R02-06 / R10-01 | Approved sandbox installation + secured GitHub App ID, private key, webhook secret | Sandbox install and credentials are operator-controlled; zero live GitHub writes have been performed |
+| Local/open-weight provider verification | R03-01 | Self-hosted open-weight model endpoint (Ollama, vLLM, or llama.cpp) on `localhost` or private LAN | Ollama is not installed; no model endpoint is reachable; never paid APIs |
+| Paired Mira comparison | R03-02 | Mira walkthrough output from local/open-weight runs | Depends on R03-01 model access |
+| Repo-by-repo publishing promotion | R04-02 | Live GitHub.com soak, repo-by-repo promotion, rollback proof | Gated behind sandbox/pilot promotion; Mira remains sole publisher |
+| Two-week team pilot soak | R10-01 | Live operator soak period | External timeline |
+| Release hardening (signed tag) | R10-02 | Signed annotated tag, GHCR publish, SLSA attestation artifacts | Already published unsigned; signing/attestation is operator-driven |
+
+### Immediate next step (choose one)
+
+- **"Provide sandbox URL/token"** → I'll create the repo and execute the `diffotter <verb> <repo> <branch>` flow on the sandbox
+- **"Start Ollama / model verification"** → I'll install Ollama locally, pull an open-weight model, and run `diffotter review --mira` / `diffotter worker --mira` paired comparison
+- **"Begin repo-by-repo promotion"** → Point me at target repos; I'll execute export/delete/gate-toggle flows with loopback fakes
+- **"Review / fix remaining code tasks"** → No deferred code items remain; all local checks are green
+- **"Nothing — wait on external"** → Hold until credentials/approvals are available
+
+No emojis.
