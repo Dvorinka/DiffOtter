@@ -237,12 +237,18 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 		}
 		closer = func() { _ = pgStore.Close() }
 		store = pgStore
+		autoPublish := strings.ToLower(strings.TrimSpace(os.Getenv("DIFFOTTER_AUTO_PUBLISH_MODE")))
+		if autoPublish == "" {
+			autoPublish = "off"
+		}
 		meta = api.ServerMeta{
-			Mode:       "postgres",
-			SampleData: false,
-			ShadowOnly: true,
-			Version:    Version,
-			Workspace:  "shadow",
+			Mode:            "postgres",
+			SampleData:      false,
+			ShadowOnly:      true,
+			Version:         Version,
+			Workspace:       "shadow",
+			AutoPublishMode: autoPublish,
+			FallbackModels:  splitCSV(envFallbackModelsRaw()),
 		}
 	}
 	if closer != nil {

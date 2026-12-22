@@ -46,6 +46,10 @@
    Rules and grammar: .claude/skills/riverbed-design/SKILL.md */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --code-font-size: 12.5px;
+  --code-line-height: 21px;
+  --code-split-font-size: 12px;
+  --code-split-line-height: 20px;
   --seg-done: #a3a796;
   --hatch: #b9bcad;
   --shadow-pop: 0 1px 0 rgba(23, 25, 20, 0.04), 0 12px 32px -8px rgba(23, 25, 20, 0.22);
@@ -292,6 +296,34 @@
 .diff-emph-del {
   background-color: var(--del-emph);
   border-radius: 3px;
+}
+
+.diff-code-unified {
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
+}
+
+.diff-code-split {
+  font-size: var(--code-split-font-size);
+  line-height: var(--code-split-line-height);
+}
+
+[data-density="compact"] main > div {
+  padding-top: 0.875rem;
+  padding-bottom: 1.5rem;
+}
+
+[data-density="compact"] .diff-code-unified {
+  line-height: max(16px, calc(var(--code-line-height) - 3px));
+}
+
+[data-density="compact"] .diff-code-split {
+  line-height: max(15px, calc(var(--code-split-line-height) - 3px));
+}
+
+[data-density="compact"] [data-testid^="revision-row-"] {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
 }
 
 /* ---------- The Current: every file in the patch, as one river ---------- */

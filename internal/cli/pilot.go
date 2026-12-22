@@ -193,6 +193,12 @@ func redact(v any) (any, int) {
 		replacements := 0
 		for key, value := range typed {
 			if isSecretKey(key) {
+				if key == "tokenIn" || key == "tokenOut" {
+					if _, isNum := value.(float64); isNum {
+						out[key] = value
+						continue
+					}
+				}
 				out[key] = "[redacted]"
 				if value != nil {
 					replacements++
@@ -276,12 +282,29 @@ func buildPilotRow(c evalCase, o evalCaseReport, meta pilotMeta) pilotRow {
 			ReplayCommand: replayCommand(meta),
 			Error:         o.Err,
 		},
-		Cost: pilotCost{
-			ExecMS:        o.FinishedAt.Sub(o.StartedAt).Milliseconds(),
-			Basis:         "local deterministic compute",
-			CostKnown:     false,
-			UnknownReason: "offline eval: no provider or attributable infrastructure charge",
-		},
+		Cost: func() pilotCost {
+			execMS := o.FinishedAt.Sub(o.StartedAt).Milliseconds()
+			if o.Usage != nil && o.Usage.Provider != "" {
+				reason := "open-weight/self-hosted provider: zero paid API spend"
+				if !o.Usage.UsageKnown && o.Usage.UnknownReason != "" {
+					reason = o.Usage.UnknownReason
+				}
+				return pilotCost{
+					ExecMS:        execMS,
+					TokenIn:       int(o.Usage.InputTokens),
+					TokenOut:      int(o.Usage.OutputTokens),
+					Basis:         "provider:" + o.Usage.Provider,
+					CostKnown:     false,
+					UnknownReason: reason,
+				}
+			}
+			return pilotCost{
+				ExecMS:        execMS,
+				Basis:         "local deterministic compute",
+				CostKnown:     false,
+				UnknownReason: "offline eval: no provider or attributable infrastructure charge",
+			}
+		}(),
 		Decision: pilotDecision{
 			Matched:         o.Matched,
 			MatchedFindings: matchedFindings(o.MatchedActuals),

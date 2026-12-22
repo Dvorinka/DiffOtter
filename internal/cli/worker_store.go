@@ -23,11 +23,13 @@ import (
 const shadowWorkspaceName = "shadow"
 
 type postgresWorker struct {
-	store        store.Store
-	github       *github.Client
-	provider     engine.Provider
-	policy       *policy.Policy
-	policySource string
+	store                  store.Store
+	github                 *github.Client
+	provider               engine.Provider
+	policy                 *policy.Policy
+	policySource           string
+	publishGloballyEnabled bool
+	autoPublishMode        string
 }
 
 func githubClientFromEnv(maxPatchBytes int64) (*github.Client, error) {
@@ -596,7 +598,99 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			return "", false, fmt.Errorf("update run usage: %w", err)
 		}
 	}
-	return fmt.Sprintf(" outcome=%s/%s", result.State, result.Verdict), true, nil
+	suffix := fmt.Sprintf(" outcome=%s/%s", result.State, result.Verdict)
+	if w.publishGloballyEnabled && repo.PublishEnabled && w.autoPublishMode != "" && w.autoPublishMode != "off" && w.github != nil && snap.Complete && result.State == review.StateCompleted && snap.PullRequestNumber > 0 {
+		suffix += w.autoPublish(ctx, repo, snap, run, &result, findings)
+	}
+	return suffix, true, nil
+}
+
+func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, result *review.Result, findings []*store.Finding) string {
+	inst, err := w.store.GetInstallation(ctx, repo.InstallationID)
+	if err != nil {
+		return " publish_err=installation_unavailable"
+	}
+	gate := github.PublishGate{
+		GlobalEnabled: w.publishGloballyEnabled,
+		RepoEnabled:   repo.PublishEnabled,
+		Permissions:   inst.Permissions,
+	}
+	var body strings.Builder
+	var comments []github.PullReviewComment
+	headShort := snap.Head
+	if len(headShort) > 12 {
+		headShort = headShort[:12]
+	}
+	fmt.Fprintf(&body, "DiffOtter review for %s PR #%d (head %s)\n", repo.FullName, snap.PullRequestNumber, headShort)
+	fmt.Fprintf(&body, "State: %s | Verdict: %s | Policy: %s\n", result.State, result.Verdict, run.PolicyRevision)
+	for _, f := range findings {
+		if f.Suppressed || f.Disposition == store.DispositionDismissed {
+			continue
+		}
+		if len(f.Evidence) > 0 && f.Evidence[0].StartLine > 0 {
+			ev := f.Evidence[0]
+			side := "RIGHT"
+			if ev.Side == review.SideOld {
+				side = "LEFT"
+			}
+			comments = append(comments, github.PullReviewComment{
+				Path: ev.Path,
+				Line: ev.StartLine,
+				Side: side,
+				Body: fmt.Sprintf("[%s] %s: %s", f.Severity, f.Category, f.Message),
+			})
+		}
+		fmt.Fprintf(&body, "- [%s] %s: %s\n", f.Severity, f.Category, f.Message)
+	}
+	modes := []string{w.autoPublishMode}
+	if w.autoPublishMode == "both" {
+		modes = []string{"advisory_check", "review_comment"}
+	}
+	var notes []string
+	for _, mode := range modes {
+		var outcome *github.PublishOutcome
+		if mode == "advisory_check" {
+			conclusion := "success"
+			if result.Verdict == review.VerdictNeedsAttention {
+				conclusion = "neutral"
+			}
+			outcome, err = w.github.ReconcileCheckRun(
+				ctx, gate, repo.InstallationID, repo.Owner, repo.Name, int(snap.PullRequestNumber),
+				string(run.ID), snap.Head, "DiffOtter", fmt.Sprintf("DiffOtter: %s", result.Verdict), body.String(), conclusion,
+			)
+		} else {
+			outcome, err = w.github.ReconcilePullReview(
+				ctx, gate, repo.InstallationID, repo.Owner, repo.Name, int(snap.PullRequestNumber),
+				string(run.ID), snap.Head, body.String(), comments,
+			)
+		}
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("publish_err=%s:%v", mode, err))
+			continue
+		}
+		_, recordErr := w.store.CreatePublishIntent(ctx, &store.PublishIntent{
+			RunID:       run.ID,
+			SnapshotID:  snap.ID,
+			HeadSHA:     snap.Head,
+			Mode:        mode,
+			State:       "published",
+			SummaryBody: body.String(),
+			InlineCount: len(comments),
+			Actor:       "worker",
+			ExternalID:  outcome.ExternalID,
+			ExternalURL: outcome.URL,
+			Reconciled:  outcome.Reconciled,
+		})
+		if recordErr != nil {
+			notes = append(notes, fmt.Sprintf("publish_err=%s:record_intent", mode))
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("publish=%s:%s", mode, outcome.ExternalID))
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return " " + strings.Join(notes, " ")
 }
 
 // runUsage records the usage and cost basis for a pending run. The current

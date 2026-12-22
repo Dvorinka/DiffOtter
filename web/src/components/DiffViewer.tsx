@@ -22,6 +22,7 @@ import { computeIntralineHighlight, type IntralineSpan } from "@/lib/intraline";
 import { getRemediationGuidance } from "@/lib/remediation";
 import { detectLanguage, tokenizeLine, type SyntaxLang } from "@/lib/syntax";
 import { cn } from "@/lib/utils";
+import { useDisplayPrefs } from "@/lib/prefs";
 import { useNarrow } from "@/lib/useNarrow";
 import { isDecided, isSettled, plural } from "@/lib/verdict";
 
@@ -108,9 +109,6 @@ export function HighlightedCode({
   }
   return <>{pieces}</>;
 }
-
-/** The viewer remounts per file; wrapping should not reset with it. */
-let wrapPreference = true;
 
 const TRIAGE = [
   { id: "accept", value: "accepted", label: "Accept" },
@@ -266,7 +264,8 @@ export function DiffViewer({
   const [composingAt, setComposingAt] = useState<{ side: "old" | "new"; line: number } | null>(null);
   const [noteBody, setNoteBody] = useState("");
   const [savingNote, setSavingNote] = useState(false);
-  const [wrapLines, setWrapLines] = useState(wrapPreference);
+  const [prefs, updatePrefs] = useDisplayPrefs();
+  const wrapLines = prefs.wrapLines;
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [expandedFixes, setExpandedFixes] = useState<Set<string>>(new Set());
@@ -672,10 +671,7 @@ export function DiffViewer({
             size="sm"
             className={cn("px-2", wrapLines && "text-ink")}
             data-testid="diff-wrap-toggle"
-            onClick={() => {
-              wrapPreference = !wrapLines;
-              setWrapLines(wrapPreference);
-            }}
+            onClick={() => updatePrefs({ wrapLines: !wrapLines })}
             aria-pressed={wrapLines}
             title={wrapLines ? "Long lines wrap" : "Long lines scroll"}
           >
@@ -792,7 +788,7 @@ export function DiffViewer({
                   </span>
                 </button>
                 {collapsed ? null : mode === "unified" ? (
-                  <div className="font-mono text-[12.5px] leading-[21px] w-full max-w-full">
+                  <div className="font-mono diff-code-unified w-full max-w-full">
                     {hunk.lines.map((line, li) => {
                       const hl = isLineHighlighted(file.path, line, highlightedAnchor);
                       const matchesFind = Boolean(lowerQuery && line.text.toLowerCase().includes(lowerQuery));
@@ -899,7 +895,7 @@ export function DiffViewer({
                     })}
                   </div>
                 ) : (
-                  <div className="font-mono text-xs leading-[20px] w-full max-w-full">
+                  <div className="font-mono diff-code-split w-full max-w-full">
                     {(splitRowsByHunk[hunkIdx] ?? []).map((pair, pi) => {
                       const leftHl = pair.left ? isLineHighlighted(file.path, pair.left, highlightedAnchor) : false;
                       const rightHl = pair.right ? isLineHighlighted(file.path, pair.right, highlightedAnchor) : false;

@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
+### Added
+
+- Ordered provider fallback chain (`FallbackProvider`, `diffotter review/worker/eval --fallback-model`, `DIFFOTTER_PROVIDER_FALLBACK_MODELS`, `DIFFOTTER_PROVIDER_FALLBACK_URL`, `DIFFOTTER_PROVIDER_FALLBACK_API_KEY`): primary-model failure tries each fallback in order, preserving the winning provider usage. Local/self-hosted open-weight endpoints only; never paid.
+- Private-LAN provider HTTP (`--allow-private-http`, `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP=true`): plain HTTP accepted for RFC1918/private IPs (for example a LAN-hosted proxy) in addition to loopback; public plain HTTP still rejected, redirects never followed. `doctor` reports private-HTTP and fallback configuration without secrets.
+- Opt-in worker auto-publishing (`worker --publish-enabled --auto-publish-mode advisory_check|review_comment|both`, `DIFFOTTER_AUTO_PUBLISH_MODE`, default `off`): after a completed run on a complete snapshot, the worker reconciles the advisory check run and/or pull-request review through the existing 4-gate publisher and records a `publish_intents` row per external write. Shadow mode remains the default; Mira remains sole publisher until repo-by-repo promotion.
+- `diffotter eval --model` provider runs: eval cases can invoke the provider chain, and pilot ledger rows record provider usage, token counts, exec time, and an explicit zero-paid-spend basis (numeric token counts survive redaction in exports).
+- GHCR container publishing in `.github/workflows/release.yml` (`publish-container` job): multi-arch `ghcr.io/dvorinka/diffotter:<tag>` and `:latest` images with OCI labels including Watchtower opt-in, pushed on release tags for self-hosted watchtower updates.
+- Display preferences in the Riverbed UI (`web/src/lib/prefs.ts`, header popover in `AppShell.tsx`): theme, diff layout, line wrap, code size, and density persisted in `localStorage`, applied via CSS variables and `data-density`, and shared across components; the Review Desk and DiffViewer read the same preference store. Phones still always render unified diffs.
+- `ServerMeta.autoPublishMode` and `ServerMeta.fallbackModels` on the postgres API (OpenAPI v0.8.0).
+
+### Changed
+
+- Version aligned to `0.8.0` across CLI, API, OpenAPI, Dockerfile, web package, and release workflow.
+
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

@@ -65,6 +65,8 @@ By default review is offline and silent on stderr. An explicit OpenAI-compatible
 | `--mira-command <cmd>` | Mira review command (default: `mira review`) |
 | `--mira-timeout <duration>` | Mira command timeout, default `60s`. Must be positive |
 | `--provider-url <url>` | Full chat completions endpoint. Falls back to `DIFFOTTER_PROVIDER_URL`. An endpoint flag without `--model` is invalid; an ambient env endpoint alone does not enable a provider |
+| `--fallback-model <list>` / `DIFFOTTER_PROVIDER_FALLBACK_MODELS` | Ordered fallback chain tried after the primary model fails (comma-separated). `--fallback-provider-url` / `DIFFOTTER_PROVIDER_FALLBACK_URL` overrides the fallback endpoint; `DIFFOTTER_PROVIDER_FALLBACK_API_KEY` overrides its key. When the fallback endpoint differs from the primary, a distinct fallback key is required - the primary key is never sent to a different endpoint |
+| `--allow-private-http` / `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP=true` | Allow plain HTTP to RFC1918/private-LAN provider IPs (for example a self-hosted CT 905 proxy). Loopback HTTP always allowed; public plain HTTP, hostnames, link-local/cloud-metadata, unspecified, and multicast hosts still rejected. Endpoint values are operator-supplied configuration, never user input - enable only for private addresses you operate |
 | `DIFFOTTER_PROVIDER_API_KEY` | Optional bearer token. Sent only as `Authorization: Bearer ...`; never printed, stored in the result, or included in the run ID |
 | `--provider-timeout <duration>` | Request timeout, default `60s`. Must be positive |
 | `--max-patch-bytes <n>` | Per-run provider patch input budget in bytes, default `131072` (128 KiB). Must be positive. Applies to the UTF-8 patch check and the pre-send egress notice |
@@ -72,7 +74,7 @@ By default review is offline and silent on stderr. An explicit OpenAI-compatible
 
 Provider requests are bounded and explicit:
 
-- The endpoint must be a full URL with a host, without userinfo, query, fragment, or opaque parts. It must use `https`, or `http` only when the host is `localhost` or a loopback IP. Redirects are never followed. The request is a `POST` with `Content-Type: application/json`, a single non-streaming chat completion (`temperature: 0`, `stream: false`), a fixed system prompt that treats patch content as untrusted repository data, and a user message containing snapshot identifiers and the unified patch between explicit markers.
+- The endpoint must be a full URL with a host, without userinfo, query, fragment, or opaque parts. It must use `https`, or `http` only when the host is `localhost`, a loopback IP, or - with `--allow-private-http` - a private (RFC1918) IP. Redirects are never followed. The request is a `POST` with `Content-Type: application/json`, a single non-streaming chat completion (`temperature: 0`, `stream: false`), a fixed system prompt that treats patch content as untrusted repository data, and a user message containing snapshot identifiers and the unified patch between explicit markers.
 - Before sending, stderr receives one notice naming the endpoint, model, whether an API key is attached, and the patch byte count. Request bodies, response bodies, and the API key are never written to stderr.
 - Provider input is capped at `--max-patch-bytes` (default 128 KiB) of UTF-8 patch text. If the snapshot patch exceeds the budget or is not valid UTF-8, no request is made; deterministic findings are retained and the result becomes `incomplete` with a reason naming the limit.
 - Responses are capped at 2 MiB. The response envelope must be JSON with at least one choice and a message `content` that is a single JSON object (optionally wrapped in a plain or `json` code fence) with a non-null `findings` array. Unsupported severity, missing category or message, malformed JSON, a missing or null findings field, an HTTP error status, a network error, a timeout, or an oversized response fails the run: `state: failed`, `verdict: unknown`, an explicit reason that does not echo the response body, and exit 3. Provider failure never reads as approval.
@@ -133,7 +135,7 @@ Local limitations:
 
 ### Offline evaluation
 
-`diffotter eval --manifest <path> [--config <path>] [--format text|json]` runs the local deterministic engine using a JSON manifest and compares each case with its expected result. The manifest is capped at 1 MiB, rejects unknown keys and trailing data, and requires `schemaVersion: 1` and at least one case:
+`diffotter eval --manifest <path> [--config <path>] [--format text|json] [--model <name> --provider-url <url> --fallback-model <list> --allow-private-http]` runs the local deterministic engine and, with `--model`, the explicit provider chain (usage and token counts are recorded per case in the pilot ledger with zero paid spend for local/self-hosted open-weight endpoints) using a JSON manifest and compares each case with its expected result. The manifest is capped at 1 MiB, rejects unknown keys and trailing data, and requires `schemaVersion: 1` and at least one case:
 
 ```json
 {
@@ -189,6 +191,8 @@ Local limitations:
 | `--model <name>` / `DIFFOTTER_PROVIDER_MODEL` | Requires `--dsn`. Enables the optional model on fetched patches. Default engine is deterministic |
 | `--policy <path>` | Requires `--dsn`. Loads a policy file for worker runs and records its source and revision on each run |
 | `--provider-url <url>`, `--provider-timeout <duration>` | Full endpoint or `DIFFOTTER_PROVIDER_URL`, default 60s timeout. Optional bearer key comes from `DIFFOTTER_PROVIDER_API_KEY` |
+| `--fallback-model <list>`, `--fallback-provider-url <url>`, `--allow-private-http` | Ordered fallback provider chain and private-LAN HTTP (see Review provider). Env: `DIFFOTTER_PROVIDER_FALLBACK_MODELS`, `DIFFOTTER_PROVIDER_FALLBACK_URL`, `DIFFOTTER_PROVIDER_FALLBACK_API_KEY`, `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP` |
+| `--publish-enabled`, `--auto-publish-mode <off\|advisory_check\|review_comment\|both>` | Opt-in auto-publish after a completed run (both gates required: global `--publish-enabled`/`DIFFOTTER_PUBLISH_ENABLED=true` and per-repo opt-in; default mode `off`, env `DIFFOTTER_AUTO_PUBLISH_MODE`). Publishes idempotently and records a publish intent; failures print `publish_err=` and never fail the delivery |
 
 The worker prints `action=review|ignore|cancel` and `reason`, with applicable snapshot/run IDs, cancellation count or repo count. Missing credentials and fetch errors initially produce an incomplete snapshot with a pending run. A later successful fetch can fill an incomplete snapshot. A nonempty complete patch goes through the engine and prints `outcome=<state>/<verdict>`. Terminal runs are not executed again, although the worker can still recheck and fetch. Current implementation limitations are in [GitHub](GITHUB.md#current-shadow-implementation).
 

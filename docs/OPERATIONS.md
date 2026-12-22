@@ -56,6 +56,14 @@ bin/diffotter api serve --dsn "$DIFFOTTER_DSN" --listen 127.0.0.1:8080
 
 For containerized deployment, copy `.env.example` to `.env`, set `POSTGRES_PASSWORD`, and run `docker compose up --build` (add `--profile shadow` to run webhook ingress and the continuous `worker --watch` service alongside Postgres and the API, all with `--auto-migrate`).
 
+Release tags also publish a multi-arch container image to GHCR (`ghcr.io/dvorinka/diffotter:<version>` and `:latest`, OCI-labelled with Watchtower opt-in) from the `publish-container` job in `.github/workflows/release.yml`, so a self-hosted Watchtower can pull updates without a local build. Pin a version tag in production; `:latest` follows the newest release.
+
+Provider fallback and publishing environment (worker service in `docker-compose.yml` passes these through):
+
+- `DIFFOTTER_PROVIDER_FALLBACK_MODELS`: ordered comma-separated fallback models tried after the primary fails. `DIFFOTTER_PROVIDER_FALLBACK_URL` / `DIFFOTTER_PROVIDER_FALLBACK_API_KEY` optionally override the fallback endpoint/key (defaults: primary endpoint/key).
+- `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP=true`: allow plain HTTP to private/LAN provider IPs (loopback always allowed; public plain HTTP, hostnames, link-local/cloud-metadata, unspecified, and multicast hosts rejected). Endpoint values are operator configuration, never user input - enable only for private addresses you operate (for example a LAN model proxy).
+- `DIFFOTTER_PUBLISH_ENABLED=true` plus `DIFFOTTER_AUTO_PUBLISH_MODE=advisory_check|review_comment|both`: opt-in worker auto-publish after completed runs, still gated per-repo. Default `off` (shadow).
+
 ### Integration tests
 
 The DB integration suites in `internal/cli/postgres_test.go` and `internal/store/postgres/postgres_test.go` take their control DSN from `DIFFOTTER_TEST_DSN`, falling back to the local development default at `127.0.0.1:5434` (role `diffotter`). Every test creates its own database (`diffotter_test_*`), applies all migration Up sections, and drops the database at cleanup, so tests never share rows and the batch worker never reprocesses another test's deliveries. The control role needs `CREATEDB`. When `DIFFOTTER_TEST_DSN` is set explicitly, an unreachable database fails the test instead of skipping; without it, an unreachable default skips. CI provides a Postgres service and sets `DIFFOTTER_TEST_DSN`, so DB suites run there instead of skipping. On the original development workstation, `pg_lsclusters` identifies `18/alt` at port 5434 for the default. Check before starting any cluster or applying a migration.

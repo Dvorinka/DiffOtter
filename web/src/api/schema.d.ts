@@ -1763,7 +1763,7 @@ export interface paths {
                              * @enum {string}
                              */
                             status?: "ok";
-                            /** @example 0.7.0 */
+                            /** @example 0.8.0 */
                             version?: string;
                         };
                     };
@@ -2195,6 +2195,9 @@ export interface components {
         ServerMeta: {
             authRequired: boolean;
             publishGloballyEnabled: boolean;
+            /** @enum {string} */
+            autoPublishMode?: "off" | "advisory_check" | "review_comment" | "both";
+            fallbackModels?: string[];
             /** @enum {string} */
             mode: "postgres" | "demo" | "local";
             sampleData: boolean;

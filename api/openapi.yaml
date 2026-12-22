@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DiffOtter Read API
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Read-only API for DiffOtter shadow-mode review data. Every resource is
     authorized by workspace/repository. Cross-repo reads are denied with 403.
@@ -1014,7 +1014,7 @@ paths:
                     example: ok
                   version:
                     type: string
-                    example: 0.7.0
+                    example: 0.8.0
 
   /v1/deliveries:
     get:
@@ -1646,6 +1646,13 @@ components:
           type: boolean
         publishGloballyEnabled:
           type: boolean
+        autoPublishMode:
+          type: string
+          enum: [off, advisory_check, review_comment, both]
+        fallbackModels:
+          type: array
+          items:
+            type: string
         mode:
           type: string
           enum: [postgres, demo, local]

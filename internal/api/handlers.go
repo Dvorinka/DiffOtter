@@ -19,7 +19,7 @@ func apiRunID(x *Run) string                          { return x.ID }
 func apiFindingID(x *Finding) string                  { return x.ID }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Version: "0.7.0"})
+	writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Version: "0.8.0"})
 }
 
 func (s *Server) handleListInstallations(w http.ResponseWriter, r *http.Request) {

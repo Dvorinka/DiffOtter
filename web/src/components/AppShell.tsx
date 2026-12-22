@@ -13,6 +13,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
 } from "lucide-react";
 import type { PullRequestRevision, Repository, ServerMeta } from "@/api/client";
@@ -28,6 +29,7 @@ import {
 import { SelectField } from "@/components/ui/primitives";
 import { Segmented } from "@/components/Page";
 import { BrandLogo } from "@/components/StatusBadges";
+import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
 export type RouteKey = "inbox" | "desk" | "workbench" | "digest" | "installations" | "policy" | "pilot" | "missing";
@@ -116,6 +118,9 @@ export function AppShell({
   children,
 }: AppShellProps): React.ReactElement {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefs, updatePrefs, resetPrefs] = useDisplayPrefs();
+  const prefsRef = React.useRef<HTMLDivElement>(null);
   const [railOpen, setRailOpen] = useState(readRailOpen);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -142,6 +147,22 @@ export function AppShell({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!prefsOpen) return;
+    function onDown(e: MouseEvent) {
+      if (prefsRef.current && !prefsRef.current.contains(e.target as Node)) setPrefsOpen(false);
+    }
+    function onEsc(e: KeyboardEvent) {
+      if (e.key === "Escape") setPrefsOpen(false);
+    }
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [prefsOpen]);
 
   function toggleRail() {
     setRailOpen((open) => {
@@ -410,6 +431,109 @@ export function AppShell({
               <span className="hidden flex-1 text-left lg:inline">Jump to</span>
               <kbd className="hidden font-mono text-[11px] lg:inline">/</kbd>
             </button>
+
+            <div className="relative" ref={prefsRef}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn("size-8", prefsOpen && "bg-surface-hover text-ink")}
+                data-testid="display-prefs-btn"
+                aria-label="Display preferences"
+                aria-expanded={prefsOpen}
+                aria-controls="display-prefs-popover"
+                title="Display preferences"
+                onClick={() => setPrefsOpen((o) => !o)}
+              >
+                <SlidersHorizontal className="size-4" />
+              </Button>
+              {prefsOpen ? (
+                <div
+                  id="display-prefs-popover"
+                  role="dialog"
+                  aria-label="Display preferences"
+                  data-testid="display-prefs-popover"
+                  style={{ boxShadow: "var(--shadow-pop)" }}
+                  className="absolute right-0 top-10 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-[14px] border border-line-strong bg-surface p-4 text-[13px]"
+                >
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="font-semibold text-ink">Display preferences</span>
+                    <button
+                      type="button"
+                      data-testid="prefs-reset-btn"
+                      onClick={resetPrefs}
+                      className="cursor-pointer text-xs text-ink-subtle underline-offset-2 hover:text-ink hover:underline"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink-muted">Theme</span>
+                      <Segmented
+                        label="Theme"
+                        value={dark ? "dark" : "light"}
+                        onChange={(v) => {
+                          if ((v === "dark") !== dark) onToggleTheme();
+                        }}
+                        options={[
+                          { value: "light", label: "Light", testId: "prefs-theme-light" },
+                          { value: "dark", label: "Dark", testId: "prefs-theme-dark" },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink-muted">Diff layout</span>
+                      <Segmented
+                        label="Diff layout preference"
+                        value={prefs.diffMode}
+                        onChange={(v) => updatePrefs({ diffMode: v as DiffModePref })}
+                        options={[
+                          { value: "unified", label: "Unified", testId: "prefs-diff-unified" },
+                          { value: "split", label: "Split", testId: "prefs-diff-split" },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink-muted">Wrap lines</span>
+                      <Segmented
+                        label="Wrap long lines"
+                        value={prefs.wrapLines ? "on" : "off"}
+                        onChange={(v) => updatePrefs({ wrapLines: v === "on" })}
+                        options={[
+                          { value: "on", label: "On", testId: "prefs-wrap-on" },
+                          { value: "off", label: "Off", testId: "prefs-wrap-off" },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink-muted">Code size</span>
+                      <Segmented
+                        label="Code size"
+                        value={prefs.codeSize}
+                        onChange={(v) => updatePrefs({ codeSize: v as CodeSizePref })}
+                        options={[
+                          { value: "sm", label: "S", testId: "prefs-size-sm" },
+                          { value: "md", label: "M", testId: "prefs-size-md" },
+                          { value: "lg", label: "L", testId: "prefs-size-lg" },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink-muted">Density</span>
+                      <Segmented
+                        label="Density"
+                        value={prefs.density}
+                        onChange={(v) => updatePrefs({ density: v as DensityPref })}
+                        options={[
+                          { value: "comfortable", label: "Comfy", testId: "prefs-density-comfortable" },
+                          { value: "compact", label: "Compact", testId: "prefs-density-compact" },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
 
             <Button
               variant="ghost"

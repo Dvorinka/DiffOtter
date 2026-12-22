@@ -300,3 +300,117 @@ func TestProviderPatchIssueAndRunIDDoesNotExposeSecrets(t *testing.T) {
 		t.Fatalf("system prompt missing response contract")
 	}
 }
+
+func TestOpenAIProviderAllowPrivateHTTP(t *testing.T) {
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://10.0.0.160:8317/v1/chat/completions",
+		Model:            "m",
+		AllowPrivateHTTP: true,
+	}); err != nil {
+		t.Fatalf("private LAN IP rejected with AllowPrivateHTTP: %v", err)
+	}
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://192.168.1.50:11434/v1/chat/completions",
+		Model:            "m",
+		AllowPrivateHTTP: false,
+	}); err == nil {
+		t.Fatal("private LAN IP accepted without AllowPrivateHTTP")
+	}
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://8.8.8.8:8080/v1/chat/completions",
+		Model:            "m",
+		AllowPrivateHTTP: true,
+	}); err == nil || !strings.Contains(err.Error(), "private IP") {
+		t.Fatalf("public IP accepted with AllowPrivateHTTP: err=%v", err)
+	}
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://example.test/v1/chat/completions",
+		Model:            "m",
+		AllowPrivateHTTP: true,
+	}); err == nil {
+		t.Fatal("public hostname accepted with AllowPrivateHTTP")
+	}
+	// Cloud metadata / link-local must stay rejected even with private HTTP.
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://169.254.169.254/latest/meta-data",
+		Model:            "m",
+		AllowPrivateHTTP: true,
+	}); err == nil {
+		t.Fatal("link-local metadata endpoint accepted with AllowPrivateHTTP")
+	}
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://0.0.0.0:8080/v1/chat/completions",
+		Model:            "m",
+		AllowPrivateHTTP: true,
+	}); err == nil {
+		t.Fatal("unspecified endpoint accepted with AllowPrivateHTTP")
+	}
+}
+
+func TestFallbackProviderChain(t *testing.T) {
+	if _, err := NewFallbackProvider(); err == nil {
+		t.Fatal("expected error for empty fallback chain")
+	}
+	if _, err := NewFallbackProvider(nil); err == nil {
+		t.Fatal("expected error for nil provider in fallback chain")
+	}
+
+	var primaryHits, secondaryHits int
+	failPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryHits++
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer failPrimary.Close()
+	okSecondary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondaryHits++
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"findings\":[]}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	}))
+	defer okSecondary.Close()
+
+	p1, err := NewOpenAICompatible(OpenAIConfig{Endpoint: failPrimary.URL, Model: "primary", Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := NewOpenAICompatible(OpenAIConfig{Endpoint: okSecondary.URL, Model: "secondary", Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := NewFallbackProvider(p1, p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := chain.Review(context.Background(), Request{})
+	if err != nil {
+		t.Fatalf("fallback review failed: %v", err)
+	}
+	if primaryHits == 0 || secondaryHits != 1 {
+		t.Fatalf("expected primary tried and secondary called once; got primary=%d secondary=%d", primaryHits, secondaryHits)
+	}
+	if resp.Usage == nil || resp.Usage.Provider != p2.ID() {
+		t.Fatalf("expected winning provider %q, got %+v", p2.ID(), resp.Usage)
+	}
+
+	// Primary (first in chain) success skips fallback. p2 is first here, so
+	// secondaryHits counts hits on the first provider.
+	secondaryHits = 0
+	chainOK, err := NewFallbackProvider(p2, p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chainOK.Review(context.Background(), Request{}); err != nil {
+		t.Fatalf("primary ok chain failed: %v", err)
+	}
+	if secondaryHits != 1 {
+		t.Fatalf("expected 1 hit on first provider, got %d", secondaryHits)
+	}
+
+	// All fail returns joined error.
+	chainFail, err := NewFallbackProvider(p1, p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = chainFail.Review(context.Background(), Request{})
+	if err == nil || !strings.Contains(err.Error(), "all 2 providers failed") {
+		t.Fatalf("expected joined error, got %v", err)
+	}
+}

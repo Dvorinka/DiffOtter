@@ -27,6 +27,7 @@ import { Deck, type Decision } from "@/components/Deck";
 import { DiffViewer } from "@/components/DiffViewer";
 import { EmptyState, Segmented } from "@/components/Page";
 import { Churn, DispositionBadge, RiskMeter, SeverityBadge } from "@/components/StatusBadges";
+import { useDisplayPrefs } from "@/lib/prefs";
 import { useNarrow } from "@/lib/useNarrow";
 import { asSentence, cn, formatTimestamp, shortSha, stateLabel } from "@/lib/utils";
 import { bySeverity, describeRun, isDecided, isSettled, plural } from "@/lib/verdict";
@@ -86,7 +87,9 @@ export function ReviewDeskPage({
   const [fileQuery, setFileQuery] = useState<string>("");
   const [hideReviewed, setHideReviewed] = useState<boolean>(false);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
-  const [diffMode, setDiffMode] = useState<"unified" | "split">("unified");
+  const [prefs, updatePrefs] = useDisplayPrefs();
+  const diffMode = prefs.diffMode;
+  const setDiffMode = useCallback((mode: "unified" | "split") => updatePrefs({ diffMode: mode }), [updatePrefs]);
   const [inspectorTab, setInspectorTab] = useState<"findings" | "tour" | "run">("findings");
   /** Below the desktop layout the rails become sheets. */
   const [sheet, setSheet] = useState<"files" | "evidence" | "about" | null>(null);
