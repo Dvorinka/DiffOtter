@@ -72,7 +72,10 @@ func NewOpenAICompatible(cfg OpenAIConfig) (*OpenAIProvider, error) {
 		host := parsed.Hostname()
 		ip := net.ParseIP(host)
 		isLoopback := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
-		isPrivate := cfg.AllowPrivateHTTP && ip != nil && ip.IsPrivate()
+		// IsPrivate covers RFC1918 + CGNAT only; link-local (incl. cloud
+		// metadata 169.254.169.254), unspecified, and multicast stay rejected
+		// even when private HTTP is opted in.
+		isPrivate := cfg.AllowPrivateHTTP && ip != nil && ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsUnspecified() && !ip.IsMulticast()
 		if !isLoopback && !isPrivate {
 			if cfg.AllowPrivateHTTP {
 				return nil, errors.New("plain HTTP provider endpoints are allowed only on loopback or private IP hosts")

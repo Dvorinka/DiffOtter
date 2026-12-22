@@ -330,6 +330,21 @@ func TestOpenAIProviderAllowPrivateHTTP(t *testing.T) {
 	}); err == nil {
 		t.Fatal("public hostname accepted with AllowPrivateHTTP")
 	}
+	// Cloud metadata / link-local must stay rejected even with private HTTP.
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://169.254.169.254/latest/meta-data",
+		Model:            "m",
+		AllowPrivateHTTP: true,
+	}); err == nil {
+		t.Fatal("link-local metadata endpoint accepted with AllowPrivateHTTP")
+	}
+	if _, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         "http://0.0.0.0:8080/v1/chat/completions",
+		Model:            "m",
+		AllowPrivateHTTP: true,
+	}); err == nil {
+		t.Fatal("unspecified endpoint accepted with AllowPrivateHTTP")
+	}
 }
 
 func TestFallbackProviderChain(t *testing.T) {

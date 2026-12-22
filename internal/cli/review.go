@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -456,7 +457,18 @@ func buildOpenAIProvider(
 	}
 	fbKey := strings.TrimSpace(fallbackAPIKey)
 	if fbKey == "" {
-		fbKey = apiKey
+		// The primary key may only be reused on the primary endpoint itself.
+		// Sending it to a different (possibly private-LAN) fallback host would
+		// leak the primary credential to that host.
+		if endpointHostKey(fbEndpoint) != endpointHostKey(endpoint) {
+			if apiKey != "" {
+				return nil, errors.New("fallback endpoint differs from primary endpoint: set DIFFOTTER_PROVIDER_FALLBACK_API_KEY (the primary API key is never sent to a different endpoint)")
+			}
+		} else {
+			fbKey = apiKey
+		}
+	} else if fbKey == apiKey && apiKey != "" && endpointHostKey(fbEndpoint) != endpointHostKey(endpoint) {
+		return nil, errors.New("fallback API key must differ from the primary API key when the fallback endpoint differs from the primary endpoint")
 	}
 	chain := make([]engine.Provider, 0, 1+len(fallbackModels))
 	chain = append(chain, primary)
@@ -474,4 +486,15 @@ func buildOpenAIProvider(
 		chain = append(chain, fb)
 	}
 	return engine.NewFallbackProvider(chain...)
+}
+
+// endpointHostKey reduces an endpoint URL to scheme+host for comparison.
+// Unparseable values compare by their raw string (and will be rejected by
+// NewOpenAICompatible before any request is made).
+func endpointHostKey(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return strings.TrimSpace(raw)
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }

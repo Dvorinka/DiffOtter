@@ -65,7 +65,7 @@ By default review is offline and silent on stderr. An explicit OpenAI-compatible
 | `--mira-command <cmd>` | Mira review command (default: `mira review`) |
 | `--mira-timeout <duration>` | Mira command timeout, default `60s`. Must be positive |
 | `--provider-url <url>` | Full chat completions endpoint. Falls back to `DIFFOTTER_PROVIDER_URL`. An endpoint flag without `--model` is invalid; an ambient env endpoint alone does not enable a provider |
-| `--fallback-model <list>` / `DIFFOTTER_PROVIDER_FALLBACK_MODELS` | Ordered fallback chain tried after the primary model fails (comma-separated). `--fallback-provider-url` / `DIFFOTTER_PROVIDER_FALLBACK_URL` overrides the fallback endpoint; `DIFFOTTER_PROVIDER_FALLBACK_API_KEY` overrides its key |
+| `--fallback-model <list>` / `DIFFOTTER_PROVIDER_FALLBACK_MODELS` | Ordered fallback chain tried after the primary model fails (comma-separated). `--fallback-provider-url` / `DIFFOTTER_PROVIDER_FALLBACK_URL` overrides the fallback endpoint; `DIFFOTTER_PROVIDER_FALLBACK_API_KEY` overrides its key. When the fallback endpoint differs from the primary, a distinct fallback key is required - the primary key is never sent to a different endpoint |
 | `--allow-private-http` / `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP=true` | Allow plain HTTP to RFC1918/private-LAN provider IPs (for example a self-hosted CT 905 proxy). Loopback HTTP always allowed; public plain HTTP still rejected |
 | `DIFFOTTER_PROVIDER_API_KEY` | Optional bearer token. Sent only as `Authorization: Bearer ...`; never printed, stored in the result, or included in the run ID |
 | `--provider-timeout <duration>` | Request timeout, default `60s`. Must be positive |
