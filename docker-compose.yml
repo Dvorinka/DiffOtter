@@ -1,0 +1,84 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-diffotter}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-diffotter}
+    volumes:
+      - diffotter_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-diffotter} -d ${POSTGRES_DB:-diffotter}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DIFFOTTER_API_TOKEN: ${DIFFOTTER_API_TOKEN:-}
+      DIFFOTTER_PUBLISH_ENABLED: ${DIFFOTTER_PUBLISH_ENABLED:-false}
+    command:
+      - api
+      - serve
+      - --auto-migrate
+      - --dsn
+      - host=postgres port=5432 user=${POSTGRES_USER:-diffotter} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB:-diffotter} sslmode=disable
+      - --listen
+      - 0.0.0.0:8080
+    ports:
+      - "${DIFFOTTER_API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/v1/health || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  webhook:
+    build: .
+    profiles: ["shadow"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DIFFOTTER_GITHUB_WEBHOOK_SECRET: ${DIFFOTTER_GITHUB_WEBHOOK_SECRET:-}
+    command:
+      - webhook
+      - serve
+      - --auto-migrate
+      - --dsn
+      - host=postgres port=5432 user=${POSTGRES_USER:-diffotter} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB:-diffotter} sslmode=disable
+      - --addr
+      - 0.0.0.0:8787
+    ports:
+      - "${DIFFOTTER_WEBHOOK_PORT:-8787}:8787"
+
+  worker:
+    build: .
+    profiles: ["shadow"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DIFFOTTER_GITHUB_APP_ID: ${DIFFOTTER_GITHUB_APP_ID:-}
+      DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE: ${DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE:-}
+      DIFFOTTER_GITHUB_TOKEN: ${DIFFOTTER_GITHUB_TOKEN:-}
+      DIFFOTTER_PROVIDER_URL: ${DIFFOTTER_PROVIDER_URL:-}
+      DIFFOTTER_PROVIDER_MODEL: ${DIFFOTTER_PROVIDER_MODEL:-}
+      DIFFOTTER_PROVIDER_API_KEY: ${DIFFOTTER_PROVIDER_API_KEY:-}
+      DIFFOTTER_PROVIDER_INPUT_COST_PER_1M: ${DIFFOTTER_PROVIDER_INPUT_COST_PER_1M:-}
+      DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M: ${DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M:-}
+    command:
+      - worker
+      - --auto-migrate
+      - --watch
+      - --poll-interval
+      - 3s
+      - --dsn
+      - host=postgres port=5432 user=${POSTGRES_USER:-diffotter} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB:-diffotter} sslmode=disable
+
+volumes:
+  diffotter_pgdata:

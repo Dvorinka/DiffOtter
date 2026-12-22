@@ -1,2 +1,6 @@
 /bin/
 /diffotter
+/.cache/
+/.env
+/web/node_modules/
+/web/dist/

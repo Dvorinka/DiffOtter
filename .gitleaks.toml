@@ -1,0 +1,15 @@
+title = "DiffOtter gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic GitLab PAT test vector used to verify the secret analyzer and demo Review Desk"
+paths = [
+  '''internal/engine/analyzers_test\.go''',
+  '''internal/api/memstore\.go''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^glpat-0123456789abcdefghij$''',
+]
