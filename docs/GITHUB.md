@@ -39,6 +39,17 @@ Treat the event as a trigger to fetch the current authoritative state. Store del
 
 The worker is a batch pass over stored deliveries. Receipt dedupe, execution retries, freshness, and permission revocation have distinct acceptance tests. See [CLI](CLI.md#webhook-worker), [Operations](OPERATIONS.md), and the [0.2 execution queue](ROADMAP.md#02-execution-queue).
 
+## Register the GitHub App (self-hosted)
+
+DiffOtter does not host accounts: each self-hosted instance runs under the operator's own GitHub App. Registration is a one-time manual flow on github.com; DiffOtter never sees your GitHub password.
+
+1. Deploy DiffOtter first (binary, Docker Compose, or `ghcr.io/dvorinka/diffotter`) reachable at an HTTPS URL, with Postgres migrated (`--auto-migrate`). The webhook ingress serves `POST /v1/hooks/github` and the UI serves the manifest on the Installations page.
+2. Open the Installations page, expand **GitHub App setup and manifest**, and copy the manifest (least-privilege reads: metadata, contents, pull requests, and issues - GitHub requires Issues read before it accepts the `issue_comment` event). Its webhook URL already points at the origin serving the UI. On github.com go to Settings - Developer settings - GitHub Apps - New GitHub App, paste the manifest values where GitHub asks, and set a webhook secret (generate one locally, for example `openssl rand -hex 32`).
+3. Upload the logo: GitHub's manifest format has no logo field, so after creation open the App settings and upload `assets/diffotter-mark.png` (512x512, from the repo logo kit) as the App logo.
+4. Copy the credentials GitHub shows into the server environment only: App ID and private key (`DIFFOTTER_GITHUB_APP_ID`, `DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE` or `DIFFOTTER_GITHUB_APP_PRIVATE_KEY`), webhook secret (`DIFFOTTER_GITHUB_WEBHOOK_SECRET`), and optionally `DIFFOTTER_API_TOKEN` for the UI/API. Never commit these.
+5. Install the App on one sandbox repository (selected repositories, not all). Open a test PR; the Installations page deliveries panel should show the `pull_request` delivery, and the worker should create a snapshot/run in shadow mode (no GitHub writes).
+6. Promotion is per-repo and reversible: set `DIFFOTTER_PUBLISH_ENABLED=true`, opt the repo in (`PATCH /v1/repos/{owner}/{repo}` or the UI toggle), add `checks:write` / `pull_requests:write` to the App, and set `DIFFOTTER_AUTO_PUBLISH_MODE` (`advisory_check`, `review_comment`, or `both`). Roll back by reversing those steps; Mira remains publisher until a repo is promoted.
+
 ## Manual sandbox setup
 
 Start with the [local synthetic replay](OPERATIONS.md#run-a-shadow-smoke-without-github-or-a-model). For an approved live trial:

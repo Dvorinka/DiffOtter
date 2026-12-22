@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -41,6 +42,37 @@ func TestMigrateEmptyAndIdempotent(t *testing.T) {
 	}
 	if stats.PendingMigrations != 0 || stats.AppliedMigrations != len(applied) {
 		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+// Concurrent --auto-migrate callers (api + webhook + worker booting together
+// against a fresh database) must serialize instead of racing DDL.
+func TestMigrateConcurrentCallers(t *testing.T) {
+	dsn := createTestDatabase(t)
+	ctx := context.Background()
+	const callers = 4
+	var wg sync.WaitGroup
+	errs := make([]error, callers)
+	appliedCounts := make([]int, callers)
+	for i := range callers {
+		wg.Add(1)
+		go func(slot int) {
+			defer wg.Done()
+			applied, err := Migrate(ctx, dsn)
+			appliedCounts[slot] = len(applied)
+			errs[slot] = err
+		}(i)
+	}
+	wg.Wait()
+	total := 0
+	for i := range callers {
+		if errs[i] != nil {
+			t.Fatalf("caller %d Migrate: %v", i, errs[i])
+		}
+		total += appliedCounts[i]
+	}
+	if total < 9 {
+		t.Fatalf("total newly applied across callers = %d, want >= 9 (each migration exactly once): %v", total, appliedCounts)
 	}
 }
 

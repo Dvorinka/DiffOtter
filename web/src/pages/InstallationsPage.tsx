@@ -18,28 +18,39 @@ interface InstallationsPageProps {
   onOpenRepo: (fullName: string) => void;
 }
 
-const APP_MANIFEST = JSON.stringify(
-  {
-    name: "DiffOtter Shadow Reviewer",
-    url: "https://github.com/Dvorinka/DiffOtter",
-    hook_attributes: { url: "https://your-host.example/v1/hooks/github" },
-    public: false,
-    default_permissions: {
-      metadata: "read",
-      contents: "read",
-      pull_requests: "read",
+function appManifest(): string {
+  // ponytail: webhook URL derives from the origin serving this UI, so a
+  // self-hosted instance generates a manifest pointing at itself. GitHub's
+  // manifest flow has no logo field; upload assets/diffotter-mark.png (512x512)
+  // in the App settings UI after creation.
+  const origin = typeof window !== "undefined" && window.location.origin.startsWith("http")
+    ? window.location.origin
+    : "https://your-host.example";
+  return JSON.stringify(
+    {
+      name: "DiffOtter Shadow Reviewer",
+      url: "https://github.com/Dvorinka/DiffOtter",
+      hook_attributes: { url: `${origin}/v1/hooks/github` },
+      public: false,
+      default_permissions: {
+        metadata: "read",
+        contents: "read",
+        pull_requests: "read",
+        // Required by GitHub before it accepts the issue_comment event.
+        issues: "read",
+      },
+      default_events: [
+        "pull_request",
+        "installation",
+        "installation_repositories",
+        "repository",
+        "issue_comment",
+      ],
     },
-    default_events: [
-      "pull_request",
-      "installation",
-      "installation_repositories",
-      "repository",
-      "issue_comment",
-    ],
-  },
-  null,
-  2,
-);
+    null,
+    2,
+  );
+}
 
 const REQUIRED_PERMISSIONS = [
   { key: "metadata", label: "Repository list" },
@@ -97,7 +108,7 @@ export function InstallationsPage({
 
   async function copyManifest() {
     try {
-      await navigator.clipboard.writeText(APP_MANIFEST);
+      await navigator.clipboard.writeText(appManifest());
       setCopiedManifest(true);
       onNotify?.("App manifest copied", "ok");
       setTimeout(() => setCopiedManifest(false), 1400);
@@ -325,7 +336,7 @@ export function InstallationsPage({
         >
           <div>
             <h2 className="text-[15px] font-semibold text-ink">GitHub App setup and manifest</h2>
-            <p className="text-[13px] text-ink-subtle">Least-privilege shadow permissions (read-only metadata, contents, pull requests).</p>
+            <p className="text-[13px] text-ink-subtle">Least-privilege shadow permissions (read-only metadata, contents, pull requests, issues for comment commands).</p>
           </div>
           <ChevronDown className={cn("size-4 shrink-0 text-ink-subtle transition-transform", !manifestOpen && "-rotate-90")} />
         </button>
@@ -338,8 +349,13 @@ export function InstallationsPage({
               </Button>
             </div>
             <pre className="m-0 overflow-x-auto rounded-[10px] border border-line bg-surface-inset p-3.5 font-mono text-xs leading-relaxed text-ink">
-              {APP_MANIFEST}
+              {appManifest()}
             </pre>
+            <p className="m-0 text-[12px] leading-relaxed text-ink-subtle">
+              Paste this manifest when GitHub asks for one (Settings - Developer settings - GitHub Apps - New GitHub App), set a webhook secret, then
+              copy the App ID, private key, and webhook secret into your server environment. After creation, upload the DiffOtter logo
+              (assets/diffotter-mark.png in the repo) under the App settings logo field.
+            </p>
           </div>
         ) : null}
       </section>
