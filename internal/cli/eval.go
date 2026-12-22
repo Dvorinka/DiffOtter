@@ -29,10 +29,15 @@ func printEvalUsage(w io.Writer) {
 		"Usage: diffotter eval --manifest <path> [--config <path>] [--format text|json]",
 		"                    [--engine <name>] [--build <sha>]",
 		"                    [--ledger <path>] [--export <path>]",
+		"                    [--model <name>] [--provider-url <url>] [--allow-private-http]",
+		"                    [--fallback-model <list>] [--fallback-provider-url <url>]",
+		"                    [--provider-timeout <d>]",
 		"",
 		"Run an offline evaluation manifest of pinned local Git cases and compare",
 		"the deterministic review result with each case's expected state, verdict,",
-		"and findings. With --ledger and/or --export it also writes a reproducible",
+		"and findings. With --model, also invokes an explicit OpenAI-compatible",
+		"provider (keys from DIFFOTTER_PROVIDER_API_KEY / _FALLBACK_API_KEY).",
+		"With --ledger and/or --export it also writes a reproducible",
 		"pilot ledger (one row per case and engine) and/or a redacted export;",
 		"credentials and secret-shaped values are stripped from the export.",
 		"Exit codes: 0 all cases passed, 1 a case failed or errored,",
@@ -100,6 +105,7 @@ type evalCaseReport struct {
 	Base              string           `json:"-"`
 	Head              string           `json:"-"`
 	PatchDigest       string           `json:"-"`
+	Usage             *review.Usage    `json:"-"`
 	StartedAt         time.Time        `json:"-"`
 	FinishedAt        time.Time        `json:"-"`
 	Err               string           `json:"-"`
@@ -131,10 +137,16 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	manifestPath := fs.String("manifest", "", "")
 	config := fs.String("config", "", "")
 	format := fs.String("format", "text", "")
-	engine := fs.String("engine", "diffotter", "")
+	engineName := fs.String("engine", "diffotter", "")
 	build := fs.String("build", "", "")
 	ledger := fs.String("ledger", "", "")
 	export := fs.String("export", "", "")
+	model := fs.String("model", "", "")
+	providerURL := fs.String("provider-url", "", "")
+	allowPrivateHTTP := fs.Bool("allow-private-http", envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP"), "")
+	fallbackModel := fs.String("fallback-model", envFallbackModelsRaw(), "")
+	fallbackURL := fs.String("fallback-provider-url", "", "")
+	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -145,13 +157,17 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
-	manifestSet, configSet := false, false
+	manifestSet, configSet, modelSet, urlSet := false, false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "manifest":
 			manifestSet = true
 		case "config":
 			configSet = true
+		case "model":
+			modelSet = true
+		case "provider-url":
+			urlSet = true
 		}
 	})
 	manifestFile := strings.TrimSpace(*manifestPath)
@@ -174,13 +190,54 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: unsupported format %q (want text or json)\n", *format)
 		return 2
 	}
-	if strings.TrimSpace(*engine) == "" {
+	if strings.TrimSpace(*engineName) == "" {
 		write(stderr, "diffotter: --engine requires a non-empty name")
 		return 2
 	}
 	buildSHA := strings.TrimSpace(*build)
 	if buildSHA == "" {
 		buildSHA = BuildSHA
+	}
+
+	modelName := strings.TrimSpace(*model)
+	endpoint := strings.TrimSpace(*providerURL)
+	if modelSet && modelName == "" {
+		write(stderr, "diffotter: --model requires a non-empty model name")
+		return 2
+	}
+	if urlSet && endpoint == "" {
+		write(stderr, "diffotter: --provider-url requires a non-empty URL")
+		return 2
+	}
+	if urlSet && modelName == "" {
+		write(stderr, "diffotter: --provider-url requires --model to enable a provider")
+		return 2
+	}
+	var provider engine.Provider
+	if modelName != "" {
+		if endpoint == "" {
+			endpoint = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
+		}
+		if endpoint == "" {
+			write(stderr, "diffotter: provider endpoint is required: set --provider-url or DIFFOTTER_PROVIDER_URL")
+			return 2
+		}
+		if *providerTimeout <= 0 {
+			write(stderr, "diffotter: provider timeout must be positive")
+			return 2
+		}
+		apiKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
+		fbURL := strings.TrimSpace(*fallbackURL)
+		if fbURL == "" {
+			fbURL = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"))
+		}
+		fbKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"))
+		built, provErr := buildOpenAIProvider(endpoint, modelName, apiKey, *providerTimeout, *allowPrivateHTTP, splitCSV(*fallbackModel), fbURL, fbKey)
+		if provErr != nil {
+			printf(stderr, "diffotter: invalid provider config: %v\n", provErr)
+			return 2
+		}
+		provider = built
 	}
 
 	var explicitPolicy *policy.Policy
@@ -212,7 +269,7 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		manifestFile = manifestAbs
 	}
 	meta := pilotMeta{
-		Engine:         strings.TrimSpace(*engine),
+		Engine:         strings.TrimSpace(*engineName),
 		BuildSHA:       buildSHA,
 		ManifestDigest: sha256Hex(data),
 		ManifestName:   manifest.Name,
@@ -230,7 +287,7 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		report.Name = "eval"
 	}
 	for _, c := range manifest.Cases {
-		caseReport := runEvalCase(c, baseDir, explicitPolicy, configFile)
+		caseReport := runEvalCase(c, baseDir, explicitPolicy, configFile, provider)
 		pilotRows = append(pilotRows, buildPilotRow(c, caseReport, meta))
 		report.Cases = append(report.Cases, caseReport)
 		report.Summary.Cases++
@@ -428,7 +485,7 @@ func parseEvalManifest(data []byte) (*evalManifest, error) {
 	return &m, nil
 }
 
-func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy, explicitPolicyPath string) evalCaseReport {
+func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy, explicitPolicyPath string, provider engine.Provider) evalCaseReport {
 	report := evalCaseReport{
 		ID:          c.ID,
 		Status:      "pass",
@@ -487,7 +544,7 @@ func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy, expl
 		}
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Policy: activePolicy, PolicySource: effectivePolicyPath})
+	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: effectivePolicyPath})
 	report.RunID = result.RunID
 	report.State = string(result.State)
 	report.Verdict = string(result.Verdict)
@@ -499,6 +556,7 @@ func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy, expl
 	report.Base = snap.Base
 	report.Head = snap.Head
 	report.PatchDigest = snap.PatchDigest
+	report.Usage = result.Usage
 
 	expectedState := c.Expect.State
 	if expectedState == "" {

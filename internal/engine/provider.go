@@ -25,10 +25,11 @@ const (
 
 // OpenAIConfig configures an explicit OpenAI-compatible chat completions endpoint.
 type OpenAIConfig struct {
-	Endpoint string
-	Model    string
-	APIKey   string
-	Timeout  time.Duration
+	Endpoint         string
+	Model            string
+	APIKey           string
+	Timeout          time.Duration
+	AllowPrivateHTTP bool
 }
 
 // OpenAIProvider calls a compatible chat completions endpoint with a bounded patch.
@@ -41,7 +42,8 @@ type OpenAIProvider struct {
 }
 
 // NewOpenAICompatible validates explicit provider configuration. Plain HTTP is
-// accepted only for loopback endpoints; redirects are never followed.
+// accepted only for loopback endpoints, or RFC1918/private IP hosts when
+// AllowPrivateHTTP is true; redirects are never followed.
 func NewOpenAICompatible(cfg OpenAIConfig) (*OpenAIProvider, error) {
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	model := strings.TrimSpace(cfg.Model)
@@ -69,7 +71,12 @@ func NewOpenAICompatible(cfg OpenAIConfig) (*OpenAIProvider, error) {
 	case strings.EqualFold(parsed.Scheme, "http"):
 		host := parsed.Hostname()
 		ip := net.ParseIP(host)
-		if !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+		isLoopback := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
+		isPrivate := cfg.AllowPrivateHTTP && ip != nil && ip.IsPrivate()
+		if !isLoopback && !isPrivate {
+			if cfg.AllowPrivateHTTP {
+				return nil, errors.New("plain HTTP provider endpoints are allowed only on loopback or private IP hosts")
+			}
 			return nil, errors.New("plain HTTP provider endpoints are allowed only on loopback hosts")
 		}
 	default:
@@ -286,4 +293,53 @@ func extractProviderJSON(content string) ([]byte, error) {
 		return nil, errors.New("provider content must be a single JSON object")
 	}
 	return []byte(text), nil
+}
+
+// FallbackProvider tries configured providers in order and returns the first
+// successful response, preserving the winning provider's Usage.Provider.
+type FallbackProvider struct {
+	providers []Provider
+	id        string
+}
+
+// NewFallbackProvider validates and wraps an ordered chain of providers.
+func NewFallbackProvider(providers ...Provider) (Provider, error) {
+	if len(providers) == 0 {
+		return nil, errors.New("fallback chain requires at least one provider")
+	}
+	chain := make([]Provider, 0, len(providers))
+	ids := make([]string, 0, len(providers))
+	for i, p := range providers {
+		if p == nil {
+			return nil, fmt.Errorf("fallback provider %d is nil", i)
+		}
+		chain = append(chain, p)
+		ids = append(ids, p.ID())
+	}
+	if len(chain) == 1 {
+		return chain[0], nil
+	}
+	return &FallbackProvider{
+		providers: chain,
+		id:        ids[0] + "+fallback(" + strings.Join(ids[1:], ",") + ")",
+	}, nil
+}
+
+// ID identifies the primary and fallback providers without credentials.
+func (f *FallbackProvider) ID() string { return f.id }
+
+// Review attempts each provider in order until one succeeds or all fail.
+func (f *FallbackProvider) Review(ctx context.Context, req Request) (Response, error) {
+	errs := make([]error, 0, len(f.providers))
+	for _, p := range f.providers {
+		if err := ctx.Err(); err != nil {
+			return Response{}, err
+		}
+		resp, err := p.Review(ctx, req)
+		if err == nil {
+			return resp, nil
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", p.ID(), err))
+	}
+	return Response{}, fmt.Errorf("all %d providers failed: %w", len(f.providers), errors.Join(errs...))
 }

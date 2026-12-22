@@ -107,6 +107,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 
 	endpoint := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
+	allowPrivateHTTP := envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP")
+	fallbackModels := splitCSV(envFallbackModelsRaw())
 	apiKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
 	auth := "API key not attached"
 	if apiKey != "" {
@@ -117,9 +119,10 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		add("provider", "ok", "not configured (offline deterministic review only); "+auth)
 	} else {
 		if _, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
-			Endpoint: endpoint,
-			Model:    "doctor",
-			APIKey:   apiKey,
+			Endpoint:         endpoint,
+			Model:            "doctor",
+			APIKey:           apiKey,
+			AllowPrivateHTTP: allowPrivateHTTP,
 		}); err != nil {
 			add("provider", "fail", fmt.Sprintf("%s; %s", err.Error(), auth))
 		} else {
@@ -127,7 +130,14 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			if parseErr == nil {
 				endpointURL = parsed
 			}
-			add("provider", "ok", fmt.Sprintf("endpoint configured for %s; %s", endpoint, auth))
+			extra := ""
+			if allowPrivateHTTP {
+				extra += "; private HTTP enabled"
+			}
+			if len(fallbackModels) > 0 {
+				extra += fmt.Sprintf("; %d fallback model(s)", len(fallbackModels))
+			}
+			add("provider", "ok", fmt.Sprintf("endpoint configured for %s; %s%s", endpoint, auth, extra))
 		}
 	}
 

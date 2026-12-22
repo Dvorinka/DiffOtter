@@ -40,12 +40,16 @@ func printReviewUsage(w io.Writer) {
 		"  --mira-command <cmd>  Mira review command (default: mira review)",
 		"  --mira-timeout <d>    Mira command timeout (default 60s)",
 		"  --provider-url <url>    full chat completions endpoint (or DIFFOTTER_PROVIDER_URL)",
+		"  --allow-private-http    allow plain HTTP for RFC1918/private LAN IPs (or DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP)",
+		"  --fallback-model <list> comma-separated fallback model(s) (or DIFFOTTER_PROVIDER_FALLBACK_MODELS)",
+		"  --fallback-provider-url <url> optional chat completions URL for fallback model(s)",
 		"  --provider-timeout <d>  provider request timeout (default 60s)",
 		"  --max-patch-bytes <n>   provider patch input limit in bytes (default 131072)",
 		"  --max-findings <n>      provider finding limit per run (default 50)",
 		"  -h, --help              show this help",
 		"",
-		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY and are never printed.",
+		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY (and optional",
+		"DIFFOTTER_PROVIDER_FALLBACK_API_KEY) and are never printed.",
 		"Exit codes: 0 complete below threshold, 1 threshold reached, 2 invalid input or config,",
 		"3 incomplete or failed review, or an output/capture failure.",
 	)
@@ -67,6 +71,9 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	miraCommand := fs.String("mira-command", "", "")
 	miraTimeout := fs.Duration("mira-timeout", 0, "")
 	providerURL := fs.String("provider-url", "", "")
+	allowPrivateHTTP := fs.Bool("allow-private-http", envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP"), "")
+	fallbackModel := fs.String("fallback-model", envFallbackModelsRaw(), "")
+	fallbackURL := fs.String("fallback-provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
 	maxPatchBytes := fs.Int("max-patch-bytes", engine.MaxProviderPatchBytes, "")
 	maxFindings := fs.Int("max-findings", engine.MaxProviderFindings, "")
@@ -207,12 +214,12 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		apiKey = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
-		client, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
-			Endpoint: endpoint,
-			Model:    modelName,
-			APIKey:   apiKey,
-			Timeout:  pTimeout,
-		})
+		fbURL := strings.TrimSpace(*fallbackURL)
+		if fbURL == "" {
+			fbURL = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"))
+		}
+		fbKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"))
+		client, err := buildOpenAIProvider(endpoint, modelName, apiKey, pTimeout, *allowPrivateHTTP, splitCSV(*fallbackModel), fbURL, fbKey)
 		if err != nil {
 			printf(stderr, "diffotter: invalid provider config: %v\n", err)
 			return 2
@@ -396,4 +403,75 @@ func severityOrder(severity string) int {
 	default:
 		return 0
 	}
+}
+
+func envBool(key string) bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv(key)), "true")
+}
+
+func envFallbackModelsRaw() string {
+	if v := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_MODELS")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_MODEL"))
+}
+
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func buildOpenAIProvider(
+	endpoint, model, apiKey string,
+	timeout time.Duration,
+	allowPrivateHTTP bool,
+	fallbackModels []string,
+	fallbackURL, fallbackAPIKey string,
+) (engine.Provider, error) {
+	primary, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
+		Endpoint:         endpoint,
+		Model:            model,
+		APIKey:           apiKey,
+		Timeout:          timeout,
+		AllowPrivateHTTP: allowPrivateHTTP,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(fallbackModels) == 0 {
+		return primary, nil
+	}
+	fbEndpoint := strings.TrimSpace(fallbackURL)
+	if fbEndpoint == "" {
+		fbEndpoint = endpoint
+	}
+	fbKey := strings.TrimSpace(fallbackAPIKey)
+	if fbKey == "" {
+		fbKey = apiKey
+	}
+	chain := make([]engine.Provider, 0, 1+len(fallbackModels))
+	chain = append(chain, primary)
+	for _, fbModel := range fallbackModels {
+		fb, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
+			Endpoint:         fbEndpoint,
+			Model:            fbModel,
+			APIKey:           fbKey,
+			Timeout:          timeout,
+			AllowPrivateHTTP: allowPrivateHTTP,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("fallback model %q: %w", fbModel, err)
+		}
+		chain = append(chain, fb)
+	}
+	return engine.NewFallbackProvider(chain...)
 }
