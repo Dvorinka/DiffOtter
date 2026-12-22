@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
@@ -75,6 +76,7 @@ func runInstallations(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { printInstallationsUsage(stderr) }
 	dsn := fs.String("dsn", "", "")
+	configPath := fs.String("config", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -86,6 +88,14 @@ func runInstallations(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	dsnValue := strings.TrimSpace(*dsn)
+	if dsnValue == "" {
+		opCfg, cfgErr := configstore.LoadEffective(strings.TrimSpace(*configPath))
+		if cfgErr != nil {
+			printf(stderr, "diffotter: %v\n", cfgErr)
+			return 2
+		}
+		dsnValue = strings.TrimSpace(opCfg.DSN)
+	}
 	if dsnValue == "" {
 		write(stderr, "diffotter: --dsn is required")
 		return 2
@@ -161,7 +171,7 @@ func runInstallations(args []string, stdout, stderr io.Writer) int {
 		} else {
 			summary.inactiveRepositories++
 		}
-		snapshots, err := pgStore.ListSnapshots(ctx, repo.ID)
+		snapshots, err := pgStore.ListSnapshotsMeta(ctx, repo.ID)
 		if err != nil {
 			printf(stderr, "diffotter: list snapshots: %v\n", err)
 			return 1

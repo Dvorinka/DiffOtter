@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
@@ -272,6 +273,7 @@ export function DiffViewer({
   const [collapsedHunks, setCollapsedHunks] = useState<Set<number>>(new Set());
   const [searchOpen, setSearchOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
   const lang = useMemo(() => detectLanguage(file.path), [file.path]);
 
   // Memoize hunk pairing and intraline diffs so typing/hovering never recomputes LCS.
@@ -284,16 +286,41 @@ export function DiffViewer({
     [file.hunks, mode],
   );
   const lowerQuery = findQuery.trim().toLowerCase();
-  const findHits = useMemo(() => {
-    if (!lowerQuery) return 0;
-    let total = 0;
-    for (const h of file.hunks) {
-      for (const l of h.lines) {
-        if (l.text.toLowerCase().includes(lowerQuery)) total++;
-      }
-    }
-    return total;
+  const findMatches = useMemo(() => {
+    if (!lowerQuery) return [] as Array<{ hunkIdx: number; domId: string }>;
+    const hits: Array<{ hunkIdx: number; domId: string }> = [];
+    file.hunks.forEach((h, hunkIdx) => {
+      h.lines.forEach((l) => {
+        if (!l.text.toLowerCase().includes(lowerQuery)) return;
+        const side: "old" | "new" = l.kind === "delete" ? "old" : "new";
+        const lineNo = side === "old" ? (l.oldLine ?? 0) : (l.newLine ?? 0);
+        if (lineNo > 0) {
+          hits.push({ hunkIdx, domId: `diff-${side}-${lineNo}` });
+        }
+      });
+    });
+    return hits;
   }, [file.hunks, lowerQuery]);
+
+  const activeFindIdx = findMatches.length > 0 ? Math.min(findIndex, findMatches.length - 1) : 0;
+
+  function stepFindMatch(delta: number) {
+    if (findMatches.length === 0) return;
+    const nextIdx = (activeFindIdx + delta + findMatches.length) % findMatches.length;
+    setFindIndex(nextIdx);
+    const match = findMatches[nextIdx];
+    if (!match) return;
+    setCollapsedHunks((prev) => {
+      if (!prev.has(match.hunkIdx)) return prev;
+      const next = new Set(prev);
+      next.delete(match.hunkIdx);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const el = document.getElementById(match.domId);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
 
   function toggleAllHunks() {
     if (collapsedHunks.size === file.hunks.length) {
@@ -710,7 +737,16 @@ export function DiffViewer({
           <input
             type="search"
             value={findQuery}
-            onChange={(e) => setFindQuery(e.target.value)}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setFindIndex(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                stepFindMatch(e.shiftKey ? -1 : 1);
+              }
+            }}
             placeholder="Find text in this file"
             aria-label="Find text in this file"
             data-testid="diff-search-input"
@@ -719,14 +755,35 @@ export function DiffViewer({
           />
           {lowerQuery ? (
             <span className="shrink-0 text-xs tabular-nums text-ink-subtle" data-testid="diff-search-count">
-              {plural(findHits, "match", "matches")}
+              {findMatches.length > 0 ? `${activeFindIdx + 1} of ${findMatches.length}` : "0 matches"}
             </span>
           ) : null}
+          <button
+            type="button"
+            aria-label="Previous match"
+            data-testid="diff-search-prev"
+            disabled={findMatches.length === 0}
+            onClick={() => stepFindMatch(-1)}
+            className="cursor-pointer rounded p-1 text-ink-subtle hover:text-ink disabled:cursor-default disabled:opacity-40"
+          >
+            <ChevronUp className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Next match"
+            data-testid="diff-search-next"
+            disabled={findMatches.length === 0}
+            onClick={() => stepFindMatch(1)}
+            className="cursor-pointer rounded p-1 text-ink-subtle hover:text-ink disabled:cursor-default disabled:opacity-40"
+          >
+            <ChevronDown className="size-3.5" />
+          </button>
           <button
             type="button"
             aria-label="Close search"
             onClick={() => {
               setFindQuery("");
+              setFindIndex(0);
               setSearchOpen(false);
             }}
             className="cursor-pointer rounded p-1 text-ink-subtle hover:text-ink"

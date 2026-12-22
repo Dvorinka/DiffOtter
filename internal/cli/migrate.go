@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
 
@@ -27,6 +28,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { printMigrateUsage(stderr) }
 	dsn := fs.String("dsn", "", "")
+	configPath := fs.String("config", "", "")
 	format := fs.String("format", "text", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -39,6 +41,14 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	dsnValue := strings.TrimSpace(*dsn)
+	if dsnValue == "" {
+		opCfg, cfgErr := configstore.LoadEffective(strings.TrimSpace(*configPath))
+		if cfgErr != nil {
+			printf(stderr, "diffotter: %v\n", cfgErr)
+			return 2
+		}
+		dsnValue = strings.TrimSpace(opCfg.DSN)
+	}
 	if dsnValue == "" {
 		write(stderr, "diffotter: --dsn is required")
 		return 2

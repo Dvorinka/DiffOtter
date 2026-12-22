@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, Copy, RefreshCw, Search, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, RefreshCw, Search, X } from "lucide-react";
 import { api, type DeliveryInfo, type Installation, type Repository } from "@/api/client";
 import { EmptyState, PageHead, PanelHead } from "@/components/Page";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ interface InstallationsPageProps {
   onRepositoryUpdated?: (repo: Repository) => void;
   onNotify?: (msg: string, kind?: "ok" | "error") => void;
   onOpenRepo: (fullName: string) => void;
+  onOpenSetup?: () => void;
 }
 
 function appManifest(): string {
@@ -66,6 +67,7 @@ export function InstallationsPage({
   onRepositoryUpdated,
   onNotify,
   onOpenRepo,
+  onOpenSetup,
 }: InstallationsPageProps): React.ReactElement {
   const [accessFilter, setAccessFilter] = useState<"all" | "active" | "inactive">("all");
   const [search, setSearch] = useState("");
@@ -74,6 +76,7 @@ export function InstallationsPage({
   const [manifestOpen, setManifestOpen] = useState(false);
   const [copiedManifest, setCopiedManifest] = useState(false);
   const [togglingRepo, setTogglingRepo] = useState<string | null>(null);
+  const [exportingRepo, setExportingRepo] = useState<string | null>(null);
 
   const loadDeliveries = useCallback(async () => {
     try {
@@ -103,6 +106,18 @@ export function InstallationsPage({
       onNotify?.(err instanceof Error ? err.message : "Failed to update repository", "error");
     } finally {
       setTogglingRepo(null);
+    }
+  }
+
+  async function exportRepo(repo: Repository) {
+    setExportingRepo(repo.id);
+    try {
+      await api.downloadRepoExport(repo.owner, repo.name, workspace);
+      onNotify?.(`Exported JSON audit bundle for ${repo.fullName}`, "ok");
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Failed to export repository", "error");
+    } finally {
+      setExportingRepo(null);
     }
   }
 
@@ -145,7 +160,10 @@ export function InstallationsPage({
 
       {installations.length === 0 ? (
         <div className="panel">
-          <EmptyState title="No GitHub App connected">
+          <EmptyState
+            title="No GitHub App connected"
+            action={onOpenSetup ? <Button onClick={onOpenSetup}>Open Setup</Button> : undefined}
+          >
             Local checkouts and the workbench work without one. Install the App to review pull requests as they open.
           </EmptyState>
         </div>
@@ -267,9 +285,21 @@ export function InstallationsPage({
                 >
                   {repo.publishEnabled ? "Publish opt-in" : "Shadow only"}
                 </button>
-                <Button variant="ghost" size="sm" className="row-span-2 sm:row-span-1" onClick={() => onOpenRepo(repo.fullName)}>
-                  Open inbox
-                </Button>
+                <div className="row-span-2 flex items-center gap-1 sm:row-span-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={exportingRepo === repo.id}
+                    data-testid={`repo-export-${repo.id}`}
+                    onClick={() => void exportRepo(repo)}
+                  >
+                    <Download className="size-3.5" />
+                    <span className="hidden md:inline">{exportingRepo === repo.id ? "Exporting" : "Export JSON"}</span>
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => onOpenRepo(repo.fullName)}>
+                    Open inbox
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
@@ -342,7 +372,12 @@ export function InstallationsPage({
         </button>
         {manifestOpen ? (
           <div className="flex flex-col gap-3 border-t border-line p-4">
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              {onOpenSetup ? (
+                <Button size="sm" variant="outline" onClick={onOpenSetup}>
+                  Open Setup
+                </Button>
+              ) : null}
               <Button size="sm" variant="outline" data-testid="copy-manifest-btn" onClick={() => void copyManifest()}>
                 {copiedManifest ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
                 {copiedManifest ? "Copied" : "Copy manifest"}

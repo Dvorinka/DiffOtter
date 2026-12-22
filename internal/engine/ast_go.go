@@ -214,6 +214,17 @@ func inspectGoAST(fset *token.FileSet, file *ast.File, lineMap map[int]int, isTe
 					})
 				}
 			}
+		case *ast.SelectorExpr:
+			if !isTest && isWeakTLSVersion(node) {
+				if line := mapLine(node.Pos()); line > 0 {
+					out = append(out, astCandidate{
+						line:     line,
+						severity: review.SeverityWarning,
+						category: "security",
+						message:  "Weak TLS MinVersion (SSLv3/TLS 1.0/TLS 1.1) allows downgrade attacks; use tls.VersionTLS12 or newer.",
+					})
+				}
+			}
 		case *ast.CallExpr:
 			if sqlCallDynamicQuery(node) {
 				if line := mapLine(node.Pos()); line > 0 {
@@ -222,6 +233,16 @@ func inspectGoAST(fset *token.FileSet, file *ast.File, lineMap map[int]int, isTe
 						severity: review.SeverityError,
 						category: "security",
 						message:  "SQL query is constructed via string concatenation or fmt.Sprintf; use parameterized arguments.",
+					})
+				}
+			}
+			if execShellConcat(node) {
+				if line := mapLine(node.Pos()); line > 0 {
+					out = append(out, astCandidate{
+						line:     line,
+						severity: review.SeverityError,
+						category: "security",
+						message:  "exec.Command invokes a shell with a dynamically concatenated command string; pass direct binary arguments.",
 					})
 				}
 			}
@@ -422,4 +443,74 @@ func sqlCallDynamicQuery(call *ast.CallExpr) bool {
 		}
 	}
 	return false
+}
+
+func isWeakTLSVersion(sel *ast.SelectorExpr) bool {
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "tls" {
+		return false
+	}
+	switch sel.Sel.Name {
+	case "VersionSSL30", "VersionTLS10", "VersionTLS11":
+		return true
+	}
+	return false
+}
+
+func stringLiteralValue(expr ast.Expr) (string, bool) {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	v := lit.Value
+	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+		return v[1 : len(v)-1], true
+	}
+	return "", false
+}
+
+func isDynamicStringExpr(expr ast.Expr) bool {
+	switch e := expr.(type) {
+	case *ast.BinaryExpr:
+		return e.Op == token.ADD
+	case *ast.CallExpr:
+		if fsel, ok := e.Fun.(*ast.SelectorExpr); ok && fsel.Sel.Name == "Sprintf" {
+			if pkg, ok := fsel.X.(*ast.Ident); ok && pkg.Name == "fmt" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func execShellConcat(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "exec" {
+		return false
+	}
+	var startIdx int
+	switch sel.Sel.Name {
+	case "Command":
+		startIdx = 0
+	case "CommandContext":
+		startIdx = 1
+	default:
+		return false
+	}
+	if len(call.Args) < startIdx+3 {
+		return false
+	}
+	shell, ok := stringLiteralValue(call.Args[startIdx])
+	if !ok || (shell != "sh" && shell != "bash" && shell != "/bin/sh" && shell != "/bin/bash") {
+		return false
+	}
+	flag, ok := stringLiteralValue(call.Args[startIdx+1])
+	if !ok || flag != "-c" {
+		return false
+	}
+	return isDynamicStringExpr(call.Args[startIdx+2])
 }

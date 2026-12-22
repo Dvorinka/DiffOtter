@@ -9,11 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/api"
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -40,8 +40,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { printStatusUsage(stderr) }
 	dsn := fs.String("dsn", "", "")
 	apiURL := fs.String("api-url", "", "")
+	configPath := fs.String("config", "", "")
 	format := fs.String("format", "text", "")
-	if err := fs.Parse(reorderFlagArgs(args, map[string]bool{"dsn": true, "api-url": true, "format": true})); err != nil {
+	if err := fs.Parse(reorderFlagArgs(args, map[string]bool{"dsn": true, "api-url": true, "config": true, "format": true})); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -60,8 +61,20 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: unsupported format %q (want text or json)\n", *format)
 		return 2
 	}
+	opCfg, cfgErr := configstore.LoadEffective(strings.TrimSpace(*configPath))
+	if cfgErr != nil {
+		printf(stderr, "diffotter: %v\n", cfgErr)
+		return 2
+	}
 	dsnValue := strings.TrimSpace(*dsn)
 	apiValue := strings.TrimSpace(*apiURL)
+	if dsnValue == "" && apiValue == "" {
+		if strings.TrimSpace(opCfg.APIBaseURL) != "" {
+			apiValue = strings.TrimSpace(opCfg.APIBaseURL)
+		} else if strings.TrimSpace(opCfg.DSN) != "" {
+			dsnValue = strings.TrimSpace(opCfg.DSN)
+		}
+	}
 	if (dsnValue == "") == (apiValue == "") {
 		write(stderr, "diffotter: specify exactly one of --dsn or --api-url")
 		return 2
@@ -72,7 +85,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		err    error
 	)
 	if apiValue != "" {
-		report, err = fetchStatusFromAPI(apiValue, runID)
+		report, err = fetchStatusFromAPI(apiValue, opCfg.APIToken, runID)
 	} else {
 		report, err = fetchStatusFromDB(dsnValue, runID)
 	}
@@ -111,10 +124,10 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func fetchStatusFromAPI(baseURL, runID string) (statusReport, error) {
+func fetchStatusFromAPI(baseURL, token, runID string) (statusReport, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	base := strings.TrimRight(baseURL, "/")
-	token := strings.TrimSpace(os.Getenv("DIFFOTTER_API_TOKEN"))
+	token = strings.TrimSpace(token)
 	getJSON := func(path string, dst any) error {
 		req, err := http.NewRequest(http.MethodGet, base+path, nil)
 		if err != nil {

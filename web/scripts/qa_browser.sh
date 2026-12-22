@@ -7,7 +7,10 @@ mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/denied-*.png "$OUT_DIR"/desk-*.png "$OUT_DIR"/digest-*.png \
   "$OUT_DIR"/empty-*.png "$OUT_DIR"/inbox-*.png "$OUT_DIR"/installations-*.png \
   "$OUT_DIR"/pilot-*.png "$OUT_DIR"/policy-*.png "$OUT_DIR"/publish-*.png \
-  "$OUT_DIR"/workbench-*.png
+  "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png
+
+QA_CFG_DIR="$(mktemp -d)"
+export DIFFOTTER_CONFIG="${QA_CFG_DIR}/.diffotter.config.json"
 
 PORT="${DIFFOTTER_QA_PORT:-18891}"
 BASE_URL="http://127.0.0.1:${PORT}"
@@ -18,6 +21,7 @@ SRV_PID=$!
 cleanup() {
   kill "$SRV_PID" 2>/dev/null || true
   $AB close 2>/dev/null || true
+  rm -rf "$QA_CFG_DIR"
 }
 trap cleanup EXIT
 
@@ -163,10 +167,17 @@ $AB click '[data-testid="revision-row-snap_pr42_head"]' >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
 $AB wait 400 >/dev/null
 
+# Verify PR metadata title and linked issues render on Review Desk
 DESK_HAS_TITLE="$($AB eval "document.body.innerText.includes('Add 30s webhook HTTP timeout')")"
 echo "desk_pr_title: $DESK_HAS_TITLE"
 if [[ "$DESK_HAS_TITLE" != "true" ]]; then
   echo "FAIL: expected PR #42 title on Review Desk" >&2
+  exit 1
+fi
+DESK_HAS_ISSUE="$($AB eval "Boolean(document.querySelector('[data-testid=\"linked-issues\"]')?.innerText.includes('#108'))")"
+echo "desk_linked_issues: $DESK_HAS_ISSUE"
+if [[ "$DESK_HAS_ISSUE" != "true" ]]; then
+  echo "FAIL: expected linked issue #108 on Review Desk" >&2
   exit 1
 fi
 
@@ -244,6 +255,9 @@ $AB fill '[data-testid="diff-search-input"]' 'InsecureSkipVerify' >/dev/null
 $AB wait '[data-testid="diff-search-count"]' >/dev/null
 SEARCH_CNT="$($AB eval "document.querySelector('[data-testid=\"diff-search-count\"]')?.textContent || ''")"
 echo "desk_diff_search: $SEARCH_CNT"
+$AB click '[data-testid="diff-search-next"]' >/dev/null
+$AB wait 120 >/dev/null
+echo "desk_diff_search_nav: OK"
 $AB click '[data-testid="diff-search-toggle"]' >/dev/null
 if [[ "$($AB eval "Boolean(document.querySelector('[data-testid=\"diff-collapse-all-hunks\"]'))")" == "true" ]]; then
   $AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
@@ -481,6 +495,27 @@ $AB wait 300 >/dev/null
 check_no_overflow pilot-desktop-light
 $AB screenshot --full "$OUT_DIR/pilot-desktop-light.png"
 
+# Setup page desktop light/dark + Verify + no proprietary placeholders
+$AB click '[data-testid="nav-setup"]' >/dev/null
+$AB wait '[data-testid="setup-page"]' >/dev/null
+$AB wait 250 >/dev/null
+SETUP_BAD_PH="$($AB eval "(() => { const txt = (document.body.innerHTML || '').toLowerCase(); return txt.includes('openrouter') || txt.includes('claude-sonnet'); })()")"
+echo "setup_proprietary_placeholders: $SETUP_BAD_PH"
+if [[ "$SETUP_BAD_PH" != "false" ]]; then
+  echo "FAIL: setup page still references proprietary provider placeholder" >&2
+  exit 1
+fi
+check_no_overflow setup-desktop-light
+$AB screenshot --full "$OUT_DIR/setup-desktop-light.png"
+$AB click '[data-testid="setup-verify"]' >/dev/null
+$AB wait '[data-testid="setup-result"]' >/dev/null
+echo "setup_verify: OK"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow setup-desktop-dark
+$AB screenshot --full "$OUT_DIR/setup-desktop-dark.png"
+ensure_theme light
+
 # Empty Inbox Light
 $AB select '[data-testid="repo-switcher"]' 'octo/empty-service' >/dev/null
 $AB wait '[data-testid="inbox-empty"]' >/dev/null
@@ -571,6 +606,17 @@ $AB wait '[data-testid="workbench-results"]' >/dev/null
 $AB wait 350 >/dev/null
 check_no_overflow workbench-mobile-light
 $AB screenshot --full "$OUT_DIR/workbench-mobile-light.png"
+
+$AB open "${BASE_URL}/#/setup" >/dev/null
+$AB wait '[data-testid="setup-page"]' >/dev/null
+$AB wait 300 >/dev/null
+check_no_overflow setup-mobile-light
+$AB screenshot --full "$OUT_DIR/setup-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow setup-mobile-dark
+$AB screenshot --full "$OUT_DIR/setup-mobile-dark.png"
+ensure_theme light
 
 echo "=== CONSOLE ERRORS ==="
 $AB errors

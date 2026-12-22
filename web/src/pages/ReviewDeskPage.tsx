@@ -46,6 +46,7 @@ interface ReviewDeskPageProps {
   localMode?: boolean;
   publishGloballyEnabled?: boolean;
   repoPublishEnabled?: boolean;
+  autoPublishMode?: string;
   installations?: Installation[];
   repoObj?: Repository;
 }
@@ -63,6 +64,7 @@ export function ReviewDeskPage({
   localMode = false,
   publishGloballyEnabled = false,
   repoPublishEnabled = false,
+  autoPublishMode,
   installations = [],
   repoObj,
 }: ReviewDeskPageProps): React.ReactElement {
@@ -1153,6 +1155,26 @@ export function ReviewDeskPage({
                     <dd className="text-ink">{activeRun.policySource || "built-in"}</dd>
                     <dt className="text-ink-subtle">Engine</dt>
                     <dd className="break-words text-ink">{activeRun.usage?.basis ?? "unknown"}</dd>
+                    {activeRun.usage?.provider ? (
+                      <>
+                        <dt className="text-ink-subtle">Provider</dt>
+                        <dd className="break-all font-mono text-xs text-ink">{activeRun.usage.provider}</dd>
+                      </>
+                    ) : null}
+                    {activeRun.usage?.usageKnown ? (
+                      <>
+                        <dt className="text-ink-subtle">Tokens</dt>
+                        <dd className="tabular-nums text-ink">
+                          {activeRun.usage.inputTokens ?? 0} in / {activeRun.usage.outputTokens ?? 0} out
+                        </dd>
+                      </>
+                    ) : null}
+                    <dt className="text-ink-subtle">Cost</dt>
+                    <dd className="tabular-nums text-ink">
+                      {activeRun.usage?.costKnown && typeof activeRun.usage.costUsd === "number"
+                        ? `$${activeRun.usage.costUsd.toFixed(4)}`
+                        : "Not known"}
+                    </dd>
                     <dt className="text-ink-subtle">Run ID</dt>
                     <dd className="break-all font-mono text-xs text-ink">{activeRun.id}</dd>
                   </dl>
@@ -1535,6 +1557,44 @@ export function ReviewDeskPage({
           </div>
 
           {walkthroughPane}
+          {revisionMeta?.issueContext && revisionMeta.issueContext.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface-inset px-3 py-2 text-[12.5px]" data-testid="linked-issues">
+              <span className="font-semibold text-ink">Linked issues</span>
+              {revisionMeta.issueContext.map((issue) => {
+                const safeHref = issue.htmlUrl?.startsWith("https://") ? issue.htmlUrl : undefined;
+                return (
+                  <span
+                    key={issue.number}
+                    className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-0.5 text-ink"
+                  >
+                    {safeHref ? (
+                      <a
+                        href={safeHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono font-medium underline-offset-2 hover:underline"
+                      >
+                        #{issue.number}
+                      </a>
+                    ) : (
+                      <span className="font-mono font-medium">#{issue.number}</span>
+                    )}
+                    <span className="max-w-[28ch] truncate text-ink-muted" title={issue.title}>
+                      {issue.title}
+                    </span>
+                    <span className="rounded bg-surface-inset px-1.5 py-0.5 text-[11px] text-ink-subtle">
+                      {issue.state}
+                    </span>
+                    {issue.labels?.map((lbl) => (
+                      <span key={lbl} className="rounded border border-line px-1.5 py-0.5 text-[11px] text-ink-subtle">
+                        {lbl}
+                      </span>
+                    ))}
+                  </span>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1823,6 +1883,12 @@ export function ReviewDeskPage({
             <dd className={repoPublishEnabled ? "font-medium text-ok" : "text-ink-muted"}>
               {repoPublishEnabled ? "Enabled" : "Disabled"}
             </dd>
+            {autoPublishMode ? (
+              <>
+                <dt className="text-ink-subtle">Auto-publish</dt>
+                <dd className="font-mono text-ink-muted">{autoPublishMode}</dd>
+              </>
+            ) : null}
             <dt className="text-ink-subtle">Checks / PR scope</dt>
             <dd className="text-ink-muted">
               {canWriteChecks ? "checks:write" : "checks:read"} / {canWritePRs ? "pr:write" : "pr:read"}

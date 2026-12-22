@@ -114,6 +114,17 @@ type Delivery struct {
 	LastError  string     `json:"lastError,omitempty"`
 }
 
+// IssueRef holds authorized, bounded same-repo issue metadata linked from a
+// pull request description (for example "Fixes #42").
+type IssueRef struct {
+	Number      int      `json:"number"`
+	Title       string   `json:"title"`
+	State       string   `json:"state"`
+	HTMLURL     string   `json:"htmlUrl,omitempty"`
+	Labels      []string `json:"labels,omitempty"`
+	BodyExcerpt string   `json:"bodyExcerpt,omitempty"`
+}
+
 // Snapshot is an immutable capture of one diff scope, tied to a repository.
 type Snapshot struct {
 	ID                ID            `json:"id"`
@@ -124,6 +135,7 @@ type Snapshot struct {
 	PRURL             string        `json:"prUrl,omitempty"`
 	BaseRef           string        `json:"baseRef,omitempty"`
 	HeadRef           string        `json:"headRef,omitempty"`
+	IssueContext      []IssueRef    `json:"issueContext,omitempty"`
 	Mode              snapshot.Mode `json:"mode"`
 	Base              string        `json:"base"`
 	Head              string        `json:"head"`
@@ -132,6 +144,41 @@ type Snapshot struct {
 	Complete          bool          `json:"complete"`
 	IncompleteReasons []string      `json:"incompleteReasons,omitempty"`
 	CreatedAt         time.Time     `json:"createdAt"`
+}
+
+// InstallationStats aggregates repository, snapshot, and latest-run counts for one installation.
+type InstallationStats struct {
+	ActiveRepos   int
+	InactiveRepos int
+	Snapshots     int
+	RunsPending   int
+	RunsTerminal  int
+}
+
+// WorkspaceDigestStats aggregates workspace-wide review counts in SQL.
+type WorkspaceDigestStats struct {
+	TotalRepositories    int
+	TotalSnapshots       int
+	TotalRuns            int
+	TotalFindings        int
+	SuppressedFindings   int
+	OpenFindings         int
+	AcceptedFindings     int
+	DismissedFindings    int
+	ResolvedFindings     int
+	LearnedRulesProposed int
+	LearnedRulesApproved int
+	VerdictCounts        map[string]int
+	StateCounts          map[string]int
+	CategoryCounts       map[string]int
+}
+
+// RepoDeleteReport summarizes scoped repository data deletion.
+type RepoDeleteReport struct {
+	RepositoryID        ID     `json:"repositoryId"`
+	SnapshotsDeleted    int64  `json:"snapshotsDeleted"`
+	LearnedRulesDeleted int64  `json:"learnedRulesDeleted"`
+	DeletedAt           string `json:"deletedAt"`
 }
 
 // PruneReport summarizes records matched or removed by retention pruning.

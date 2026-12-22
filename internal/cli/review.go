@@ -7,11 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/mira"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
@@ -23,16 +23,21 @@ const defaultProviderTimeout = 60 * time.Second
 
 func printReviewUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter review [--working-tree | --staged | --base <ref>] [options] [-- <path>...]",
+		"Usage: diffotter review [--working-tree | --staged | --base <ref> | --pr <url|owner/repo#n>] [options] [-- <path>...]",
 		"",
 		"Review local changes and write a versioned result to stdout.",
 		"With no selector, reviews tracked unstaged changes against the index.",
 		"Runs offline deterministic checks by default; --model explicitly opts into a provider.",
+		"With --pr, fetches or reruns a pull request review through a running DiffOtter API.",
 		"",
 		"Options:",
 		"  --working-tree          review tracked unstaged changes (default scope)",
 		"  --staged                review the index against HEAD, including staged new files",
 		"  --base <ref>            review committed HEAD against its merge base with the local ref",
+		"  --pr <target>           review a PR via API (GitHub URL or owner/repo#number)",
+		"  --api-url <url>         DiffOtter API URL for --pr (or DIFFOTTER_API_URL)",
+		"  --workspace <name>      workspace scope for --pr",
+		"  --rerun                 trigger a fresh run on the snapshot before rendering (--pr)",
 		"  --format <format>       text, json, markdown, sarif, or prompt (default text)",
 		"  --fail-on <severity>    none, info, warning, or error (default none, or policy failOn)",
 		"  --config <path>         policy file (default: discover .diffotter.json up to repo root)",
@@ -47,6 +52,7 @@ func printReviewUsage(w io.Writer) {
 		"  --provider-timeout <d>  provider request timeout (default 60s)",
 		"  --max-patch-bytes <n>   provider patch input limit in bytes (default 131072)",
 		"  --max-findings <n>      provider finding limit per run (default 50)",
+		"  -q, --quiet             suppress non-error informational notices on stderr",
 		"  -h, --help              show this help",
 		"",
 		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY (and optional",
@@ -64,6 +70,10 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	workingTree := fs.Bool("working-tree", false, "")
 	staged := fs.Bool("staged", false, "")
 	base := fs.String("base", "", "")
+	prTarget := fs.String("pr", "", "")
+	apiURL := fs.String("api-url", "", "")
+	workspace := fs.String("workspace", "", "")
+	rerun := fs.Bool("rerun", false, "")
 	format := fs.String("format", "text", "")
 	failOn := fs.String("fail-on", "none", "")
 	config := fs.String("config", "", "")
@@ -78,16 +88,19 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
 	maxPatchBytes := fs.Int("max-patch-bytes", engine.MaxProviderPatchBytes, "")
 	maxFindings := fs.Int("max-findings", engine.MaxProviderFindings, "")
+	quiet := fs.Bool("quiet", false, "")
+	quietShort := fs.Bool("q", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
+	isQuiet := *quiet || *quietShort
 
-	workingSet, baseSet := false, false
+	workingSet, baseSet, prSet := false, false, false
 	modelSet, urlSet := false, false
-	fallbackSet := false
+	fallbackSet, allowPrivateSet := false, false
 	failOnSet, configSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -95,12 +108,16 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			workingSet = true
 		case "base":
 			baseSet = true
+		case "pr":
+			prSet = true
 		case "model":
 			modelSet = true
 		case "provider-url":
 			urlSet = true
 		case "fallback-model", "fallback-provider-url":
 			fallbackSet = true
+		case "allow-private-http":
+			allowPrivateSet = true
 		case "fail-on":
 			failOnSet = true
 		case "config":
@@ -123,8 +140,11 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	if baseSet {
 		selectorCount++
 	}
+	if prSet {
+		selectorCount++
+	}
 	if selectorCount > 1 {
-		write(stderr, "diffotter: --working-tree, --staged, and --base are mutually exclusive")
+		write(stderr, "diffotter: --working-tree, --staged, --base, and --pr are mutually exclusive")
 		return 2
 	}
 	baseRef := strings.TrimSpace(*base)
@@ -144,6 +164,22 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	default:
 		printf(stderr, "diffotter: unsupported --fail-on %q (want none, info, warning, or error)\n", *failOn)
 		return 2
+	}
+
+	if prSet {
+		if modelSet || urlSet || fallbackSet || *miraEnabled || fs.NArg() > 0 {
+			write(stderr, "diffotter: --pr cannot be combined with --model, --mira, --provider-url, fallback flags, or path filters")
+			return 2
+		}
+		return runReviewPR(prReviewOptions{
+			Target:    *prTarget,
+			APIURL:    *apiURL,
+			Workspace: *workspace,
+			Format:    *format,
+			FailOn:    *failOn,
+			Rerun:     *rerun,
+			Quiet:     isQuiet,
+		}, stdout, stderr)
 	}
 
 	configPath := strings.TrimSpace(*config)
@@ -210,8 +246,15 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	apiKey := ""
 	pTimeout := *providerTimeout
 	if modelRequested {
+		// Never auto-enable a provider from configstore; only consult it when
+		// the caller explicitly opted in with --model.
+		opCfg, cfgErr := configstore.LoadEffective("")
+		if cfgErr != nil {
+			printf(stderr, "diffotter: %v\n", cfgErr)
+			return 2
+		}
 		if endpoint == "" {
-			endpoint = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
+			endpoint = opCfg.ProviderURL
 		}
 		if endpoint == "" {
 			write(stderr, "diffotter: provider endpoint is required: set --provider-url or DIFFOTTER_PROVIDER_URL")
@@ -221,13 +264,21 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			write(stderr, "diffotter: provider timeout must be positive")
 			return 2
 		}
-		apiKey = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
+		apiKey = opCfg.ProviderAPIKey
+		allowPriv := *allowPrivateHTTP
+		if !allowPrivateSet {
+			allowPriv = opCfg.ProviderAllowPrivate
+		}
+		fbModels := splitCSV(*fallbackModel)
+		if !fallbackSet && len(fbModels) == 0 {
+			fbModels = opCfg.FallbackModels
+		}
 		fbURL := strings.TrimSpace(*fallbackURL)
 		if fbURL == "" {
-			fbURL = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"))
+			fbURL = opCfg.FallbackURL
 		}
-		fbKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"))
-		client, err := buildOpenAIProvider(endpoint, modelName, apiKey, pTimeout, *allowPrivateHTTP, splitCSV(*fallbackModel), fbURL, fbKey)
+		fbKey := opCfg.FallbackAPIKey
+		client, err := buildOpenAIProvider(endpoint, modelName, apiKey, pTimeout, allowPriv, fbModels, fbURL, fbKey)
 		if err != nil {
 			printf(stderr, "diffotter: invalid provider config: %v\n", err)
 			return 2
@@ -269,7 +320,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		return 3
 	}
 
-	if provider != nil && snap.Complete && budgets.PatchIssue(snap.Patch) == "" {
+	if !isQuiet && provider != nil && snap.Complete && budgets.PatchIssue(snap.Patch) == "" {
 		if *miraEnabled {
 			mtimeout := *miraTimeout
 			if mtimeout <= 0 {
@@ -445,63 +496,14 @@ func buildOpenAIProvider(
 	fallbackModels []string,
 	fallbackURL, fallbackAPIKey string,
 ) (engine.Provider, error) {
-	primary, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
+	return engine.BuildProviderChain(engine.ProviderChainConfig{
 		Endpoint:         endpoint,
 		Model:            model,
 		APIKey:           apiKey,
 		Timeout:          timeout,
 		AllowPrivateHTTP: allowPrivateHTTP,
+		FallbackModels:   fallbackModels,
+		FallbackEndpoint: fallbackURL,
+		FallbackAPIKey:   fallbackAPIKey,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if len(fallbackModels) == 0 {
-		return primary, nil
-	}
-	fbEndpoint := strings.TrimSpace(fallbackURL)
-	if fbEndpoint == "" {
-		fbEndpoint = endpoint
-	}
-	fbKey := strings.TrimSpace(fallbackAPIKey)
-	if fbKey == "" {
-		// The primary key may only be reused on the primary endpoint itself.
-		// Sending it to a different (possibly private-LAN) fallback host would
-		// leak the primary credential to that host.
-		if endpointHostKey(fbEndpoint) != endpointHostKey(endpoint) {
-			if apiKey != "" {
-				return nil, errors.New("fallback endpoint differs from primary endpoint: set DIFFOTTER_PROVIDER_FALLBACK_API_KEY (the primary API key is never sent to a different endpoint)")
-			}
-		} else {
-			fbKey = apiKey
-		}
-	} else if fbKey == apiKey && apiKey != "" && endpointHostKey(fbEndpoint) != endpointHostKey(endpoint) {
-		return nil, errors.New("fallback API key must differ from the primary API key when the fallback endpoint differs from the primary endpoint")
-	}
-	chain := make([]engine.Provider, 0, 1+len(fallbackModels))
-	chain = append(chain, primary)
-	for _, fbModel := range fallbackModels {
-		fb, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
-			Endpoint:         fbEndpoint,
-			Model:            fbModel,
-			APIKey:           fbKey,
-			Timeout:          timeout,
-			AllowPrivateHTTP: allowPrivateHTTP,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("fallback model %q: %w", fbModel, err)
-		}
-		chain = append(chain, fb)
-	}
-	return engine.NewFallbackProvider(chain...)
-}
-
-// endpointHostKey reduces an endpoint URL to scheme+host for comparison.
-// Unparseable values compare by their raw string (and will be rejected by
-// NewOpenAICompatible before any request is made).
-func endpointHostKey(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return strings.TrimSpace(raw)
-	}
-	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }

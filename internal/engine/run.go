@@ -29,10 +29,21 @@ const (
 	MaxProviderFindings = 50
 )
 
+// IssueContextItem is bounded, untrusted same-repo issue metadata passed as
+// optional review context alongside the diff.
+type IssueContextItem struct {
+	Number      int
+	Title       string
+	State       string
+	Labels      []string
+	BodyExcerpt string
+}
+
 // Request is the bounded input passed to an explicit review provider.
 type Request struct {
-	Snapshot snapshot.Ref
-	Patch    []byte
+	Snapshot     snapshot.Ref
+	Patch        []byte
+	IssueContext []IssueContextItem
 }
 
 // Candidate is one provider finding before DiffOtter validates and anchors it.
@@ -67,6 +78,9 @@ type Options struct {
 	// path, or "built-in" for the default rules.
 	PolicySource string
 	Budgets      Budgets
+	// IssueContext optionally attaches bounded same-repo issue metadata for
+	// provider runs. It is excluded from RunID derivation when empty.
+	IssueContext []IssueContextItem
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -178,8 +192,9 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 			reasons = appendReason(reasons, issue)
 		} else {
 			response, err := opts.Provider.Review(ctx, Request{
-				Snapshot: snap.Ref(),
-				Patch:    snap.Patch,
+				Snapshot:     snap.Ref(),
+				Patch:        snap.Patch,
+				IssueContext: opts.IssueContext,
 			})
 			if err != nil {
 				return failedResult(r, fmt.Sprintf("provider review failed: %s", err))

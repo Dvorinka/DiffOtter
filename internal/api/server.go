@@ -69,6 +69,7 @@ type Server struct {
 	token                  string // bearer token; empty means auth is bypassed (local dev)
 	github                 *github.Client
 	publishGloballyEnabled bool
+	configPath             string // operator config file path (.diffotter.config.json)
 	metaMu                 sync.RWMutex
 	meta                   ServerMeta
 }
@@ -93,6 +94,22 @@ func WithPublisher(gh *github.Client, globalEnabled bool) ServerOption {
 	}
 }
 
+// WithAPIToken overrides the bearer token loaded from DIFFOTTER_API_TOKEN.
+// When empty, the token passed from env or config file is ignored and dev mode applies.
+func WithAPIToken(token string) ServerOption {
+	return func(s *Server) {
+		s.token = strings.TrimSpace(token)
+	}
+}
+
+// WithConfigPath sets the operator config file path used by the setup
+// endpoints to read/write .diffotter.config.json.
+func WithConfigPath(path string) ServerOption {
+	return func(s *Server) {
+		s.configPath = strings.TrimSpace(path)
+	}
+}
+
 // New builds a Server over store. The bearer token is read from
 // DIFFOTTER_API_TOKEN; when unset every request is authenticated (dev mode).
 func New(st ReadStore, opts ...ServerOption) *Server {
@@ -103,7 +120,7 @@ func New(st ReadStore, opts ...ServerOption) *Server {
 			Mode:       "postgres",
 			SampleData: false,
 			ShadowOnly: true,
-			Version:    "0.8.0",
+			Version:    "0.9.0",
 			Workspace:  "shadow",
 		},
 	}
@@ -151,6 +168,34 @@ type deliveryLister interface {
 
 type repoPublishUpdater interface {
 	SetRepositoryPublishEnabled(ctx context.Context, repoID store.ID, enabled bool) (*store.Repository, error)
+}
+
+type latestRunsBatcher interface {
+	ListLatestRunsBySnapshots(ctx context.Context, snapshotIDs []store.ID) (map[store.ID]*store.Run, error)
+}
+
+type findingsBatcher interface {
+	ListFindingsByRuns(ctx context.Context, runIDs []store.ID) (map[store.ID][]*store.Finding, error)
+}
+
+type fileReviewsBatcher interface {
+	ListFileReviewsBySnapshots(ctx context.Context, snapshotIDs []store.ID) (map[store.ID][]*store.FileReview, error)
+}
+
+type installationStatsBatcher interface {
+	ListInstallationStatsBatch(ctx context.Context) (map[int64]store.InstallationStats, error)
+}
+
+type workspaceDigestAggregator interface {
+	GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID) (*store.WorkspaceDigestStats, error)
+}
+
+type repoDataDeleter interface {
+	DeleteRepositoryData(ctx context.Context, repositoryID store.ID) (*store.RepoDeleteReport, error)
+}
+
+type retentionPruner interface {
+	PruneOldData(ctx context.Context, olderThan time.Time, apply bool) (*store.PruneReport, error)
 }
 
 func (s *Server) listSnapshotsMeta(ctx context.Context, repoID store.ID) ([]*store.Snapshot, error) {
@@ -304,6 +349,8 @@ func (s *Server) Mux(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/repos", s.handleListRepositories)
 	mux.HandleFunc("GET /v1/repos/{owner}/{repo}", s.handleGetRepository)
 	mux.HandleFunc("PATCH /v1/repos/{owner}/{repo}", s.handleUpdateRepository)
+	mux.HandleFunc("GET /v1/repos/{owner}/{repo}/export", s.handleExportRepository)
+	mux.HandleFunc("DELETE /v1/repos/{owner}/{repo}/data", s.handleDeleteRepositoryData)
 	mux.HandleFunc("GET /v1/repos/{owner}/{repo}/pulls", s.handleListPullRevisions)
 	mux.HandleFunc("GET /v1/repos/{owner}/{repo}/pulls/{pullNumber}", s.handleGetPullRevision)
 	mux.HandleFunc("GET /v1/deliveries", s.handleListDeliveries)
@@ -336,6 +383,10 @@ func (s *Server) Mux(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/pilot/compare", s.handlePilotCompare)
 	mux.HandleFunc("POST /v1/review/patch", s.handleReviewPatch)
 	mux.HandleFunc("POST /v1/local/refresh", s.handleLocalRefresh)
+	mux.HandleFunc("POST /v1/admin/retention/prune", s.handlePruneRetention)
+	mux.HandleFunc("GET /v1/setup", s.handleGetSetup)
+	mux.HandleFunc("POST /v1/setup", s.handlePutSetup)
+	mux.HandleFunc("POST /v1/setup/verify", s.handleVerifySetup)
 }
 
 // pathValue extracts a path variable from the request context (Go 1.22+ mux).
@@ -360,7 +411,10 @@ func (s *Server) handleListRepositories(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if workspace == "" {
-		workspace = s.resolveWorkspace(r.Context(), s.meta.Workspace)
+		s.metaMu.RLock()
+		defaultWS := s.meta.Workspace
+		s.metaMu.RUnlock()
+		workspace = s.resolveWorkspace(r.Context(), defaultWS)
 	}
 	stored, err := s.store.ListRepositories(r.Context(), store.ID(workspace))
 	if err != nil {

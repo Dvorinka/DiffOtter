@@ -23,6 +23,7 @@ var (
 	reNpmToken        = regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`)
 	rePyPIToken       = regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{20,}\b`)
 	reURLWithCreds    = regexp.MustCompile(`https?://[^:\s/]+:([^@\s/]{8,})@([^\s/:?#]+)`)
+	rePGURLWithCreds  = regexp.MustCompile(`postgres(?:ql)?://[^:\s/]+:([^@\s/]{8,})@([^\s/:?#]+)`)
 	reInsecureSkipTLS = regexp.MustCompile(`\bInsecureSkipVerify\s*:\s*true\b`)
 	reRejectUnauth    = regexp.MustCompile(`\brejectUnauthorized\s*:\s*false\b`)
 	rePyVerifyFalse   = regexp.MustCompile(`\bverify\s*=\s*False\b`)
@@ -73,7 +74,7 @@ var builtinAnalyzerRegistry = []AnalyzerSpec{
 		Category:    "secret",
 		Severity:    review.SeverityError,
 		Title:       "Extended package/VCS tokens and URL credentials",
-		Description: "Detects GitLab PATs, npm tokens, PyPI tokens, and HTTP(S) URLs with embedded non-placeholder passwords on non-loopback hosts.",
+		Description: "Detects GitLab PATs, npm tokens, PyPI tokens, HTTP(S) URLs, and Postgres URLs with embedded non-placeholder passwords on non-loopback hosts.",
 		detect: func(text string) string {
 			switch {
 			case reGitLabPAT.MatchString(text):
@@ -85,6 +86,9 @@ var builtinAnalyzerRegistry = []AnalyzerSpec{
 			}
 			if m := reURLWithCreds.FindStringSubmatch(text); m != nil && !isLoopbackOrPlaceholderHost(m[2], m[1]) {
 				return "URL with embedded credentials was added on a non-loopback host."
+			}
+			if m := rePGURLWithCreds.FindStringSubmatch(text); m != nil && !isLoopbackOrPlaceholderHost(m[2], m[1]) {
+				return "Postgres connection URL with embedded credentials was added on a non-loopback host."
 			}
 			return ""
 		},
@@ -271,6 +275,54 @@ var extendedAnalyzerSpecs = []AnalyzerSpec{
 		Scope:       "line",
 		Title:       "CORS wildcard origin with credentials",
 		Description: "Flags Access-Control-Allow-Origin: * combined with Access-Control-Allow-Credentials: true in the same hunk.",
+	},
+	{
+		ID:          "builtin.go.tls-min-version",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "go-ast",
+		Title:       "Go weak TLS MinVersion",
+		Description: "Flags tls.VersionSSL30, tls.VersionTLS10, and tls.VersionTLS11 outside test files.",
+	},
+	{
+		ID:          "builtin.go.exec-shell-concat",
+		Category:    "security",
+		Severity:    review.SeverityError,
+		Scope:       "go-ast",
+		Title:       "Go exec shell command concatenation",
+		Description: "Flags exec.Command/CommandContext invoking sh/bash -c with string concatenation or fmt.Sprintf.",
+	},
+	{
+		ID:          "builtin.js.sql-template",
+		Category:    "security",
+		Severity:    review.SeverityError,
+		Scope:       "js-ts",
+		Title:       "JS/TS SQL template interpolation",
+		Description: "Flags SQL queries constructed via template literals with ${...} interpolation.",
+	},
+	{
+		ID:          "builtin.rust.sql-format",
+		Category:    "security",
+		Severity:    review.SeverityError,
+		Scope:       "rust",
+		Title:       "Rust SQL format! interpolation",
+		Description: "Flags SQL queries constructed with format!(...) interpolation outside test files.",
+	},
+	{
+		ID:          "builtin.k8s.privileged-container",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "k8s",
+		Title:       "Kubernetes privileged container setting",
+		Description: "Flags privileged: true and allowPrivilegeEscalation: true in non-workflow YAML files.",
+	},
+	{
+		ID:          "builtin.gha.write-all-perms",
+		Category:    "security",
+		Severity:    review.SeverityError,
+		Scope:       "workflow",
+		Title:       "GitHub Actions write-all permissions",
+		Description: "Flags permissions: write-all in workflow YAML files instead of least-privilege scopes.",
 	},
 }
 

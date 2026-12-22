@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Code2,
+  Cog,
   Ellipsis,
   FlaskConical,
   Inbox,
@@ -32,7 +33,7 @@ import { BrandLogo } from "@/components/StatusBadges";
 import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
-export type RouteKey = "inbox" | "desk" | "workbench" | "digest" | "installations" | "policy" | "pilot" | "missing";
+export type RouteKey = "inbox" | "desk" | "workbench" | "digest" | "installations" | "policy" | "pilot" | "setup" | "missing";
 
 interface AppShellProps {
   route: RouteKey;
@@ -63,6 +64,7 @@ const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ cla
   { key: "policy", label: "Policy", icon: ShieldCheck },
   { key: "installations", label: "Installations", icon: Server },
   { key: "pilot", label: "Pilot lab", icon: FlaskConical },
+  { key: "setup", label: "Setup", icon: Cog },
 ];
 
 /** Four pages fit a phone's tab bar. The rest sit behind More. */
@@ -70,6 +72,7 @@ const TABS = NAV.slice(0, 4);
 const MORE = [
   { key: "installations", label: "Installations", icon: Server, about: "What DiffOtter may read, and whether it still can" },
   { key: "pilot", label: "Pilot lab", icon: FlaskConical, about: "Compare two review engines on the same patches" },
+  { key: "setup", label: "Setup", icon: Cog, about: "Provider, GitHub App, database and publishing without env vars" },
 ] as const;
 const TAB = "flex cursor-pointer flex-col items-center gap-0.5 rounded-lg py-1 text-[11px] font-medium";
 
@@ -371,6 +374,9 @@ export function AppShell({
               }}
               className="truncate border-transparent bg-transparent font-medium"
             >
+              {repositories.length === 0 && meta?.mode !== "demo" ? (
+                <option value="" disabled>No repositories</option>
+              ) : null}
               {repositories.map((r) => (
                 <option key={r.id} value={r.fullName}>
                   {r.fullName}

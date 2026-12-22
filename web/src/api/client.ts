@@ -40,6 +40,15 @@ export type LearnedRuleList = components["schemas"]["LearnedRuleList"];
 export type PolicyExplainResponse = components["schemas"]["PolicyExplainResponse"];
 export type LocalRefreshResponse = components["schemas"]["LocalRefreshResponse"];
 export type PatchReviewResponse = components["schemas"]["PatchReviewResponse"];
+export type IssueRef = components["schemas"]["IssueRef"];
+export type ClearSecrets = components["schemas"]["ClearSecrets"];
+export type SetupConfig = components["schemas"]["SetupConfigResponse"];
+export type SetupConfigUpdate = components["schemas"]["SetupConfigUpdateRequest"];
+export type SetupCheck = components["schemas"]["SetupCheck"];
+export type SetupVerifyResponse = components["schemas"]["SetupVerifyResponse"];
+export type RepoExportBundle = components["schemas"]["RepoExportBundle"];
+export type RepoDeleteResponse = components["schemas"]["RepoDeleteResponse"];
+export type RetentionPruneResponse = components["schemas"]["RetentionPruneResponse"];
 export type Problem = components["schemas"]["Problem"];
 
 export interface PilotCompareSummary {
@@ -408,6 +417,37 @@ export const api = {
       withQuery(`/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, { workspace }),
       { method: "PATCH", body: JSON.stringify({ publishEnabled }) },
     ),
+  getSetup: () => request<SetupConfig>("/v1/setup"),
+  putSetup: (body: SetupConfigUpdate) =>
+    request<SetupVerifyResponse>("/v1/setup", { method: "POST", body: JSON.stringify(body) }),
+  verifySetup: () => request<SetupVerifyResponse>("/v1/setup/verify", { method: "POST" }),
+  downloadRepoExport: async (owner: string, repo: string, workspace?: string) => {
+    const url = withQuery(
+      `/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/export`,
+      { workspace },
+    );
+    const resp = await fetch(url, { headers: authHeaders() });
+    if (!resp.ok) {
+      throw new Error(`Repository export failed (HTTP ${resp.status})`);
+    }
+    const blob = await resp.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = `diffotter-repo-export-${owner}-${repo}.json`;
+    a.click();
+    URL.revokeObjectURL(objUrl);
+  },
+  deleteRepoData: (owner: string, repo: string, confirmRepo: string, workspace?: string) =>
+    request<RepoDeleteResponse>(
+      withQuery(`/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/data`, { workspace }),
+      { method: "DELETE", body: JSON.stringify({ confirmRepo }) },
+    ),
+  pruneRetention: (olderThan: string, apply: boolean) =>
+    request<RetentionPruneResponse>("/v1/admin/retention/prune", {
+      method: "POST",
+      body: JSON.stringify({ olderThan, apply }),
+    }),
   publishRun: (
     runId: string,
     body: { mode: "advisory_check" | "review_comment"; confirmHeadSha: string; actor?: string },

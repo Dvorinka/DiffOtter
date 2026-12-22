@@ -23,6 +23,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runConfig(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "setup":
+		return runSetup(args[1:], stdout, stderr)
 	case "eval":
 		return runEval(args[1:], stdout, stderr)
 	case "pilot":
@@ -47,6 +49,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runStatus(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
+	case "completion":
+		return runCompletion(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		return runHelp(args[1:], stdout, stderr)
 	default:
@@ -78,6 +82,7 @@ func printUsage(w io.Writer) {
 		"  review   Review local changes and emit a versioned result",
 		"  config   Validate the local review policy",
 		"  doctor   Check local Git, policy, and provider setup",
+		"  setup    Verify provider, GitHub App, and database configuration end to end",
 		"  eval     Run an offline evaluation manifest of pinned local cases",
 		"  pilot    Pilot harness: pair eval ledgers by case",
 		"  webhook  Run the GitHub webhook ingress endpoint",
@@ -90,6 +95,7 @@ func printUsage(w io.Writer) {
 		"  ui        Launch the embedded DiffOtter Review Desk web UI",
 		"  status    Inspect a review run via --dsn or --api-url",
 		"  version  Print the version and supported result schema versions",
+		"  completion Generate shell completion script (bash, zsh, fish)",
 		"",
 		`Run "diffotter <command> --help" for command options.`,
 	)
@@ -115,6 +121,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "doctor":
 		printDoctorUsage(stdout)
+		return 0
+	case "setup":
+		printSetupUsage(stdout)
 		return 0
 	case "eval":
 		printEvalUsage(stdout)
@@ -159,6 +168,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "version":
 		printVersionUsage(stdout)
+		return 0
+	case "completion":
+		printCompletionUsage(stdout)
 		return 0
 	default:
 		printf(stderr, "diffotter: unknown help topic %q\n", args[0])

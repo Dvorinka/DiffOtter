@@ -34,6 +34,7 @@ interface InboxPageProps {
   onRefresh: (silent?: boolean) => void;
   onOpenRevision: (rev: PullRequestRevision, repoFullName: string, target?: { file?: string; finding?: string }) => void;
   onNavigate?: (route: RouteKey) => void;
+  onOpenSetup?: () => void;
   dark: boolean;
   sampleData: boolean;
   localMode?: boolean;
@@ -116,6 +117,7 @@ export function InboxPage({
   onRefresh,
   onOpenRevision,
   onNavigate,
+  onOpenSetup,
   dark,
   sampleData,
   localMode = false,
@@ -656,6 +658,11 @@ export function InboxPage({
                 ) : null}
                 {revisions.length === 0 && onNavigate ? (
                   <Button onClick={() => onNavigate("workbench")}>Check a patch</Button>
+                ) : null}
+                {revisions.length === 0 && !sampleData && !localMode && onOpenSetup ? (
+                  <Button variant="outline" onClick={onOpenSetup}>
+                    Open Setup
+                  </Button>
                 ) : null}
                 {sampleRepo && sampleData ? (
                   <Button variant="outline" onClick={() => onSelectRepo(sampleRepo.fullName)}>

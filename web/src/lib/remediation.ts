@@ -193,5 +193,47 @@ export function getRemediationGuidance(finding: {
       safeExample: "if allowedOrigins[origin] {\n  w.Header().Set(\"Access-Control-Allow-Origin\", origin)\n}",
     };
   }
+  if (msg.includes("tls") && (msg.includes("minversion") || msg.includes("versionssl30") || msg.includes("versiontls10") || msg.includes("versiontls11"))) {
+    return {
+      title: "Enforce TLS 1.2 or newer",
+      summary: "SSLv3, TLS 1.0, and TLS 1.1 are deprecated and vulnerable to downgrade attacks; set MinVersion to tls.VersionTLS12.",
+      safeExample: "cfg := &tls.Config{MinVersion: tls.VersionTLS12}",
+    };
+  }
+  if (msg.includes("exec.command") || msg.includes("shell command")) {
+    return {
+      title: "Avoid shell interpolation in exec.Command",
+      summary: "Invoke the target binary directly with separate argument strings instead of passing concatenated text to sh -c.",
+      safeExample: 'cmd := exec.CommandContext(ctx, "git", "status", "--short")',
+    };
+  }
+  if (msg.includes("template literal interpolation") && msg.includes("sql")) {
+    return {
+      title: "Parameterize JS/TS SQL queries",
+      summary: "Never interpolate untrusted variables into SQL template literals; use positional placeholders or your query builder's bind API.",
+      safeExample: "await db.query('SELECT id FROM users WHERE email = $1', [email]);",
+    };
+  }
+  if (msg.includes("format! interpolation") && msg.includes("sql")) {
+    return {
+      title: "Bind parameters in Rust SQL queries",
+      summary: "Pass dynamic values via query().bind(val) instead of interpolating them into format!(...) SQL strings.",
+      safeExample: 'sqlx::query("SELECT id FROM users WHERE email = $1").bind(&email)',
+    };
+  }
+  if (msg.includes("privileged") || msg.includes("allowprivilegeescalation")) {
+    return {
+      title: "Drop container privilege escalation",
+      summary: "Run Kubernetes containers unprivileged with allowPrivilegeEscalation: false unless a narrow kernel capability is required.",
+      safeExample: "securityContext:\n  privileged: false\n  allowPrivilegeEscalation: false",
+    };
+  }
+  if (msg.includes("write-all")) {
+    return {
+      title: "Scope GitHub Actions permissions",
+      summary: "Replace permissions: write-all with explicit least-privilege scopes such as contents: read.",
+      safeExample: "permissions:\n  contents: read",
+    };
+  }
   return null;
 }

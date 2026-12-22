@@ -25,6 +25,7 @@ const DigestPage = lazy(() => import("@/pages/DigestPage").then((m) => ({ defaul
 const InstallationsPage = lazy(() => import("@/pages/InstallationsPage").then((m) => ({ default: m.InstallationsPage })));
 const PolicyPage = lazy(() => import("@/pages/PolicyPage").then((m) => ({ default: m.PolicyPage })));
 const PilotPage = lazy(() => import("@/pages/PilotPage").then((m) => ({ default: m.PilotPage })));
+const SetupPage = lazy(() => import("@/pages/SetupPage").then((m) => ({ default: m.SetupPage })));
 
 export interface DeskTarget {
   file?: string;
@@ -47,6 +48,7 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
     case "installations":
     case "policy":
     case "pilot":
+    case "setup":
       return { route: raw };
     default:
       return { route: "missing" };
@@ -393,6 +395,7 @@ export function App(): React.ReactElement {
           onRefresh={(silent) => void loadRevisions(selectedRepo, workspace, silent)}
           onOpenRevision={openRevision}
           onNavigate={(next) => navigate(next)}
+          onOpenSetup={() => navigate("setup")}
           dark={dark}
           sampleData={Boolean(meta?.sampleData)}
           localMode={meta?.mode === "local"}
@@ -416,6 +419,7 @@ export function App(): React.ReactElement {
           localMode={meta?.mode === "local"}
           publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
           repoPublishEnabled={Boolean(repositories.find((r) => r.fullName === selectedRepo)?.publishEnabled)}
+          autoPublishMode={meta?.autoPublishMode}
           installations={installations}
           repoObj={repositories.find((r) => r.fullName === selectedRepo)}
         />
@@ -457,6 +461,7 @@ export function App(): React.ReactElement {
               setSelectedRepo(fullName);
               navigate("inbox");
             }}
+            onOpenSetup={() => navigate("setup")}
           />
         ) : null}
 
@@ -467,6 +472,8 @@ export function App(): React.ReactElement {
         {route === "pilot" ? (
           <PilotPage demo={meta?.mode === "demo"} onJumpToState={handleJumpToState} />
         ) : null}
+
+        {route === "setup" ? <SetupPage mode={meta?.mode} onNotify={notify} /> : null}
       </Suspense>
 
       {toast ? (

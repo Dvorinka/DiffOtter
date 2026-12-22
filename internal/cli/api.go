@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/api"
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
@@ -40,7 +41,8 @@ func printApiServeUsage(w io.Writer) {
 		"Select exactly one data source: --dsn (Postgres), --demo (synthetic sample",
 		"data covering all inbox states), or --local (capture this Git checkout).",
 		"",
-		"  --dsn <dsn>          Postgres data source name",
+		"  --dsn <dsn>          Postgres data source name (or dsn in config file)",
+		"  --config <path>      Operator config file (default DIFFOTTER_CONFIG or .diffotter.config.json)",
 		"  --auto-migrate       Apply embedded Postgres migrations on startup (with --dsn)",
 		"  --demo               Serve labeled synthetic sample data in memory",
 		"  --local              Capture the current local Git checkout in memory",
@@ -93,21 +95,24 @@ func runUI(args []string, stdout, stderr io.Writer) int {
 }
 
 type apiServeConfig struct {
-	DSN         string
-	AutoMigrate bool
-	Demo        bool
-	Local       bool
-	Staged      bool
-	BaseRef     string
-	PolicyPath  string
-	Listen      string
-	CORSOrigin  string
+	DSN            string
+	ConfigPath     string
+	OperatorConfig configstore.Config
+	AutoMigrate    bool
+	Demo           bool
+	Local          bool
+	Staged         bool
+	BaseRef        string
+	PolicyPath     string
+	Listen         string
+	CORSOrigin     string
 }
 
 func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*apiServeConfig, int) {
 	fs := flag.NewFlagSet("api serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dsn := fs.String("dsn", "", "")
+	configPath := fs.String("config", "", "")
 	autoMigrate := fs.Bool("auto-migrate", false, "")
 	demo := fs.Bool("demo", false, "")
 	local := fs.Bool("local", false, "")
@@ -133,7 +138,19 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 		printf(stderr, "diffotter: unexpected argument %q\n", fs.Arg(0))
 		return nil, 2
 	}
+	cfgPath := strings.TrimSpace(*configPath)
+	if cfgPath == "" {
+		cfgPath = configstore.DefaultPath()
+	}
+	opCfg, cfgErr := configstore.LoadEffective(cfgPath)
+	if cfgErr != nil {
+		printf(stderr, "diffotter: %v\n", cfgErr)
+		return nil, 2
+	}
 	dsnValue := strings.TrimSpace(*dsn)
+	if !defaultLocal && dsnValue == "" && !*demo && !*local && strings.TrimSpace(opCfg.DSN) != "" {
+		dsnValue = strings.TrimSpace(opCfg.DSN)
+	}
 	if defaultLocal && dsnValue == "" && !*demo && !*local {
 		*local = true
 	}
@@ -160,15 +177,17 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 		listenAddr = "127.0.0.1:8080"
 	}
 	return &apiServeConfig{
-		DSN:         dsnValue,
-		AutoMigrate: *autoMigrate,
-		Demo:        *demo,
-		Local:       *local,
-		Staged:      *staged,
-		BaseRef:     strings.TrimSpace(*baseRef),
-		PolicyPath:  strings.TrimSpace(*policyPath),
-		Listen:      listenAddr,
-		CORSOrigin:  strings.TrimSpace(*corsOrigin),
+		DSN:            dsnValue,
+		ConfigPath:     cfgPath,
+		OperatorConfig: opCfg,
+		AutoMigrate:    *autoMigrate,
+		Demo:           *demo,
+		Local:          *local,
+		Staged:         *staged,
+		BaseRef:        strings.TrimSpace(*baseRef),
+		PolicyPath:     strings.TrimSpace(*policyPath),
+		Listen:         listenAddr,
+		CORSOrigin:     strings.TrimSpace(*corsOrigin),
 	}, 0
 }
 
@@ -237,7 +256,7 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 		}
 		closer = func() { _ = pgStore.Close() }
 		store = pgStore
-		autoPublish := strings.ToLower(strings.TrimSpace(os.Getenv("DIFFOTTER_AUTO_PUBLISH_MODE")))
+		autoPublish := cfg.OperatorConfig.AutoPublishMode
 		if autoPublish == "" {
 			autoPublish = "off"
 		}
@@ -248,24 +267,30 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 			Version:         Version,
 			Workspace:       "shadow",
 			AutoPublishMode: autoPublish,
-			FallbackModels:  splitCSV(envFallbackModelsRaw()),
+			FallbackModels:  cfg.OperatorConfig.FallbackModels,
 		}
 	}
 	if closer != nil {
 		defer closer()
 	}
 
-	publishEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("DIFFOTTER_PUBLISH_ENABLED")), "true")
+	publishEnabled := cfg.OperatorConfig.PublishEnabled
 	var ghClient *github.Client
 	if publishEnabled {
 		var ghErr error
-		ghClient, ghErr = githubClientFromEnv(github.DefaultMaxWebhookBytes)
+		ghClient, ghErr = githubClientFromConfig(cfg.OperatorConfig, github.DefaultMaxWebhookBytes)
 		if ghErr != nil {
 			printf(stderr, "diffotter: invalid GitHub publisher config: %v\n", ghErr)
 			return 2
 		}
 	}
-	server := api.New(store, api.WithMeta(meta), api.WithPublisher(ghClient, publishEnabled))
+	server := api.New(
+		store,
+		api.WithMeta(meta),
+		api.WithAPIToken(cfg.OperatorConfig.APIToken),
+		api.WithPublisher(ghClient, publishEnabled),
+		api.WithConfigPath(cfg.ConfigPath),
+	)
 	mux := http.NewServeMux()
 	server.Mux(mux)
 	if uiHandler, err := webui.Handler(); err == nil {

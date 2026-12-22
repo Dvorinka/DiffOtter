@@ -712,3 +712,113 @@ func TestStoreWorkspaceReviewEntities(t *testing.T) {
 		t.Fatalf("ListPublishIntents = %+v, err=%v", intents, err)
 	}
 }
+
+func TestIssueContextBatchQueriesAndDeleteRepositoryData(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	ws := &store.Workspace{Name: "batch-ws"}
+	if err := s.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+	inst := &store.Installation{ID: 707, AccountLogin: "octo", AccountType: "Organization", RepositorySelection: "all", AccessState: store.InstallationActive}
+	if err := s.UpsertInstallation(ctx, inst); err != nil {
+		t.Fatalf("UpsertInstallation: %v", err)
+	}
+	repo := &store.Repository{
+		WorkspaceID: ws.ID, InstallationID: inst.ID, ProviderRepository: "repo-batch-1",
+		Owner: "octo", Name: "batch-app", FullName: "octo/batch-app",
+		RepositorySelection: "all", AccessState: store.RepositoryActive,
+	}
+	if err := s.CreateRepository(ctx, repo); err != nil {
+		t.Fatalf("CreateRepository: %v", err)
+	}
+	issues := []store.IssueRef{{
+		Number: 42, Title: "Fix timeout handling", State: "open",
+		HTMLURL: "https://github.com/octo/batch-app/issues/42",
+		Labels:  []string{"bug", "p1"}, BodyExcerpt: "Enforce explicit HTTP timeout.",
+	}}
+	snap := &store.Snapshot{
+		RepositoryID: repo.ID, PullRequestNumber: 12, PRTitle: "Add timeout",
+		Mode: snapshot.ModeBase, Base: "aaa", Head: "bbb", PatchDigest: "sha256:batch1",
+		Patch: []byte("diff --git a/a.go b/a.go\n"), Complete: true, IssueContext: issues,
+	}
+	if err := s.CreateSnapshot(ctx, snap); err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+	gotSnap, err := s.GetSnapshot(ctx, snap.ID)
+	if err != nil {
+		t.Fatalf("GetSnapshot: %v", err)
+	}
+	if len(gotSnap.IssueContext) != 1 || gotSnap.IssueContext[0].Number != 42 || gotSnap.IssueContext[0].Labels[0] != "bug" {
+		t.Fatalf("IssueContext round-trip mismatch: %+v", gotSnap.IssueContext)
+	}
+	metaSnaps, err := s.ListSnapshotsMeta(ctx, repo.ID)
+	if err != nil || len(metaSnaps) != 1 || len(metaSnaps[0].IssueContext) != 1 {
+		t.Fatalf("ListSnapshotsMeta issue_context mismatch: %+v, err=%v", metaSnaps, err)
+	}
+
+	r1 := &store.Run{SnapshotID: snap.ID, PolicyRevision: "v1", State: review.StateSuperseded, Verdict: review.VerdictUnknown}
+	if err := s.CreateRun(ctx, r1); err != nil {
+		t.Fatalf("CreateRun r1: %v", err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	r2 := &store.Run{SnapshotID: snap.ID, PolicyRevision: "v1", State: review.StateCompleted, Verdict: review.VerdictNeedsAttention}
+	if err := s.CreateRun(ctx, r2); err != nil {
+		t.Fatalf("CreateRun r2: %v", err)
+	}
+	f1 := &store.Finding{
+		RunID: r2.ID, Severity: review.SeverityWarning, Category: "timeout", Message: "missing timeout",
+		Evidence: []review.Evidence{{Path: "a.go", Side: review.SideNew, StartLine: 1, EndLine: 1}},
+	}
+	if err := s.RecordFinding(ctx, f1); err != nil {
+		t.Fatalf("RecordFinding: %v", err)
+	}
+	if _, err := s.UpsertFileReview(ctx, &store.FileReview{SnapshotID: snap.ID, Path: "a.go", ContentDigest: "d1", Reviewed: true, Reviewer: "dev"}); err != nil {
+		t.Fatalf("UpsertFileReview: %v", err)
+	}
+	if _, err := s.CreateLearnedRule(ctx, &store.LearnedRule{WorkspaceID: ws.ID, RepositoryID: repo.ID, Category: "timeout", Reason: "test rule", Status: store.LearnedRuleProposed, ProposedBy: "dev"}); err != nil {
+		t.Fatalf("CreateLearnedRule: %v", err)
+	}
+
+	latestRuns, err := s.ListLatestRunsBySnapshots(ctx, []store.ID{snap.ID})
+	if err != nil || latestRuns[snap.ID] == nil || latestRuns[snap.ID].ID != r2.ID {
+		t.Fatalf("ListLatestRunsBySnapshots = %+v, err=%v", latestRuns, err)
+	}
+	byRun, err := s.ListFindingsByRuns(ctx, []store.ID{r2.ID})
+	if err != nil || len(byRun[r2.ID]) != 1 || byRun[r2.ID][0].ID != f1.ID {
+		t.Fatalf("ListFindingsByRuns = %+v, err=%v", byRun, err)
+	}
+	reviewsBySnap, err := s.ListFileReviewsBySnapshots(ctx, []store.ID{snap.ID})
+	if err != nil || len(reviewsBySnap[snap.ID]) != 1 || !reviewsBySnap[snap.ID][0].Reviewed {
+		t.Fatalf("ListFileReviewsBySnapshots = %+v, err=%v", reviewsBySnap, err)
+	}
+	instStats, err := s.ListInstallationStatsBatch(ctx)
+	if err != nil {
+		t.Fatalf("ListInstallationStatsBatch: %v", err)
+	}
+	if st := instStats[inst.ID]; st.ActiveRepos != 1 || st.Snapshots != 1 || st.RunsTerminal != 1 || st.RunsPending != 0 {
+		t.Fatalf("installation stats = %+v", st)
+	}
+	digest, err := s.GetWorkspaceDigestStats(ctx, ws.ID)
+	if err != nil {
+		t.Fatalf("GetWorkspaceDigestStats: %v", err)
+	}
+	if digest.TotalRepositories != 1 || digest.TotalSnapshots != 1 || digest.TotalRuns != 2 || digest.TotalFindings != 1 || digest.OpenFindings != 1 || digest.LearnedRulesProposed != 1 {
+		t.Fatalf("digest stats = %+v", digest)
+	}
+
+	rep, err := s.DeleteRepositoryData(ctx, repo.ID)
+	if err != nil {
+		t.Fatalf("DeleteRepositoryData: %v", err)
+	}
+	if rep.SnapshotsDeleted != 1 || rep.LearnedRulesDeleted != 1 || rep.DeletedAt == "" {
+		t.Fatalf("DeleteRepositoryData report = %+v", rep)
+	}
+	if afterSnaps, err := s.ListSnapshotsMeta(ctx, repo.ID); err != nil || len(afterSnaps) != 0 {
+		t.Fatalf("expected 0 snapshots after delete, got %d (err=%v)", len(afterSnaps), err)
+	}
+	if _, err := s.GetRepository(ctx, repo.ID); err != nil {
+		t.Fatalf("repository row should remain after DeleteRepositoryData: %v", err)
+	}
+}

@@ -350,3 +350,56 @@ func TestAppTokenSourceUnauthorized(t *testing.T) {
 		t.Fatalf("err = %v, want 401 status in message", err)
 	}
 }
+
+func TestExtractLinkedIssueNumbersAndFetchIssue(t *testing.T) {
+	got := ExtractLinkedIssueNumbers("Fixes #12, closes #45, resolves #12, resolves #78 and fixes #99.", 3)
+	if len(got) != 3 || got[0] != 12 || got[1] != 45 || got[2] != 78 {
+		t.Fatalf("ExtractLinkedIssueNumbers = %v, want [12 45 78]", got)
+	}
+	if empty := ExtractLinkedIssueNumbers("no references here", 3); len(empty) != 0 {
+		t.Fatalf("expected empty slice, got %v", empty)
+	}
+
+	longBody := strings.Repeat("a", 2500)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/octo/example/issues/12":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   12,
+				"title":    "Timeout on stalled socket",
+				"state":    "open",
+				"html_url": "https://github.com/octo/example/issues/12",
+				"body":     longBody,
+				"labels": []map[string]string{
+					{"name": "l1"}, {"name": "l2"}, {"name": "l3"}, {"name": "l4"},
+					{"name": "l5"}, {"name": "l6"}, {"name": "l7"}, {"name": "l8"}, {"name": "l9"},
+				},
+			})
+		case "/repos/octo/example/issues/13":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":       13,
+				"title":        "A pull request disguised as issue",
+				"pull_request": map[string]string{"url": "https://api.github.com/repos/octo/example/pulls/13"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := testClient(srv.URL)
+	issue, err := client.FetchIssue(context.Background(), 99, "octo", "example", 12)
+	if err != nil {
+		t.Fatalf("FetchIssue(12): %v", err)
+	}
+	if issue == nil || issue.Number != 12 || len(issue.Labels) != 8 || len(issue.BodyExcerpt) > 2048 {
+		t.Fatalf("unexpected issue: %+v (bodyLen=%d)", issue, len(issue.BodyExcerpt))
+	}
+	prResp, err := client.FetchIssue(context.Background(), 99, "octo", "example", 13)
+	if err != nil {
+		t.Fatalf("FetchIssue(13): %v", err)
+	}
+	if prResp != nil {
+		t.Fatalf("expected nil for PR response, got %+v", prResp)
+	}
+}

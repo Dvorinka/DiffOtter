@@ -10,11 +10,11 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
@@ -106,10 +106,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		report.PolicyRevision = engine.PolicyRevisionFor(activePolicy)
 	}
 
-	endpoint := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
-	allowPrivateHTTP := envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP")
-	fallbackModels := splitCSV(envFallbackModelsRaw())
-	apiKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
+	opCfg, _ := configstore.LoadEffective("")
+	endpoint := opCfg.ProviderURL
+	allowPrivateHTTP := opCfg.ProviderAllowPrivate
+	fallbackModels := opCfg.FallbackModels
+	apiKey := opCfg.ProviderAPIKey
 	auth := "API key not attached"
 	if apiKey != "" {
 		auth = "API key attached (DIFFOTTER_PROVIDER_API_KEY)"
@@ -141,7 +142,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if dsnValue := strings.TrimSpace(*dsn); dsnValue != "" {
+	dsnValue := strings.TrimSpace(*dsn)
+	if dsnValue == "" {
+		dsnValue = strings.TrimSpace(opCfg.DSN)
+	}
+	if dsnValue != "" {
 		status, detail := doctorDatabaseCheck(dsnValue)
 		add("database", status, detail)
 	}
