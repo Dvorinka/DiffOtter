@@ -98,20 +98,22 @@ All code-local work for v1.0.0 is complete and verified. The following gates can
 
 | Gate | ID | What's needed | Why it's blocked |
 |---|---|---|---|
-| Live GitHub App sandbox pilot | R02-06 / R10-01 | Approved sandbox installation + secured GitHub App ID, private key, webhook secret | Sandbox install and credentials are operator-controlled; zero live GitHub writes have been performed |
-| Local/open-weight provider verification | R03-01 | Self-hosted open-weight model endpoint (Ollama, vLLM, or llama.cpp) on `localhost` or private LAN | Ollama CLI installed (`/usr/local/bin/ollama`, v0.40.25) but `llama-server` binary missing from `/usr/local/lib/ollama/` — `/v1/chat/completions` returns 500 "llama-server binary not found". Cannot reinstall without root access to `/usr/local/bin`. Provider chain itself already verified with mock OpenAI-compatible server (state completed, 1 finding, usage tracked). |
-| Paired Mira comparison | R03-02 | Mira walkthrough output from local/open-weight runs | Mira installed on Proxmox CT 907 (`ghcr.io/miracodeai/mira:latest`, port 8000). `mira review --stdin --dry-run --output json` against test diff returns LLM API 401 "User not found" from cliproxy backend at 10.0.0.160:8317. Mira's CLIPROXY_API_KEY not accessible from container. Depends on R03-01 model access or valid model backend credentials. |
-| Repo-by-repo publishing promotion | R04-02 | Live GitHub.com soak, repo-by-repo promotion, rollback proof | Gated behind sandbox/pilot promotion; Mira remains sole publisher |
-| Two-week team pilot soak | R10-01 | Live operator soak period | External timeline |
-| Release hardening (signed tag) | R10-02 | Signed annotated tag, GHCR publish, SLSA attestation artifacts | Already published unsigned; signing/attestation is operator-driven |
+| Live GitHub App sandbox pilot | R02-06 / R10-01 | Approved sandbox installation + secured GitHub App ID, private key, webhook secret | Sandbox install and credentials are operator-controlled; zero live GitHub writes have been performed. GitHub App cannot be created via CLI — requires web UI. |
+| Local/open-weight provider verification | R03-01 | Self-hosted open-weight model endpoint (Ollama, vLLM, or llama.cpp) on `localhost` or private LAN | Ollama CLI installed but `llama-server` binary missing (root required). User excluded local AI, Proxmox, and cliproxy from this session. Provider chain already verified with mock OpenAI-compatible server (state completed, 1 finding, usage tracked). |
+| Paired Mira comparison | R03-02 | Mira walkthrough output from local/open-weight runs | User excluded Proxmox and cliproxy from this session. Mira on CT 907 unreachable without those. |
+| Repo-by-repo publishing promotion | R04-02 | Live GitHub.com soak, repo-by-repo promotion, rollback proof | Sandbox repo `Dvorinka/diffotter-sandbox` created and populated. Diffotter tested locally against it (clean verdict). Publish-preview flow not yet tested live — needs GitHub App credentials (R02-06) first. |
+| Two-week team pilot soak | R10-01 | Live operator soak period | External timeline; depends on R02-06 sandbox. |
+| Release hardening (signed tag) | R10-02 | Signed annotated tag, GHCR publish, SLSA attestation artifacts | GPG key generated (`C8F88216B55B73DFDF18FEF41422E0A47FD07510`, DiffOtter Release Signing <release@diffotter.dev>). Signed tag `v1.0.0-signed` created on `aa37043` and pushed to `origin`. Unsigned `v1.0.0` (`3855c17`) remains the release tag. |
 
 ### Immediate next step (choose one)
 
-- **"Provide GitHub App credentials"** → I'll create a sandbox repo and execute the `diffotter <verb> <repo> <branch>` flow (App ID, private key PEM, webhook secret needed; GitHub App can't be created via CLI)
-- **"Fix Ollama / model endpoint"** → Reinstall Ollama with root access so `llama-server` is present, or provide a running OpenAI-compatible model endpoint; then I'll run `diffotter review --model` against it
-- **"Provide Mira model credentials"** → Valid CLIPROXY_API_KEY or alternative model backend for Mira on CT 907; then I'll run paired Mira vs DiffOtter comparison
-- **"Begin repo-by-repo promotion"** → Point me at target repos (owner/name); I'll execute export/delete/gate-toggle flows with loopback fakes
-- **"Provide GPG signing key"** → I'll re-tag `v1.0.0` as a signed annotated tag with SLSA attestation
-- **"Nothing — wait on external"** → Hold until credentials/approvals are available
+- **"Provide GitHub App credentials"** → App ID, private key PEM, and webhook secret from GitHub web UI; I'll install it on `Dvorinka/diffotter-sandbox` and execute the `diffotter <verb> <repo> <branch>` flow
+- **"Begin repo-by-repo promotion"** → Point me at additional target repos (owner/name); I'll execute export/delete/gate-toggle flows with loopback fakes against `Dvorinka/diffotter-sandbox`
+- **"Nothing — wait on external"** → Hold until GitHub App credentials are available; R03-01/R03-02 excluded by user request (no local AI, no Proxmox, no cliproxy)
+
+Already completed this session:
+- **R10-02:** GPG key generated; signed tag `v1.0.0-signed` on `aa37043` pushed to `origin`
+- **R04-02:** Sandbox repo `Dvorinka/diffotter-sandbox` created, populated, and diffotter tested locally (clean verdict, no AI)
+- **Local verification:** `gofmt`, `go vet`, `golangci-lint` (0 issues), `go test ./...` (all 16 packages pass), diffotter binary builds and runs offline
 
 No emojis.
