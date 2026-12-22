@@ -1,0 +1,7 @@
+.git
+.cache
+bin
+web/node_modules
+web/dist
+internal/webui/dist
+*.log

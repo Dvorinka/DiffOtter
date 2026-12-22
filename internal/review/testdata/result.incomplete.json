@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "runId": "run_incomplete_example",
+  "snapshot": {
+    "source": "git",
+    "mode": "staged",
+    "base": "base-commit",
+    "head": "head-commit",
+    "patchDigest": "sha256:example-incomplete"
+  },
+  "state": "incomplete",
+  "verdict": "unknown",
+  "coverage": {
+    "filesSeen": 2,
+    "filesAnalyzed": 1,
+    "skipped": [
+      {
+        "path": "web/app.min.js",
+        "reason": "budget_exhausted"
+      }
+    ]
+  },
+  "policyRevision": "policy_example",
+  "findings": [
+    {
+      "id": "finding_incomplete_example",
+      "severity": "info",
+      "category": "correctness",
+      "message": "The request path does not wait for the client to finish canceling.",
+      "evidence": [
+        {
+          "path": "internal/server/handler.go",
+          "side": "new",
+          "startLine": 40,
+          "endLine": 42
+        }
+      ]
+    }
+  ],
+  "publication": {
+    "state": "not_requested"
+  },
+  "incompleteReasons": [
+    "review budget exhausted before web/app.min.js was analyzed"
+  ]
+}

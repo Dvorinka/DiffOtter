@@ -1,0 +1,1958 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/patch"
+	"github.com/Dvorinka/DiffOtter/internal/pilot"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+	"github.com/Dvorinka/DiffOtter/internal/store"
+)
+
+const maxAPIRequestBytes = 256 * 1024
+
+func decodeJSONBody(r *http.Request, dst any) *Problem {
+	defer func() { _ = r.Body.Close() }()
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxAPIRequestBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return InvalidInput(routeOf(r), fmt.Sprintf("invalid JSON body: %v", err))
+	}
+	return nil
+}
+
+func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
+	s.metaMu.RLock()
+	meta := s.meta
+	s.metaMu.RUnlock()
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (s *Server) authorizeSnapshot(r *http.Request, snapshotID string, workspace string) (*store.Snapshot, *store.Repository, *Problem) {
+	snap, err := s.store.GetSnapshot(r.Context(), store.ID(snapshotID))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, NotFound(routeOf(r), fmt.Sprintf("snapshot %q not found", snapshotID))
+		}
+		return nil, nil, internalServerError(routeOf(r), fmt.Sprintf("get snapshot: %v", err))
+	}
+	repo, err := s.store.GetRepository(r.Context(), snap.RepositoryID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, NotFound(routeOf(r), fmt.Sprintf("snapshot %q not found", snapshotID))
+		}
+		return nil, nil, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err))
+	}
+	if workspace != "" && string(repo.WorkspaceID) != workspace {
+		return nil, nil, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to snapshot %q", snapshotID))
+	}
+	return snap, repo, nil
+}
+
+func (s *Server) authorizeRun(r *http.Request, runID string, workspace string) (*store.Run, *store.Snapshot, *store.Repository, *Problem) {
+	run, err := s.store.GetRun(r.Context(), store.ID(runID))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, nil, NotFound(routeOf(r), fmt.Sprintf("run %q not found", runID))
+		}
+		return nil, nil, nil, internalServerError(routeOf(r), fmt.Sprintf("get run: %v", err))
+	}
+	snap, repo, prob := s.authorizeSnapshot(r, string(run.SnapshotID), workspace)
+	if prob != nil {
+		return nil, nil, nil, prob
+	}
+	return run, snap, repo, nil
+}
+
+func (s *Server) authorizeFinding(r *http.Request, findingID string, workspace string) (*store.Finding, *store.Run, *store.Snapshot, *Problem) {
+	f, err := s.store.GetFinding(r.Context(), store.ID(findingID))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, nil, NotFound(routeOf(r), fmt.Sprintf("finding %q not found", findingID))
+		}
+		return nil, nil, nil, internalServerError(routeOf(r), fmt.Sprintf("get finding: %v", err))
+	}
+	run, snap, _, prob := s.authorizeRun(r, string(f.RunID), workspace)
+	if prob != nil {
+		return nil, nil, nil, prob
+	}
+	return f, run, snap, nil
+}
+
+func fileContentDigest(f patch.File) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s\x00%s\x00%t\x00", f.OldPath, f.Path, f.Binary)
+	for _, hunk := range f.Hunks {
+		_, _ = fmt.Fprintf(h, "%s\x00", hunk.Header)
+		for _, l := range hunk.Lines {
+			_, _ = fmt.Fprintf(h, "%s:%s\n", l.Kind, l.Text)
+		}
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)[:12])
+}
+
+func severityPriority(sev review.Severity) int {
+	switch sev {
+	case review.SeverityError:
+		return 3
+	case review.SeverityWarning:
+		return 2
+	case review.SeverityInfo:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func buildRevisionRibbon(ctx context.Context, st ReadStore, snap *store.Snapshot, latestRun *RunSummary) *RevisionRibbon {
+	parsed := patch.Parse(snap.Patch)
+	if len(parsed) == 0 {
+		return nil
+	}
+	reviewed := map[string]bool{}
+	if ws, ok := st.(WorkspaceStore); ok {
+		if frs, err := ws.ListFileReviews(ctx, snap.ID); err == nil {
+			for _, fr := range frs {
+				if fr.Reviewed {
+					reviewed[fr.Path] = true
+				}
+			}
+		}
+	}
+	fileFindings := map[string]int{}
+	fileWorst := map[string]review.Severity{}
+	openTotal := 0
+	if latestRun != nil {
+		if stored, err := st.ListFindings(ctx, store.ID(latestRun.ID)); err == nil {
+			for _, f := range stored {
+				if f.Suppressed {
+					continue
+				}
+				disp := f.Disposition
+				if disp == "" {
+					disp = store.DispositionOpen
+				}
+				if disp != store.DispositionOpen {
+					continue
+				}
+				openTotal++
+				if len(f.Evidence) > 0 && f.Evidence[0].Path != "" {
+					p := f.Evidence[0].Path
+					fileFindings[p]++
+					if severityPriority(f.Severity) > severityPriority(fileWorst[p]) {
+						fileWorst[p] = f.Severity
+					}
+				}
+			}
+		}
+	}
+	ribbonFiles := make([]RibbonFile, 0, len(parsed))
+	reviewedCount := 0
+	for _, f := range parsed {
+		path := f.Path
+		status := "modified"
+		switch {
+		case f.Binary && path == "" && f.OldPath == "":
+			if f.BinaryPath != "" {
+				path = f.BinaryPath
+			} else {
+				path = "(binary)"
+			}
+			status = "binary"
+		case f.Binary:
+			status = "binary"
+		case path == "":
+			path = f.OldPath
+			status = "deleted"
+		case f.OldPath == "":
+			status = "added"
+		case f.OldPath != path:
+			status = "renamed"
+		}
+		isRev := !f.Binary && reviewed[path]
+		if isRev {
+			reviewedCount++
+		}
+		ribbonFiles = append(ribbonFiles, RibbonFile{
+			Path:          path,
+			Status:        status,
+			Binary:        f.Binary,
+			Added:         len(f.Added),
+			Deleted:       f.Deleted,
+			Reviewed:      isRev,
+			FindingsCount: fileFindings[path],
+			WorstSeverity: string(fileWorst[path]),
+		})
+	}
+	return &RevisionRibbon{
+		Files:             ribbonFiles,
+		OpenFindingsCount: openTotal,
+		ReviewedCount:     reviewedCount,
+	}
+}
+
+func buildSnapshotDiff(snap *store.Snapshot) SnapshotDiff {
+	parsed := patch.Parse(snap.Patch)
+	files := make([]DiffFile, 0, len(parsed))
+	for _, f := range parsed {
+		path := f.Path
+		status := "modified"
+		switch {
+		case f.Binary && path == "" && f.OldPath == "":
+			if f.BinaryPath != "" {
+				path = f.BinaryPath
+			} else {
+				path = "(binary)"
+			}
+			status = "binary"
+		case f.Binary:
+			status = "binary"
+		case path == "":
+			path = f.OldPath
+			status = "deleted"
+		case f.OldPath == "":
+			status = "added"
+		case f.OldPath != path:
+			status = "renamed"
+		}
+		hunks := make([]DiffHunk, 0, len(f.Hunks))
+		for _, h := range f.Hunks {
+			lines := make([]DiffLine, 0, len(h.Lines))
+			for _, l := range h.Lines {
+				lines = append(lines, DiffLine{
+					Kind:    l.Kind,
+					OldLine: l.OldLine,
+					NewLine: l.NewLine,
+					Text:    l.Text,
+				})
+			}
+			hunks = append(hunks, DiffHunk{
+				Header:   h.Header,
+				OldStart: h.OldStart,
+				OldCount: h.OldCount,
+				NewStart: h.NewStart,
+				NewCount: h.NewCount,
+				Lines:    lines,
+			})
+		}
+		files = append(files, DiffFile{
+			Path:          path,
+			OldPath:       f.OldPath,
+			Status:        status,
+			Binary:        f.Binary,
+			Added:         len(f.Added),
+			Deleted:       f.Deleted,
+			ContentDigest: fileContentDigest(f),
+			Hunks:         hunks,
+		})
+	}
+	return SnapshotDiff{
+		SnapshotID:        string(snap.ID),
+		Base:              snap.Base,
+		Head:              snap.Head,
+		PatchDigest:       snap.PatchDigest,
+		PatchBytes:        len(snap.Patch),
+		Complete:          snap.Complete,
+		IncompleteReasons: snap.IncompleteReasons,
+		Files:             files,
+	}
+}
+
+func (s *Server) handleGetSnapshotDiff(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	snap, _, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	writeJSON(w, http.StatusOK, buildSnapshotDiff(snap))
+}
+
+func (s *Server) approvedLearnedPolicy(ctx context.Context, workspaceID, repoID store.ID) (*policy.Policy, string) {
+	ws, ok := s.workspaceStore()
+	if !ok {
+		return nil, "built-in"
+	}
+	rules, err := ws.ListLearnedRules(ctx, workspaceID)
+	if err != nil || len(rules) == 0 {
+		return nil, "built-in"
+	}
+	var suppressions []policy.Suppression
+	for _, lr := range rules {
+		if lr.Status != store.LearnedRuleApproved {
+			continue
+		}
+		if lr.RepositoryID != "" && lr.RepositoryID != repoID {
+			continue
+		}
+		suppressions = append(suppressions, policy.Suppression{
+			Category: lr.Category,
+			Path:     lr.PathPattern,
+			Reason:   fmt.Sprintf("learned rule %s: %s", lr.ID, lr.Reason),
+		})
+	}
+	if len(suppressions) == 0 {
+		return nil, "built-in"
+	}
+	return &policy.Policy{
+		SchemaVersion: policy.SchemaVersion,
+		Suppressions:  suppressions,
+	}, "built-in+learned"
+}
+
+func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support creating runs"))
+		return
+	}
+	snap, repo, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	effPolicy, effSource := s.approvedLearnedPolicy(r.Context(), repo.WorkspaceID, repo.ID)
+	run := &store.Run{
+		SnapshotID:     snap.ID,
+		PolicyRevision: engine.PolicyRevisionFor(effPolicy),
+		PolicySource:   effSource,
+		Usage: &store.RunUsage{
+			Basis:             "deterministic-local",
+			UsageKnown:        true,
+			CostKnown:         false,
+			UnknownCostReason: "deterministic local rerun: no provider spend; infrastructure cost not attributed",
+		},
+		State:   review.StatePending,
+		Verdict: review.VerdictUnknown,
+	}
+	if err := ws.CreateRun(r.Context(), run); err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("create run: %v", err)))
+		return
+	}
+	if snap.Complete {
+		result := runDeterministicOnSnapshot(r.Context(), snap, string(run.ID), effPolicy, effSource)
+		findings := resultToStoreFindings(run.ID, result)
+		if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, findings); err != nil {
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("complete rerun: %v", err)))
+			return
+		}
+		if refreshed, err := ws.GetRun(r.Context(), run.ID); err == nil {
+			run = refreshed
+		}
+	}
+	out, err := runToOutput(r.Context(), s.store, run)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("build run: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func runDeterministicOnSnapshot(ctx context.Context, snap *store.Snapshot, runID string, pol *policy.Policy, policySource string) review.Result {
+	engineSnap := &snapshot.Snapshot{
+		Source:      "github",
+		Mode:        snap.Mode,
+		Base:        snap.Base,
+		Head:        snap.Head,
+		PatchDigest: snap.PatchDigest,
+		Complete:    snap.Complete,
+		Patch:       snap.Patch,
+	}
+	if engineSnap.Mode == "" {
+		engineSnap.Mode = snapshot.ModeBase
+	}
+	for _, f := range patch.Parse(snap.Patch) {
+		path := f.Path
+		status := snapshot.FileModified
+		switch {
+		case f.Binary && path == "":
+			continue
+		case path == "":
+			path = f.OldPath
+			status = snapshot.FileDeleted
+		case f.OldPath == "":
+			status = snapshot.FileAdded
+		case f.OldPath != path:
+			status = snapshot.FileRenamed
+		}
+		engineSnap.Files = append(engineSnap.Files, snapshot.File{
+			Path:       path,
+			OldPath:    f.OldPath,
+			Status:     status,
+			Added:      len(f.Added),
+			Deleted:    f.Deleted,
+			Binary:     f.Binary,
+			Skipped:    f.Binary,
+			SkipReason: binaryReason(f.Binary),
+		})
+	}
+	return engine.Run(ctx, engineSnap, engine.Options{
+		RunID:        runID,
+		Policy:       pol,
+		PolicySource: policySource,
+	})
+}
+
+func binaryReason(binary bool) string {
+	if binary {
+		return "binary"
+	}
+	return ""
+}
+
+func resultToStoreFindings(runID store.ID, result review.Result) []*store.Finding {
+	findings := make([]*store.Finding, 0, len(result.Findings)+len(result.Suppressed))
+	for _, f := range result.Findings {
+		findings = append(findings, &store.Finding{
+			RunID:       runID,
+			Severity:    f.Severity,
+			Category:    f.Category,
+			Message:     f.Message,
+			Evidence:    f.Evidence,
+			Disposition: store.DispositionOpen,
+			Version:     1,
+		})
+	}
+	for _, sf := range result.Suppressed {
+		findings = append(findings, &store.Finding{
+			RunID:             runID,
+			Severity:          sf.Finding.Severity,
+			Category:          sf.Finding.Category,
+			Message:           sf.Finding.Message,
+			Evidence:          sf.Finding.Evidence,
+			Suppressed:        true,
+			SuppressionReason: sf.Reason,
+			Disposition:       store.DispositionOpen,
+			Version:           1,
+		})
+	}
+	return findings
+}
+
+func (s *Server) handleUpdateFindingDisposition(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support disposition updates"))
+		return
+	}
+	f, _, _, prob := s.authorizeFinding(r, pathValue(r, "findingId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req struct {
+		Disposition     string `json:"disposition"`
+		Note            string `json:"note"`
+		Actor           string `json:"actor"`
+		ExpectedVersion int    `json:"expectedVersion"`
+	}
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	disposition := strings.TrimSpace(req.Disposition)
+	if !store.ValidDisposition(disposition) {
+		writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("disposition %q must be open, accepted, dismissed, or resolved", disposition)))
+		return
+	}
+	updated, err := ws.UpdateFindingDisposition(r.Context(), f.ID, req.ExpectedVersion, disposition, strings.TrimSpace(req.Note), strings.TrimSpace(req.Actor))
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeProblem(w, Conflict(routeOf(r), err.Error()))
+			return
+		}
+		if errors.Is(err, store.ErrInvalidInput) {
+			writeProblem(w, InvalidInput(routeOf(r), err.Error()))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("update disposition: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPIFinding(updated))
+}
+
+func (s *Server) handleListFindingAudits(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeJSON(w, http.StatusOK, FindingAuditList{Audits: []*FindingAudit{}, Count: 0})
+		return
+	}
+	f, _, _, prob := s.authorizeFinding(r, pathValue(r, "findingId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	stored, err := ws.ListFindingAudits(r.Context(), f.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list finding audits: %v", err)))
+		return
+	}
+	audits := make([]*FindingAudit, 0, len(stored))
+	for _, a := range stored {
+		audits = append(audits, &FindingAudit{
+			ID:                  string(a.ID),
+			FindingID:           string(a.FindingID),
+			Actor:               a.Actor,
+			PreviousDisposition: a.PreviousDisposition,
+			NewDisposition:      a.NewDisposition,
+			Note:                a.Note,
+			CreatedAt:           a.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, FindingAuditList{Audits: audits, Count: len(audits)})
+}
+
+func (s *Server) handleListFileReviews(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeJSON(w, http.StatusOK, FileReviewList{FileReviews: []*FileReview{}, Count: 0})
+		return
+	}
+	snap, _, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	stored, err := ws.ListFileReviews(r.Context(), snap.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list file reviews: %v", err)))
+		return
+	}
+	out := make([]*FileReview, 0, len(stored))
+	for _, fr := range stored {
+		out = append(out, &FileReview{
+			ID:            string(fr.ID),
+			SnapshotID:    string(fr.SnapshotID),
+			Path:          fr.Path,
+			ContentDigest: fr.ContentDigest,
+			Reviewed:      fr.Reviewed,
+			Reviewer:      fr.Reviewer,
+			ReviewedAt:    fr.ReviewedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, FileReviewList{FileReviews: out, Count: len(out)})
+}
+
+func (s *Server) handleUpsertFileReview(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support file reviews"))
+		return
+	}
+	snap, _, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req struct {
+		Path          string `json:"path"`
+		ContentDigest string `json:"contentDigest"`
+		Reviewed      bool   `json:"reviewed"`
+		Reviewer      string `json:"reviewer"`
+	}
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	filePath := strings.TrimSpace(req.Path)
+	if filePath == "" {
+		writeProblem(w, InvalidInput(routeOf(r), "path is required"))
+		return
+	}
+	saved, err := ws.UpsertFileReview(r.Context(), &store.FileReview{
+		SnapshotID:    snap.ID,
+		Path:          filePath,
+		ContentDigest: strings.TrimSpace(req.ContentDigest),
+		Reviewed:      req.Reviewed,
+		Reviewer:      strings.TrimSpace(req.Reviewer),
+	})
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("upsert file review: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, &FileReview{
+		ID:            string(saved.ID),
+		SnapshotID:    string(saved.SnapshotID),
+		Path:          saved.Path,
+		ContentDigest: saved.ContentDigest,
+		Reviewed:      saved.Reviewed,
+		Reviewer:      saved.Reviewer,
+		ReviewedAt:    saved.ReviewedAt,
+	})
+}
+
+func toAPIReviewNote(n *store.ReviewNote) *ReviewNote {
+	return &ReviewNote{
+		ID:         string(n.ID),
+		SnapshotID: string(n.SnapshotID),
+		Path:       n.Path,
+		Side:       Side(n.Side),
+		StartLine:  n.StartLine,
+		EndLine:    n.EndLine,
+		Author:     n.Author,
+		Body:       n.Body,
+		Resolved:   n.Resolved,
+		CreatedAt:  n.CreatedAt,
+		UpdatedAt:  n.UpdatedAt,
+	}
+}
+
+func (s *Server) handleListReviewNotes(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeJSON(w, http.StatusOK, ReviewNoteList{Notes: []*ReviewNote{}, Count: 0})
+		return
+	}
+	snap, _, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	stored, err := ws.ListReviewNotes(r.Context(), snap.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list review notes: %v", err)))
+		return
+	}
+	out := make([]*ReviewNote, 0, len(stored))
+	for _, n := range stored {
+		out = append(out, toAPIReviewNote(n))
+	}
+	writeJSON(w, http.StatusOK, ReviewNoteList{Notes: out, Count: len(out)})
+}
+
+func (s *Server) handleCreateReviewNote(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support review notes"))
+		return
+	}
+	snap, _, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req struct {
+		Path      string `json:"path"`
+		Side      string `json:"side"`
+		StartLine int    `json:"startLine"`
+		EndLine   int    `json:"endLine"`
+		Author    string `json:"author"`
+		Body      string `json:"body"`
+	}
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	side, ok := review.Side(strings.TrimSpace(req.Side)).Valid()
+	if !ok {
+		writeProblem(w, InvalidInput(routeOf(r), "side must be old or new"))
+		return
+	}
+	filePath := strings.TrimSpace(req.Path)
+	body := strings.TrimSpace(req.Body)
+	if filePath == "" || body == "" || req.StartLine < 1 {
+		writeProblem(w, InvalidInput(routeOf(r), "path, body, and startLine >= 1 are required"))
+		return
+	}
+	endLine := req.EndLine
+	if endLine < req.StartLine {
+		endLine = req.StartLine
+	}
+	created, err := ws.CreateReviewNote(r.Context(), &store.ReviewNote{
+		SnapshotID: snap.ID,
+		Path:       filePath,
+		Side:       side,
+		StartLine:  req.StartLine,
+		EndLine:    endLine,
+		Author:     strings.TrimSpace(req.Author),
+		Body:       body,
+	})
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("create review note: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusCreated, toAPIReviewNote(created))
+}
+
+func (s *Server) handleUpdateReviewNote(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support review notes"))
+		return
+	}
+	noteID := pathValue(r, "noteId")
+	existing, err := ws.GetReviewNote(r.Context(), store.ID(noteID))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("note %q not found", noteID)))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get note: %v", err)))
+		return
+	}
+	if _, _, prob := s.authorizeSnapshot(r, string(existing.SnapshotID), workspace); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req struct {
+		Body     *string `json:"body"`
+		Resolved *bool   `json:"resolved"`
+	}
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	body := existing.Body
+	if req.Body != nil && strings.TrimSpace(*req.Body) != "" {
+		body = strings.TrimSpace(*req.Body)
+	}
+	resolved := existing.Resolved
+	if req.Resolved != nil {
+		resolved = *req.Resolved
+	}
+	updated, err := ws.UpdateReviewNote(r.Context(), existing.ID, body, resolved)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("update note: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPIReviewNote(updated))
+}
+
+func toAPIPublishIntent(pi *store.PublishIntent) *PublishIntent {
+	return &PublishIntent{
+		ID:          string(pi.ID),
+		RunID:       string(pi.RunID),
+		SnapshotID:  string(pi.SnapshotID),
+		HeadSHA:     pi.HeadSHA,
+		Mode:        pi.Mode,
+		State:       pi.State,
+		SummaryBody: pi.SummaryBody,
+		InlineCount: pi.InlineCount,
+		Actor:       pi.Actor,
+		ExternalID:  pi.ExternalID,
+		ExternalURL: pi.ExternalURL,
+		Reconciled:  pi.Reconciled,
+		CreatedAt:   pi.CreatedAt,
+		UpdatedAt:   pi.UpdatedAt,
+	}
+}
+
+func (s *Server) handleCreatePublishPreview(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support publish previews"))
+		return
+	}
+	run, snap, repo, prob := s.authorizeRun(r, pathValue(r, "runId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	if !snap.Complete || run.State != review.StateCompleted {
+		writeProblem(w, Conflict(routeOf(r), fmt.Sprintf("cannot preview publication for snapshot complete=%t and run state=%s", snap.Complete, run.State)))
+		return
+	}
+	var req struct {
+		Actor string `json:"actor"`
+	}
+	if r.ContentLength > 0 {
+		if prob := decodeJSONBody(r, &req); prob != nil {
+			writeProblem(w, prob)
+			return
+		}
+	}
+	findings, err := s.store.ListFindings(r.Context(), run.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list findings: %v", err)))
+		return
+	}
+	active := 0
+	suppressed := 0
+	var b strings.Builder
+	fmt.Fprintf(&b, "DiffOtter shadow preview for %s PR #%d (head %s)\n", repo.FullName, snap.PullRequestNumber, snap.Head[:min(12, len(snap.Head))])
+	fmt.Fprintf(&b, "State: %s | Verdict: %s | Policy: %s (%s)\n", run.State, run.Verdict, run.PolicyRevision, run.PolicySource)
+	if run.Coverage != nil {
+		fmt.Fprintf(&b, "Coverage: %d/%d files analyzed (%d skipped)\n", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen, len(run.Coverage.Skipped))
+	}
+	for _, f := range findings {
+		if f.Suppressed {
+			suppressed++
+			continue
+		}
+		if f.Disposition == store.DispositionDismissed {
+			continue
+		}
+		active++
+		anchor := ""
+		if len(f.Evidence) > 0 {
+			ev := f.Evidence[0]
+			anchor = fmt.Sprintf(" (%s %s:%d-%d)", ev.Side, ev.Path, ev.StartLine, ev.EndLine)
+		}
+		fmt.Fprintf(&b, "- [%s] %s%s: %s\n", f.Severity, f.Category, anchor, f.Message)
+	}
+	fmt.Fprintf(&b, "Summary: %d inline item(s) prepared, %d suppressed by policy. No GitHub writes performed (shadow mode).\n", active, suppressed)
+
+	intent, err := ws.CreatePublishIntent(r.Context(), &store.PublishIntent{
+		RunID:       run.ID,
+		SnapshotID:  snap.ID,
+		HeadSHA:     snap.Head,
+		Mode:        "preview",
+		State:       "previewed",
+		SummaryBody: b.String(),
+		InlineCount: active,
+		Actor:       strings.TrimSpace(req.Actor),
+	})
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("create publish preview: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusCreated, toAPIPublishIntent(intent))
+}
+
+func (s *Server) handleListPublishIntents(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeJSON(w, http.StatusOK, PublishIntentList{Intents: []*PublishIntent{}, Count: 0})
+		return
+	}
+	run, _, _, prob := s.authorizeRun(r, pathValue(r, "runId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	stored, err := ws.ListPublishIntents(r.Context(), run.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list publish intents: %v", err)))
+		return
+	}
+	out := make([]*PublishIntent, 0, len(stored))
+	for _, pi := range stored {
+		out = append(out, toAPIPublishIntent(pi))
+	}
+	writeJSON(w, http.StatusOK, PublishIntentList{Intents: out, Count: len(out)})
+}
+
+func (s *Server) handleListAnalyzers(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	specs := engine.BuiltinAnalyzers()
+	out := make([]AnalyzerInfo, 0, len(specs))
+	for _, spec := range specs {
+		out = append(out, AnalyzerInfo{
+			ID:          spec.ID,
+			Category:    spec.Category,
+			Severity:    Severity(spec.Severity),
+			Scope:       spec.Scope,
+			Title:       spec.Title,
+			Description: spec.Description,
+		})
+	}
+	writeJSON(w, http.StatusOK, AnalyzerList{Analyzers: out, Count: len(out)})
+}
+
+func (s *Server) handleValidatePolicy(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req PolicyValidateRequest
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	resp := PolicyValidateResponse{
+		FailOn:       "none",
+		Suppressions: []PolicyRuleInfo{},
+		Errors:       []string{},
+	}
+	p, err := policy.Parse([]byte(req.PolicyJSON))
+	if err != nil {
+		var valErr *policy.ValidationError
+		if errors.As(err, &valErr) {
+			resp.Errors = append(resp.Errors, valErr.Problems...)
+		} else {
+			resp.Errors = append(resp.Errors, err.Error())
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	resp.Valid = true
+	resp.PolicyRevision = engine.PolicyRevisionFor(p)
+	resp.FailOn = p.EffectiveFailOn()
+	for _, rule := range p.Suppressions {
+		resp.Suppressions = append(resp.Suppressions, PolicyRuleInfo{
+			Category: rule.Category,
+			Path:     rule.Path,
+			Reason:   rule.Reason,
+		})
+	}
+	if strings.TrimSpace(req.TestCategory) != "" {
+		matchedRule, ok := p.Match(strings.TrimSpace(req.TestCategory), strings.TrimSpace(req.TestPath))
+		resp.Match = &PolicyMatchResult{
+			Matched:  ok,
+			Category: strings.TrimSpace(req.TestCategory),
+			Path:     strings.TrimSpace(req.TestPath),
+			Reason:   matchedRule.Reason,
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleGetSnapshotSummary(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	snap, repo, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	parsed := patch.Parse(snap.Patch)
+	runs, _ := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
+	var sumFindings []engine.SummaryFinding
+	if len(runs) > 0 {
+		latest := runs[len(runs)-1]
+		if stored, err := s.store.ListFindings(r.Context(), latest.ID); err == nil {
+			sumFindings = make([]engine.SummaryFinding, 0, len(stored))
+			for _, f := range stored {
+				p := ""
+				if len(f.Evidence) > 0 {
+					p = f.Evidence[0].Path
+				}
+				sumFindings = append(sumFindings, engine.SummaryFinding{
+					Severity:   f.Severity,
+					Category:   f.Category,
+					Path:       p,
+					Suppressed: f.Suppressed,
+				})
+			}
+		}
+	}
+	sum := engine.SummarizeSnapshot(string(snap.ID), snap.Complete, parsed, sumFindings)
+	signals := make([]RiskSignalDTO, 0, len(sum.RiskSignals))
+	for _, sig := range sum.RiskSignals {
+		signals = append(signals, RiskSignalDTO{
+			Kind: sig.Kind, Severity: sig.Severity, Title: sig.Title, Detail: sig.Detail,
+		})
+	}
+	subsystems := make([]SubsystemGroupDTO, 0, len(sum.Subsystems))
+	for _, g := range sum.Subsystems {
+		subsystems = append(subsystems, SubsystemGroupDTO{
+			Name: g.Name, Files: g.Files, Added: g.Added, Deleted: g.Deleted, FindingCount: g.FindingCount,
+		})
+	}
+
+	// Cross-revision continuity: compare per-file content digests rather than
+	// the whole-snapshot patch digest so unchanged files stay marked reviewed.
+	currentFileDigests := make(map[string]string, len(parsed))
+	for _, pf := range parsed {
+		p := pf.Path
+		if p == "" {
+			p = pf.OldPath
+		}
+		if p != "" {
+			currentFileDigests[p] = fileContentDigest(pf)
+		}
+	}
+	priorFiles := make([]PriorReviewedFile, 0)
+	if ws, ok := s.workspaceStore(); ok && snap.PullRequestNumber > 0 {
+		if allSnaps, err := s.listSnapshotsMeta(r.Context(), repo.ID); err == nil {
+			seen := map[string]struct{}{}
+			for i := len(allSnaps) - 1; i >= 0; i-- {
+				other := allSnaps[i]
+				if other.ID == snap.ID || other.PullRequestNumber != snap.PullRequestNumber {
+					continue
+				}
+				if reviews, err := ws.ListFileReviews(r.Context(), other.ID); err == nil {
+					for _, fr := range reviews {
+						if !fr.Reviewed {
+							continue
+						}
+						if _, exists := seen[fr.Path]; exists {
+							continue
+						}
+						seen[fr.Path] = struct{}{}
+						curDigest := currentFileDigests[fr.Path]
+						same := fr.ContentDigest != "" && (fr.ContentDigest == curDigest || (curDigest == "" && fr.ContentDigest == snap.PatchDigest))
+						priorFiles = append(priorFiles, PriorReviewedFile{
+							Path:            fr.Path,
+							PriorSnapshotID: string(other.ID),
+							SameDigest:      same,
+							Reviewer:        fr.Reviewer,
+							ReviewedAt:      fr.ReviewedAt,
+						})
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(priorFiles, func(i, j int) bool { return priorFiles[i].Path < priorFiles[j].Path })
+
+	writeJSON(w, http.StatusOK, SnapshotSummaryResponse{
+		SnapshotID:         sum.SnapshotID,
+		RiskLevel:          sum.RiskLevel,
+		RiskScore:          sum.RiskScore,
+		RiskSignals:        signals,
+		Subsystems:         subsystems,
+		TestFilesChanged:   sum.TestFilesChanged,
+		CodeFilesChanged:   sum.CodeFilesChanged,
+		TotalAdded:         sum.TotalAdded,
+		TotalDeleted:       sum.TotalDeleted,
+		Walkthrough:        sum.Walkthrough,
+		PriorReviewedFiles: priorFiles,
+	})
+}
+
+func (s *Server) handleGetWorkspaceDigest(w http.ResponseWriter, r *http.Request) {
+	workspaceID, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	displayWS := r.URL.Query().Get("workspace")
+	if displayWS == "" {
+		displayWS = s.meta.Workspace
+	}
+	if workspaceID == "" {
+		workspaceID = s.resolveWorkspace(r.Context(), displayWS)
+	}
+	repos, err := s.store.ListRepositories(r.Context(), store.ID(workspaceID))
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list repositories: %v", err)))
+		return
+	}
+	verdictCounts := map[string]int{}
+	stateCounts := map[string]int{}
+	categoryCounts := map[string]int{}
+	totalSnaps, totalRuns, totalFindings, suppressed := 0, 0, 0, 0
+	openF, acceptedF, dismissedF, resolvedF := 0, 0, 0, 0
+
+	for _, repo := range repos {
+		snaps, err := s.listSnapshotsMeta(r.Context(), repo.ID)
+		if err != nil {
+			continue
+		}
+		totalSnaps += len(snaps)
+		for _, snap := range snaps {
+			runs, err := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
+			if err != nil {
+				continue
+			}
+			totalRuns += len(runs)
+			for _, run := range runs {
+				verdictCounts[string(run.Verdict)]++
+				stateCounts[string(run.State)]++
+				findings, err := s.store.ListFindings(r.Context(), run.ID)
+				if err != nil {
+					continue
+				}
+				for _, f := range findings {
+					if f.Suppressed {
+						suppressed++
+						continue
+					}
+					totalFindings++
+					categoryCounts[f.Category]++
+					switch f.Disposition {
+					case store.DispositionAccepted:
+						acceptedF++
+					case store.DispositionDismissed:
+						dismissedF++
+					case store.DispositionResolved:
+						resolvedF++
+					default:
+						openF++
+					}
+				}
+			}
+		}
+	}
+
+	proposedRules, approvedRules := 0, 0
+	if ws, ok := s.workspaceStore(); ok {
+		if rules, err := ws.ListLearnedRules(r.Context(), store.ID(workspaceID)); err == nil {
+			for _, lr := range rules {
+				switch lr.Status {
+				case store.LearnedRuleProposed:
+					proposedRules++
+				case store.LearnedRuleApproved:
+					approvedRules++
+				}
+			}
+		}
+	}
+
+	var acceptanceRate *float64
+	if triaged := acceptedF + dismissedF + resolvedF; triaged > 0 {
+		rate := float64(acceptedF+resolvedF) / float64(triaged)
+		acceptanceRate = &rate
+	}
+
+	toSorted := func(m map[string]int) []NamedCount {
+		out := make([]NamedCount, 0, len(m))
+		for k, v := range m {
+			out = append(out, NamedCount{Name: k, Count: v})
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Count != out[j].Count {
+				return out[i].Count > out[j].Count
+			}
+			return out[i].Name < out[j].Name
+		})
+		return out
+	}
+
+	verdicts := toSorted(verdictCounts)
+	states := toSorted(stateCounts)
+	cats := toSorted(categoryCounts)
+
+	var md strings.Builder
+	fmt.Fprintf(&md, "# DiffOtter Workspace Digest (%s)\n\n", displayWS)
+	fmt.Fprintf(&md, "- Repositories: %d\n- Snapshots: %d\n- Runs: %d\n", len(repos), totalSnaps, totalRuns)
+	fmt.Fprintf(&md, "- Active findings: %d (suppressed: %d)\n", totalFindings, suppressed)
+	fmt.Fprintf(&md, "- Dispositions: open=%d, accepted=%d, dismissed=%d, resolved=%d\n", openF, acceptedF, dismissedF, resolvedF)
+	if acceptanceRate != nil {
+		fmt.Fprintf(&md, "- Actionable ratio (accepted+resolved / triaged): %.0f%%\n", *acceptanceRate*100)
+	}
+	fmt.Fprintf(&md, "- Learned rules: %d proposed, %d approved\n", proposedRules, approvedRules)
+	if len(cats) > 0 {
+		md.WriteString("\n## Top Finding Categories\n")
+		for i, c := range cats {
+			if i >= 5 {
+				break
+			}
+			fmt.Fprintf(&md, "- %s: %d\n", c.Name, c.Count)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, WorkspaceDigest{
+		Workspace:            displayWS,
+		GeneratedAt:          time.Now().UTC(),
+		TotalRepositories:    len(repos),
+		TotalSnapshots:       totalSnaps,
+		TotalRuns:            totalRuns,
+		TotalFindings:        totalFindings,
+		SuppressedFindings:   suppressed,
+		OpenFindings:         openF,
+		AcceptedFindings:     acceptedF,
+		DismissedFindings:    dismissedF,
+		ResolvedFindings:     resolvedF,
+		AcceptanceRate:       acceptanceRate,
+		LearnedRulesProposed: proposedRules,
+		LearnedRulesApproved: approvedRules,
+		VerdictBreakdown:     verdicts,
+		StateBreakdown:       states,
+		TopCategories:        cats,
+		MarkdownSummary:      md.String(),
+	})
+}
+
+func toAPILearnedRule(lr *store.LearnedRule) *LearnedRule {
+	return &LearnedRule{
+		ID:              string(lr.ID),
+		WorkspaceID:     string(lr.WorkspaceID),
+		RepositoryID:    string(lr.RepositoryID),
+		Category:        lr.Category,
+		PathPattern:     lr.PathPattern,
+		Reason:          lr.Reason,
+		Status:          lr.Status,
+		SourceFindingID: string(lr.SourceFindingID),
+		ProposedBy:      lr.ProposedBy,
+		ReviewedBy:      lr.ReviewedBy,
+		CreatedAt:       lr.CreatedAt,
+		UpdatedAt:       lr.UpdatedAt,
+	}
+}
+
+func (s *Server) handleListLearnedRules(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	if workspace == "" {
+		workspace = s.resolveWorkspace(r.Context(), s.meta.Workspace)
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeJSON(w, http.StatusOK, LearnedRuleList{Rules: []*LearnedRule{}, Count: 0})
+		return
+	}
+	stored, err := ws.ListLearnedRules(r.Context(), store.ID(workspace))
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list learned rules: %v", err)))
+		return
+	}
+	out := make([]*LearnedRule, 0, len(stored))
+	for _, lr := range stored {
+		out = append(out, toAPILearnedRule(lr))
+	}
+	writeJSON(w, http.StatusOK, LearnedRuleList{Rules: out, Count: len(out)})
+}
+
+func (s *Server) handleCreateLearnedRule(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	if workspace == "" {
+		workspace = s.resolveWorkspace(r.Context(), s.meta.Workspace)
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support learned rules"))
+		return
+	}
+	var req struct {
+		RepositoryID    string `json:"repositoryId"`
+		Category        string `json:"category"`
+		PathPattern     string `json:"pathPattern"`
+		Reason          string `json:"reason"`
+		SourceFindingID string `json:"sourceFindingId"`
+		ProposedBy      string `json:"proposedBy"`
+	}
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	cat := strings.TrimSpace(req.Category)
+	reason := strings.TrimSpace(req.Reason)
+	if cat == "" || reason == "" {
+		writeProblem(w, InvalidInput(routeOf(r), "category and reason are required"))
+		return
+	}
+	created, err := ws.CreateLearnedRule(r.Context(), &store.LearnedRule{
+		WorkspaceID:     store.ID(workspace),
+		RepositoryID:    store.ID(strings.TrimSpace(req.RepositoryID)),
+		Category:        cat,
+		PathPattern:     strings.TrimSpace(req.PathPattern),
+		Reason:          reason,
+		Status:          store.LearnedRuleProposed,
+		SourceFindingID: store.ID(strings.TrimSpace(req.SourceFindingID)),
+		ProposedBy:      strings.TrimSpace(req.ProposedBy),
+	})
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("create learned rule: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusCreated, toAPILearnedRule(created))
+}
+
+func (s *Server) handleUpdateLearnedRule(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support learned rules"))
+		return
+	}
+	ruleID := pathValue(r, "ruleId")
+	existing, err := ws.GetLearnedRule(r.Context(), store.ID(ruleID))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("learned rule %q not found", ruleID)))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get learned rule: %v", err)))
+		return
+	}
+	if workspace != "" && string(existing.WorkspaceID) != workspace {
+		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to learned rule %q", ruleID)))
+		return
+	}
+	var req struct {
+		Status     string `json:"status"`
+		ReviewedBy string `json:"reviewedBy"`
+	}
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	status := strings.TrimSpace(req.Status)
+	if !store.ValidLearnedRuleStatus(status) {
+		writeProblem(w, InvalidInput(routeOf(r), "status must be proposed, approved, or revoked"))
+		return
+	}
+	updated, err := ws.UpdateLearnedRuleStatus(r.Context(), existing.ID, status, strings.TrimSpace(req.ReviewedBy))
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("update learned rule: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPILearnedRule(updated))
+}
+
+func (s *Server) handleExplainPolicy(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req PolicyExplainRequest
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	resp := PolicyExplainResponse{
+		Valid:                 true,
+		FailOn:                "none",
+		FailOnSource:          "built-in",
+		Layers:                []PolicyLayerSummaryDTO{},
+		EffectiveSuppressions: []PolicyRuleProvDTO{},
+		Errors:                []string{},
+	}
+	layers := make([]policy.PolicyLayer, 0, len(req.Layers))
+	for i, input := range req.Layers {
+		if strings.TrimSpace(input.PolicyJSON) == "" {
+			continue
+		}
+		p, err := policy.Parse([]byte(input.PolicyJSON))
+		if err != nil {
+			resp.Valid = false
+			resp.Errors = append(resp.Errors, fmt.Sprintf("layer[%d] (%s): %v", i, input.Scope, err))
+			continue
+		}
+		layers = append(layers, policy.PolicyLayer{
+			Scope:  input.Scope,
+			Source: input.Source,
+			Policy: p,
+		})
+	}
+	if !resp.Valid {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	exp := policy.ResolveHierarchy(layers...)
+	resp.EffectiveRevision = exp.EffectiveRevision
+	resp.FailOn = exp.FailOn
+	resp.FailOnSource = exp.FailOnSource
+	for _, l := range exp.Layers {
+		resp.Layers = append(resp.Layers, PolicyLayerSummaryDTO{
+			Scope:            l.Scope,
+			Source:           l.Source,
+			FailOn:           l.FailOn,
+			SuppressionCount: l.SuppressionCount,
+			Revision:         l.Revision,
+		})
+	}
+	for _, sr := range exp.EffectiveSuppressions {
+		resp.EffectiveSuppressions = append(resp.EffectiveSuppressions, PolicyRuleProvDTO{
+			Category: sr.Category,
+			Path:     sr.Path,
+			Reason:   sr.Reason,
+			Scope:    sr.Scope,
+			Source:   sr.Source,
+		})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handlePilotCompare(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	defer func() { _ = r.Body.Close() }()
+	const maxPilotBodyBytes = 2 * 1024 * 1024
+	var req PilotCompareRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxPilotBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("invalid pilot compare JSON: %v", err)))
+		return
+	}
+	named := make([]pilot.NamedLedger, 0, len(req.Ledgers))
+	for _, l := range req.Ledgers {
+		if strings.TrimSpace(l.Content) == "" {
+			continue
+		}
+		named = append(named, pilot.NamedLedger{Name: l.Name, Content: l.Content})
+	}
+	report, err := pilot.CompareLedgers(named)
+	if err != nil {
+		writeProblem(w, InvalidInput(routeOf(r), err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) handleReviewPatch(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	defer func() { _ = r.Body.Close() }()
+	const maxPatchBodyBytes = 512 * 1024
+	var req PatchReviewRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxPatchBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("invalid patch review JSON: %v", err)))
+		return
+	}
+	if strings.TrimSpace(req.Patch) == "" {
+		writeProblem(w, InvalidInput(routeOf(r), "patch text is required"))
+		return
+	}
+	var activePolicy *policy.Policy
+	policySource := "built-in"
+	if strings.TrimSpace(req.PolicyJSON) != "" {
+		parsedPolicy, err := policy.Parse([]byte(req.PolicyJSON))
+		if err != nil {
+			writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("invalid policy JSON: %v", err)))
+			return
+		}
+		activePolicy = parsedPolicy
+		policySource = "inline"
+	}
+
+	patchBytes := []byte(req.Patch)
+	if !strings.HasSuffix(req.Patch, "\n") {
+		patchBytes = append(patchBytes, '\n')
+	}
+	sum := sha256.Sum256(patchBytes)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	parsed := patch.Parse(patchBytes)
+	snap := &snapshot.Snapshot{
+		Source:      "workbench",
+		Mode:        snapshot.ModeWorkingTree,
+		Base:        "workbench-base",
+		Head:        "workbench-head",
+		PatchDigest: digest,
+		Complete:    true,
+		Patch:       patchBytes,
+	}
+	for _, f := range parsed {
+		path := f.Path
+		status := snapshot.FileModified
+		switch {
+		case f.Binary && path == "":
+			continue
+		case path == "":
+			path = f.OldPath
+			status = snapshot.FileDeleted
+		case f.OldPath == "":
+			status = snapshot.FileAdded
+		case f.OldPath != path:
+			status = snapshot.FileRenamed
+		}
+		snap.Files = append(snap.Files, snapshot.File{
+			Path:       path,
+			OldPath:    f.OldPath,
+			Status:     status,
+			Added:      len(f.Added),
+			Deleted:    f.Deleted,
+			Binary:     f.Binary,
+			Skipped:    f.Binary,
+			SkipReason: binaryReason(f.Binary),
+		})
+	}
+
+	result := engine.Run(r.Context(), snap, engine.Options{
+		Policy:       activePolicy,
+		PolicySource: policySource,
+	})
+	sumFindings := make([]engine.SummaryFinding, 0, len(result.Findings)+len(result.Suppressed))
+	for _, f := range result.Findings {
+		p := ""
+		if len(f.Evidence) > 0 {
+			p = f.Evidence[0].Path
+		}
+		sumFindings = append(sumFindings, engine.SummaryFinding{Severity: f.Severity, Category: f.Category, Path: p})
+	}
+	for _, sf := range result.Suppressed {
+		p := ""
+		if len(sf.Finding.Evidence) > 0 {
+			p = sf.Finding.Evidence[0].Path
+		}
+		sumFindings = append(sumFindings, engine.SummaryFinding{Severity: sf.Finding.Severity, Category: sf.Finding.Category, Path: p, Suppressed: true})
+	}
+	engSummary := engine.SummarizeSnapshot(result.RunID, true, parsed, sumFindings)
+	signals := make([]RiskSignalDTO, 0, len(engSummary.RiskSignals))
+	for _, sig := range engSummary.RiskSignals {
+		signals = append(signals, RiskSignalDTO{Kind: sig.Kind, Severity: sig.Severity, Title: sig.Title, Detail: sig.Detail})
+	}
+	subsystems := make([]SubsystemGroupDTO, 0, len(engSummary.Subsystems))
+	for _, g := range engSummary.Subsystems {
+		subsystems = append(subsystems, SubsystemGroupDTO{Name: g.Name, Files: g.Files, Added: g.Added, Deleted: g.Deleted, FindingCount: g.FindingCount})
+	}
+	sarifBytes, err := review.RenderSARIF(result, s.meta.Version)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("render sarif: %v", err)))
+		return
+	}
+	storeSnap := &store.Snapshot{
+		ID:          store.ID(result.RunID),
+		Mode:        snap.Mode,
+		Base:        snap.Base,
+		Head:        snap.Head,
+		PatchDigest: digest,
+		Patch:       patchBytes,
+		Complete:    true,
+	}
+	writeJSON(w, http.StatusOK, PatchReviewResponse{
+		Diff: buildSnapshotDiff(storeSnap),
+		Summary: SnapshotSummaryResponse{
+			SnapshotID:         engSummary.SnapshotID,
+			RiskLevel:          engSummary.RiskLevel,
+			RiskScore:          engSummary.RiskScore,
+			RiskSignals:        signals,
+			Subsystems:         subsystems,
+			TestFilesChanged:   engSummary.TestFilesChanged,
+			CodeFilesChanged:   engSummary.CodeFilesChanged,
+			TotalAdded:         engSummary.TotalAdded,
+			TotalDeleted:       engSummary.TotalDeleted,
+			Walkthrough:        engSummary.Walkthrough,
+			PriorReviewedFiles: []PriorReviewedFile{},
+		},
+		Result:   result,
+		SARIF:    string(sarifBytes),
+		Markdown: review.RenderMarkdown(result),
+		Prompt:   review.RenderAgentPrompt(result, patchBytes),
+	})
+}
+
+func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	run, snap, _, prob := s.authorizeRun(r, pathValue(r, "runId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "sarif"
+	}
+	switch format {
+	case "sarif", "markdown", "json", "prompt":
+	default:
+		writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("unsupported export format %q (want sarif, markdown, json, or prompt)", format)))
+		return
+	}
+	stored, err := s.store.ListFindings(r.Context(), run.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list findings: %v", err)))
+		return
+	}
+	res := review.Result{
+		SchemaVersion:  review.SchemaVersion,
+		RunID:          string(run.ID),
+		Snapshot:       snapshot.Ref{Source: "diffotter", Mode: snap.Mode, Base: snap.Base, Head: snap.Head, PatchDigest: snap.PatchDigest},
+		State:          run.State,
+		Verdict:        run.Verdict,
+		PolicyRevision: run.PolicyRevision,
+		PolicySource:   run.PolicySource,
+		Findings:       []review.Finding{},
+		Publication:    review.Publication{State: review.PublicationNotRequested},
+	}
+	if res.Snapshot.Mode == "" {
+		res.Snapshot.Mode = snapshot.ModeBase
+	}
+	if run.Coverage != nil {
+		res.Coverage = *run.Coverage
+	}
+	if len(run.IncompleteReasons) > 0 {
+		res.IncompleteReasons = append([]string(nil), run.IncompleteReasons...)
+	}
+	for _, f := range stored {
+		rf := review.Finding{
+			ID:       string(f.ID),
+			Severity: f.Severity,
+			Category: f.Category,
+			Message:  f.Message,
+			Evidence: f.Evidence,
+		}
+		if f.Suppressed {
+			reason := f.SuppressionReason
+			if reason == "" {
+				reason = "suppressed by policy"
+			}
+			res.Suppressed = append(res.Suppressed, review.SuppressedFinding{Finding: rf, Reason: reason})
+		} else {
+			res.Findings = append(res.Findings, rf)
+		}
+	}
+	safeID := strings.Map(func(c rune) rune {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			return c
+		}
+		return '_'
+	}, string(run.ID))
+
+	s.metaMu.RLock()
+	ver := s.meta.Version
+	s.metaMu.RUnlock()
+
+	switch format {
+	case "sarif":
+		raw, err := review.RenderSARIF(res, ver)
+		if err != nil {
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("render sarif: %v", err)))
+			return
+		}
+		w.Header().Set("Content-Type", "application/sarif+json; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="diffotter-%s.sarif.json"`, safeID))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
+	case "markdown":
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="diffotter-%s.md"`, safeID))
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, review.RenderMarkdown(res))
+	case "json":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="diffotter-%s.json"`, safeID))
+		w.WriteHeader(http.StatusOK)
+		_ = review.EncodeJSON(w, res)
+	case "prompt":
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="diffotter-%s-prompt.md"`, safeID))
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, review.RenderAgentPrompt(res, snap.Patch))
+	}
+}
+
+func (s *Server) handleListDeliveries(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	dl, ok := s.store.(deliveryLister)
+	if !ok {
+		writeJSON(w, http.StatusOK, DeliveryList{Deliveries: []*DeliveryInfo{}, Count: 0})
+		return
+	}
+	stored, err := dl.ListDeliveries(r.Context())
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list deliveries: %v", err)))
+		return
+	}
+	stateFilter := strings.TrimSpace(r.URL.Query().Get("workState"))
+	// Newest first, capped at 50 rows; never expose raw webhook payload bodies.
+	items := make([]*DeliveryInfo, 0, min(len(stored), 50))
+	for i := len(stored) - 1; i >= 0 && len(items) < 50; i-- {
+		d := stored[i]
+		if stateFilter != "" && string(d.WorkState) != stateFilter {
+			continue
+		}
+		items = append(items, &DeliveryInfo{
+			ID:         string(d.ID),
+			Event:      d.Event,
+			DeliveryID: d.DeliveryID,
+			WorkState:  string(d.WorkState),
+			Attempts:   d.Attempts,
+			LastError:  d.LastError,
+			ClaimedAt:  d.ClaimedAt,
+			CreatedAt:  d.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, DeliveryList{Deliveries: items, Count: len(items)})
+}
+
+func (s *Server) handleUpdateRepository(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	updater, ok := s.store.(repoPublishUpdater)
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support updating repository settings"))
+		return
+	}
+	owner := pathValue(r, "owner")
+	name := pathValue(r, "repo")
+	repo, err := s.store.FindRepository(r.Context(), owner, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("repository %s/%s not found", owner, name)))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
+		return
+	}
+	if workspace != "" && string(repo.WorkspaceID) != workspace {
+		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+		return
+	}
+	var req RepositoryUpdateRequest
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	updated, err := updater.SetRepositoryPublishEnabled(r.Context(), repo.ID, req.PublishEnabled)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("update repository: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPIRepository(updated))
+}
+
+func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	ws, ok := s.workspaceStore()
+	if !ok {
+		writeProblem(w, internalServerError(routeOf(r), "configured store does not support publishing"))
+		return
+	}
+	run, snap, repo, prob := s.authorizeRun(r, pathValue(r, "runId"), workspace)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	var req PublishRunRequest
+	if prob := decodeJSONBody(r, &req); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	mode := strings.TrimSpace(req.Mode)
+	if mode != "advisory_check" && mode != "review_comment" {
+		writeProblem(w, InvalidInput(routeOf(r), "mode must be advisory_check or review_comment"))
+		return
+	}
+	if !s.publishGloballyEnabled || !repo.PublishEnabled {
+		writeProblem(w, Conflict(routeOf(r), "GitHub publishing is disabled (shadow mode): requires both global DIFFOTTER_PUBLISH_ENABLED=true and repository opt-in"))
+		return
+	}
+	if s.github == nil {
+		writeProblem(w, Conflict(routeOf(r), "GitHub publisher client is not configured"))
+		return
+	}
+	if !snap.Complete || run.State != review.StateCompleted {
+		writeProblem(w, Conflict(routeOf(r), fmt.Sprintf("cannot publish snapshot complete=%t and run state=%s", snap.Complete, run.State)))
+		return
+	}
+	if strings.TrimSpace(req.ConfirmHeadSHA) != snap.Head {
+		writeProblem(w, Conflict(routeOf(r), fmt.Sprintf("confirmHeadSha does not match snapshot head %s", snap.Head)))
+		return
+	}
+	inst, err := s.store.GetInstallation(r.Context(), repo.InstallationID)
+	if err != nil {
+		writeProblem(w, Conflict(routeOf(r), "installation metadata unavailable for publish permission check"))
+		return
+	}
+	gate := github.PublishGate{
+		GlobalEnabled: s.publishGloballyEnabled,
+		RepoEnabled:   repo.PublishEnabled,
+		Permissions:   inst.Permissions,
+	}
+	findings, err := s.store.ListFindings(r.Context(), run.ID)
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list findings: %v", err)))
+		return
+	}
+	var body strings.Builder
+	var comments []github.PullReviewComment
+	fmt.Fprintf(&body, "DiffOtter review for %s PR #%d (head %s)\n", repo.FullName, snap.PullRequestNumber, snap.Head[:min(12, len(snap.Head))])
+	fmt.Fprintf(&body, "State: %s | Verdict: %s | Policy: %s\n", run.State, run.Verdict, run.PolicyRevision)
+	for _, f := range findings {
+		if f.Suppressed || f.Disposition == store.DispositionDismissed {
+			continue
+		}
+		if len(f.Evidence) > 0 && f.Evidence[0].StartLine > 0 {
+			ev := f.Evidence[0]
+			side := "RIGHT"
+			if ev.Side == review.SideOld {
+				side = "LEFT"
+			}
+			comments = append(comments, github.PullReviewComment{
+				Path: ev.Path,
+				Line: ev.StartLine,
+				Side: side,
+				Body: fmt.Sprintf("[%s] %s: %s", f.Severity, f.Category, f.Message),
+			})
+		}
+		fmt.Fprintf(&body, "- [%s] %s: %s\n", f.Severity, f.Category, f.Message)
+	}
+	var outcome *github.PublishOutcome
+	if mode == "advisory_check" {
+		conclusion := "success"
+		if run.Verdict == review.VerdictNeedsAttention {
+			conclusion = "neutral"
+		}
+		outcome, err = s.github.ReconcileCheckRun(
+			r.Context(), gate, repo.InstallationID, repo.Owner, repo.Name, int(snap.PullRequestNumber),
+			string(run.ID), snap.Head, "DiffOtter", fmt.Sprintf("DiffOtter: %s", run.Verdict), body.String(), conclusion,
+		)
+	} else {
+		outcome, err = s.github.ReconcilePullReview(
+			r.Context(), gate, repo.InstallationID, repo.Owner, repo.Name, int(snap.PullRequestNumber),
+			string(run.ID), snap.Head, body.String(), comments,
+		)
+	}
+	if err != nil {
+		if errors.Is(err, github.ErrPublishDisabled) || errors.Is(err, github.ErrMissingWritePermission) || errors.Is(err, github.ErrHeadSuperseded) {
+			writeProblem(w, Conflict(routeOf(r), err.Error()))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("publish to github: %v", err)))
+		return
+	}
+	intent, err := ws.CreatePublishIntent(r.Context(), &store.PublishIntent{
+		RunID:       run.ID,
+		SnapshotID:  snap.ID,
+		HeadSHA:     snap.Head,
+		Mode:        mode,
+		State:       "published",
+		SummaryBody: body.String(),
+		InlineCount: len(comments),
+		Actor:       strings.TrimSpace(req.Actor),
+		ExternalID:  outcome.ExternalID,
+		ExternalURL: outcome.URL,
+		Reconciled:  outcome.Reconciled,
+	})
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("record publish intent: %v", err)))
+		return
+	}
+	writeJSON(w, http.StatusCreated, toAPIPublishIntent(intent))
+}
+
+func (s *Server) handleLocalRefresh(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	s.metaMu.RLock()
+	isLocal := s.meta.Mode == "local"
+	s.metaMu.RUnlock()
+	mem, ok := s.store.(*MemStore)
+	if !ok || !isLocal {
+		writeProblem(w, Conflict(routeOf(r), "local re-capture is available only in --local mode"))
+		return
+	}
+	var req LocalRefreshRequest
+	if r.ContentLength > 0 {
+		if prob := decodeJSONBody(r, &req); prob != nil {
+			writeProblem(w, prob)
+			return
+		}
+	}
+	mem.mu.RLock()
+	mode := mem.localOpts.Mode
+	baseRef := mem.localOpts.BaseRef
+	mem.mu.RUnlock()
+	if strings.TrimSpace(req.Mode) != "" {
+		nextMode := snapshot.Mode(strings.TrimSpace(req.Mode))
+		if !nextMode.Valid() {
+			writeProblem(w, InvalidInput(routeOf(r), "mode must be working_tree, staged, or base"))
+			return
+		}
+		mode = nextMode
+	}
+	if strings.TrimSpace(req.BaseRef) != "" {
+		baseRef = strings.TrimSpace(req.BaseRef)
+	}
+	if mode == snapshot.ModeBase && strings.TrimSpace(baseRef) == "" {
+		writeProblem(w, InvalidInput(routeOf(r), "baseRef is required when mode is base"))
+		return
+	}
+	snap, run, err := mem.RefreshLocalWithOpts(mode, baseRef)
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidInput) {
+			writeProblem(w, InvalidInput(routeOf(r), err.Error()))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("refresh local checkout: %v", err)))
+		return
+	}
+	s.metaMu.Lock()
+	s.meta.LocalMode = string(mode)
+	if mode == snapshot.ModeBase {
+		s.meta.LocalBaseRef = baseRef
+	} else {
+		s.meta.LocalBaseRef = ""
+	}
+	s.metaMu.Unlock()
+	writeJSON(w, http.StatusOK, LocalRefreshResponse{
+		SnapshotID:  string(snap.ID),
+		RunID:       string(run.ID),
+		PatchDigest: snap.PatchDigest,
+		Complete:    snap.Complete,
+		Mode:        string(mode),
+		BaseRef:     baseRef,
+	})
+}

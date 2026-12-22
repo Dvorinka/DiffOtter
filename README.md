@@ -1,32 +1,114 @@
 # DiffOtter
 
-DiffOtter is a proposed open-source code review project. Its first goal is to make the daily GitHub review workflow easier to scan and act on, with a local CLI that understands the same snapshots, findings, and rules.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/diffotter-logo-dark.svg">
-  <img src="assets/diffotter-logo.svg" alt="" width="360">
+  <img src="assets/diffotter-logo.svg" alt="DiffOtter" width="320">
 </picture>
 
-DiffOtter is in planning. The repository holds the product specifications, development roadmap, and approved logo kit.
+DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v0.7.0), and an embedded React 19 Review Desk web UI.
 
-## Project documents
+- **100% open source, never paid:** Apache-2.0 licensed, self-hosted and local-first, with zero paid tiers, zero hosted lock-in, and zero paid API requirements (optional local/self-hosted open-weight models via Ollama, vLLM, or llama.cpp over OpenAI-compatible HTTP).
+- **Offline by default:** zero outbound source egress unless you explicitly opt in to a local/self-hosted OpenAI-compatible endpoint or GitHub App credentials.
+- **Evidence-linked findings:** every finding is anchored to exact visible lines on the captured commit pair; incomplete captures never read as clean approval.
+- **Shadow-mode safe:** GitHub publishing is disabled by default (`repositories.publish_enabled = false`) and fails closed so Mira remains the sole live publisher during shadow evaluation.
 
-| Document | What it covers |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/review-desk-dark.png">
+  <img src="docs/screenshots/review-desk-light.png" alt="DiffOtter Review Desk showing the whole change as one ribbon of files with findings marked on it, above a syntax-highlighted diff with a finding stitched under its line" width="100%">
+</picture>
+
+## Interface overview
+
+| Review Inbox | Offline Patch Workbench |
 | --- | --- |
-| [Project name](docs/NAMING.md) | Selected name, CLI spelling, and initial collision checks |
-| [Logo kit](assets/README.md) | Light and dark logos, monochrome artwork, favicons, and app icons. [Download ZIP](assets/diffotter-logo-kit.zip) |
-| [Product requirements](docs/PRODUCT.md) | Daily workflows, priorities, and measurable ease-of-use requirements |
-| [Competitive research](docs/COMPETITORS.md) | Mira, Kodus, CodeRabbit, Greptile, Qodo, Macroscope, and adjacent alternatives |
-| [Roadmap](docs/ROADMAP.md) | Implementation sequence, milestones, estimates, dependencies, and exit gates |
-| [Architecture](docs/ARCHITECTURE.md) | Data boundaries, review pipeline, result format, and proposed API |
-| [GitHub integration spec](docs/GITHUB.md) | Setup, permissions, lifecycle events, publishing, and failure handling |
-| [CLI specification](docs/CLI.md) | Command behavior, review scopes, output, and acceptance tests |
-| [Evaluation plan](docs/EVALUATION.md) | Quality, usability, latency, cost, and migration benchmarks |
-| [Deployment and operations plan](docs/OPERATIONS.md) | Self-hosting, privacy, failure recovery, and upgrades |
-| [Contribution and release plan](CONTRIBUTING.md) | Proposed open-source license, provenance, community process, and releases |
+| ![DiffOtter Review Inbox grouped by who acts next: needs you, waiting on the machine, settled](docs/screenshots/inbox-overview-light.png) | ![DiffOtter Patch Workbench analyzing a Go AST preset offline with its findings marked on the file ribbon](docs/screenshots/patch-workbench-light.png) |
 
-The recommended first implementation pins a local Git snapshot and produces a versioned review result. Then integrate one GitHub repository in shadow mode alongside Mira. Add publishing after review quality, delivery reliability, and rollback have been tested. [Roadmap](docs/ROADMAP.md)
+![The Review Desk on a phone: reading a file, deciding a finding by swiping its card, and the files as a river](docs/screenshots/review-desk-phone.png)
 
-## License
+## Quickstart (30 seconds)
+
+Requires Go (see [go.mod](go.mod)) and Git. Build from source:
+
+```sh
+go build -o bin/diffotter ./cmd/diffotter
+bin/diffotter init                           # generate & validate .diffotter.json (standard or strict preset)
+bin/diffotter config validate
+bin/diffotter review --staged --format text   # offline deterministic + Go AST + file-aware checks
+bin/diffotter review --staged --format prompt # prompt-injection-safe remediation brief for coding agents
+bin/diffotter review --base main --format sarif > diffotter.sarif
+```
+
+Launch the embedded web UI directly from the single binary (no separate Node server needed at runtime):
+
+```sh
+bin/diffotter ui --local --listen 127.0.0.1:8080  # review your working tree, staged changes, or merge-base live
+bin/diffotter ui --demo --listen 127.0.0.1:8080   # explore all 9 inbox states with synthetic sample data
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"    # apply embedded Postgres migrations (0001..0009)
+bin/diffotter api serve --dsn "$DIFFOTTER_DSN"  # Postgres-backed API and Review Desk (add --auto-migrate if desired)
+bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
+bin/diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d # dry-run default; add --apply to delete
+```
+
+Key UI capabilities:
+- **Review Inbox:** snapshots grouped by who acts next with PR titles, authors, branches, and GitHub links, each with its outcome written as a sentence, mini-ribbons loaded from `/pulls` without an N*3 waterfall, silent 4s polling on pending runs, a quick peek (`Space`), Card / Compact rows, keyboard triage (`j`/`k`/`Enter`/`r`), and a `/` or `Cmd+K` jump palette.
+- **Review Desk:** the current, a ribbon with one segment per file sized by lines changed, filled as you read and hatched where nothing was checked, with every finding marked in place. Per-file continuity highlights unchanged prior-reviewed files (`Carry over unchanged`) and changed files. Unified and split diffs with syntax and intraline highlighting, in-file search, collapse-all hunks (multi-hunk files), findings stitched under their line with `Accept` / `Dismiss` / `Resolve` and `Copy fix prompt`, a deck that shows one finding at a time (swipe or arrow keys, with undo), a phone layout built for one thumb, links to a file or finding, focus mode, an interactive change flow diagram, notes, a 4-gate Publish preview sheet, and authenticated SARIF / Markdown / JSON / Agent prompt downloads.
+- **Patch Workbench:** stateless offline playground (`POST /v1/review/patch`) with 4 curated presets (`Go service`, `CI and Docker`, `Web and SQL`, `Python and CORS`), `.patch`/`.diff` upload, optional inline policy JSON, live Change Flow map, and Markdown/SARIF/JSON/Agent prompt downloads.
+- **Digest, Installations, Policy & Pilot Lab:** workspace rollup of runs and decisions, GitHub App permission health, per-repo publish opt-in toggles, redacted recent webhook deliveries, a copyable least-privilege GitHub App manifest, strict v1 policy validator + hierarchy waterfall + opt-in learned rules, an in-browser paired ledger comparator backed by `internal/pilot`, and a Riverbed Sign-in screen when `DIFFOTTER_API_TOKEN` is set.
+
+## Native offline analyzers (22 checks)
+
+All 22 built-in checks execute locally inside the Go binary with zero network egress and zero model spend:
+
+| Scope | Checks covered |
+| --- | --- |
+| `line` | Merge conflict markers, core secret literals & PEM keys, extended package/VCS tokens & non-loopback URL passwords, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
+| `go-ast` | `defer` inside loops, SQL string concatenation / `fmt.Sprintf`, `http.Client{}` / `http.ListenAndServe` without timeout, empty `if err != nil {}` branches, `context.Background()`/`TODO()` inside request handlers, `time.After()` inside loops, unchecked `rows.Err()` after `rows.Next()` (Go stdlib `go/parser` + `go/ast`) |
+| `workflow` | Unpinned GitHub Actions `uses:` references, PR/issue/comment expression injection in `run:` blocks |
+| `dockerfile` | `:latest` base images, `USER root`, piped remote script execution (`curl|sh`) |
+| `sql` | Destructive up-only migration statements (`DROP TABLE`, `TRUNCATE`, unfiltered `DELETE`), ignoring `-- +goose Down` |
+| `js-ts` | `eval()`, `new Function()`, raw `innerHTML` assignment, shell `exec` template interpolation |
+| `python` | `subprocess` with `shell=True`, unsafe `yaml.load()`, `pickle.load()`/`loads()`, bare `except:` blocks |
+| `http` | Wildcard CORS `Access-Control-Allow-Origin: *` combined with credentials enabled |
+
+## GitHub Actions CI & SARIF 2.1.0
+
+```yaml
+- name: Run DiffOtter review
+  run: |
+    ./diffotter review --base origin/${{ github.base_ref }} --format sarif > diffotter.sarif
+
+- name: Upload SARIF report
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: diffotter.sarif
+```
+
+`diffotter review` exits `0` below threshold, `1` when active findings meet or exceed `--fail-on`, `2` on invalid input/policy, and `3` on incomplete capture or provider failure.
+
+## Self-hosting with Docker Compose
+
+Containerized artifacts live in [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), and [.env.example](.env.example):
+
+```sh
+cp .env.example .env
+docker compose up --build
+```
+
+The default stack serves Postgres 17 plus the API and embedded Review Desk (`diffotter api serve --auto-migrate`). Add `--profile shadow` to include webhook ingress and the continuous worker (`worker --watch --auto-migrate`). Generate a CycloneDX 1.5 SBOM with `just sbom`. Release builds are configured in [.github/workflows/release.yml](.github/workflows/release.yml) for `v*.*.*` tags (`linux`, `darwin`, `windows`, CycloneDX SBOM, plus `SHA256SUMS`).
+
+## Documentation & community
+
+| Document | Purpose |
+| --- | --- |
+| [Project map](docs/PROJECT_MAP.md) | Package layout, data flows, and test ownership |
+| [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
+| [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, and shadow-mode boundaries |
+| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations, integration tests, and troubleshooting |
+| [GitHub integration](docs/GITHUB.md) | Webhook lifecycle, permissions, and gated publishing |
+| [Roadmap](docs/ROADMAP.md) & [Handoff](docs/HANDOFF.md) | Release gates and continuation state |
+| [Evaluation](docs/EVALUATION.md) & [Competitors](docs/COMPETITORS.md) | Offline eval manifests, pilot harness, and benchmarks |
+| [Contributing](CONTRIBUTING.md) & [Code of Conduct](CODE_OF_CONDUCT.md) | Development workflow, checks, and community standards |
+| [Security Policy](SECURITY.md) & [Changelog](CHANGELOG.md) | Private reporting, zero-egress boundaries, and release notes |
+| [Brand kit](assets/README.md) & [Naming](docs/NAMING.md) | Approved DiffOtter artwork, icons, and usage rules |
 
 DiffOtter is published under the [Apache License 2.0](LICENSE).

@@ -1,36 +1,151 @@
 # Deployment and operations
 
-## Local workflow requirements
+## Source checkout
 
-Provide published binaries and source-build instructions once the CLI exists. The local snapshot workflow works without an account. Document which commands stay offline, which connect only to a chosen server, and which transmit review context to a configured provider. Normal review commands preserve the checkout and index. Machine-readable output exposes empty, partial, and incompatible snapshots, including unsupported Git patch types.
+Use the Go version in [go.mod](../go.mod), Git, and `just` with `golangci-lint` for the standard gate. PostgreSQL and `psql` are needed only for the DB workflow. The synthetic webhook replay below also uses Python 3.
 
-Provide a reproducible synthetic patch and debug checklist for first-time users. Use path scopes to keep oversized changes reviewable and identify skipped files explicitly in all export formats.
+```sh
+just --list
+just check
+just build
+bin/diffotter version --format json
+bin/diffotter doctor --format json
+```
 
-## Planned self-host procedures
+Local review defaults to offline. `doctor --online` sends a connection probe without an HTTP request or credentials. Capture leaves the checkout and index intact. For a surprising result, inspect selector, base/head and patch digest, then state, verdict, coverage and reasons, then evidence anchors. See [CLI](CLI.md) for outputs and return codes.
 
-| Phase | Operator procedure | Evidence |
+## Postgres schema and test databases
+
+Set shell variable `DIFFOTTER_DSN` to an isolated database's libpq connection string. The application takes this value through `--dsn`. It does not read `DIFFOTTER_DSN` automatically. Keep passwords in an operator-managed credential mechanism such as a private password file, because command arguments can be inspected on the host.
+
+On an **empty disposable database**, apply the Up sections of all migrations in filename order. This example applies them in a single transaction using `psql`. Plain `psql -f` on a full migration would execute both directions. The example creates no goose migration records. For tracked environments use an operator-controlled goose workflow, and inspect its revision ledger before running any migration.
+
+```sh
+(
+  set -eu
+  : "${DIFFOTTER_DSN:?set a disposable Postgres DSN}"
+  schema_sql=$(mktemp)
+  trap 'rm -f "$schema_sql"' EXIT
+  for migration in internal/store/migrations/*.sql; do
+    awk '/^-- [+]goose Up$/{up=1; next} /^-- [+]goose Down$/{exit} up' "$migration"
+  done > "$schema_sql"
+  psql -X -v ON_ERROR_STOP=1 --single-transaction -d "$DIFFOTTER_DSN" -f "$schema_sql"
+  psql -X -v ON_ERROR_STOP=1 -d "$DIFFOTTER_DSN" -c '\dt'
+)
+```
+
+The current base schema has 12 tables and reaches `0009_pr_metadata_and_indexes.sql`, which builds on `0008_team_workflows.sql` by adding PR metadata columns (`pr_title`, `pr_author`, `pr_url`, `base_ref`, `head_ref`) and 7 B-tree indexes to `snapshots` and hot query paths. Migrations are embedded via `internal/store/migrations/embed.go` and applied idempotently with `diffotter migrate --dsn "$DIFFOTTER_DSN"` (creating `diffotter_schema_migrations` and auto-baselining pre-migrated raw-SQL schemas) or by passing `--auto-migrate` to `api serve`, `webhook serve`, or `worker`. Verify database health and migration count with `diffotter doctor --dsn "$DIFFOTTER_DSN" --format json`.
+
+For retention hygiene, `diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d` runs in dry-run mode by default; pass `--apply` to remove old terminal deliveries and clear patch bytes on superseded/canceled snapshots while preserving metadata, findings, and audit history. Rehearse backup/restore parity on disposable databases with `bash scripts/backup_restore_drill.sh`, and generate a CycloneDX 1.5 dependency SBOM with `just sbom`.
+
+Optional API and publication guards:
+- `DIFFOTTER_API_TOKEN`: enables constant-time bearer authentication on `/v1/*` (except `/v1/health` and `/v1/meta`). The embedded web UI shows a Riverbed Sign-in screen on `401` and stores the token in `sessionStorage` only.
+- `DIFFOTTER_PUBLISH_ENABLED`: defaults to `false` (shadow mode). Live publishing (`POST /v1/runs/{runId}/publish`) requires both this global opt-in and per-repository opt-in (`repositories.publish_enabled = TRUE` via `PATCH /v1/repos/{owner}/{repo}`), matching write scopes, and a complete matched snapshot.
+- `DIFFOTTER_PROVIDER_INPUT_COST_PER_1M` / `DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M`: optional pricing inputs for worker token cost calculation; omitted values keep `costKnown: false`.
+
+## Embedded Review Desk UI and Docker Compose
+
+The compiled binary embeds the production React 19 Review Desk (`internal/webui/dist`) built from `web/`:
+
+```sh
+just web-build && just build
+bin/diffotter ui --demo --listen 127.0.0.1:8080   # labeled sample data (all 9 inbox states)
+bin/diffotter ui --local --listen 127.0.0.1:8080  # live local Git checkout capture
+bin/diffotter api serve --dsn "$DIFFOTTER_DSN" --listen 127.0.0.1:8080
+```
+
+For containerized deployment, copy `.env.example` to `.env`, set `POSTGRES_PASSWORD`, and run `docker compose up --build` (add `--profile shadow` to run webhook ingress and the continuous `worker --watch` service alongside Postgres and the API, all with `--auto-migrate`).
+
+### Integration tests
+
+The DB integration suites in `internal/cli/postgres_test.go` and `internal/store/postgres/postgres_test.go` take their control DSN from `DIFFOTTER_TEST_DSN`, falling back to the local development default at `127.0.0.1:5434` (role `diffotter`). Every test creates its own database (`diffotter_test_*`), applies all migration Up sections, and drops the database at cleanup, so tests never share rows and the batch worker never reprocesses another test's deliveries. The control role needs `CREATEDB`. When `DIFFOTTER_TEST_DSN` is set explicitly, an unreachable database fails the test instead of skipping; without it, an unreachable default skips. CI provides a Postgres service and sets `DIFFOTTER_TEST_DSN`, so DB suites run there instead of skipping. On the original development workstation, `pg_lsclusters` identifies `18/alt` at port 5434 for the default. Check before starting any cluster or applying a migration.
+
+```sh
+pg_isready -h 127.0.0.1 -p 5434
+go test ./internal/cli ./internal/store/postgres -count=1 -v
+# or against any disposable instance:
+DIFFOTTER_TEST_DSN="host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres sslmode=disable" \
+  go test ./internal/cli ./internal/store/postgres -count=1 -v
+```
+
+Look for DB test names and `PASS` (not `SKIP`), especially `TestPostgresWebhookAcksAfterPersistence`, `TestWorkerPostgresFetchesPatchAndDetectsStale`, `TestWorkerPostgresLiveStateDraftClosedAndReopen`, `TestWorkerPostgresUninstallCancelsPendingAndStaleReplayDoesNotReactivate`, `TestWorkerPostgresDuplicateHeadAndStaleHeadDoNotDuplicateRuns`, `TestMigrationsEmptySchemaAndUpgrade`, `TestStoreRecordDeliveryConcurrentDuplicate`, `TestStoreDurableClaimConcurrent`, `TestStoreDurableRetryAndDead`, `TestStoreDurableStaleClaimReclaim` and `TestStoreCompleteRunReplacesFindings`. A skipped DB test supplies no DB evidence. Use a fresh or disposable database for operator replay; never the long-lived development database, whose historical deliveries every worker pass reprocesses.
+
+## Run a shadow smoke without GitHub or a model
+
+This replay uses a disposable, migrated DB. It authenticates a synthetic delivery, verifies deduplication, and shows the offline incomplete/pending state through the CLI.
+
+In one terminal, in the project root, set `DIFFOTTER_DSN` as above and run:
+
+```sh
+DIFFOTTER_GITHUB_WEBHOOK_SECRET=diffotter-local-fixture \
+  bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN" --addr 127.0.0.1:8787
+```
+
+In a second terminal with the same DB setting, send a new, then duplicate, signed synthetic delivery:
+
+```sh
+python3 - <<'PY'
+import hashlib
+import hmac
+import json
+import urllib.request
+from uuid import uuid4
+
+body = json.dumps({
+    "action": "opened",
+    "installation": {"id": 99},
+    "repository": {"id": 123, "full_name": "fixture/sandbox"},
+    "pull_request": {
+        "number": 42, "state": "open", "draft": False, "merged": False,
+        "base": {"ref": "main", "sha": "1" * 40},
+        "head": {"ref": "fixture", "sha": "2" * 40},
+    },
+}).encode()
+signature = hmac.new(b"diffotter-local-fixture", body, hashlib.sha256).hexdigest()
+req = urllib.request.Request("http://127.0.0.1:8787/v1/hooks/github", body, {
+    "Content-Type": "application/json",
+    "X-GitHub-Event": "pull_request",
+    "X-GitHub-Delivery": str(uuid4()),
+    "X-Hub-Signature-256": f"sha256={signature}",
+})
+for expected in (202, 200):
+    with urllib.request.urlopen(req, timeout=5) as response:
+        print(response.status, response.read().decode().strip())
+        assert response.status == expected
+PY
+
+env -u DIFFOTTER_GITHUB_APP_ID -u DIFFOTTER_GITHUB_TOKEN -u DIFFOTTER_PROVIDER_MODEL \
+  bin/diffotter worker --dsn "$DIFFOTTER_DSN"
+bin/diffotter snapshots --dsn "$DIFFOTTER_DSN"
+bin/diffotter installations --dsn "$DIFFOTTER_DSN"
+```
+
+Expect one delivery record for the generated ID, an `action=review` worker line with snapshot/run IDs, `complete=false latest=true run=pending` with a reason, and installation 99 in the stored summary. Repeat the worker invocation to compare snapshot/run IDs. Stop the listener with Ctrl-C. Repeat this recipe on a fresh DB when exact aggregate counts matter.
+
+For a file-mode smoke, create a private temporary directory with `mktemp -d` and replace `--dsn "$DIFFOTTER_DSN"` with `--store "$delivery_dir"` in the listener and worker commands. File mode classifies deliveries only. Use the same signed replay and expect the worker line without snapshot/run IDs.
+
+## Egress and operator configuration
+
+| Process | Inputs | Runtime behavior |
 | --- | --- | --- |
-| Provision | Launch the pinned public Compose release with Postgres persistence. Configure public HTTPS, app URL, strict origin, owner access, secrets and retention. Use one test repository | Health/readiness endpoints work. DB migrations recorded. Service advertises exact version |
-| Connect | Declare app permissions, add webhook secret and App key, install on allowed repos, verify one delivery and handle remove/reinstall | Workspace lists selected repository identity and a verified delivery |
-| Shadow | Keep publishing disabled. Select provider and budget. Run a synthetic or approved test PR. Inspect patch completeness, provider costs, and diagnostic logs | Visible result and matching SHA. GitHub has no review publication |
-| Publish | On one pilot repo, activate optional write permission and enable preview/publish. Test re-run, denied cases, outbox reconciliation, and sequence on a new commit | Check and comment outcomes match run IDs. Drafts and superseded jobs surface correctly |
-| Back up | Back up Postgres, configured content storage, and a separately encrypted secret store on a schedule. Verify recovery into isolated environment | Restore identifies counts, current config revision, and known run history. Credentials remain scoped |
-| Upgrade | Read notes and migration status, snapshot state, drain or pause publishing, deploy candidate, verify a pinned smoke PR, then restore policy | Health, migrated schema/read/write, queue drain and backout tested |
-| Offboard | Revoke installation and external provider access, stop queued jobs, export scoped data, delete configured source and retention records | Removal and deletion audit result. Retries cannot reacquire stale access |
+| Ingress | `DIFFOTTER_GITHUB_WEBHOOK_SECRET`, `--store` or `--dsn`, optional listener address and cap | Defaults to loopback HTTP. Use a separately managed HTTPS ingress for real deliveries. Stores signed payloads with source-sensitive metadata |
+| Worker GitHub access | `DIFFOTTER_GITHUB_APP_ID` and `DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE` or `DIFFOTTER_GITHUB_APP_PRIVATE_KEY`. Static `DIFFOTTER_GITHUB_TOKEN` is a fallback when App ID is unset. `DIFFOTTER_GITHUB_API_URL` is an operator-controlled override | App exchanges tokens and worker reads PR state/files. Keep the override trusted. For no GitHub egress, unset App ID and static token |
+| Optional model | Local `review --model`, or Postgres `worker --model` / `DIFFOTTER_PROVIDER_MODEL`. Endpoint is `--provider-url` or `DIFFOTTER_PROVIDER_URL`. Optional key is `DIFFOTTER_PROVIDER_API_KEY` | Sends snapshot identifiers and patch to the selected endpoint. Review logs the request scope before use. Worker logs intent at startup. The key stays out of normal output. Unset the worker model environment variable for deterministic-only operation |
+| Inspection | `snapshots --dsn`, `installations --dsn` | Reads local stored data. Treat output as potentially private because findings can reference source and installation metadata |
 
-### Service signals
+A worker pass walks historical deliveries and has no lease coordination. Run one worker at a time against prototype data and supervise each pass. For an approved live trial, follow [GitHub configuration](GITHUB.md#manual-sandbox-setup) and record the scoped evidence in [Evaluation](EVALUATION.md#pilot-harness-workflow).
 
-Track ingress acknowledgement, delivery deduplication, queue wait, provider timeouts and throttling, budget throttling, incomplete snapshots, publish retries, reconciliation lag, and outdated-head drops. Correlate by run and delivery IDs. Keep code, prompts, access tokens and unredacted model data out of default logs and traces. Make source retention, model egress and feedback opt-in visible in configuration.
+## Troubleshooting
 
-### First-response runbook
-
-| Symptom | First action | Containment and recovery |
+| Symptom | Inspect | Recovery |
 | --- | --- | --- |
-| PR never appears | Check installation and repo access, delivery result, and worker queue | Reconcile only the affected PR and retry original delivery if safe |
-| Run stalled | Inspect queue ownership, lease and provider limits | Cancel timed out lease, retry transient step within budget, record incomplete coverage if needed |
-| Duplicated or stale publication | Pause repo publishing and compare external IDs, publish intents and event order | Reconcile existing effects and post corrections only with authorized policy. Verify idempotency before enabling |
-| Provider outage or unexpected spend | Pause affected provider route or workspace runs, inspect scope and quota | Fail incomplete with a diagnostic. Restore the authorized route once health and budget recover |
-| App secret exposed or permission changed | Revoke/rotate scoped credential, stop publication and inspect audit records | Restore from the correct secret store, verify scopes and events, reauthorize affected repo only |
-| Upgrade regression | Pause publishing and jobs, assess backward migration compatibility | Redeploy prior image for backward-compatible migrations. Restore validated backup if the migration cannot be safely reversed, documenting data recovery window |
+| Webhook 401/400/413 | Raw signed bytes, configured secret, required headers, JSON object shape, cap | Correct configuration or delivery and retry the authorized event |
+| Webhook 503 | DB connection and migrations, storage permission or disk space | Repair the target store before retrying. Confirm 202 on first successful receipt, or 200 if already recorded |
+| Review missing or incomplete | Worker plan, installation and repo access, PR state, head and base, snapshot reasons | Start with the affected replay on isolated data. Flag a fetch/coverage problem even if the worker exits 0 |
+| New event appears historical or stale | Stored order, worker decision, live base/head and state | Compare exact revisions and keep historic evidence attached to its original SHA |
+| Optional provider errors or spends unexpectedly | Opt-in model settings, endpoint, timeout, patch size, authorization and usage | Stop model-enabled passes, then use an authorized route or deterministic-only workflow |
+| Upgrade or access regression | Database revision, code SHA, App installation scope and pending work | Pause the worker, revoke affected access when authorized, and validate backup restoration in isolation before restoring service |
 
-Before stable release, stage an independent deployment, simulated database restore, permission-revocation test, rollback, and real usage-budget pause. Define deployment-specific SLOs and retention settings with operators. Validate backup/purge coverage for uploads, jobs, notes and logs.
+## Planned deployment and recovery
+
+R02 uses source-built commands and a manually prepared database. Later supported deployment needs pinned Compose, TLS/origin and authenticated readiness, recorded migrations, job supervision, health metrics, source retention, permission revocation, and scoped backups. Publication adds a separate pause, outbox reconciliation and rollback. Rehearse restore and upgrade using an isolated copy before claiming support. Track acknowledgement errors, deduplication, queue times, incomplete runs, rate and budget limits, and outdated-head drops using run and delivery IDs. Keep source, prompts, secrets and raw provider data out of default logs and traces. [Release gates](ROADMAP.md#milestones-and-promotion-gates)

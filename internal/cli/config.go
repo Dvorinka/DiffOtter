@@ -1,0 +1,194 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+)
+
+func printConfigUsage(w io.Writer) {
+	write(w,
+		"Usage: diffotter config validate [--config <path>] [--format text|json]",
+		"",
+		"Validate the local review policy and report effective settings with sources.",
+		"Without --config, discovers .diffotter.json from the working directory up to",
+		"the repository root. Unrecognized or disallowed keys are reported as errors.",
+		"Exit codes: 0 valid, 2 invalid policy, missing file, or invalid input.",
+	)
+}
+
+type policyReport struct {
+	Valid          bool                 `json:"valid"`
+	Source         string               `json:"source,omitempty"`
+	PolicyRevision string               `json:"policyRevision"`
+	FailOn         string               `json:"failOn"`
+	FailOnSource   string               `json:"failOnSource"`
+	Suppressions   []policy.Suppression `json:"suppressions"`
+	Errors         []string             `json:"errors"`
+}
+
+func runConfig(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printConfigUsage(stderr)
+		return 2
+	}
+	if args[0] != "validate" {
+		printf(stderr, "diffotter: unknown config command %q\n", args[0])
+		printConfigUsage(stderr)
+		return 2
+	}
+
+	fs := flag.NewFlagSet("config validate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { printConfigUsage(stderr) }
+	config := fs.String("config", "", "")
+	format := fs.String("format", "text", "")
+	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		printf(stderr, "diffotter: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	switch *format {
+	case "text", "json":
+	default:
+		printf(stderr, "diffotter: unsupported format %q (want text or json)\n", *format)
+		return 2
+	}
+	configSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			configSet = true
+		}
+	})
+	explicit := strings.TrimSpace(*config)
+	if configSet && explicit == "" {
+		write(stderr, "diffotter: --config requires a non-empty path")
+		return 2
+	}
+
+	report := policyReport{
+		FailOn:       "none",
+		FailOnSource: "default",
+		Suppressions: []policy.Suppression{},
+		Errors:       []string{},
+	}
+
+	var (
+		p    *policy.Policy
+		path string
+		err  error
+	)
+	if explicit != "" {
+		path = explicit
+		p, err = policy.Load(explicit)
+		if err != nil && errors.Is(err, os.ErrNotExist) {
+			err = fmt.Errorf("policy file not found")
+		}
+	} else {
+		root, rootErr := snapshot.RepoRoot("")
+		if rootErr != nil {
+			err = fmt.Errorf("no policy file given and not a git work tree; pass --config <path>")
+		} else {
+			path, err = policy.Discover(".", root)
+			if err == nil && path != "" {
+				p, err = policy.Load(path)
+			}
+		}
+	}
+	if err != nil {
+		var validation *policy.ValidationError
+		if errors.As(err, &validation) {
+			report.Errors = append(report.Errors, validation.Problems...)
+		} else {
+			report.Errors = append(report.Errors, err.Error())
+		}
+	}
+	if err == nil {
+		report.Valid = true
+	}
+	if p != nil {
+		report.FailOn = p.EffectiveFailOn()
+		if p.FailOn != "" {
+			report.FailOnSource = "policy"
+		}
+		report.Suppressions = p.Suppressions
+	}
+	report.Source = path
+	report.PolicyRevision = engine.PolicyRevisionFor(p)
+	if !report.Valid {
+		report.PolicyRevision = ""
+	}
+
+	var out []byte
+	if *format == "json" {
+		var buf strings.Builder
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if encErr := enc.Encode(report); encErr != nil {
+			printf(stderr, "diffotter: encode config report: %v\n", encErr)
+			return 2
+		}
+		out = []byte(buf.String())
+	} else {
+		out = []byte(renderPolicyReportText(report))
+	}
+	if _, writeErr := stdout.Write(out); writeErr != nil {
+		printf(stderr, "diffotter: write config report: %v\n", writeErr)
+		return 2
+	}
+	if !report.Valid {
+		return 2
+	}
+	return 0
+}
+
+func renderPolicyReportText(r policyReport) string {
+	var b strings.Builder
+	b.WriteString("DiffOtter policy\n")
+	source := r.Source
+	if source == "" {
+		source = "none (built-in defaults)"
+	}
+	fmt.Fprintf(&b, "source: %s\n", cleanText(source))
+	if r.Valid {
+		b.WriteString("status: valid\n")
+		fmt.Fprintf(&b, "policy revision: %s\n", cleanText(r.PolicyRevision))
+	} else {
+		b.WriteString("status: invalid\n")
+	}
+	fmt.Fprintf(&b, "effective failOn: %s (source: %s)\n", cleanText(r.FailOn), cleanText(r.FailOnSource))
+	if r.Valid {
+		fmt.Fprintf(&b, "suppressions: %d\n", len(r.Suppressions))
+		for i, s := range r.Suppressions {
+			path := s.Path
+			if path == "" {
+				path = "*"
+			}
+			fmt.Fprintf(
+				&b, "  %d. category=%s path=%s reason=%s\n",
+				i+1, cleanText(s.Category), cleanText(path), cleanText(s.Reason),
+			)
+		}
+	}
+	if len(r.Errors) > 0 {
+		b.WriteString("errors:\n")
+		for _, problem := range r.Errors {
+			fmt.Fprintf(&b, "- %s\n", cleanText(problem))
+		}
+	}
+	return b.String()
+}

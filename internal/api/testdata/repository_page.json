@@ -1,0 +1,23 @@
+{
+  "repositories": [
+    {
+      "id": "r20261221115323.935714",
+      "workspaceId": "w20261221115323.90976",
+      "installationId": 77,
+      "providerRepositoryId": "900179233",
+      "owner": "octo",
+      "name": "example",
+      "fullName": "octo/example",
+      "repositorySelection": "selected",
+      "accessState": "active",
+      "lastEventAt": "2026-12-21T11:53:52.416137+01:00",
+      "lastEventAction": "modified",
+      "lastEventDeliveryId": "cli-r-scope-add-1797855234465905616",
+      "lastSuccessAt": "2026-12-21T11:53:54.603342+01:00",
+      "lastError": "-",
+      "createdAt": "2026-12-21T11:53:52.429814+01:00"
+    }
+  ],
+  "count": 1,
+  "nextCursor": ""
+}

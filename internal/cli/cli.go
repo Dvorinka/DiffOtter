@@ -1,0 +1,167 @@
+// Package cli implements the diffotter command-line interface.
+package cli
+
+import (
+	"fmt"
+	"io"
+)
+
+// Run executes one CLI command and returns the process exit code.
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return 2
+	}
+	switch args[0] {
+	case "init":
+		return runInit(args[1:], stdout, stderr)
+	case "diff":
+		return runDiff(args[1:], stdout, stderr)
+	case "review":
+		return runReview(args[1:], stdout, stderr)
+	case "config":
+		return runConfig(args[1:], stdout, stderr)
+	case "doctor":
+		return runDoctor(args[1:], stdout, stderr)
+	case "eval":
+		return runEval(args[1:], stdout, stderr)
+	case "pilot":
+		return runPilot(args[1:], stdout, stderr)
+	case "webhook":
+		return runWebhook(args[1:], stdout, stderr)
+	case "worker":
+		return runWorker(args[1:], stdout, stderr)
+	case "snapshots":
+		return runSnapshots(args[1:], stdout, stderr)
+	case "installations":
+		return runInstallations(args[1:], stdout, stderr)
+	case "migrate":
+		return runMigrate(args[1:], stdout, stderr)
+	case "retention":
+		return runRetention(args[1:], stdout, stderr)
+	case "api":
+		return runApi(args[1:], stdout, stderr)
+	case "ui":
+		return runUI(args[1:], stdout, stderr)
+	case "status":
+		return runStatus(args[1:], stdout, stderr)
+	case "version":
+		return runVersion(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		return runHelp(args[1:], stdout, stderr)
+	default:
+		printf(stderr, "diffotter: unknown command %q\n", args[0])
+		printUsage(stderr)
+		return 2
+	}
+}
+
+// write prints human-facing lines, ignoring output errors on streams where no
+// recovery is possible. Machine output paths check their writes.
+func write(w io.Writer, lines ...string) {
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(w, line)
+	}
+}
+
+func printf(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+func printUsage(w io.Writer) {
+	write(w,
+		"Usage: diffotter <command> [options]",
+		"",
+		"Commands:",
+		"  init     Create a starter .diffotter.json policy file",
+		"  diff     Write a unified diff for local changes",
+		"  review   Review local changes and emit a versioned result",
+		"  config   Validate the local review policy",
+		"  doctor   Check local Git, policy, and provider setup",
+		"  eval     Run an offline evaluation manifest of pinned local cases",
+		"  pilot    Pilot harness: pair eval ledgers by case",
+		"  webhook  Run the GitHub webhook ingress endpoint",
+		"  worker   Classify stored GitHub deliveries",
+		"  snapshots List stored snapshots with latest run state",
+		"  installations List registered GitHub App installations",
+		"  migrate  Apply pending embedded Postgres schema migrations",
+		"  retention Prune old terminal deliveries and superseded patches",
+		"  api       Serve the authenticated read API (api serve --dsn|--demo|--local)",
+		"  ui        Launch the embedded DiffOtter Review Desk web UI",
+		"  status    Inspect a review run via --dsn or --api-url",
+		"  version  Print the version and supported result schema versions",
+		"",
+		`Run "diffotter <command> --help" for command options.`,
+	)
+}
+
+func runHelp(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stdout)
+		return 0
+	}
+	switch args[0] {
+	case "init":
+		printInitUsage(stdout)
+		return 0
+	case "diff":
+		printDiffUsage(stdout)
+		return 0
+	case "review":
+		printReviewUsage(stdout)
+		return 0
+	case "config":
+		printConfigUsage(stdout)
+		return 0
+	case "doctor":
+		printDoctorUsage(stdout)
+		return 0
+	case "eval":
+		printEvalUsage(stdout)
+		return 0
+	case "pilot":
+		printPilotUsage(stdout)
+		return 0
+	case "webhook":
+		if len(args) > 1 && args[1] == "serve" {
+			printWebhookServeUsage(stdout)
+			return 0
+		}
+		printWebhookUsage(stdout)
+		return 0
+	case "worker":
+		printWorkerUsage(stdout)
+		return 0
+	case "snapshots":
+		printSnapshotsUsage(stdout)
+		return 0
+	case "installations":
+		printInstallationsUsage(stdout)
+		return 0
+	case "migrate":
+		printMigrateUsage(stdout)
+		return 0
+	case "retention":
+		printRetentionUsage(stdout)
+		return 0
+	case "api":
+		if len(args) > 1 && args[1] == "serve" {
+			printApiServeUsage(stdout)
+			return 0
+		}
+		printApiUsage(stdout)
+		return 0
+	case "ui":
+		printUIUsage(stdout)
+		return 0
+	case "status":
+		printStatusUsage(stdout)
+		return 0
+	case "version":
+		printVersionUsage(stdout)
+		return 0
+	default:
+		printf(stderr, "diffotter: unknown help topic %q\n", args[0])
+		return 2
+	}
+}

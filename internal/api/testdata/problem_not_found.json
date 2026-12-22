@@ -1,0 +1,7 @@
+{
+  "type": "https://diffotter.example.com/problems/not-found",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "snapshot \"s20261221...\" not found",
+  "instance": "/v1/snapshots/s20261221..."
+}

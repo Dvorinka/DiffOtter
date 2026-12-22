@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "runId": "run_example",
+  "snapshot": {
+    "source": "git",
+    "mode": "base",
+    "base": "base-commit",
+    "head": "head-commit",
+    "patchDigest": "sha256:example"
+  },
+  "state": "completed",
+  "verdict": "needs_attention",
+  "coverage": {
+    "filesSeen": 2,
+    "filesAnalyzed": 1,
+    "skipped": [
+      {
+        "path": "assets/logo.png",
+        "reason": "binary"
+      }
+    ]
+  },
+  "policyRevision": "policy_example",
+  "policySource": "policy_example",
+  "findings": [
+    {
+      "id": "finding_example",
+      "severity": "warning",
+      "category": "correctness",
+      "message": "An entry remains readable at its exact expiry time.",
+      "evidence": [
+        {
+          "path": "internal/cache/store.go",
+          "side": "new",
+          "startLine": 14,
+          "endLine": 14
+        }
+      ]
+    }
+  ],
+  "publication": {
+    "state": "not_requested"
+  }
+}

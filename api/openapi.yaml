@@ -1,0 +1,2520 @@
+openapi: 3.0.3
+info:
+  title: DiffOtter Read API
+  version: 0.7.0
+  description: |
+    Read-only API for DiffOtter shadow-mode review data. Every resource is
+    authorized by workspace/repository. Cross-repo reads are denied with 403.
+    Pagination is cursor-based using `after`/`before` query parameters.
+  contact:
+    name: DiffOtter
+    url: https://github.com/Dvorinka/DiffOtter
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0.txt
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+  - url: https://api.diffotter.example.com
+    description: Production shadow API
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: installations
+    description: GitHub App installation reconciliation and health
+  - name: repositories
+    description: Repository registration, access state, and permission health
+  - name: pulls
+    description: Pull request revision queue and read views
+  - name: snapshots
+    description: Immutable patch/capture metadata and coverage
+  - name: runs
+    description: Review execution state and results
+  - name: findings
+    description: Annotated review findings with human disposition
+  - name: workspace
+    description: Review desk workspace (diff, file reviews, inline notes, publish previews, policy, meta)
+
+paths:
+  /v1/installations:
+    get:
+      summary: List installations
+      tags: [installations]
+      description: |
+        List GitHub App installations reconciled by the worker. Includes
+        account identity, access state, permission health, repository counts,
+        last event, last success/error, and snapshot/run counts.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: A list of installations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InstallationList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/installations/{installationId}:
+    get:
+      summary: Get installation by ID
+      tags: [installations]
+      description: |
+        Return a single installation with full health detail.
+        Authorized only for the installation's workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: installationId
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: GitHub App installation ID
+      responses:
+        '200':
+          description: The installation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Installation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/installations/{installationId}/repositories:
+    get:
+      summary: List repositories for an installation
+      tags: [repositories]
+      description: |
+        List all repositories tracked for an installation, with access state
+        and permission health. Cross-repo reads outside the caller's workspace
+        are denied with 403.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: installationId
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: GitHub App installation ID
+        - $ref: '#/components/parameters/AccessState'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageAfter'
+      responses:
+        '200':
+          description: A page of repositories
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/repos/{owner}/{repo}:
+    patch:
+      summary: Toggle per-repository GitHub publishing opt-in
+      tags: [repositories]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepositoryUpdateRequest'
+      responses:
+        '200':
+          description: Updated repository
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Repository'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    get:
+      summary: Get repository by owner/name
+      tags: [repositories]
+      description: |
+        Return repository metadata, access state, permission health, and
+        the latest snapshot/run summary. Authorized only for the
+        repository's workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+          description: Repository owner (organization or user)
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+          description: Repository name
+      responses:
+        '200':
+          description: The repository
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Repository'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/repos/{owner}/{repo}/pulls:
+    get:
+      summary: List pull request revisions
+      tags: [pulls]
+      description: |
+        Paginated list of pull request revisions (snapshots) for a repository.
+        Each entry includes the commit pair (base/head), completeness,
+        coverage, incomplete reasons, latest run state, and finding count.
+        Authorized only for the repository's workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+        - in: query
+          name: state
+          schema:
+            type: string
+            enum: [pending, completed, incomplete, failed, superseded, canceled]
+          description: Filter by latest run state
+        - in: query
+          name: complete
+          schema:
+            type: boolean
+          description: Filter by snapshot completeness
+      responses:
+        '200':
+          description: A page of pull request revisions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PullRequestRevisionPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/repos/{owner}/{repo}/pulls/{pullNumber}:
+    get:
+      summary: Get a pull request revision by number
+      tags: [pulls]
+      description: |
+        Return the latest snapshot for a pull request, including commit pair,
+        coverage, incomplete reasons, latest run state, and findings.
+        Authorized only for the repository's workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: pullNumber
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          description: Pull request number
+      responses:
+        '200':
+          description: The pull request revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PullRequestRevision'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/snapshots/{snapshotId}:
+    get:
+      summary: Get snapshot by ID
+      tags: [snapshots]
+      description: |
+        Return immutable snapshot metadata: repository, PR number, commit pair
+        (base/head), mode, patch digest, completeness, incomplete reasons,
+        coverage, and latest run reference. Authorized only for the
+        snapshot's repository workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+          description: Snapshot ID
+      responses:
+        '200':
+          description: The snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/snapshots/{snapshotId}/runs:
+    get:
+      summary: List runs for a snapshot
+      tags: [runs]
+      description: |
+        Paginated list of review runs for a snapshot, newest first.
+        Each run includes state, verdict, coverage, incomplete reasons,
+        and a reference to findings. Historical runs are retained.
+        Authorized only for the snapshot's repository workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+          description: Snapshot ID
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+      responses:
+        '200':
+          description: A page of runs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      summary: Trigger a deterministic rerun over a stored snapshot
+      tags: [runs]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Created review run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+
+  /v1/runs/{runId}:
+    get:
+      summary: Get run by ID
+      tags: [runs]
+      description: |
+        Return authoritative run state, verdict, coverage, incomplete reasons,
+        policy revision, and a reference to findings. Current and historical
+        runs are both addressable. Authorized only for the run's repository
+        workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+          description: Run ID
+      responses:
+        '200':
+          description: The run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/runs/{runId}/findings:
+    get:
+      summary: List findings for a run
+      tags: [findings]
+      description: |
+        Paginated list of annotated review findings for a run. Each finding
+        includes severity, category, message, and exact evidence anchors
+        (file path, side, inclusive 1-based line range). Suppressed findings
+        are listed separately with their withholding reason.
+        Authorized only for the run's repository workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+          description: Run ID
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+        - in: query
+          name: severity
+          schema:
+            type: string
+            enum: [info, warning, error]
+          description: Filter by finding severity
+        - in: query
+          name: suppressed
+          schema:
+            type: boolean
+            description: Include suppressed findings (default false)
+      responses:
+        '200':
+          description: A page of findings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/findings/{findingId}:
+    get:
+      summary: Get finding by ID
+      tags: [findings]
+      description: |
+        Return a single finding with its evidence anchors and suppression
+        state. Authorized only for the finding's repository workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: findingId
+          required: true
+          schema:
+            type: string
+          description: Finding ID
+      responses:
+        '200':
+          description: The finding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Finding'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      summary: Update finding disposition with optimistic locking
+      tags: [findings]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: findingId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FindingDispositionRequest'
+      responses:
+        '200':
+          description: Updated finding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Finding'
+        '409':
+          description: Optimistic concurrency version mismatch
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/meta:
+    get:
+      summary: Get API runtime mode and safety flags
+      tags: [workspace]
+      security: []
+      responses:
+        '200':
+          description: Server metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerMeta'
+
+  /v1/repos:
+    get:
+      summary: List repositories in a workspace
+      tags: [repositories]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: Repositories in workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/snapshots/{snapshotId}/diff:
+    get:
+      summary: Get parsed diff hunks and lines for a snapshot
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Parsed diff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotDiff'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/snapshots/{snapshotId}/file-reviews:
+    get:
+      summary: List human file review statuses for a snapshot
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File review statuses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileReviewList'
+    put:
+      summary: Set human file review status for a file in a snapshot
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FileReviewRequest'
+      responses:
+        '200':
+          description: Updated file review status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileReview'
+
+  /v1/snapshots/{snapshotId}/notes:
+    get:
+      summary: List anchored review notes for a snapshot
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Anchored review notes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewNoteList'
+    post:
+      summary: Create an anchored review note
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewNoteCreateRequest'
+      responses:
+        '201':
+          description: Created review note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewNote'
+
+  /v1/notes/{noteId}:
+    patch:
+      summary: Update or resolve a review note
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: noteId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewNoteUpdateRequest'
+      responses:
+        '200':
+          description: Updated review note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewNote'
+
+  /v1/findings/{findingId}/audits:
+    get:
+      summary: List immutable disposition audit records for a finding
+      tags: [findings]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: findingId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Audit history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingAuditList'
+
+  /v1/runs/{runId}/publish-preview:
+    post:
+      summary: Generate and record a dry-run GitHub publication preview
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishPreviewRequest'
+      responses:
+        '201':
+          description: Recorded dry-run preview intent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishIntent'
+        '409':
+          description: Run or snapshot not eligible for publication preview
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/runs/{runId}/publish-intents:
+    get:
+      summary: List publish preview intents for a run
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Publish intents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishIntentList'
+
+  /v1/policy/analyzers:
+    get:
+      summary: List built-in deterministic analyzers
+      tags: [workspace]
+      responses:
+        '200':
+          description: Built-in analyzers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyzerList'
+
+  /v1/policy/validate:
+    post:
+      summary: Validate a policy document and optionally test a suppression match
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyValidateRequest'
+      responses:
+        '200':
+          description: Validation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyValidateResponse'
+
+  /v1/snapshots/{snapshotId}/summary:
+    get:
+      summary: Get deterministic walkthrough, risk profile, and prior reviewed files
+      tags: [snapshots]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Snapshot summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotSummaryResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/digest:
+    get:
+      summary: Get live workspace review digest and exportable Markdown summary
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: Workspace digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceDigest'
+
+  /v1/policy/explain:
+    post:
+      summary: Explain merged policy precedence across operator/workspace/repo/CLI layers
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyExplainRequest'
+      responses:
+        '200':
+          description: Merged policy explanation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyExplainResponse'
+
+  /v1/policy/learnings:
+    get:
+      summary: List learned suppression rules in a workspace
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: Learned rules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LearnedRuleList'
+    post:
+      summary: Propose a new opt-in learned rule from a dismissed finding
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LearnedRuleCreateRequest'
+      responses:
+        '201':
+          description: Proposed learned rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LearnedRule'
+
+  /v1/policy/learnings/{ruleId}:
+    patch:
+      summary: Approve or revoke a learned rule with actor provenance
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: ruleId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LearnedRuleUpdateRequest'
+      responses:
+        '200':
+          description: Updated learned rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LearnedRule'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/pilot/compare:
+    post:
+      summary: Compare one or more JSONL pilot ledgers using the shared Go comparator
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PilotCompareRequest'
+      responses:
+        '200':
+          description: Paired pilot comparison report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PilotCompareReport'
+
+  /v1/local/refresh:
+    post:
+      summary: Re-capture the live local Git checkout when running in --local mode
+      tags: [workspace]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalRefreshRequest'
+      responses:
+        '200':
+          description: Fresh local capture snapshot and run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalRefreshResponse'
+        '409':
+          description: Not running in --local mode
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/review/patch:
+    post:
+      summary: Statelessly analyze a raw unified diff with optional inline policy JSON
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchReviewRequest'
+      responses:
+        '200':
+          description: Parsed diff, risk walkthrough, v1 result, SARIF, and Markdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatchReviewResponse'
+
+  /v1/runs/{runId}/export:
+    get:
+      summary: Export a stored review run as SARIF 2.1.0, Markdown, JSON, or Agent prompt
+      tags: [runs]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: format
+          schema:
+            type: string
+            enum: [sarif, markdown, json, prompt]
+            default: sarif
+      responses:
+        '200':
+          description: Exported review artifact attachment
+          content:
+            application/sarif+json:
+              schema:
+                type: object
+            text/markdown:
+              schema:
+                type: string
+            application/json:
+              schema:
+                type: object
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/health:
+    get:
+      summary: Health check
+      description: |
+        Liveness/readiness probe. Returns 200 when the API service is
+        reachable and can read the store. No authentication required.
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                    example: ok
+                  version:
+                    type: string
+                    example: 0.7.0
+
+  /v1/deliveries:
+    get:
+      summary: List redacted webhook deliveries (never includes payload body)
+      tags: [workspace]
+      parameters:
+        - in: query
+          name: workState
+          schema:
+            type: string
+            enum: [pending, claimed, done, dead]
+      responses:
+        '200':
+          description: Redacted webhook deliveries (newest first, max 50)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/runs/{runId}/publish:
+    post:
+      summary: Publish an advisory check run or pull request review (gated dual opt-in)
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishRunRequest'
+      responses:
+        '201':
+          description: Published and recorded intent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishIntent'
+        '409':
+          description: Shadow mode active, missing permission, incomplete run, or head mismatch
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Bearer token for workspace-scoped access. In shadow mode this is
+        typically a static API key or GitHub App installation token. The token
+        is not a human identity; it identifies the caller's workspace scope.
+
+  parameters:
+    WorkspaceID:
+      in: query
+      name: workspace
+      schema:
+        type: string
+      description: |
+        Workspace scope for authorization. Every resource is authorized by
+        workspace/repository; omitting this parameter limits results to the
+        caller's default workspace.
+    AccessState:
+      in: query
+      name: accessState
+      schema:
+        type: string
+        enum: [active, inactive, unknown]
+      description: Filter repositories by access state
+    PageLimit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: Maximum number of items to return (default 20, max 100)
+    PageAfter:
+      in: query
+      name: after
+      schema:
+        type: string
+      description: 'Cursor: return items created strictly after this ID'
+    PageBefore:
+      in: query
+      name: before
+      schema:
+        type: string
+      description: 'Cursor: return items created strictly before this ID'
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid authentication
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Caller lacks workspace/repository authorization
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Requested resource does not exist
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          example: https://diffotter.example.com/problems/not-found
+        title:
+          type: string
+          example: Not Found
+        status:
+          type: integer
+          example: 404
+        detail:
+          type: string
+          example: snapshot "s20261221..." not found
+        instance:
+          type: string
+          example: /v1/snapshots/s20261221...
+
+    InstallationList:
+      type: object
+      required: [installations]
+      properties:
+        installations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Installation'
+        count:
+          type: integer
+          example: 1
+
+    Installation:
+      type: object
+      required: [id, accountLogin, accountType, repositorySelection, permissions, accessState]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 99
+        accountLogin:
+          type: string
+          example: octo-org
+        accountType:
+          type: string
+          example: Organization
+        repositorySelection:
+          type: string
+          enum: [all, selected]
+          example: selected
+        permissions:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [read, write]
+          example:
+            metadata: read
+            contents: read
+            pull_requests: read
+        accessState:
+          type: string
+          enum: [active, suspended, deleted, unknown]
+          example: active
+        lastEventAt:
+          type: string
+          format: date-time
+          example: 2026-12-21T11:53:44Z
+        lastEventAction:
+          type: string
+          example: opened
+        lastEventDeliveryId:
+          type: string
+          example: cli-health-1797850425...
+        lastSuccessAt:
+          type: string
+          format: date-time
+          example: 2026-12-21T11:53:44+01:00
+        lastError:
+          type: string
+          example: 'installation suspended: access revoked'
+        repositories:
+          type: object
+          required: [active, inactive]
+          properties:
+            active:
+              type: integer
+              example: 1
+            inactive:
+              type: integer
+              example: 0
+        snapshots:
+          type: integer
+          example: 1
+        runsPending:
+          type: integer
+          example: 1
+        runsTerminal:
+          type: integer
+          example: 0
+
+    Repository:
+      type: object
+      required: [id, workspaceId, installationId, providerRepositoryId, owner, name, fullName, repositorySelection, accessState]
+      properties:
+        id:
+          type: string
+          example: r20261221...
+        workspaceId:
+          type: string
+          example: w20261221...
+        installationId:
+          type: integer
+          format: int64
+          example: 99
+        providerRepositoryId:
+          type: string
+          example: "500000000"
+        owner:
+          type: string
+          example: octo
+        name:
+          type: string
+          example: example
+        fullName:
+          type: string
+        publishEnabled:
+          type: boolean
+          example: octo/example
+        repositorySelection:
+          type: string
+          enum: [all, selected]
+          example: selected
+        accessState:
+          type: string
+          enum: [active, inactive, unknown]
+          example: active
+        lastEventAt:
+          type: string
+          format: date-time
+        lastEventAction:
+          type: string
+        lastEventDeliveryId:
+          type: string
+        lastSuccessAt:
+          type: string
+          format: date-time
+        lastError:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    RepositoryPage:
+      type: object
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/Repository'
+        count:
+          type: integer
+          example: 1
+        nextCursor:
+          type: string
+          description: Cursor for the next page, omitted when no more pages
+
+    PullRequestRevision:
+      type: object
+      required: [snapshotId, repositoryId, pullRequestNumber, base, head, mode, complete, latestRun]
+      properties:
+        prTitle:
+          type: string
+        prAuthor:
+          type: string
+        prUrl:
+          type: string
+        baseRef:
+          type: string
+        headRef:
+          type: string
+        ribbon:
+          $ref: '#/components/schemas/RevisionRibbon'
+        snapshotId:
+          type: string
+          example: s20261221...
+        repositoryId:
+          type: string
+          example: r20261221...
+        pullRequestNumber:
+          type: integer
+          example: 42
+        base:
+          type: string
+          example: 1111111111111111111111111111111111111111
+        head:
+          type: string
+          example: 2222222222222222222222222222222222222222
+        mode:
+          type: string
+          enum: [working_tree, staged, base]
+          example: base
+        patchDigest:
+          type: string
+          example: sha256:abcd...
+        complete:
+          type: boolean
+          example: true
+        incompleteReasons:
+          type: array
+          items:
+            type: string
+          example: []
+        latestRun:
+          $ref: '#/components/schemas/RunSummary'
+        coverage:
+          $ref: '#/components/schemas/Coverage'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-21T14:00:00Z'
+
+    PullRequestRevisionPage:
+      type: object
+      required: [revisions]
+      properties:
+        revisions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PullRequestRevision'
+        count:
+          type: integer
+          example: 1
+        nextCursor:
+          type: string
+
+    Snapshot:
+      type: object
+      required: [id, repositoryId, pullRequestNumber, base, head, mode, patchDigest, complete]
+      properties:
+        prTitle:
+          type: string
+        prAuthor:
+          type: string
+        prUrl:
+          type: string
+        baseRef:
+          type: string
+        headRef:
+          type: string
+        id:
+          type: string
+          example: s20261221...
+        repositoryId:
+          type: string
+          example: r20261221...
+        pullRequestNumber:
+          type: integer
+          example: 42
+        base:
+          type: string
+        head:
+          type: string
+        mode:
+          type: string
+          enum: [working_tree, staged, base]
+        patchDigest:
+          type: string
+        complete:
+          type: boolean
+        incompleteReasons:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        latestRun:
+          $ref: '#/components/schemas/RunSummary'
+
+    RunSummary:
+      type: object
+      required: [id, state, verdict]
+      properties:
+        id:
+          type: string
+          example: r20261221...
+        state:
+          type: string
+          enum: [pending, completed, incomplete, failed, superseded, canceled]
+        verdict:
+          type: string
+          enum: [unknown, clean, needs_attention]
+        createdAt:
+          type: string
+          format: date-time
+
+    Run:
+      type: object
+      required: [id, snapshotId, policyRevision, state, verdict]
+      properties:
+        id:
+          type: string
+          example: r20261221...
+        snapshotId:
+          type: string
+          example: s20261221...
+        policyRevision:
+          type: string
+          example: policy_example
+        policySource:
+          type: string
+          description: Effective policy source (policy file path, "policy", or "built-in").
+          example: .diffotter.json
+        usage:
+          $ref: '#/components/schemas/RunUsage'
+        state:
+          type: string
+          enum: [pending, completed, incomplete, failed, superseded, canceled]
+        verdict:
+          type: string
+          enum: [unknown, clean, needs_attention]
+        coverage:
+          $ref: '#/components/schemas/Coverage'
+        incompleteReasons:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        findingsCount:
+          type: integer
+          example: 1
+        suppressedCount:
+          type: integer
+          example: 0
+
+    RunPage:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Run'
+        count:
+          type: integer
+          example: 1
+        nextCursor:
+          type: string
+
+    RunUsage:
+      type: object
+      description: Provider usage and cost. Unknown values are explicit rather than zero.
+      properties:
+        provider:
+          type: string
+          description: Provider route identifier when a provider ran.
+        inputTokens:
+          type: integer
+          example: 0
+        outputTokens:
+          type: integer
+          example: 0
+        usageKnown:
+          type: boolean
+        unknownReason:
+          type: string
+        costKnown:
+          type: boolean
+        costUsd:
+          type: number
+        unknownCostReason:
+          type: string
+        basis:
+          type: string
+          description: "deterministic-local or provider"
+
+    Coverage:
+      type: object
+      required: [filesSeen, filesAnalyzed]
+      properties:
+        filesSeen:
+          type: integer
+          example: 2
+        filesAnalyzed:
+          type: integer
+          example: 1
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkippedFile'
+
+    SkippedFile:
+      type: object
+      required: [path, reason]
+      properties:
+        path:
+          type: string
+          example: assets/logo.png
+        reason:
+          type: string
+          example: binary
+
+    Finding:
+      type: object
+      required: [id, runId, severity, category, message, evidence]
+      properties:
+        id:
+          type: string
+          example: f20261221...
+        runId:
+          type: string
+          example: r20261221...
+        severity:
+          type: string
+          enum: [info, warning, error]
+        category:
+          type: string
+          example: correctness
+        message:
+          type: string
+          example: An entry remains readable at its exact expiry time.
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/Evidence'
+        suppressed:
+          type: boolean
+          example: false
+        disposition:
+          type: string
+          enum: [open, accepted, dismissed, resolved]
+          example: open
+        dispositionNote:
+          type: string
+        dispositionBy:
+          type: string
+        dispositionAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          example: 1
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-21T14:00:00Z'
+
+    Evidence:
+      type: object
+      required: [path, side, startLine, endLine]
+      properties:
+        path:
+          type: string
+          example: internal/cache/store.go
+        side:
+          type: string
+          enum: [old, new]
+        startLine:
+          type: integer
+          minimum: 1
+          example: 14
+        endLine:
+          type: integer
+          minimum: 1
+          example: 14
+
+    FindingPage:
+      type: object
+      required: [findings]
+      properties:
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        suppressed:
+          type: array
+          items:
+            $ref: '#/components/schemas/SuppressedFinding'
+        count:
+          type: integer
+          example: 1
+        nextCursor:
+          type: string
+
+    SuppressedFinding:
+      type: object
+      required: [finding, reason]
+      properties:
+        finding:
+          $ref: '#/components/schemas/Finding'
+        reason:
+          type: string
+          example: policy_threshold_below_warning
+
+    ServerMeta:
+      type: object
+      required: [mode, sampleData, shadowOnly, authRequired, publishGloballyEnabled, version, workspace]
+      properties:
+        authRequired:
+          type: boolean
+        publishGloballyEnabled:
+          type: boolean
+        mode:
+          type: string
+          enum: [postgres, demo, local]
+        sampleData:
+          type: boolean
+        shadowOnly:
+          type: boolean
+        version:
+          type: string
+        workspace:
+          type: string
+        localMode:
+          type: string
+          enum: [working_tree, staged, base]
+        localBaseRef:
+          type: string
+        repoName:
+          type: string
+
+    DiffLine:
+      type: object
+      required: [kind, text]
+      properties:
+        kind:
+          type: string
+          enum: [context, add, delete]
+        oldLine:
+          type: integer
+        newLine:
+          type: integer
+        text:
+          type: string
+
+    DiffHunk:
+      type: object
+      required: [oldStart, oldCount, newStart, newCount, lines]
+      properties:
+        header:
+          type: string
+        oldStart:
+          type: integer
+        oldCount:
+          type: integer
+        newStart:
+          type: integer
+        newCount:
+          type: integer
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiffLine'
+
+    DiffFile:
+      type: object
+      required: [path, status, binary, added, deleted, hunks]
+      properties:
+        contentDigest:
+          type: string
+        path:
+          type: string
+        oldPath:
+          type: string
+        status:
+          type: string
+          enum: [added, modified, deleted, renamed, binary]
+        binary:
+          type: boolean
+        added:
+          type: integer
+        deleted:
+          type: integer
+        hunks:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiffHunk'
+
+    SnapshotDiff:
+      type: object
+      required: [snapshotId, base, head, patchDigest, patchBytes, complete, files]
+      properties:
+        snapshotId:
+          type: string
+        base:
+          type: string
+        head:
+          type: string
+        patchDigest:
+          type: string
+        patchBytes:
+          type: integer
+        complete:
+          type: boolean
+        incompleteReasons:
+          type: array
+          items:
+            type: string
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiffFile'
+
+    FindingDispositionRequest:
+      type: object
+      required: [disposition]
+      properties:
+        disposition:
+          type: string
+          enum: [open, accepted, dismissed, resolved]
+        note:
+          type: string
+        actor:
+          type: string
+        expectedVersion:
+          type: integer
+
+    FindingAudit:
+      type: object
+      required: [id, findingId, actor, previousDisposition, newDisposition, createdAt]
+      properties:
+        id:
+          type: string
+        findingId:
+          type: string
+        actor:
+          type: string
+        previousDisposition:
+          type: string
+        newDisposition:
+          type: string
+        note:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    FindingAuditList:
+      type: object
+      required: [audits, count]
+      properties:
+        audits:
+          type: array
+          items:
+            $ref: '#/components/schemas/FindingAudit'
+        count:
+          type: integer
+
+    FileReview:
+      type: object
+      required: [id, snapshotId, path, reviewed, reviewer, reviewedAt]
+      properties:
+        id:
+          type: string
+        snapshotId:
+          type: string
+        path:
+          type: string
+        contentDigest:
+          type: string
+        reviewed:
+          type: boolean
+        reviewer:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+
+    FileReviewRequest:
+      type: object
+      required: [path, reviewed]
+      properties:
+        path:
+          type: string
+        contentDigest:
+          type: string
+        reviewed:
+          type: boolean
+        reviewer:
+          type: string
+
+    FileReviewList:
+      type: object
+      required: [fileReviews, count]
+      properties:
+        fileReviews:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileReview'
+        count:
+          type: integer
+
+    ReviewNote:
+      type: object
+      required: [id, snapshotId, path, side, startLine, endLine, author, body, resolved, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        snapshotId:
+          type: string
+        path:
+          type: string
+        side:
+          type: string
+          enum: [old, new]
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        author:
+          type: string
+        body:
+          type: string
+        resolved:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ReviewNoteCreateRequest:
+      type: object
+      required: [path, side, startLine, body]
+      properties:
+        path:
+          type: string
+        side:
+          type: string
+          enum: [old, new]
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        author:
+          type: string
+        body:
+          type: string
+
+    ReviewNoteUpdateRequest:
+      type: object
+      properties:
+        body:
+          type: string
+        resolved:
+          type: boolean
+
+    ReviewNoteList:
+      type: object
+      required: [notes, count]
+      properties:
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewNote'
+        count:
+          type: integer
+
+    PublishPreviewRequest:
+      type: object
+      properties:
+        actor:
+          type: string
+
+    PublishIntent:
+      type: object
+      required: [id, runId, snapshotId, headSha, mode, state, summaryBody, inlineCount, actor, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        runId:
+          type: string
+        snapshotId:
+          type: string
+        headSha:
+          type: string
+        mode:
+          type: string
+          enum: [preview, advisory_check, review_comment]
+        state:
+          type: string
+          enum: [previewed, pending, published, failed, superseded]
+        summaryBody:
+          type: string
+        inlineCount:
+          type: integer
+        actor:
+          type: string
+        externalId:
+          type: string
+        externalUrl:
+          type: string
+        reconciled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PublishIntentList:
+      type: object
+      required: [intents, count]
+      properties:
+        intents:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublishIntent'
+        count:
+          type: integer
+
+    AnalyzerInfo:
+      type: object
+      required: [id, category, severity, scope, title, description]
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        severity:
+          type: string
+          enum: [info, warning, error]
+        scope:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+
+    AnalyzerList:
+      type: object
+      required: [analyzers, count]
+      properties:
+        analyzers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyzerInfo'
+        count:
+          type: integer
+
+    PolicyValidateRequest:
+      type: object
+      required: [policyJson]
+      properties:
+        policyJson:
+          type: string
+        testCategory:
+          type: string
+        testPath:
+          type: string
+
+    PolicyRuleInfo:
+      type: object
+      required: [category, reason]
+      properties:
+        category:
+          type: string
+        path:
+          type: string
+        reason:
+          type: string
+
+    PolicyMatchResult:
+      type: object
+      required: [matched, category]
+      properties:
+        matched:
+          type: boolean
+        category:
+          type: string
+        path:
+          type: string
+        reason:
+          type: string
+
+    PolicyValidateResponse:
+      type: object
+      required: [valid, failOn, suppressions, errors]
+      properties:
+        valid:
+          type: boolean
+        policyRevision:
+          type: string
+        failOn:
+          type: string
+        suppressions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyRuleInfo'
+        errors:
+          type: array
+          items:
+            type: string
+        match:
+          $ref: '#/components/schemas/PolicyMatchResult'
+
+    RiskSignal:
+      type: object
+      required: [kind, severity, title, detail]
+      properties:
+        kind:
+          type: string
+        severity:
+          type: string
+        title:
+          type: string
+        detail:
+          type: string
+
+    SubsystemGroup:
+      type: object
+      required: [name, files, added, deleted, findingCount]
+      properties:
+        name:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+        added:
+          type: integer
+        deleted:
+          type: integer
+        findingCount:
+          type: integer
+
+    PriorReviewedFile:
+      type: object
+      required: [path, priorSnapshotId, sameDigest, reviewer, reviewedAt]
+      properties:
+        path:
+          type: string
+        priorSnapshotId:
+          type: string
+        sameDigest:
+          type: boolean
+        reviewer:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+
+    SnapshotSummaryResponse:
+      type: object
+      required: [snapshotId, riskLevel, riskScore, riskSignals, subsystems, testFilesChanged, codeFilesChanged, totalAdded, totalDeleted, walkthrough, priorReviewedFiles]
+      properties:
+        snapshotId:
+          type: string
+        riskLevel:
+          type: string
+          enum: [low, medium, high]
+        riskScore:
+          type: integer
+        riskSignals:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskSignal'
+        subsystems:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubsystemGroup'
+        testFilesChanged:
+          type: integer
+        codeFilesChanged:
+          type: integer
+        totalAdded:
+          type: integer
+        totalDeleted:
+          type: integer
+        walkthrough:
+          type: array
+          items:
+            type: string
+        priorReviewedFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PriorReviewedFile'
+
+    NamedCount:
+      type: object
+      required: [name, count]
+      properties:
+        name:
+          type: string
+        count:
+          type: integer
+
+    WorkspaceDigest:
+      type: object
+      required: [workspace, generatedAt, totalRepositories, totalSnapshots, totalRuns, totalFindings, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, learnedRulesProposed, learnedRulesApproved, verdictBreakdown, stateBreakdown, topCategories, markdownSummary]
+      properties:
+        workspace:
+          type: string
+        localMode:
+          type: string
+          enum: [working_tree, staged, base]
+        localBaseRef:
+          type: string
+        repoName:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        totalRepositories:
+          type: integer
+        totalSnapshots:
+          type: integer
+        totalRuns:
+          type: integer
+        totalFindings:
+          type: integer
+        suppressedFindings:
+          type: integer
+        openFindings:
+          type: integer
+        acceptedFindings:
+          type: integer
+        dismissedFindings:
+          type: integer
+        resolvedFindings:
+          type: integer
+        acceptanceRate:
+          type: number
+        learnedRulesProposed:
+          type: integer
+        learnedRulesApproved:
+          type: integer
+        verdictBreakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/NamedCount'
+        stateBreakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/NamedCount'
+        topCategories:
+          type: array
+          items:
+            $ref: '#/components/schemas/NamedCount'
+        markdownSummary:
+          type: string
+
+    LearnedRule:
+      type: object
+      required: [id, workspaceId, category, reason, status, proposedBy, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        workspaceId:
+          type: string
+        repositoryId:
+          type: string
+        category:
+          type: string
+        pathPattern:
+          type: string
+        reason:
+          type: string
+        status:
+          type: string
+          enum: [proposed, approved, revoked]
+        sourceFindingId:
+          type: string
+        proposedBy:
+          type: string
+        reviewedBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    LearnedRuleList:
+      type: object
+      required: [rules, count]
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/LearnedRule'
+        count:
+          type: integer
+
+    LearnedRuleCreateRequest:
+      type: object
+      required: [category, reason]
+      properties:
+        repositoryId:
+          type: string
+        category:
+          type: string
+        pathPattern:
+          type: string
+        reason:
+          type: string
+        sourceFindingId:
+          type: string
+        proposedBy:
+          type: string
+
+    LearnedRuleUpdateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [proposed, approved, revoked]
+        reviewedBy:
+          type: string
+
+    PolicyLayerInput:
+      type: object
+      required: [scope, policyJson]
+      properties:
+        scope:
+          type: string
+        source:
+          type: string
+        policyJson:
+          type: string
+
+    PolicyExplainRequest:
+      type: object
+      required: [layers]
+      properties:
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLayerInput'
+
+    PolicyLayerSummary:
+      type: object
+      required: [scope, source, suppressionCount, revision]
+      properties:
+        scope:
+          type: string
+        source:
+          type: string
+        failOn:
+          type: string
+        suppressionCount:
+          type: integer
+        revision:
+          type: string
+
+    PolicyRuleProv:
+      type: object
+      required: [category, reason, scope, source]
+      properties:
+        category:
+          type: string
+        path:
+          type: string
+        reason:
+          type: string
+        scope:
+          type: string
+        source:
+          type: string
+
+    PolicyExplainResponse:
+      type: object
+      required: [valid, failOn, failOnSource, layers, effectiveSuppressions, errors]
+      properties:
+        valid:
+          type: boolean
+        effectiveRevision:
+          type: string
+        failOn:
+          type: string
+        failOnSource:
+          type: string
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLayerSummary'
+        effectiveSuppressions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyRuleProv'
+        errors:
+          type: array
+          items:
+            type: string
+
+    PilotLedgerInput:
+      type: object
+      required: [name, content]
+      properties:
+        name:
+          type: string
+        content:
+          type: string
+
+    PilotCompareRequest:
+      type: object
+      required: [ledgers]
+      properties:
+        ledgers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PilotLedgerInput'
+
+    PilotCompareReport:
+      type: object
+      required: [schemaVersion, kind, ledgers, summary, cost, cases]
+      properties:
+        schemaVersion:
+          type: integer
+        kind:
+          type: string
+        ledgers:
+          type: array
+          items:
+            type: string
+        summary:
+          type: object
+          additionalProperties: true
+        cost:
+          type: object
+          additionalProperties: true
+        cases:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        limitations:
+          type: array
+          items:
+            type: string
+
+    LocalRefreshRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [working_tree, staged, base]
+        baseRef:
+          type: string
+
+    LocalRefreshResponse:
+      type: object
+      required: [snapshotId, runId, patchDigest, complete]
+      properties:
+        snapshotId:
+          type: string
+        runId:
+          type: string
+        patchDigest:
+          type: string
+        complete:
+          type: boolean
+        mode:
+          type: string
+        baseRef:
+          type: string
+
+    PatchReviewRequest:
+      type: object
+      required: [patch]
+      properties:
+        patch:
+          type: string
+        policyJson:
+          type: string
+
+    PatchReviewResponse:
+      type: object
+      required: [diff, summary, result, sarif, markdown]
+      properties:
+        diff:
+          $ref: '#/components/schemas/SnapshotDiff'
+        summary:
+          $ref: '#/components/schemas/SnapshotSummaryResponse'
+        result:
+          type: object
+          additionalProperties: true
+        sarif:
+          type: string
+        markdown:
+          type: string
+        prompt:
+          type: string
+
+    RibbonFile:
+      type: object
+      required: [path, status, binary, added, deleted, reviewed, findingsCount]
+      properties:
+        path:
+          type: string
+        status:
+          type: string
+        binary:
+          type: boolean
+        added:
+          type: integer
+        deleted:
+          type: integer
+        reviewed:
+          type: boolean
+        findingsCount:
+          type: integer
+        worstSeverity:
+          type: string
+
+    RevisionRibbon:
+      type: object
+      required: [files, openFindingsCount, reviewedCount]
+      properties:
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/RibbonFile'
+        openFindingsCount:
+          type: integer
+        reviewedCount:
+          type: integer
+
+    DeliveryInfo:
+      type: object
+      required: [id, event, deliveryId, workState, attempts, createdAt]
+      properties:
+        id:
+          type: string
+        event:
+          type: string
+        deliveryId:
+          type: string
+        workState:
+          type: string
+        attempts:
+          type: integer
+        lastError:
+          type: string
+        claimedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    DeliveryList:
+      type: object
+      required: [deliveries, count]
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryInfo'
+        count:
+          type: integer
+
+    PublishRunRequest:
+      type: object
+      required: [mode, confirmHeadSha]
+      properties:
+        mode:
+          type: string
+          enum: [advisory_check, review_comment]
+        confirmHeadSha:
+          type: string
+        actor:
+          type: string
+
+    RepositoryUpdateRequest:
+      type: object
+      required: [publishEnabled]
+      properties:
+        publishEnabled:
+          type: boolean

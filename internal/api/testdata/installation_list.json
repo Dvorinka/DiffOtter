@@ -1,0 +1,29 @@
+{
+  "installations": [
+    {
+      "id": 99,
+      "accountLogin": "octo-org",
+      "accountType": "Organization",
+      "repositorySelection": "selected",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read",
+        "pull_requests": "read"
+      },
+      "accessState": "active",
+      "lastEventAt": "2026-12-21T11:53:44Z",
+      "lastEventAction": "opened",
+      "lastEventDeliveryId": "cli-health-1797850425664962250",
+      "lastSuccessAt": "2026-12-21T11:53:44+01:00",
+      "lastError": "-",
+      "repositories": {
+        "active": 1,
+        "inactive": 0
+      },
+      "snapshots": 1,
+      "runsPending": 1,
+      "runsTerminal": 0
+    }
+  ],
+  "count": 1
+}

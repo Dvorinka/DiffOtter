@@ -1,0 +1,23 @@
+{
+  "findings": [
+    {
+      "id": "f20261221115354.484652",
+      "runId": "r20261221115354.484652",
+      "severity": "warning",
+      "category": "correctness",
+      "message": "An entry remains readable at its exact expiry time.",
+      "evidence": [
+        {
+          "path": "internal/cache/store.go",
+          "side": "new",
+          "startLine": 14,
+          "endLine": 14
+        }
+      ],
+      "suppressed": false
+    }
+  ],
+  "suppressed": [],
+  "count": 1,
+  "nextCursor": ""
+}

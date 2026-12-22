@@ -1,0 +1,1061 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiffOtter Riverbed</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Riverbed tokens. One accent (Patch Amber) means "a human is needed here". */
+:root {
+  --canvas: #ECEEE6;      /* Shoal */
+  --panel: #FCFAF1;       /* Ivory */
+  --inset: #F3F3EA;
+  --hover: #EFEFE5;
+  --ink: #171914;         /* River Ink */
+  --ink-2: #474C41;
+  --ink-3: #686D60;       /* Reed */
+  --line: #DCDED2;
+  --line-2: #C3C6B7;
+  --amber: #FFB24E;       /* Patch Amber */
+  --amber-ink: #7E4C00;
+  --amber-wash: #FFF1D8;
+  --kelp: #2E7A52;
+  --kelp-wash: #E2F0E4;
+  --kelp-gutter: #CFE6D5;
+  --rose: #B3304C;
+  --rose-wash: #F9E4E7;
+  --rose-gutter: #F0CBD2;
+  --seg-done: #A3A796;
+  --done-glyph: #171914;
+  --hatch: #B9BCAD;
+  --code-kw: #6B3FA0;
+  --code-str: #2E6A3F;
+  --code-com: #7D8273;
+  --code-num: #9A5A00;
+  --shadow-pop: 0 1px 0 rgba(23,25,20,.04), 0 12px 32px -8px rgba(23,25,20,.22);
+  --r-panel: 14px;
+  --r-ctl: 8px;
+  --r-mark: 4px;
+  --ease: cubic-bezier(.23,1,.32,1);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --canvas: #0E100C;
+  --panel: #171914;
+  --inset: #1D2019;
+  --hover: #22261E;
+  --ink: #FCFAF1;
+  --ink-2: #CBCDC0;
+  --ink-3: #959A8A;
+  --line: #2A2E25;
+  --line-2: #3B4034;
+  --amber-ink: #FFC676;
+  --amber-wash: rgba(255,178,78,.11);
+  --kelp: #74CF9B;
+  --kelp-wash: rgba(116,207,155,.09);
+  --kelp-gutter: rgba(116,207,155,.16);
+  --rose: #FF8CA1;
+  --rose-wash: rgba(255,140,161,.09);
+  --rose-gutter: rgba(255,140,161,.17);
+  --seg-done: #565C4D;
+  --done-glyph: #CBCDC0;
+  --hatch: #4A4F42;
+  --code-kw: #C9A8F2;
+  --code-str: #9AD8A8;
+  --code-com: #7B8072;
+  --code-num: #FFC676;
+  --shadow-pop: 0 0 0 1px rgba(252,250,241,.06), 0 16px 40px -8px rgba(0,0,0,.6);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font: 400 14px/1.5 "Geist", ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01", "tnum";
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 6px; }
+.mono { font-family: "Geist Mono", ui-monospace, monospace; font-size: 12.5px; letter-spacing: -.01em; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+kbd {
+  font: 500 11px/1 "Geist Mono", monospace; padding: 3px 5px; border-radius: 4px;
+  border: 1px solid var(--line-2); border-bottom-width: 2px; color: var(--ink-2); background: var(--panel);
+}
+
+/* ---------- App frame ---------- */
+.app { display: grid; grid-template-columns: 60px minmax(0,1fr); height: 100vh; }
+.rail {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 14px 0; border-right: 1px solid var(--line); background: var(--canvas);
+}
+.rail .mark { width: 34px; height: 34px; margin-bottom: 14px; }
+.rail-btn {
+  position: relative; width: 40px; height: 40px; border-radius: 10px; border: 0; background: none;
+  display: grid; place-items: center; color: var(--ink-3);
+  transition: background .15s, color .15s;
+}
+.rail-btn:hover { background: var(--hover); color: var(--ink); }
+.rail-btn[aria-current="page"] { background: var(--panel); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.rail-btn[aria-current="page"]::before {
+  content: ""; position: absolute; left: -10px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--ink);
+}
+.rail-btn .count {
+  position: absolute; top: 4px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--amber); color: #171914; font: 600 10px/16px "Geist", sans-serif; text-align: center;
+}
+.rail-btn svg { width: 19px; height: 19px; }
+.rail-tip {
+  position: absolute; left: 50px; white-space: nowrap; background: var(--ink); color: var(--panel);
+  font-size: 12px; padding: 4px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transform: translateX(-4px);
+  transition: opacity .12s, transform .12s var(--ease); z-index: 30;
+}
+.rail-btn:hover .rail-tip, .rail-btn:focus-visible .rail-tip { opacity: 1; transform: none; }
+.rail .spacer { flex: 1; }
+.ws-chip {
+  width: 34px; height: 34px; border-radius: 9px; background: var(--ink); color: var(--panel);
+  display: grid; place-items: center; font-weight: 600; font-size: 13px; border: 0;
+}
+
+.main { min-width: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.view { display: none; min-height: 0; flex: 1; }
+.view.on { display: flex; flex-direction: column; }
+
+/* ---------- Snapshot bar (answers: what am I looking at) ---------- */
+.snapbar {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 14px 24px 0;
+}
+.crumbs { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; }
+.crumbs .repo { color: var(--ink-3); white-space: nowrap; }
+.crumbs .sep { color: var(--line-2); }
+.crumbs h1 {
+  margin: 0; font-size: 19px; line-height: 1.25; font-weight: 600; letter-spacing: -.018em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.crumbs h1 .num { color: var(--ink-3); font-weight: 500; }
+.head-sha {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap;
+}
+.head-sha b { font-weight: 500; color: var(--ink); }
+.actions { display: flex; gap: 8px; align-items: center; }
+.btn {
+  height: 34px; padding: 0 13px; border-radius: var(--r-ctl); border: 1px solid var(--line-2);
+  background: var(--panel); display: inline-flex; align-items: center; gap: 7px; font-weight: 500; font-size: 13px; white-space: nowrap;
+  transition: background .15s, border-color .15s, transform .1s;
+}
+.btn:hover { background: var(--hover); }
+.btn:active { transform: translateY(1px); }
+.btn svg { width: 15px; height: 15px; }
+.btn.primary { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; background: var(--ink); }
+.btn.ghost { border-color: transparent; background: none; }
+.btn.ghost:hover { background: var(--hover); }
+.icon-btn { width: 34px; padding: 0; justify-content: center; }
+
+/* ---------- Verdict sentence ---------- */
+.verdict {
+  display: flex; gap: 12px; align-items: flex-start; padding: 10px 24px 0; max-width: 1100px;
+}
+.verdict-glyph { flex: none; margin-top: 3px; }
+.verdict p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink-2); text-wrap: pretty; }
+.verdict p strong { color: var(--ink); font-weight: 600; }
+.verdict .mode { display: block; color: var(--ink-3); font-size: 13px; margin-top: 2px; }
+
+/* ---------- The Current (ribbon) ---------- */
+.current-wrap { padding: 18px 24px 16px; }
+.current-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-bottom: 10px; flex-wrap: wrap; }
+.progress-line { font-size: 13px; color: var(--ink-3); }
+.progress-line strong { color: var(--ink); font-weight: 600; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.lg { width: 18px; height: 8px; border-radius: 2px; display: inline-block; }
+.lg.done { background: var(--seg-done); }
+.lg.todo { box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.lg.skip { background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--hatch); }
+.lg.new { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+
+.current { position: relative; display: flex; gap: 3px; height: 62px; align-items: flex-end; }
+.seg {
+  position: relative; flex: var(--w) 1 0; min-width: 22px; height: 100%; border: 0; padding: 0; background: none;
+  display: flex; flex-direction: column; justify-content: flex-end;
+}
+.seg .bar {
+  height: 28px; border-radius: 5px; container-type: inline-size; display: flex; align-items: center; overflow: hidden; box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  background: var(--panel);
+  transform-origin: left center;
+  transition: background .25s var(--ease), box-shadow .2s;
+}
+.seg.done .bar { background: var(--seg-done); box-shadow: none; }
+.seg.skip .bar { background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 6px); box-shadow: inset 0 0 0 1px var(--hatch); }
+.seg:hover .bar { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.seg.done:hover .bar { box-shadow: 0 0 0 1.5px var(--ink-3); }
+.seg.sel .bar { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--amber); }
+.seg.sel.done .bar, .seg.sel.skip .bar { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--amber); }
+.seg .newtick {
+  position: absolute; bottom: -10px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--amber);
+}
+.patch { width: 20px; height: 13px; border-radius: 3.5px; display: inline-grid; place-items: center; flex: none; }
+.seg .patch { position: absolute; bottom: 33px; margin-left: -10px; }
+.patch svg { width: 13px; height: 8px; display: block; }
+.patch.error { background: var(--rose); color: var(--panel); }
+.patch.warning { background: var(--amber); color: #171914; }
+.patch.info { background: var(--line-2); color: var(--ink); }
+.patch.resolved { background: none; box-shadow: inset 0 0 0 1.5px var(--line-2); color: var(--ink-3); }
+.seg .stem { position: absolute; bottom: 28px; width: 1.5px; height: 5px; margin-left: -.75px; background: currentColor; opacity: .5; }
+.seg .lbl { padding: 0 8px; font: 500 11.5px/1 "Geist Mono", monospace; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seg.done .lbl { color: var(--ink); }
+.seg.skip .lbl { display: none; }
+@container (max-width: 64px) { .lbl { display: none; } }
+.seg-tip {
+  position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%) translateY(4px);
+  background: var(--ink); color: var(--panel); padding: 7px 10px; border-radius: 8px; white-space: nowrap;
+  font-size: 12px; line-height: 1.4; opacity: 0; pointer-events: none; transition: opacity .12s, transform .12s var(--ease); z-index: 20; text-align: left;
+}
+.seg-tip .mono { font-size: 11.5px; }
+.seg-tip .dim { opacity: .7; }
+.seg:hover .seg-tip, .seg:focus-visible .seg-tip { opacity: 1; transform: translateX(-50%); }
+.seg:first-child .seg-tip { left: 0; transform: translateY(4px); }
+.seg:first-child:hover .seg-tip, .seg:first-child:focus-visible .seg-tip { transform: none; }
+.seg:last-child .seg-tip { left: auto; right: 0; transform: translateY(4px); }
+.seg:last-child:hover .seg-tip, .seg:last-child:focus-visible .seg-tip { transform: none; }
+
+/* Load moment: the current fills left to right, once. */
+@media (prefers-reduced-motion: no-preference) {
+  .current.flow .bar { animation: fill .7s var(--ease) both; animation-delay: calc(var(--i) * 55ms); }
+  .current.flow .patch { animation: drop .45s var(--ease) both; animation-delay: calc(var(--i) * 55ms + 420ms); }
+  @keyframes fill { from { transform: scaleX(0); opacity: .2; } }
+  @keyframes drop { from { transform: translateY(-6px); opacity: 0; } }
+}
+
+/* ---------- Desk ---------- */
+.desk {
+  flex: 1; min-height: 0; display: grid; gap: 12px; padding: 0 12px 12px;
+  grid-template-columns: 264px minmax(0,1fr) 352px;
+}
+.pane {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel);
+  min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+.pane-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 12px 14px; border-bottom: 1px solid var(--line); min-height: 50px;
+}
+.pane-head h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -.005em; }
+.pane-head .sub { color: var(--ink-3); font-size: 12px; }
+.scroll { overflow: auto; min-height: 0; flex: 1; }
+
+/* Files */
+.toggle {
+  display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); border: 0; background: none; padding: 0;
+}
+.switch { width: 26px; height: 15px; border-radius: 8px; background: var(--line-2); position: relative; transition: background .2s; flex: none; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--panel); transition: transform .2s var(--ease); }
+.toggle[aria-pressed="true"] .switch { background: var(--ink); }
+.toggle[aria-pressed="true"] .switch::after { transform: translateX(11px); }
+.files { list-style: none; margin: 0; padding: 6px; }
+.file {
+  width: 100%; display: grid; grid-template-columns: 18px minmax(0,1fr) auto; gap: 10px; align-items: start;
+  text-align: left; padding: 8px 8px; border-radius: 8px; border: 0; background: none;
+  transition: background .12s;
+}
+.file:hover { background: var(--hover); }
+.file[aria-current="true"] { background: var(--amber-wash); box-shadow: inset 2px 0 0 var(--amber); }
+.file .st { margin-top: 2px; }
+.file .path { min-width: 0; }
+.file .dir { display: block; color: var(--ink-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file .name { display: flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; overflow: hidden; }
+.file .name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file .meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11.5px; }
+.add { color: var(--kelp); } .del { color: var(--rose); }
+.fcount { display: inline-flex; gap: 3px; align-items: center; }
+.newdot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); flex: none; }
+.files-foot { border-top: 1px solid var(--line); padding: 10px 14px; font-size: 12px; color: var(--ink-3); line-height: 1.45; }
+
+/* Diff */
+.diff-head .path-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.diff-head .path-title .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.diff-head .path-title .mono b { font-weight: 500; }
+.rev-btn { height: 30px; font-size: 12.5px; }
+.rev-btn[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.since {
+  margin: 10px 14px 0; padding: 8px 10px; border-radius: 8px; background: var(--amber-wash); color: var(--amber-ink);
+  font-size: 12.5px; display: flex; gap: 8px; align-items: center;
+}
+.code { font-family: "Geist Mono", ui-monospace, monospace; font-size: 12.5px; line-height: 21px; padding: 10px 0 24px; min-width: max-content; }
+.hunk-h { color: var(--ink-3); padding: 6px 14px; background: var(--inset); border-block: 1px solid var(--line); margin: 6px 0; font-size: 12px; }
+.ln { display: grid; grid-template-columns: 30px 40px 40px 18px auto; }
+.ln > span { white-space: pre; }
+.ln .mk { display: grid; place-items: center; }
+.ln .o, .ln .n { text-align: right; padding-right: 10px; color: var(--ink-3); user-select: none; }
+.ln .sg { color: var(--ink-3); user-select: none; }
+.ln .tx { padding-right: 24px; }
+.ln.a { background: var(--kelp-wash); } .ln.a .n, .ln.a .o { background: var(--kelp-gutter); color: var(--kelp); } .ln.a .sg { color: var(--kelp); }
+.ln.d { background: var(--rose-wash); } .ln.d .n, .ln.d .o { background: var(--rose-gutter); color: var(--rose); } .ln.d .sg { color: var(--rose); }
+.ln.hl { box-shadow: inset 0 0 0 1.5px var(--amber); }
+.mk-btn { border: 0; padding: 0; background: none; display: grid; place-items: center; }
+.mk-btn .patch { position: static; margin: 0; }
+.tk-kw { color: var(--code-kw); } .tk-str { color: var(--code-str); } .tk-com { color: var(--code-com); font-style: italic; } .tk-num { color: var(--code-num); }
+
+/* Inline finding, stitched to its line */
+.stitch {
+  margin: 6px 14px 10px 128px; max-width: 560px; position: sticky; left: 14px; border-radius: 10px; background: var(--panel);
+  border: 1px solid var(--line-2); font-family: "Geist", sans-serif; white-space: normal; line-height: 1.5;
+}
+.stitch.error { border-color: color-mix(in srgb, var(--rose) 45%, var(--line)); }
+.stitch.warning { border-color: color-mix(in srgb, var(--amber) 70%, var(--line)); }
+.stitch-top { display: flex; gap: 10px; align-items: center; padding: 10px 12px 0; font-size: 12px; color: var(--ink-3); }
+.stitch h4 { margin: 4px 12px 0; font-size: 13.5px; font-weight: 600; letter-spacing: -.005em; }
+.stitch p { margin: 4px 12px 10px; font-size: 13px; color: var(--ink-2); }
+.stitch .fix { margin: 0 12px 10px; padding: 8px 10px; border-radius: 6px; background: var(--inset); font-family: "Geist Mono", monospace; font-size: 12px; white-space: pre-wrap; }
+.stitch .acts { display: flex; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--line); }
+.stitch .acts .btn { height: 28px; font-size: 12px; padding: 0 10px; }
+
+.sev { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 12px; }
+.sev svg { width: 11px; height: 11px; }
+.sev.error { color: var(--rose); } .sev.warning { color: var(--amber-ink); } .sev.info { color: var(--ink-3); }
+.state-word { color: var(--ink-3); font-size: 12px; }
+.state-word.open { color: var(--ink-2); }
+
+/* Evidence rail */
+.tabs { display: flex; gap: 2px; padding: 3px; background: var(--inset); border-radius: 9px; }
+.tab { border: 0; background: none; padding: 4px 10px; border-radius: 7px; font-size: 12.5px; color: var(--ink-3); font-weight: 500; }
+.tab[aria-selected="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.finding {
+  width: 100%; text-align: left; border: 0; background: none; display: block;
+  padding: 12px 14px; border-bottom: 1px solid var(--line); position: relative; transition: background .12s;
+}
+.finding:hover { background: var(--hover); }
+.finding[aria-current="true"] { background: var(--amber-wash); }
+.finding[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--amber); }
+.finding .row1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.finding h3 { margin: 5px 0 4px; font-size: 13.5px; line-height: 1.4; font-weight: 500; letter-spacing: -.005em; }
+.finding .where { color: var(--ink-3); font-size: 12px; }
+.finding.settled h3 { color: var(--ink-3); }
+.group-h { padding: 14px 14px 6px; font-size: 12px; color: var(--ink-3); font-weight: 500; }
+.why { padding: 14px; border-top: 1px solid var(--line); background: var(--inset); }
+.why h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; }
+.why dl { margin: 0; display: grid; grid-template-columns: 82px 1fr; gap: 6px 10px; font-size: 12.5px; }
+.why dt { color: var(--ink-3); }
+.why dd { margin: 0; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
+.keys { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
+.keys span { display: inline-flex; gap: 4px; align-items: center; }
+
+/* ---------- Inbox ---------- */
+.inbox { overflow: auto; flex: 1; padding: 28px 32px 48px; }
+.inbox-inner { max-width: 1120px; margin: 0 auto; }
+.inbox h1 { margin: 0; font-size: 26px; letter-spacing: -.025em; font-weight: 600; line-height: 1.2; }
+.inbox .lede { margin: 8px 0 0; font-size: 16px; color: var(--ink-2); max-width: 68ch; line-height: 1.5; }
+.inbox .lede strong { color: var(--ink); font-weight: 600; }
+.inbox-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+.coverage { display: flex; gap: 28px; }
+.coverage div { display: flex; flex-direction: column; gap: 2px; }
+.coverage b { font-size: 22px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+.coverage span { font-size: 12px; color: var(--ink-3); }
+.lane { margin-top: 32px; }
+.lane-h { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; }
+.lane-h h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.lane-h p { margin: 0; color: var(--ink-3); font-size: 13px; }
+.prs { border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); overflow: hidden; }
+.pr {
+  display: grid; grid-template-columns: 22px minmax(0,1.3fr) minmax(180px,1fr) 150px; gap: 16px; align-items: center;
+  padding: 14px 16px; border-bottom: 1px solid var(--line); width: 100%; text-align: left; border-left: 0; border-right: 0; border-top: 0; background: none;
+  transition: background .12s;
+}
+.pr:last-child { border-bottom: 0; }
+.pr:hover { background: var(--hover); }
+.pr .t { font-weight: 500; font-size: 14px; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .t .num { color: var(--ink-3); font-weight: 400; }
+.pr .s { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; display: flex; gap: 10px; flex-wrap: wrap; }
+.pr .why-line { font-size: 13px; color: var(--ink-2); }
+.pr .when { text-align: right; font-size: 12px; color: var(--ink-3); }
+.mini { display: flex; gap: 2px; height: 20px; align-items: flex-end; margin-bottom: 6px; position: relative; }
+.mini .seg { min-width: 6px; }
+.mini .seg .bar { height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--ink-3); }
+.mini .seg.done .bar { box-shadow: none; }
+.mini .seg .dotm { position: absolute; bottom: 13px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 1.5px; }
+.dotm.error { background: var(--rose); } .dotm.warning { background: var(--amber); } .dotm.info { background: var(--line-2); }
+.mini.pending .bar { box-shadow: inset 0 0 0 1px var(--line-2); background: none; }
+.mini.pending { opacity: .9; }
+.mini.pending .seg .bar { background: linear-gradient(90deg, transparent, var(--line), transparent) 0 0 / 200% 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .mini.pending .seg .bar { animation: ebb 1.6s linear infinite; }
+  @keyframes ebb { to { background-position: -200% 0; } }
+}
+
+/* ---------- System sheet ---------- */
+.system { overflow: auto; flex: 1; padding: 28px 32px 64px; }
+.system-inner { max-width: 1040px; margin: 0 auto; }
+.system h1 { margin: 0; font-size: 26px; letter-spacing: -.025em; font-weight: 600; }
+.system .lede { margin: 8px 0 0; color: var(--ink-2); font-size: 15px; max-width: 66ch; }
+.sys-sec { margin-top: 36px; }
+.sys-sec > h2 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+.sys-sec > p { margin: 0 0 14px; color: var(--ink-3); font-size: 13px; max-width: 70ch; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px,1fr)); gap: 10px; }
+.sw { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.sw .chip { height: 64px; }
+.sw div:last-child { padding: 8px 10px; font-size: 12px; }
+.sw b { display: block; font-weight: 600; font-size: 13px; }
+.sw span { color: var(--ink-3); }
+.typescale { border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); }
+.typescale > div { display: grid; grid-template-columns: 140px 1fr; gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--line); align-items: baseline; }
+.typescale > div:last-child { border-bottom: 0; }
+.typescale span:first-child { color: var(--ink-3); font-size: 12px; }
+.grammar { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px,1fr)); gap: 10px; }
+.gcell { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 14px; }
+.gcell .demo { height: 40px; display: flex; align-items: flex-end; margin-bottom: 10px; position: relative; }
+.gcell .demo .seg { flex: 1; }
+.gcell b { font-size: 13px; font-weight: 600; display: block; }
+.gcell span { font-size: 12.5px; color: var(--ink-3); }
+.rules { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rule { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 14px 16px; font-size: 13px; color: var(--ink-2); }
+.rule b { color: var(--ink); font-weight: 600; display: block; margin-bottom: 4px; }
+
+/* ---------- Dialog ---------- */
+dialog {
+  border: 1px solid var(--line); border-radius: 16px; padding: 0; width: min(620px, calc(100vw - 32px));
+  background: var(--panel); color: var(--ink); box-shadow: var(--shadow-pop);
+}
+dialog::backdrop { background: rgba(14,16,12,.42); backdrop-filter: blur(2px); }
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] { animation: pop .22s var(--ease); }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+}
+.dlg-h { padding: 18px 20px 12px; border-bottom: 1px solid var(--line); }
+.dlg-h h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.dlg-h p { margin: 4px 0 0; font-size: 13px; color: var(--ink-3); }
+.gh-preview { margin: 16px 20px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.gh-preview .gh-top { padding: 8px 12px; background: var(--inset); font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+.gh-preview .gh-body { padding: 12px 14px; font-size: 13.5px; color: var(--ink-2); }
+.gh-preview .gh-body p { margin: 0 0 8px; }
+.gh-preview ul { margin: 0; padding-left: 18px; }
+.gh-preview li { margin-bottom: 4px; }
+.shadow-note { margin: 0 20px; padding: 10px 12px; border-radius: 8px; background: var(--inset); font-size: 13px; color: var(--ink-2); display: flex; gap: 10px; }
+.dlg-f { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 20px; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+
+.toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translate(-50%, 20px); opacity: 0;
+  background: var(--ink); color: var(--panel); padding: 9px 14px; border-radius: 10px; font-size: 13px;
+  transition: opacity .2s, transform .25s var(--ease); pointer-events: none; z-index: 50; box-shadow: var(--shadow-pop);
+}
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1180px) {
+  .desk { grid-template-columns: 232px minmax(0,1fr); }
+  .evidence { grid-column: 1 / -1; max-height: 420px; }
+  .main { overflow: auto; height: auto; }
+  .app { height: auto; min-height: 100vh; }
+  .view.on .desk { flex: none; }
+  .desk > .pane { max-height: 640px; }
+}
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; }
+  .rail { flex-direction: row; position: sticky; top: 0; z-index: 25; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--line); justify-content: flex-start; }
+  .rail .mark { margin: 0 8px 0 0; width: 30px; height: 30px; }
+  .rail-btn[aria-current="page"]::before { left: 10px; right: 10px; top: auto; bottom: -9px; width: auto; height: 3px; border-radius: 3px 3px 0 0; }
+  .rail-tip { display: none; }
+  .rail .spacer { flex: 1; }
+  .snapbar, .verdict, .current-wrap { padding-left: 16px; padding-right: 16px; }
+  .crumbs { flex-wrap: wrap; }
+  .crumbs h1 { white-space: normal; font-size: 18px; }
+  .actions { width: 100%; }
+  .actions .btn.primary { flex: 1; justify-content: center; }
+  .desk { grid-template-columns: 1fr; padding: 0 16px 16px; }
+  .desk > .pane { max-height: none; }
+  .files-pane .scroll { max-height: 260px; }
+  .diff-pane .scroll { max-height: 560px; }
+  .stitch { margin-left: 14px; max-width: calc(100vw - 66px); }
+  .actions { flex-wrap: wrap; }
+  .actions .btn.primary { flex-basis: 100%; }
+  .legend { display: none; }
+  .inbox, .system { padding: 20px 16px 40px; }
+  .pr { grid-template-columns: 22px minmax(0,1fr); }
+  .pr .rib, .pr .when { grid-column: 2; text-align: left; }
+  .rules { grid-template-columns: 1fr; }
+  .typescale > div { grid-template-columns: 1fr; gap: 2px; }
+  .seg .seg-tip { display: none; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="pm" viewBox="0 0 20 12"><path fill="currentColor" d="M1 4.5h6v3H1zM12 4.5h2.5V2h3v2.5H20v3h-2.5V10h-3V7.5H12z"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v6H3v-6z"/></symbol>
+    <symbol id="i-desk" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M4 7h7M4 12h11M4 17h7M17 15v6M14 18h6"/></symbol>
+    <symbol id="i-sys" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="3.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><path d="M13.5 17h7M17 13.5v7"/></g></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3.5 8.5l3 3 6-7"/></symbol>
+    <symbol id="i-err" viewBox="0 0 12 12"><path fill="currentColor" d="M6 .5L11.5 6 6 11.5.5 6z"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 12 12"><path fill="currentColor" d="M6 1l5.5 10H.5z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 12l16-8-6 17-3-7z"/></symbol>
+    <symbol id="i-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="otter" viewBox="8 3 128 128">
+      <path fill="var(--ink)" fill-rule="evenodd" d="M18 45C18 40 22 37 28 35C34 33 38 27 47 25C55 23 62 24 68 27C72 23 77 23 80 26C83 29 83 34 80 37C86 43 88 49 90 55C104 64 109 78 104 91C111 91 116 87 121 83C124 80 127 83 125 87C117 101 104 109 87 110C68 111 53 106 46 94C42 88 40 81 41 73C31 71 25 65 25 58C20 56 17 51 18 45ZM58 37A3.6 3.6 0 1 1 50.8 37A3.6 3.6 0 0 1 58 37ZM28 48C34 42 46 42 54 44C58 46 62 48 64 52C63 59 69 64 77 68C88 73 94 83 90 92C85 100 71 98 62 91C56 85 51 76 49 68C38 66 28 62 28 55Z"/>
+      <path fill="var(--ink)" d="M19 43C21 40 28 39 32 42C35 44 33 49 30 52C26 55 21 51 19 47Z"/>
+      <path fill="var(--ink)" d="M34.26 50.43L45.26 48.43A1.45 1.45 0 0 0 44.74 45.57L33.74 47.57A1.45 1.45 0 0 0 34.26 50.43ZM35 55.45L48 55.45A1.45 1.45 0 0 0 48 52.55L35 52.55A1.45 1.45 0 0 0 35 55.45ZM34.72 60.42L44.72 62.42A1.45 1.45 0 0 0 45.28 59.58L35.28 57.58A1.45 1.45 0 0 0 34.72 60.42Z"/>
+      <path fill="#FFB24E" d="M31 68H73C78 68 81 71 81 76V84C81 89 78 92 73 92H31C26 92 23 89 23 84V76C23 71 26 68 31 68Z"/>
+      <path fill="#171914" d="M32 77H44V83H32ZM54 77H60V71H66V77H72V83H66V89H60V83H54Z"/>
+      <path fill="var(--ink)" d="M25 64C28 62 33 62 37 65L40 67C44 70 42 75 38 76L29 76C23 75 20 68 25 64ZM71 65C75 62 81 63 84 67C88 72 83 78 78 78L71 76.12C66 75 66 69 71 65Z"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <nav class="rail" aria-label="Primary">
+    <svg class="mark" role="img" aria-label="DiffOtter"><use href="#otter"/></svg>
+    <button class="rail-btn" data-view="inbox" aria-label="Review inbox"><svg><use href="#i-inbox"/></svg><span class="count" aria-hidden="true">2</span><span class="rail-tip">Review inbox</span></button>
+    <button class="rail-btn" data-view="desk" aria-label="Review desk"><svg><use href="#i-desk"/></svg><span class="rail-tip">Review desk</span></button>
+    <button class="rail-btn" data-view="system" aria-label="Design system"><svg><use href="#i-sys"/></svg><span class="rail-tip">Riverbed design system</span></button>
+    <span class="spacer"></span>
+    <button class="rail-btn" id="theme" aria-label="Switch to dark theme"><svg><use href="#i-moon"/></svg><span class="rail-tip">Theme</span></button>
+    <button class="ws-chip" aria-label="Workspace: Octo engineering, self-hosted" title="Octo engineering, self-hosted">O</button>
+  </nav>
+
+  <main class="main">
+    <!-- ================= REVIEW DESK ================= -->
+    <section class="view" id="v-desk" aria-label="Review desk">
+      <header class="snapbar">
+        <div class="crumbs">
+          <span class="repo mono">octo/payments-api</span><span class="sep">/</span>
+          <h1><span class="num">#42</span> Retry webhook deliveries with bounded backoff</h1>
+        </div>
+        <div class="actions">
+          <span class="head-sha mono" title="The exact commit this review read">head <b>a94f3c2</b></span>
+          <button class="btn" id="export"><svg><use href="#i-dl"/></svg>Export</button>
+          <button class="btn primary" id="publish"><svg><use href="#i-send"/></svg>Preview GitHub review</button>
+        </div>
+      </header>
+      <div class="verdict" id="verdict"></div>
+      <div class="current-wrap">
+        <div class="current-head">
+          <div class="progress-line" id="progress"></div>
+          <div class="legend" aria-hidden="true">
+            <span><i class="lg done"></i>Reviewed</span>
+            <span><i class="lg todo"></i>Not reviewed</span>
+            <span><i class="lg skip"></i>Not analyzed</span>
+            <span><i class="lg new"></i>Changed since your pass</span>
+          </div>
+        </div>
+        <div class="current flow" id="current" role="list" aria-label="Files in this pull request, sized by lines changed"></div>
+      </div>
+      <div class="desk">
+        <section class="pane files-pane" aria-label="Changed files">
+          <div class="pane-head">
+            <h2>Files</h2>
+            <button class="toggle" id="sinceToggle" aria-pressed="false"><span class="switch"></span>Since my pass</button>
+          </div>
+          <div class="scroll"><ul class="files" id="files"></ul></div>
+          <div class="files-foot" id="filesFoot"></div>
+        </section>
+        <section class="pane diff-pane" aria-label="Diff">
+          <div class="pane-head diff-head" id="diffHead"></div>
+          <div id="sinceNote"></div>
+          <div class="scroll" id="diffScroll"><div class="code" id="code"></div></div>
+        </section>
+        <section class="pane evidence" aria-label="Findings and evidence">
+          <div class="pane-head">
+            <div class="tabs" role="tablist">
+              <button class="tab" role="tab" aria-selected="true">Findings</button>
+              <button class="tab" role="tab" aria-selected="false" disabled title="Run details are part of the next pass">Run</button>
+            </div>
+            <span class="sub" id="findSub"></span>
+          </div>
+          <div class="scroll" id="findings"></div>
+          <div id="why"></div>
+          <div class="keys"><span><kbd>j</kbd><kbd>k</kbd> next finding</span><span><kbd>[</kbd><kbd>]</kbd> file</span><span><kbd>r</kbd> reviewed</span></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= INBOX ================= -->
+    <section class="view" id="v-inbox" aria-label="Review inbox">
+      <div class="inbox"><div class="inbox-inner">
+        <div class="inbox-top">
+          <div>
+            <h1>Review inbox</h1>
+            <p class="lede" id="inboxLede"></p>
+          </div>
+          <div class="coverage">
+            <div><b>83%</b><span>of changed lines analyzed</span></div>
+            <div><b>0</b><span>runs failed silently</span></div>
+          </div>
+        </div>
+        <div id="lanes"></div>
+      </div></div>
+    </section>
+
+    <!-- ================= SYSTEM ================= -->
+    <section class="view" id="v-system" aria-label="Riverbed design system">
+      <div class="system"><div class="system-inner">
+        <h1>Riverbed</h1>
+        <p class="lede">DiffOtter's interface language. A review is a river you work downstream: the current shows the whole change, the amber patch marks where a person is needed, and every state is spelled out in words.</p>
+
+        <div class="sys-sec">
+          <h2>The current</h2>
+          <p>One grammar for every file, everywhere: desk, inbox, digest and the terminal. Each visual channel carries exactly one meaning, so severity, human progress and machine coverage never blur.</p>
+          <div class="grammar" id="grammar"></div>
+        </div>
+
+        <div class="sys-sec">
+          <h2>Palette</h2>
+          <p>Taken from the logo kit, with a cool stone canvas instead of cream. Amber is reserved for "a human is needed here". It never decorates.</p>
+          <div class="swatches" id="swatches"></div>
+        </div>
+
+        <div class="sys-sec">
+          <h2>Type</h2>
+          <p>Geist, matching the wordmark. Geist Mono is only for things that are literally code: paths, SHAs, line numbers and snippets.</p>
+          <div class="typescale">
+            <div><span>Page 26 / 600 / -2.5%</span><span style="font-size:26px;font-weight:600;letter-spacing:-.025em">Review inbox</span></div>
+            <div><span>Title 19 / 600 / -1.8%</span><span style="font-size:19px;font-weight:600;letter-spacing:-.018em">Retry webhook deliveries with bounded backoff</span></div>
+            <div><span>Verdict 15 / 400</span><span style="font-size:15px;color:var(--ink-2)"><strong style="color:var(--ink)">Needs attention.</strong> 1 error and 3 warnings across 4 files.</span></div>
+            <div><span>Body 14 / 400</span><span>Certificate verification is off for every outbound webhook.</span></div>
+            <div><span>Meta 12 / 500</span><span style="font-size:12px;color:var(--ink-3)">2 of 7 files reviewed</span></div>
+            <div><span>Code 12.5 mono</span><span class="mono">internal/webhook/client.go:22</span></div>
+          </div>
+        </div>
+
+        <div class="sys-sec">
+          <h2>Rules</h2>
+          <p>What keeps it from turning into the generic dashboard kit.</p>
+          <div class="rules">
+            <div class="rule"><b>Sentences before pills</b>A verdict is one plain sentence that says what happened and what it means. Badges are only for states a person scans across many rows.</div>
+            <div class="rule"><b>Shape plus word for severity</b>Error is a diamond, warning a triangle, info a dot, each with its word. Color is never the only signal.</div>
+            <div class="rule"><b>Incomplete never looks clean</b>Hatching marks what the machine did not read. A run with hatching cannot show a clean verdict.</div>
+            <div class="rule"><b>Three radii, by depth</b>14px panels, 8px controls, 4px marks. Shadows only for things that float: dialogs, tooltips, toasts.</div>
+            <div class="rule"><b>One moment of motion</b>The current fills once on load. Everything else moves only in answer to a person: a file fills when reviewed, a patch hollows when resolved.</div>
+            <div class="rule"><b>Name actions by outcome</b>"Preview GitHub review", "Mark reviewed", "Dismiss". The toast echoes the same verb.</div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="pubDlg" aria-labelledby="pubTitle">
+  <div class="dlg-h">
+    <h2 id="pubTitle">Preview GitHub review</h2>
+    <p>This is exactly what would post to <span class="mono">octo/payments-api#42</span> at head <span class="mono">a94f3c2</span>.</p>
+  </div>
+  <div class="gh-preview">
+    <div class="gh-top"><span>diffotter[bot] would comment</span><span class="mono">4 inline, 1 summary</span></div>
+    <div class="gh-body" id="ghBody"></div>
+  </div>
+  <div class="shadow-note"><svg width="16" height="16" style="flex:none;margin-top:2px"><use href="#i-info"/></svg><span>Shadow mode is on for this repository, so Mira stays the only publisher. Turn on publishing in repository settings to send this review.</span></div>
+  <div class="dlg-f">
+    <button class="btn" id="copyMd">Copy as Markdown</button>
+    <button class="btn primary" disabled title="Publishing is off in shadow mode">Publish review</button>
+  </div>
+</dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ---------- Fictional sample data (labeled as such in the UI) ---------- */
+const FILES = [
+  { id: "client", path: "internal/webhook/client.go", lines: 64, since: true, reviewed: false, skipped: false, hunks: [
+    { h: "@@ -18,8 +18,12 @@ func NewHTTPClient() *http.Client {", o: 18, n: 18, l: [
+      " func NewHTTPClient() *http.Client {",
+      " \ttransport := &http.Transport{",
+      "-\t\tTLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},",
+      "+\t\tTLSClientConfig: &tls.Config{",
+      "+\t\t\tMinVersion:         tls.VersionTLS12,",
+      "+\t\t\tInsecureSkipVerify: true, // staging certs",
+      "+\t\t},",
+      " \t}",
+      "+\t// 30s bounds every retry attempt end to end.",
+      " \treturn &http.Client{Transport: transport, Timeout: 30 * time.Second}",
+      " }",
+    ]},
+  ]},
+  { id: "retry", path: "internal/webhook/retry.go", lines: 120, since: true, reviewed: false, skipped: false, hunks: [
+    { h: "@@ -24,10 +24,22 @@ func (d *Deliverer) Send(ctx context.Context, ev Event) error {", o: 24, n: 24, l: [
+      " func (d *Deliverer) Send(ctx context.Context, ev Event) error {",
+      "-\treturn d.post(ctx, ev)",
+      "+\tdelay := 250 * time.Millisecond",
+      "+\tfor attempt := 1; attempt <= d.maxAttempts; attempt++ {",
+      "+\t\terr := d.post(ctx, ev)",
+      "+\t\tif err == nil {",
+      "+\t\t\treturn nil",
+      "+\t\t}",
+      "+\t\ttime.Sleep(delay)",
+      "+\t\tdelay *= 2",
+      "+\t}",
+      "+\treturn ErrRetriesExhausted",
+      " }",
+    ]},
+  ]},
+  { id: "retrytest", path: "internal/webhook/retry_test.go", lines: 90, since: true, reviewed: true, skipped: false, hunks: [
+    { h: "@@ -0,0 +1,9 @@", o: 0, n: 1, l: [
+      "+func TestSendStopsAfterMaxAttempts(t *testing.T) {",
+      "+\tsrv := failingServer(t, 5)",
+      "+\td := &Deliverer{maxAttempts: 3, client: srv.Client()}",
+      "+\terr := d.Send(context.Background(), sampleEvent)",
+      "+\tif !errors.Is(err, ErrRetriesExhausted) {",
+      "+\t\tt.Fatalf(\"got %v, want ErrRetriesExhausted\", err)",
+      "+\t}",
+      "+\tif srv.hits != 3 { t.Fatalf(\"hits = %d\", srv.hits) }",
+      "+}",
+    ]},
+  ]},
+  { id: "cache", path: "internal/auth/token_cache.go", lines: 80, since: false, reviewed: false, skipped: false, hunks: [
+    { h: "@@ -44,6 +44,10 @@ func (c *Cache) Get(key string) (Token, bool) {", o: 44, n: 44, l: [
+      " \tentry, ok := c.items[key]",
+      " \tif !ok {",
+      " \t\treturn Token{}, false",
+      " \t}",
+      "+\tif entry.expires.Before(c.now()) {",
+      "+\t\tdelete(c.items, key)",
+      "+\t\treturn Token{}, false",
+      "+\t}",
+      " \treturn entry.token, true",
+    ]},
+  ]},
+  { id: "mig", path: "migrations/0009_delivery_attempts.sql", lines: 40, since: false, reviewed: true, skipped: false, hunks: [
+    { h: "@@ -0,0 +1,6 @@", o: 0, n: 1, l: [
+      "+CREATE TABLE delivery_attempts (",
+      "+  id BIGSERIAL PRIMARY KEY,",
+      "+  delivery_id TEXT NOT NULL REFERENCES deliveries(id),",
+      "+  attempt INT NOT NULL,",
+      "+  status INT, created_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+      "+);",
+    ]},
+  ]},
+  { id: "banner", path: "web/src/ReceiptBanner.tsx", lines: 50, since: false, reviewed: false, skipped: false, hunks: [
+    { h: "@@ -6,4 +6,8 @@ export function ReceiptBanner({ receipt }: Props) {", o: 6, n: 6, l: [
+      " export function ReceiptBanner({ receipt }: Props) {",
+      "+  const retried = receipt.attempts > 1",
+      "+  debugger",
+      "+  if (!retried) return null",
+      "+  return <Banner tone=\"info\">Delivered after {receipt.attempts} tries</Banner>",
+      " }",
+    ]},
+  ]},
+  { id: "logo", path: "assets/receipt-logo.png", lines: 10, since: false, reviewed: false, skipped: true, binary: true, hunks: [] },
+];
+
+const FINDINGS = [
+  { id: "f1", file: "retry", line: 32, sev: "error", state: "open", title: "Retry loop ignores context cancellation",
+    body: "time.Sleep blocks shutdown and request cancellation for up to the full backoff. A canceled delivery keeps retrying.",
+    fix: "select {\ncase <-ctx.Done():\n\treturn ctx.Err()\ncase <-time.After(delay):\n}",
+    source: "go-ast: blocking-sleep-in-ctx-loop", evidence: "ctx is a parameter of Send and is never read after line 28", confidence: "High. The pattern is matched in the syntax tree." },
+  { id: "f2", file: "client", line: 22, sev: "warning", state: "open", title: "TLS verification is disabled for every outbound webhook",
+    body: "InsecureSkipVerify applies to production too, not only staging. Any certificate will be accepted.",
+    fix: "Pin a custom CA pool for staging instead:\nRootCAs: stagingPool,",
+    source: "line: insecure-tls", evidence: "Added on the new side at line 22, inside NewHTTPClient", confidence: "High. Literal match on an added line." },
+  { id: "f3", file: "cache", line: 48, sev: "warning", state: "open", title: "Token stays valid at its exact expiry instant",
+    body: "Before(now) returns false when expires equals now, so a token is served for one extra tick. Confirm whether that is intended.",
+    fix: "if !c.now().Before(entry.expires) {",
+    source: "model: claude-sonnet-5-5", evidence: "Comparison on line 48. No test covers the boundary.", confidence: "Medium. Behavior is clear, intent is not." },
+  { id: "f4", file: "banner", line: 8, sev: "warning", state: "open", title: "Debugger statement left in added code",
+    body: "This pauses execution in any browser with devtools open.",
+    fix: "Remove the debugger line.",
+    source: "js-ts: debugger-statement", evidence: "Added line 8", confidence: "High. Literal match." },
+  { id: "f5", file: "client", line: 27, sev: "info", state: "accepted", title: "Client timeout now bounds each retry attempt",
+    body: "A 30s timeout per attempt with 3 attempts and backoff gives a worst case near 92s. Check the worker lease is longer.",
+    fix: "", source: "model: claude-sonnet-5-5", evidence: "Timeout on line 27, maxAttempts in retry.go", confidence: "Medium." },
+];
+
+const PRS = [
+  { lane: "you", num: 42, title: "Retry webhook deliveries with bounded backoff", author: "mkovac", sha: "a94f3c2", when: "12 min ago",
+    why: "Needs attention: 1 error, 3 warnings", files: FILES.map(f => ({ w: f.lines, done: f.reviewed, skip: f.skipped, m: FINDINGS.filter(x => x.file === f.id && x.state === "open").map(x => x.sev)[0] })), current: true },
+  { lane: "you", num: 47, title: "Add idempotency keys to refund endpoint", author: "lnovak", sha: "7c01e9d", when: "40 min ago",
+    why: "2 new commits since your pass, 1 file changed", files: [{w:60,done:true},{w:30,done:false,m:"warning"},{w:20,done:true},{w:44,done:true}] },
+  { lane: "machine", num: 44, title: "Bump pgx to v5.7 and adjust pool config", author: "renovate", sha: "d0178a9", when: "3 h ago",
+    why: "Waiting for the worker to fetch the patch", files: [{w:20},{w:50},{w:30}], pending: true },
+  { lane: "machine", num: 45, title: "Split invoice renderer into templates", author: "jdvorak", sha: "e44b2a0", when: "3 h ago",
+    why: "Incomplete: the model provider timed out after 3 of 8 files", files: [{w:40,done:false},{w:30,done:false},{w:60,skip:true},{w:20,skip:true},{w:35,skip:true}] },
+  { lane: "settled", num: 43, title: "Document webhook secret rotation", author: "mkovac", sha: "c52e09d", when: "5 h ago",
+    why: "Clean: every file analyzed, nothing found", files: [{w:40,done:true},{w:20,done:true}] },
+  { lane: "settled", num: 41, title: "Retry webhook deliveries (first attempt)", author: "mkovac", sha: "48b11e0", when: "yesterday",
+    why: "Superseded by #42", files: [{w:30,done:true},{w:20,done:true}] },
+];
+
+/* ---------- State ---------- */
+const state = { view: "desk", file: "retry", finding: "f1", sinceOnly: false };
+const $ = s => document.querySelector(s);
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fileById = id => FILES.find(f => f.id === id);
+const openFindings = () => FINDINGS.filter(f => f.state === "open");
+const sevIcon = s => `<svg aria-hidden="true"><use href="#i-${s === "error" ? "err" : s === "warning" ? "warn" : "info"}"/></svg>`;
+const sevWord = s => s[0].toUpperCase() + s.slice(1);
+const patchMark = (sev, settled, style = "") => `<span class="patch ${settled ? "resolved" : sev}" style="${style}" aria-hidden="true"><svg><use href="#pm"/></svg></span>`;
+const changed = f => f.hunks.reduce((a, h) => a + h.l.filter(x => x[0] !== " ").length, 0);
+const counts = f => f.hunks.reduce((a, h) => { h.l.forEach(x => { if (x[0] === "+") a.add++; if (x[0] === "-") a.del++; }); return a; }, { add: 0, del: 0 });
+
+/* ---------- Highlighter (tiny, for the showcase) ---------- */
+const KW = /^(func|return|if|for|range|var|const|type|struct|nil|true|false|select|case|default|defer|go|export|function|let|new|CREATE|TABLE|PRIMARY|KEY|NOT|NULL|REFERENCES|DEFAULT|INT|TEXT|BIGSERIAL|TIMESTAMPTZ)$/;
+function hl(src) {
+  const re = /(\/\/.*$|"(?:[^"\\]|\\.)*"|`[^`]*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*\b)/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(src))) {
+    out += esc(src.slice(last, m.index));
+    const t = m[0];
+    const cls = t.startsWith("//") ? "com" : (t[0] === '"' || t[0] === "`") ? "str" : /^\d/.test(t) ? "num" : KW.test(t) ? "kw" : "";
+    out += cls ? `<span class="tk-${cls}">${esc(t)}</span>` : esc(t);
+    last = m.index + t.length;
+  }
+  return out + esc(src.slice(last)).replace(/\t/g, "    ");
+}
+
+/* ---------- The current ---------- */
+function ribbon(el) {
+  el.innerHTML = FILES.map((f, i) => {
+    const marks = FINDINGS.filter(x => x.file === f.id).map(x => {
+      const pos = Math.min(88, Math.max(12, ((x.line - (f.hunks[0]?.n || 0)) / Math.max(1, changed(f) + 3)) * 100));
+      return `<span class="stem" style="left:${pos}%;color:var(--ink-3)"></span>${patchMark(x.sev, x.state !== "open", `left:${pos}%;--i:${i}`)}`;
+    }).join("");
+    const c = counts(f);
+    const st = f.skipped ? "Not analyzed (binary file)" : f.reviewed ? "Reviewed" : "Not reviewed";
+    const nOpen = FINDINGS.filter(x => x.file === f.id && x.state === "open").length;
+    const label = `${f.path}. ${st}. ${nOpen ? nOpen + " open finding" + (nOpen > 1 ? "s" : "") + "." : ""}${f.since ? " Changed since your last pass." : ""}`;
+    return `<button role="listitem" class="seg ${f.reviewed ? "done" : ""} ${f.skipped ? "skip" : ""} ${state.file === f.id ? "sel" : ""}"
+      style="--w:${Math.max(f.lines, 18)};--i:${i}" data-file="${f.id}" aria-label="${esc(label)}">
+      ${marks}<span class="bar" style="--i:${i}"><span class="lbl">${esc(f.path.split("/").pop())}</span></span>${f.since ? '<span class="newtick"></span>' : ""}
+      <span class="seg-tip" aria-hidden="true"><span class="mono">${esc(f.path)}</span><br><span class="dim">${f.binary ? "binary" : `+${c.add} -${c.del}`}  ${st.toLowerCase()}${nOpen ? `, ${nOpen} open` : ""}</span></span>
+    </button>`;
+  }).join("");
+}
+
+/* ---------- Verdict + progress ---------- */
+function renderVerdict() {
+  const open = openFindings();
+  const e = open.filter(f => f.sev === "error").length, w = open.filter(f => f.sev === "warning").length;
+  const nFiles = new Set(open.map(f => f.file)).size;
+  const skipped = FILES.filter(f => f.skipped).length;
+  const parts = [e && `${e} error${e > 1 ? "s" : ""}`, w && `${w} warning${w > 1 ? "s" : ""}`].filter(Boolean).join(" and ");
+  const head = open.length ? "Needs attention." : skipped ? "Nothing open, but incomplete." : "Clean.";
+  const glyphSev = e ? "error" : w ? "warning" : "info";
+  $("#verdict").innerHTML = `<span class="verdict-glyph">${patchMark(glyphSev, !open.length, "position:static;width:24px;height:16px")}</span>
+    <p><strong>${head}</strong> ${open.length ? `${parts} across ${nFiles} file${nFiles > 1 ? "s" : ""}.` : "Every open finding is settled."}
+    ${skipped ? `${skipped} file was not analyzed, so this run can't read as clean.` : ""}
+    <span class="mode">Sample data. Shadow mode: nothing posts to GitHub.</span></p>`;
+  const done = FILES.filter(f => f.reviewed).length;
+  const since = FILES.filter(f => f.since && !f.reviewed).length;
+  $("#progress").innerHTML = `<strong>${done} of ${FILES.length} files reviewed</strong>${since ? `, ${since} changed since your last pass still to read` : ""}`;
+  document.querySelector('.rail-btn[data-view="inbox"] .count').textContent = PRS.filter(p => p.lane === "you").length;
+}
+
+/* ---------- Files ---------- */
+function statusGlyph(f) {
+  if (f.skipped) return `<svg width="14" height="14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="3" fill="none" stroke="var(--hatch)" stroke-width="1.5"/><path d="M3 11L11 3M1.5 7.5L7.5 1.5M6.5 12.5L12.5 6.5" stroke="var(--hatch)" stroke-width="1.3"/></svg>`;
+  if (f.reviewed) return `<svg width="14" height="14" aria-hidden="true"><rect x="0" y="0" width="14" height="14" rx="4" fill="var(--done-glyph)"/><g color="var(--panel)"><use href="#i-check"/></g></svg>`;
+  return `<svg width="14" height="14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="3.5" fill="none" stroke="var(--ink-3)" stroke-width="1.5"/></svg>`;
+}
+function renderFiles() {
+  const list = FILES.filter(f => !state.sinceOnly || f.since);
+  $("#files").innerHTML = list.map(f => {
+    const c = counts(f), slash = f.path.lastIndexOf("/");
+    const fs = FINDINGS.filter(x => x.file === f.id && x.state === "open");
+    const worst = fs.find(x => x.sev === "error") ? "error" : fs.length ? "warning" : null;
+    return `<li><button class="file" data-file="${f.id}" aria-current="${state.file === f.id}">
+      <span class="st">${statusGlyph(f)}<span class="sr">${f.skipped ? "Not analyzed" : f.reviewed ? "Reviewed" : "Not reviewed"}</span></span>
+      <span class="path"><span class="dir mono">${esc(f.path.slice(0, slash + 1))}</span>
+        <span class="name">${f.since ? '<i class="newdot" title="Changed since your last pass"></i><span class="sr">Changed since your last pass.</span>' : ""}<span class="mono" style="font-size:12.5px">${esc(f.path.slice(slash + 1))}</span></span></span>
+      <span class="meta mono">${f.binary ? '<span style="color:var(--ink-3)">binary</span>' : `<span><span class="add">+${c.add}</span> <span class="del">-${c.del}</span></span>`}
+        ${worst ? `<span class="fcount sev ${worst}">${sevIcon(worst)}${fs.length}</span>` : ""}</span>
+    </button></li>`;
+  }).join("") || `<li style="padding:14px;font-size:13px;color:var(--ink-3)">No files changed since your last pass. Turn off the filter to see all ${FILES.length}.</li>`;
+  const skipped = FILES.filter(f => f.skipped);
+  $("#filesFoot").innerHTML = skipped.length ? `<span class="mono">${esc(skipped[0].path)}</span> was not analyzed because binary files are outside the review scope.` : "Every file was analyzed.";
+}
+
+/* ---------- Diff ---------- */
+function renderDiff() {
+  const f = fileById(state.file), c = counts(f), slash = f.path.lastIndexOf("/");
+  $("#diffHead").innerHTML = `<div class="path-title"><span class="mono"><span style="color:var(--ink-3)">${esc(f.path.slice(0, slash + 1))}</span><b>${esc(f.path.slice(slash + 1))}</b></span>
+      ${f.binary ? "" : `<span class="mono" style="font-size:12px"><span class="add">+${c.add}</span> <span class="del">-${c.del}</span></span>`}</div>
+    <button class="btn rev-btn" id="revBtn" aria-pressed="${f.reviewed}" ${f.skipped && !f.binary ? "disabled" : ""}>${f.reviewed ? `<svg><use href="#i-check"/></svg>Reviewed` : "Mark reviewed"}</button>`;
+  $("#sinceNote").innerHTML = f.since ? `<div class="since"><i class="newdot"></i><span>This file changed in 2 commits after your last pass at <span class="mono">48b11e0</span>.</span></div>` : "";
+  if (f.binary) {
+    $("#code").innerHTML = `<div style="padding:28px 18px;font-family:Geist,sans-serif;max-width:52ch;color:var(--ink-2)"><b style="color:var(--ink)">Binary file, not analyzed.</b><br>DiffOtter reviews text patches only. Open it on GitHub to check the image, then mark it reviewed so your progress stays honest.</div>`;
+    return;
+  }
+  let html = "";
+  for (const h of f.hunks) {
+    html += `<div class="hunk-h">${esc(h.h)}</div>`;
+    let o = h.o, n = h.n;
+    for (const raw of h.l) {
+      const t = raw[0], code = raw.slice(1);
+      const on = t !== "+" ? o++ : "", nn = t !== "-" ? n++ : "";
+      const fs = t !== "-" ? FINDINGS.filter(x => x.file === f.id && x.line === nn) : [];
+      const sel = fs.some(x => x.id === state.finding);
+      html += `<div class="ln ${t === "+" ? "a" : t === "-" ? "d" : ""} ${sel ? "hl" : ""}" ${nn ? `data-line="${nn}"` : ""}>
+        <span class="mk">${fs.length ? `<button class="mk-btn" data-finding="${fs[0].id}" aria-label="${sevWord(fs[0].sev)} finding on line ${nn}: ${esc(fs[0].title)}">${patchMark(fs[0].sev, fs[0].state !== "open")}</button>` : ""}</span>
+        <span class="o">${on}</span><span class="n">${nn}</span><span class="sg">${t === " " ? "" : t === "+" ? "+" : "-"}</span><span class="tx">${hl(code)}</span></div>`;
+      for (const x of fs) if (x.id === state.finding) html += stitch(x);
+    }
+  }
+  $("#code").innerHTML = html;
+}
+function stitch(x) {
+  return `<div class="stitch ${x.sev}" role="group" aria-label="${sevWord(x.sev)}: ${esc(x.title)}">
+    <div class="stitch-top"><span class="sev ${x.sev}">${sevIcon(x.sev)}${sevWord(x.sev)}</span><span class="state-word ${x.state}">${x.state === "open" ? "Open" : sevWord(x.state)}</span><span class="mono" style="margin-left:auto">line ${x.line}</span></div>
+    <h4>${esc(x.title)}</h4><p>${esc(x.body)}</p>
+    ${x.fix ? `<div class="fix">${esc(x.fix)}</div>` : ""}
+    <div class="acts">${x.state === "open"
+      ? `<button class="btn" data-act="accepted">Accept</button><button class="btn" data-act="dismissed">Dismiss</button><button class="btn" data-act="resolved">Resolve</button>`
+      : `<button class="btn" data-act="open">Reopen</button>`}</div></div>`;
+}
+
+/* ---------- Findings rail ---------- */
+function renderFindings() {
+  const open = FINDINGS.filter(f => f.state === "open"), settled = FINDINGS.filter(f => f.state !== "open");
+  const order = { error: 0, warning: 1, info: 2 };
+  open.sort((a, b) => order[a.sev] - order[b.sev]);
+  const item = x => `<button class="finding ${x.state !== "open" ? "settled" : ""}" data-finding="${x.id}" aria-current="${state.finding === x.id}">
+      <span class="row1"><span class="sev ${x.sev}">${sevIcon(x.sev)}${sevWord(x.sev)}</span><span class="state-word ${x.state}">${x.state === "open" ? "Open" : sevWord(x.state)}</span></span>
+      <h3>${esc(x.title)}</h3><span class="where mono">${esc(fileById(x.file).path)}:${x.line}</span></button>`;
+  $("#findings").innerHTML = (open.length ? open.map(item).join("") : `<p style="padding:14px;margin:0;color:var(--ink-3);font-size:13px">No open findings. The hatched file still needs a person.</p>`)
+    + (settled.length ? `<div class="group-h">Settled by you</div>` + settled.map(item).join("") : "");
+  $("#findSub").textContent = `${open.length} open, ${settled.length} settled`;
+  const x = FINDINGS.find(f => f.id === state.finding);
+  $("#why").innerHTML = x ? `<div class="why"><h3>Why this was flagged</h3><dl>
+    <dt>Source</dt><dd class="mono">${esc(x.source)}</dd><dt>Evidence</dt><dd>${esc(x.evidence)}</dd><dt>Confidence</dt><dd>${esc(x.confidence)}</dd>
+    <dt>Snapshot</dt><dd class="mono">48b11e0..a94f3c2</dd></dl></div>` : "";
+}
+
+/* ---------- Inbox ---------- */
+function miniRibbon(p) {
+  return `<div class="mini ${p.pending ? "pending" : ""}" aria-hidden="true">${p.files.map(s =>
+    `<span class="seg ${s.done ? "done" : ""} ${s.skip ? "skip" : ""}" style="--w:${s.w}">${s.m ? `<span class="dotm ${s.m}"></span>` : ""}<span class="bar"></span></span>`).join("")}</div>`;
+}
+function prGlyph(p) {
+  if (p.lane === "you") return patchMark(p.why.startsWith("Needs") ? "error" : "warning", false, "position:static");
+  if (p.pending) return `<svg width="18" height="18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="3 3"/></svg>`;
+  if (p.lane === "machine") return `<svg width="18" height="18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3" fill="none" stroke="var(--hatch)" stroke-width="1.5"/><path d="M4 14L14 4M2.5 9.5L9.5 2.5M8.5 15.5L15.5 8.5" stroke="var(--hatch)" stroke-width="1.3"/></svg>`;
+  return `<svg width="18" height="18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="4" fill="var(--done-glyph)"/><g color="var(--panel)" transform="translate(0 0)"><use href="#i-check" width="18" height="18"/></g></svg>`;
+}
+function renderInbox() {
+  const you = PRS.filter(p => p.lane === "you").length, mach = PRS.filter(p => p.lane === "machine").length;
+  $("#inboxLede").innerHTML = `<strong>${you} pull requests need you.</strong> ${mach} are waiting on the machine, and one of those is incomplete. Sample data from <span class="mono">octo/payments-api</span>.`;
+  const lanes = [
+    ["you", "Needs you", "Open findings or new commits since your last pass"],
+    ["machine", "Waiting on the machine", "Not ready to read as approval"],
+    ["settled", "Settled", "Clean or superseded"],
+  ];
+  $("#lanes").innerHTML = lanes.map(([k, t, d]) => `<section class="lane"><div class="lane-h"><h2>${t}</h2><p>${d}</p></div><div class="prs">
+    ${PRS.filter(p => p.lane === k).map(p => `<button class="pr" data-pr="${p.num}">
+      <span>${prGlyph(p)}</span>
+      <span style="min-width:0"><div class="t"><span class="num">#${p.num}</span> ${esc(p.title)}</div>
+        <div class="s"><span>${p.author}</span><span class="mono">${p.sha}</span></div></span>
+      <span class="rib">${miniRibbon(p)}<div class="why-line">${esc(p.why)}</div></span>
+      <span class="when">${p.when}</span></button>`).join("")}
+  </div></section>`).join("");
+}
+
+/* ---------- System sheet ---------- */
+function renderSystem() {
+  const demo = (cls, extra = "") => `<span class="seg ${cls}" style="--w:1">${extra}<span class="bar"></span></span>`;
+  const cells = [
+    [demo(""), "Outline: not reviewed", "A person has not marked this file reviewed."],
+    [demo("done"), "Solid: reviewed", "Filled when a person marks it. Fill is the only channel for human progress."],
+    [demo("skip"), "Hatched: not analyzed", "The machine did not read this file. Hatching blocks a clean verdict."],
+    [demo("", '<span class="newtick"></span>'), "Amber tick: changed since your pass", "Lives below the bar, so it never competes with findings."],
+    [demo("", `<span class="stem" style="left:50%;color:var(--ink-3)"></span>${patchMark("error", false, "left:50%")}`), "Patch: a finding", "The logo's amber patch, placed where the finding sits. Color carries severity."],
+    [demo("done", `<span class="stem" style="left:50%;color:var(--ink-3)"></span>${patchMark("warning", true, "left:50%")}`), "Hollow patch: settled", "Accepted, dismissed or resolved. The history stays visible."],
+  ];
+  $("#grammar").innerHTML = cells.map(([d, b, s]) => `<div class="gcell"><div class="demo">${d}</div><b>${b}</b><span>${s}</span></div>`).join("");
+  const sw = [["River Ink", "#171914", "Text, reviewed fill, dark base"], ["Patch Amber", "#FFB24E", "A human is needed here"], ["Ivory", "#FCFAF1", "Panels, dark-mode text"], ["Shoal", "#ECEEE6", "Light canvas"], ["Reed", "#686D60", "Secondary text, outlines"], ["Kelp", "#2E7A52", "Additions"], ["Rosehip", "#B3304C", "Deletions, errors"]];
+  $("#swatches").innerHTML = sw.map(([n, h, r]) => `<div class="sw"><div class="chip" style="background:${h}"></div><div><b>${n}</b><span class="mono">${h}</span><br><span>${r}</span></div></div>`).join("");
+}
+
+/* ---------- Render + events ---------- */
+function renderDesk(flow) {
+  const cur = $("#current");
+  cur.classList.toggle("flow", !!flow);
+  ribbon(cur); renderVerdict(); renderFiles(); renderDiff(); renderFindings();
+}
+function go(view) {
+  state.view = view;
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
+  document.querySelectorAll(".rail-btn[data-view]").forEach(b => b.dataset.view === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  history.replaceState(null, "", "#" + view);
+}
+function selectFile(id, keepFinding) {
+  state.file = id;
+  if (!keepFinding) state.finding = (FINDINGS.find(x => x.file === id && x.state === "open") || FINDINGS.find(x => x.file === id) || {}).id || null;
+  renderDesk(false);
+  $("#diffScroll").scrollTop = 0;
+}
+function selectFinding(id) {
+  const x = FINDINGS.find(f => f.id === id); if (!x) return;
+  state.finding = id; state.file = x.file; renderDesk(false);
+  const ln = document.querySelector(`#code .ln[data-line="${x.line}"]`);
+  ln && ln.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+let tt; function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("on"), 2200); }
+function toggleReviewed() {
+  const f = fileById(state.file); f.reviewed = !f.reviewed;
+  renderDesk(false); toast(f.reviewed ? `Marked ${f.path.split("/").pop()} reviewed` : `Marked ${f.path.split("/").pop()} not reviewed`);
+}
+
+document.addEventListener("click", e => {
+  const v = e.target.closest("[data-view]"); if (v) return go(v.dataset.view);
+  const fl = e.target.closest("[data-file]"); if (fl) return selectFile(fl.dataset.file);
+  const fd = e.target.closest("[data-finding]"); if (fd) return selectFinding(fd.dataset.finding);
+  const act = e.target.closest("[data-act]");
+  if (act) {
+    const x = FINDINGS.find(f => f.id === state.finding); x.state = act.dataset.act;
+    const verb = { accepted: "Accepted", dismissed: "Dismissed", resolved: "Resolved", open: "Reopened" }[x.state];
+    renderDesk(false); return toast(`${verb}: ${x.title}`);
+  }
+  if (e.target.closest("#revBtn")) return toggleReviewed();
+  if (e.target.closest(".pr")) { go("desk"); return; }
+});
+$("#sinceToggle").addEventListener("click", e => {
+  state.sinceOnly = !state.sinceOnly; e.currentTarget.setAttribute("aria-pressed", state.sinceOnly); renderFiles();
+});
+$("#theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("#theme").innerHTML = `<svg><use href="#i-${dark ? "sun" : "moon"}"/></svg><span class="rail-tip">Theme</span>`;
+  $("#theme").setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} theme`);
+  try { localStorage.setItem("riverbed-theme", dark ? "dark" : "light"); } catch {}
+});
+$("#publish").addEventListener("click", () => {
+  const open = openFindings();
+  $("#ghBody").innerHTML = `<p><b>DiffOtter review</b> for <span class="mono">a94f3c2</span>: ${open.length} open finding${open.length === 1 ? "" : "s"}, ${FILES.filter(f => f.skipped).length} file not analyzed.</p>
+    <ul>${open.map(x => `<li><span class="sev ${x.sev}">${sevWord(x.sev)}</span> <span class="mono">${esc(fileById(x.file).path)}:${x.line}</span> ${esc(x.title)}</li>`).join("")}</ul>`;
+  $("#pubDlg").showModal();
+});
+$("#pubDlg").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$("#copyMd").addEventListener("click", async () => {
+  const md = openFindings().map(x => `- **${sevWord(x.sev)}** \`${fileById(x.file).path}:${x.line}\` ${x.title}`).join("\n");
+  try { await navigator.clipboard.writeText(md); toast("Copied review as Markdown"); } catch { toast("Copy is blocked in this preview"); }
+});
+$("#export").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify({ schema: "review.Result/v1", head: "a94f3c2", findings: FINDINGS }, null, 2)], { type: "application/json" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "diffotter-pr42-a94f3c2.json" });
+  a.click(); toast("Exported review as JSON");
+});
+document.addEventListener("keydown", e => {
+  if (state.view !== "desk" || e.target.closest("input,textarea,dialog") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const ids = FINDINGS.filter(f => f.state === "open").map(f => f.id);
+  const fi = FILES.findIndex(f => f.id === state.file);
+  if (e.key === "j" || e.key === "k") {
+    const i = ids.indexOf(state.finding);
+    const n = e.key === "j" ? (i + 1) % ids.length : (i - 1 + ids.length) % ids.length;
+    ids.length && selectFinding(ids[i < 0 ? 0 : n]);
+  } else if (e.key === "]") selectFile(FILES[(fi + 1) % FILES.length].id);
+  else if (e.key === "[") selectFile(FILES[(fi - 1 + FILES.length) % FILES.length].id);
+  else if (e.key === "r") toggleReviewed();
+});
+
+try { if (localStorage.getItem("riverbed-theme") === "dark") $("#theme").click(); } catch {}
+renderInbox(); renderSystem(); renderDesk(true);
+go(["desk", "inbox", "system"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "desk");
+</script>
+</body>
+</html>

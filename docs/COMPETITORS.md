@@ -2,6 +2,8 @@
 
 Public-source snapshot, December 20, 2026. Features reflect documented availability across plans and deployments. Vendor statements establish advertised capability. Product quality, private setup usability, finding accuracy, and latency require the controlled pilot in [Evaluation](EVALUATION.md). Licensing was checked against upstream license files where relevant.
 
+Use this research as the planning snapshot. Verify vendor behavior, license and pricing at the pinned revision or evaluation date before relying on them for a release comparison. Matched workloads and recorded evidence are defined in [Evaluation](EVALUATION.md).
+
 ## Six products
 
 | Product | Review experience and workflow | Integrations and terminal | Ownership and cost | What DiffOtter should learn |

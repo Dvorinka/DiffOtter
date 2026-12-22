@@ -1,0 +1,517 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-inset: var(--surface-inset);
+  --color-surface-hover: var(--surface-hover);
+  --color-code-bg: var(--code-bg);
+  --color-code-gutter: var(--code-gutter);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-subtle: var(--ink-subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-amber-brand: var(--amber-brand);
+  --color-amber-ink: var(--amber-ink);
+  --color-amber-soft: var(--amber-soft);
+  --color-amber-border: var(--amber-border);
+  --color-add-bg: var(--add-bg);
+  --color-add-gutter: var(--add-gutter);
+  --color-add-ink: var(--add-ink);
+  --color-del-bg: var(--del-bg);
+  --color-del-gutter: var(--del-gutter);
+  --color-del-ink: var(--del-ink);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-border: var(--warn-border);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-border: var(--ok-border);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-border: var(--info-border);
+}
+
+/* Riverbed. Amber means "a human is needed here" and nothing else.
+   Rules and grammar: .claude/skills/riverbed-design/SKILL.md */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --seg-done: #a3a796;
+  --hatch: #b9bcad;
+  --shadow-pop: 0 1px 0 rgba(23, 25, 20, 0.04), 0 12px 32px -8px rgba(23, 25, 20, 0.22);
+  --canvas: #eceee6;
+  --surface: #fcfaf1;
+  --surface-elevated: #fcfaf1;
+  --surface-inset: #f3f3ea;
+  --surface-hover: #efefe5;
+  --code-bg: #fcfaf1;
+  --code-gutter: #f7f6ec;
+  --ink: #171914;
+  --ink-muted: #474c41;
+  --ink-subtle: #656a5d;
+  --line: #dcded2;
+  --line-strong: #c3c6b7;
+  --amber-brand: #ffb24e;
+  --amber-ink: #7e4c00;
+  --amber-soft: #fff1d8;
+  --amber-border: #f0cf98;
+  --add-bg: #e2f0e4;
+  --add-gutter: #cfe6d5;
+  --add-ink: #1f6340;
+  --add-emph: rgba(31, 99, 64, 0.17);
+  --del-bg: #f9e4e7;
+  --del-gutter: #f0cbd2;
+  --del-ink: #982239;
+  --del-emph: rgba(152, 34, 57, 0.14);
+  --tok-kw: #6b3fa0;
+  --tok-str: #1d5230;
+  --tok-num: #7a4600;
+  --tok-cmt: #575c4f;
+  --tok-type: #17505e;
+  --tok-fn: #171914;
+  --tok-key: #17505e;
+  --danger: #982239;
+  --danger-soft: #f9e4e7;
+  --danger-border: #e6b9c2;
+  --warn: #7e4c00;
+  --warn-soft: #fff1d8;
+  --warn-border: #f0cf98;
+  --ok: #1f6340;
+  --ok-soft: #e2f0e4;
+  --ok-border: #b5d6bf;
+  --info: #474c41;
+  --info-soft: #f3f3ea;
+  --info-border: #c3c6b7;
+  color-scheme: light;
+}
+
+.dark {
+  --seg-done: #565c4d;
+  --hatch: #4a4f42;
+  --shadow-pop: 0 0 0 1px rgba(252, 250, 241, 0.06), 0 16px 40px -8px rgba(0, 0, 0, 0.6);
+  --canvas: #0e100c;
+  --surface: #171914;
+  --surface-elevated: #1d2019;
+  --surface-inset: #1d2019;
+  --surface-hover: #22261e;
+  --code-bg: #171914;
+  --code-gutter: #1a1d17;
+  --ink: #fcfaf1;
+  --ink-muted: #cbcdc0;
+  --ink-subtle: #959a8a;
+  --line: #2a2e25;
+  --line-strong: #3b4034;
+  --amber-brand: #ffb24e;
+  --amber-ink: #ffc676;
+  --amber-soft: rgba(255, 178, 78, 0.11);
+  --amber-border: rgba(255, 178, 78, 0.34);
+  --add-bg: rgba(116, 207, 155, 0.09);
+  --add-gutter: rgba(116, 207, 155, 0.16);
+  --add-ink: #74cf9b;
+  --add-emph: rgba(116, 207, 155, 0.28);
+  --del-bg: rgba(255, 140, 161, 0.09);
+  --del-gutter: rgba(255, 140, 161, 0.17);
+  --del-ink: #ff8ca1;
+  --del-emph: rgba(255, 140, 161, 0.28);
+  --tok-kw: #c9a8f2;
+  --tok-str: #9ad8a8;
+  --tok-num: #ffc676;
+  --tok-cmt: #8a8f80;
+  --tok-type: #8fd0df;
+  --tok-fn: #fcfaf1;
+  --tok-key: #8fd0df;
+  --danger: #ff8ca1;
+  --danger-soft: rgba(255, 140, 161, 0.09);
+  --danger-border: rgba(255, 140, 161, 0.32);
+  --warn: #ffc676;
+  --warn-soft: rgba(255, 178, 78, 0.11);
+  --warn-border: rgba(255, 178, 78, 0.34);
+  --ok: #74cf9b;
+  --ok-soft: rgba(116, 207, 155, 0.09);
+  --ok-border: rgba(116, 207, 155, 0.3);
+  --info: #cbcdc0;
+  --info-soft: #1d2019;
+  --info-border: #3b4034;
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    overflow-x: clip;
+  }
+
+  /* A sideways swipe moves between files here, so the browser must not take it as "back". */
+  html,
+  body,
+  main {
+    overscroll-behavior-x: none;
+  }
+
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Ink ring with an amber halo: amber alone is too pale on Ivory. */
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+
+  ::selection { background: color-mix(in srgb, var(--amber-brand) 45%, transparent); }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Panels are flat. Only things that float over the page get a shadow. */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+/* Code gets the full width of a phone. */
+@media (width < 40rem) {
+  .panel-bleed {
+    margin-inline: -1rem;
+    border-inline: 0;
+    border-radius: 0;
+  }
+}
+
+.press-scale {
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.press-scale:active {
+  transform: translateY(1px);
+}
+
+.row-interactive {
+  transition: background-color 130ms ease, border-color 130ms ease, box-shadow 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row-interactive:hover {
+    background-color: var(--surface-hover);
+  }
+}
+
+.toast-enter {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity 200ms var(--ease-out), transform 220ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+.sheet-enter {
+  opacity: 1;
+  transform: translateX(0);
+  transition: opacity 220ms var(--ease-out), transform 240ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0.4;
+    transform: translateX(18px);
+  }
+}
+
+@media (width < 40rem) {
+  .sheet-enter {
+    transform: translateY(0);
+
+    @starting-style {
+      opacity: 1;
+      transform: translateY(60%);
+    }
+  }
+}
+
+@keyframes anchorPulse {
+  0% {
+    box-shadow: inset 3px 0 0 var(--amber-brand);
+    background-color: var(--amber-soft);
+  }
+  70% {
+    box-shadow: inset 3px 0 0 var(--amber-brand);
+    background-color: var(--amber-soft);
+  }
+  100% {
+    box-shadow: inset 3px 0 0 var(--amber-brand);
+  }
+}
+
+.diff-line-highlight {
+  animation: anchorPulse 1.4s var(--ease-out);
+  box-shadow: inset 3px 0 0 var(--amber-brand);
+  background-color: var(--amber-soft) !important;
+}
+
+.tok-kw { color: var(--tok-kw); font-weight: 500; }
+.tok-str { color: var(--tok-str); }
+.tok-num { color: var(--tok-num); }
+.tok-cmt { color: var(--tok-cmt); font-style: italic; }
+.tok-type { color: var(--tok-type); }
+.tok-fn { color: var(--tok-fn); }
+.tok-key { color: var(--tok-key); }
+
+.diff-emph-add {
+  background-color: var(--add-emph);
+  border-radius: 3px;
+}
+
+.diff-emph-del {
+  background-color: var(--del-emph);
+  border-radius: 3px;
+}
+
+/* ---------- The Current: every file in the patch, as one river ---------- */
+.current {
+  position: relative;
+  display: flex;
+  gap: 3px;
+  height: 56px;
+  padding-bottom: 9px;
+}
+
+.seg {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.seg-bar {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 26px;
+  padding: 0;
+  border-radius: 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--ink-subtle);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  transform-origin: left center;
+  transition: background-color 250ms var(--ease-out), box-shadow 150ms ease;
+}
+
+.seg-bar:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.seg-done .seg-bar { background: var(--seg-done); box-shadow: none; }
+.seg-done .seg-bar:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.seg-skip .seg-bar {
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 6px);
+  box-shadow: inset 0 0 0 1px var(--hatch);
+}
+.seg-sel .seg-bar,
+.seg-sel .seg-bar:hover { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--amber-brand); }
+.seg-sel:not(.seg-done, .seg-skip) .seg-bar {
+  box-shadow: inset 0 0 0 1.5px var(--ink-subtle), 0 0 0 2px var(--canvas), 0 0 0 4px var(--amber-brand);
+}
+
+.seg-label {
+  padding: 0 8px;
+  font: 500 11.5px/1 var(--font-mono);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.seg-done .seg-label { color: var(--ink); }
+
+.seg-new {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--amber-brand);
+}
+
+/* A finding is a patch stitched onto the river. */
+.patch {
+  height: 14px;
+  min-width: 21px;
+  padding: 0 4px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex: none;
+  font: 600 10px/1 var(--font-sans);
+}
+.patch-error { background: var(--danger); color: var(--surface); }
+.patch-warning { background: var(--amber-brand); color: #171914; }
+.patch-info { background: var(--line-strong); color: var(--ink); }
+.patch-accepted { background: var(--ink); color: var(--surface); }
+.patch-settled { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line-strong); color: var(--ink-subtle); }
+
+.current > .patch {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+.current > .patch::before { content: ""; position: absolute; inset: -6px -2px; }
+.current > .patch::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 1.5px;
+  height: 7px;
+  margin-left: -0.75px;
+  background: var(--ink-subtle);
+}
+.current > .patch-on { outline: 2px solid var(--ink); outline-offset: 1.5px; }
+
+/* A finger drags along the river; the page still scrolls up and down under it. */
+.current-scrub { touch-action: pan-y; }
+.scrub-line {
+  position: absolute;
+  top: 0;
+  bottom: 5px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+@media (width < 40rem) {
+  .current { height: 66px; }
+  .seg-bar { height: 34px; border-radius: 7px; }
+  .current > .patch { height: 18px; min-width: 25px; border-radius: 5px; font-size: 11px; }
+  .current > .patch::before { inset: -8px -4px; }
+  .seg { transition: flex-basis 320ms var(--ease-out); }
+  .current > .patch { transition: left 320ms var(--ease-out); }
+}
+
+/* Once, when the last file is read and the last finding decided. */
+.river-clear .seg-bar { animation: riverClear 900ms var(--ease-out) backwards; animation-delay: calc(var(--i) * 70ms); }
+@keyframes riverClear {
+  0% { background-color: var(--surface); transform: translateY(0); }
+  35% { background-color: var(--amber-brand); transform: translateY(-3px); }
+}
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* ---------- Decide: findings as cards ---------- */
+.deck { position: relative; display: grid; }
+.deck-card {
+  grid-area: 1 / 1;
+  align-self: start;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  transform-origin: 50% 100%;
+  transition: transform 260ms var(--ease-out), opacity 220ms var(--ease-out);
+}
+.deck-card[data-depth="0"] { z-index: 3; touch-action: pan-y; }
+.deck-card[data-depth="1"] { z-index: 2; transform: translateY(10px) scale(0.965); }
+.deck-card[data-depth="2"] { z-index: 1; transform: translateY(20px) scale(0.93); }
+.deck-card[data-depth="1"], .deck-card[data-depth="2"] { max-height: 100%; height: 100%; overflow: hidden; }
+.deck-card[data-depth="1"] > *, .deck-card[data-depth="2"] > * { visibility: hidden; }
+.deck-card[data-drag] { transition: none; cursor: grabbing; user-select: none; }
+
+/* ---------- Files as a river seen from above, for phones ---------- */
+.bank { position: relative; width: 26px; flex: none; }
+.bank > .bank-bar {
+  position: absolute;
+  inset: 1.5px 0;
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--ink-subtle);
+  transition: background-color 250ms var(--ease-out), box-shadow 150ms ease;
+}
+.bank-done > .bank-bar { background: var(--seg-done); box-shadow: none; }
+.bank-skip > .bank-bar { background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 6px); box-shadow: inset 0 0 0 1px var(--hatch); }
+.bank-sel > .bank-bar { box-shadow: inset 0 0 0 1.5px var(--ink-subtle), 0 0 0 1.5px var(--surface), 0 0 0 3.5px var(--amber-brand); }
+.bank > .patch { position: absolute; left: 50%; transform: translate(-50%, -50%); }
+
+.from-right { animation: fromRight 240ms var(--ease-out); }
+.from-left { animation: fromLeft 240ms var(--ease-out); }
+@keyframes fromRight { from { transform: translateX(28px); opacity: 0.3; } }
+@keyframes fromLeft { from { transform: translateX(-28px); opacity: 0.3; } }
+
+.seg-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 30;
+  max-width: min(78vw, 440px);
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.mini-current { display: flex; gap: 2px; height: 8px; min-width: 0; }
+.mini-current > span { min-width: 2px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--ink-subtle); }
+.mini-current > .mini-done { background: var(--seg-done); box-shadow: none; }
+.mini-current > .mini-skip { background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 4px); box-shadow: inset 0 0 0 1px var(--hatch); }
+.mini-current > .mini-error { background: var(--danger); box-shadow: none; }
+.mini-current > .mini-warning { background: var(--amber-brand); box-shadow: none; }
+
+.hatched { background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 6px); }
+
+/* The one unprompted motion: the river fills once when a snapshot opens. */
+@media (prefers-reduced-motion: no-preference) {
+  .current .seg-bar { animation: riverFill 600ms var(--ease-out) backwards; animation-delay: calc(var(--i) * 40ms); }
+  .current .patch { animation: patchDrop 350ms var(--ease-out) backwards; animation-delay: calc(var(--i) * 40ms + 320ms); }
+  @keyframes riverFill { from { transform: scaleX(0); opacity: 0.2; } }
+  @keyframes patchDrop { from { transform: translate(-50%, -6px); opacity: 0; } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diff-line-highlight {
+    animation: none;
+  }
+  .press-scale:active {
+    transform: none;
+  }
+  .toast-enter,
+  .sheet-enter {
+    transform: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

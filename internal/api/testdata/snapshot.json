@@ -1,0 +1,23 @@
+{
+  "snapshotId": "s20261221115352.429814",
+  "repositoryId": "r20261221115352.418924",
+  "pullRequestNumber": 42,
+  "base": "1111111111111111111111111111111111111111",
+  "head": "3333333333333333333333333333333333333333",
+  "mode": "base",
+  "patchDigest": "sha256:abcd1234efgh5678",
+  "complete": true,
+  "incompleteReasons": [],
+  "createdAt": "2026-12-21T11:53:52.429814+01:00",
+  "latestRun": {
+    "id": "r20261221115354.484652",
+    "state": "completed",
+    "verdict": "clean",
+    "createdAt": "2026-12-21T11:53:54.484652+01:00"
+  },
+  "coverage": {
+    "filesSeen": 1,
+    "filesAnalyzed": 1,
+    "skipped": []
+  }
+}

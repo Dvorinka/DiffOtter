@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to DiffOtter are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its stable CLI outputs and API contracts.
+
+## [Unreleased]
+
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- Embedded schema migrations (`internal/store/migrations/embed.go`, `internal/store/postgres/migrate.go`) with migration `0009_pr_metadata_and_indexes.sql` adding PR metadata columns (`pr_title`, `pr_author`, `pr_url`, `base_ref`, `head_ref`) and 7 B-tree indexes while keeping the exact 12 base tables. Added `diffotter migrate --dsn`, `--auto-migrate` on `api serve`, `webhook serve`, and `worker`, `diffotter retention prune --dsn [--older-than 30d] [--apply]` (dry-run default), and `diffotter doctor --dsn` DB/migration/queue checks.
+- Continuous worker mode (`diffotter worker --watch --poll-interval`), authorized PR `issue_comment` commands (`/diffotter review|rerun` and `@diffotter review|rerun`, bot/outsider-safe), PR metadata persistence, approved `learned_rules` applied on API reruns and worker runs, bounded 3-attempt retries on `github.Client` and `OpenAIProvider`, and optional `DIFFOTTER_PROVIDER_{INPUT,OUTPUT}_COST_PER_1M` cost accounting.
+- 6 additional deterministic analyzers (22 built-in checks total): `builtin.go.context-background`, `builtin.go.time-after-loop`, `builtin.go.unchecked-rows-err`, `builtin.py.security` (`shell=True`, unsafe `yaml.load`, `pickle.load`/`loads`), `builtin.py.bare-except`, and `builtin.http.cors-wildcard-creds`.
+- Agent remediation handoff brief (`review.RenderAgentPrompt`) across `diffotter review --format prompt`, `GET /v1/runs/{runId}/export?format=prompt`, Workbench export, and inline `Copy fix prompt` buttons in `DiffViewer.tsx`.
+- HTTP API v0.7.0 upgrades: gzip compression (`WithGzip`), constant-time bearer token comparison, `ServerMeta.authRequired` and `publishGloballyEnabled`, `RevisionRibbon` on `/pulls` pages (eliminating Inbox N*3 waterfall), per-file `DiffFile.contentDigest` cross-revision continuity, redacted `GET /v1/deliveries`, `PATCH /v1/repos/{owner}/{repo}`, and 4-gate `POST /v1/runs/{runId}/publish` (409 fail-closed in shadow mode).
+- Riverbed web UI v0.7.0 polish: Sign-in screen on `401`/`authRequired` with sessionStorage bearer tokens and Sign out, authenticated Blob downloads, PR title/author/branch/GitHub links, memoized `DiffViewer` with in-file search and collapse-all hunks toggle (multi-hunk files), `Same` prior-reviewed indicator with `Carry over unchanged` action, `All read and decided` completion banner, 4th Workbench preset (`Python and CORS`), Installations recent deliveries panel with state filter and copyable least-privilege GitHub App manifest, and 4-gate Publish preview sheet.
+- Operations and supply-chain additions: continuous `worker` service under `--profile shadow` in `docker-compose.yml`, CycloneDX 1.5 SBOM generation (`scripts/generate_sbom.py`, `just sbom`, and `.github/workflows/release.yml`), and `scripts/backup_restore_drill.sh` verifying `pg_dump`/restore table and row parity.
+- Shared review renderer package (`internal/review/render.go`) unifying text, Markdown, SARIF 2.1.0, and agent prompt rendering across the CLI and HTTP API.
+- `diffotter init` CLI command to generate and validate starter `.diffotter.json` v1 policy files (`--preset standard|strict`, `--fail-on`, `--output`, `--force`).
+- Standalone HTTP API v0.6.0 endpoints:
+  - `POST /v1/review/patch` for stateless offline patch analysis returning result JSON, walkthrough/risk summary, rendered Markdown, SARIF 2.1.0, and structured diff.
+  - `GET /v1/runs/{runId}/export?format=sarif|markdown|json` with workspace authorization and attachment headers.
+  - `POST /v1/local/refresh` mode/baseRef switching (`working_tree`, `staged`, `base`) and `ServerMeta` local checkout metadata.
+- Patch Workbench UI (`web/src/pages/WorkbenchPage.tsx`) with 3 curated preset cards, `.patch`/`.diff` upload, optional inline policy JSON, walkthrough/risk summary, live `Change Flow Map` and `Markdown Report` tabs, category filter pills, jumpable findings, and Markdown/SARIF/JSON exports.
+- Decide deck: one finding at a time with its code, by swipe, button or arrow keys, with undo. Opens with `t` or from the desk header.
+- Links that open a patch on a file or finding (`#/desk/<snapshotId>?file=<path>` or `?finding=<id>`), with a Copy link button in Details.
+- The first inbox item shows its full ribbon, and any file or finding on it opens the desk at that spot.
+- Dropping a patch file anywhere on the Workbench checks it. Unknown addresses get a page that says so.
+- Riverbed interface across all seven views and both themes: a file ribbon on the desk and workbench with a mini version in the inbox, inbox lanes by who acts next, outcomes written as sentences, findings stitched under their line, interactive `ChangeFlowDiagram.tsx`, inline `Accept`/`Dismiss`/`Resolve`, Card/Compact inbox rows, and a searchable list of built-in checks. The language is documented in `.claude/skills/riverbed-design/SKILL.md`.
+- Real Postgres workspace name-to-ID resolution in `internal/api` (`resolveWorkspace` + `TestResolveWorkspaceNameToID`) fixing `/v1/installations`, `/v1/repos`, and `/v1/workspace/digest` when queried by workspace name (e.g. `?workspace=shadow`).
+- Local Git checkout browser E2E test script (`web/scripts/qa_local_mode.sh`).
+- Curated UI screenshots in `docs/screenshots/` (`inbox-overview-light.png`, `review-desk-light.png`, `review-desk-dark.png`, `patch-workbench-light.png`).
+- Intraline word/character change highlighting (`web/src/lib/intraline.ts`) across Unified and Split diff views, line wrap toggle, copy path action, collapsible hunks, and finding count jump button.
+- Collapsible folder-grouped file tree, filename filter, hide-reviewed toggle, and run export controls on Review Desk.
+- Hash-based routing (`#/inbox`, `#/desk/<snapshotId>`, `#/workbench`, `#/digest`, `#/installations`, `#/policy`, `#/pilot`), `--local` scope switcher in the shell header, enriched `Cmd+K` palette.
+- Open-source community and release artifacts: `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `.gitleaks.toml`, issue and PR templates, and tag-triggered cross-platform `.github/workflows/release.yml`.
+- Turn 2 foundations: Go stdlib AST checks (`internal/engine/ast_go.go`), file-aware analyzers (`internal/engine/patch_analyzers.go`), deterministic walkthrough/risk summaries (`internal/engine/summary.go`), migration `0008_team_workflows.sql`, policy hierarchy resolver, shared `internal/pilot` package, Workspace Digest page, live Pilot Lab comparator, syntax highlighting, Vite chunk splitting, and `.dockerignore`.
+
+### Changed
+
+- The Review Desk has its own phone layout: a bottom dock with the next step, sheets for files, findings and details, swiping between files, and a ribbon you can drag a finger along. Other pages get a bottom tab bar.
+- Accepted findings turn ink on the ribbon instead of staying amber, and the Guide tab no longer asks for a decision that was already made.
+- `internal/cli/review_output.go` and `internal/cli/sarif.go` now delegate directly to `internal/review` renderers.
+- `.github/workflows/ci.yml` runs `pnpm --dir web run lint` alongside OpenAPI schema verification, typecheck, and build.
+- Marking a file read on the Review Desk moves to the next unread file, and focus mode also hides both side rails.
+- `web/scripts/qa_browser.sh` waits on state instead of fixed delays where a loaded machine made it fail.
+- Rewrote `README.md` with light/dark artwork, curated UI screenshots, and standalone quickstart documentation.
+
+### Removed
+
+- Recharts (396 kB chunk), the inbox KPI tiles, run-state chart and coverage donut, the desk `Change Stack` / `Folders` toggle and walkthrough file table, the effort badge, and the per-file finding minimap, all replaced by the ribbon, lanes and sentences.
+
+### Fixed
+
+- Background 4-second pending-run polling in `InboxPage` and `ReviewDeskPage` now refreshes silently without toggling `loading=true`, preventing the hero river from unmounting and re-animating every 4 seconds.
+- Split view now has scroll targets for old-side findings.
+- A failed run no longer reads as "Nothing changed", and a snapshot without files no longer shows a risk score.
+
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- Embedded React 19 Review Desk web UI (`internal/webui`, `web/`) with Inbox, Review Desk, Installations, Policy & Rules, and Pilot Lab views.
+- Postgres-backed API server (`diffotter api serve`), webhook ingestion, worker lifecycle handling, and gated shadow-mode GitHub publisher contracts.
+- OpenAI-compatible provider adapter with explicit opt-in egress and token usage tracking.
+- Containerized self-hosting artifacts (`Dockerfile`, `docker-compose.yml`, `.env.example`).
+
+## [0.1.0] - 2026-12-20
+
+### Added
+
+- Go CLI (`diffotter diff`, `diffotter review`, `diffotter config`, `diffotter doctor`, `diffotter eval`).
+- Exact Git patch capture (unstaged, staged, base merge-base) with deterministic rule analyzers, policy v1 suppressions, and SARIF 2.1.0 output.
+- Offline-by-default execution contract and Apache License 2.0 foundation.

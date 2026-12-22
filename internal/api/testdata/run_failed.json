@@ -1,0 +1,11 @@
+{
+  "id": "r20261221120002.000103",
+  "snapshotId": "s20261221120000.000100",
+  "policyRevision": "shadow-v1",
+  "state": "failed",
+  "verdict": "unknown",
+  "incompleteReasons": ["provider request failed"],
+  "createdAt": "2026-12-21T12:00:02.000103+01:00",
+  "findingsCount": 0,
+  "suppressedCount": 0
+}

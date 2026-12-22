@@ -4,7 +4,7 @@
 
 DiffOtter gives an author or reviewer one place to understand a code change, inspect evidence, and finish a review. The first users are maintainers and small engineering teams that already use GitHub and can self-host or bring their own model. The first user is a daily Mira reviewer who needs a clearer workspace and better terminal ergonomics.
 
-The initial use case starts before opening a PR and continues through reviewing it after a push. A usable hosted option may eventually reduce operational work. Keep the full self-hosted review workflow available under the open-source license.
+The initial use case starts before opening a PR and continues through reviewing it after a push. DiffOtter is 100% open source and self-hosted under Apache-2.0, never a paid service, paid tier, or open-core split.
 
 | User | Job | Success |
 | --- | --- | --- |
@@ -32,6 +32,18 @@ The initial use case starts before opening a PR and continues through reviewing 
 | Repositories | Install access, enablement, effective policies, test mode | Enable one test repository first. Show setup result and recovery paths |
 | Settings | Retention, model routing, publishing, notification destinations | Use prose labels and safe defaults. Provide the source and explanation for inherited values |
 | Terminal | Review scope, output, run ID and actionable diagnostic | Pipe JSON/Markdown or open the associated review when configured |
+
+## Review inbox implementation brief
+
+The current CLI covers local review and operator inspection of shadow runs. The first signed-in inbox is the R02-05 read-only path. Use the approved visual design when available and start API/fixture work from the following sequence.
+
+1. Choose an authorized repository. Show a distinct state for no selected repo, missing permission, or a temporarily unavailable installation.
+2. Open a PR and revision. Show commit identity and which revision the result covers. Historical items have their own route or selection and clearly state when a newer revision exists.
+3. Inspect the latest run state, coverage and reasons. Surface queued, incomplete, failed, canceled, superseded and completed states. Explain any gap in available diff or evidence.
+4. Jump from a finding to its path, side and line range on the reviewed commit. Preserve that selection when moving between the finding and its diff.
+5. Test the same fixture set with keyboard at 1440 px and on a 390 px viewport. Check both historical and incomplete states, plus unauthorized and empty inboxes.
+
+The owner leads the visual design. The workflow, schema, accessibility checks and fixture states can be implemented independently. Disposition, notes, interactive rerun and publishing follow the milestone gates in [Roadmap](ROADMAP.md).
 
 ## Visual clarity requirements
 
@@ -64,4 +76,4 @@ Test large PRs before GitHub beta. Make file or line limits visible and preserve
 
 ## Release boundaries
 
-The local foundation is scoped to immutable snapshots, diff export, and a versioned result contract. The first integrated release adds GitHub ingestion, shadow runs, run observability and evidence without posting by default. AI content generation, multi-repo retrieval, agent handoff, team reporting and compliance build on those core invariants in [Roadmap](ROADMAP.md). An optional hosted service can charge for managed operation. The review UI, CLI, policy, GitHub integration, provider interfaces, exports and deployment docs belong in the public project.
+The local foundation is scoped to immutable snapshots, diff export, and a versioned result contract. The first integrated release adds GitHub ingestion, shadow runs, run observability and evidence without posting by default. AI content generation, multi-repo retrieval, agent handoff, team reporting and compliance build on those core invariants in [Roadmap](ROADMAP.md). DiffOtter stays permanently free and open source under Apache-2.0 with no paid hosted service, paywalled tiers, or paid API requirements. The review UI, CLI, policy, GitHub integration, local/open-weight provider interfaces, exports, and deployment docs all belong in the public project.

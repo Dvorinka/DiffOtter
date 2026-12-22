@@ -1,0 +1,314 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func doJSON(t *testing.T, method, url string, payload any) (*http.Response, []byte) {
+	t.Helper()
+	var body []byte
+	if payload != nil {
+		var err error
+		body, err = json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+	}
+	req, err := http.NewRequest(method, url, bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do request: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(resp.Body); err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return resp, buf.Bytes()
+}
+
+func TestDemoWorkspaceEndToEnd(t *testing.T) {
+	ms := NewDemoStore()
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Version: "0.7.0", Workspace: "shadow"}))
+	mux := http.NewServeMux()
+	srv.Mux(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	// Meta reports sample data + shadow only.
+	resp, body := get(t, ts.URL+"/v1/meta", nil)
+	requireStatus(t, resp, 200)
+	var meta ServerMeta
+	if err := json.Unmarshal(body, &meta); err != nil {
+		t.Fatalf("unmarshal meta: %v", err)
+	}
+	if !meta.SampleData || !meta.ShadowOnly || meta.Mode != "demo" {
+		t.Fatalf("unexpected meta: %+v", meta)
+	}
+
+	// Cross-workspace 403 check against restricted/secret-core.
+	resp, _ = get(t, ts.URL+"/v1/repos/restricted/secret-core/pulls?workspace=shadow", nil)
+	requireStatus(t, resp, 403)
+
+	// Diff endpoint returns structured hunks & lines.
+	resp, body = get(t, ts.URL+"/v1/snapshots/snap_pr42_head/diff", nil)
+	requireStatus(t, resp, 200)
+	var diff SnapshotDiff
+	if err := json.Unmarshal(body, &diff); err != nil {
+		t.Fatalf("unmarshal diff: %v", err)
+	}
+	if len(diff.Files) < 4 || !diff.Complete {
+		t.Fatalf("unexpected diff files=%d complete=%t", len(diff.Files), diff.Complete)
+	}
+
+	// Suppressed finding carries its real suppression reason.
+	resp, body = get(t, ts.URL+"/v1/runs/run_pr42_latest/findings?suppressed=true", nil)
+	requireStatus(t, resp, 200)
+	var fp FindingPage
+	if err := json.Unmarshal(body, &fp); err != nil {
+		t.Fatalf("unmarshal findings: %v", err)
+	}
+	if len(fp.Suppressed) != 1 || fp.Suppressed[0].Reason == "" {
+		t.Fatalf("expected 1 suppressed finding with reason, got %+v", fp.Suppressed)
+	}
+
+	// Optimistic lock disposition update + 409 conflict + audit trail.
+	findingID := fp.Findings[0].ID
+	resp, _ = doJSON(t, http.MethodPatch, ts.URL+"/v1/findings/"+findingID, map[string]any{
+		"disposition": "accepted", "note": "first", "actor": "alice", "expectedVersion": 99,
+	})
+	requireStatus(t, resp, 409)
+	resp, body = doJSON(t, http.MethodPatch, ts.URL+"/v1/findings/"+findingID, map[string]any{
+		"disposition": "accepted", "note": "verified", "actor": "alice", "expectedVersion": 1,
+	})
+	requireStatus(t, resp, 200)
+	var updated Finding
+	if err := json.Unmarshal(body, &updated); err != nil {
+		t.Fatalf("unmarshal updated finding: %v", err)
+	}
+	if updated.Version != 2 || updated.Disposition != "accepted" {
+		t.Fatalf("updated finding = %+v", updated)
+	}
+	resp, body = get(t, ts.URL+"/v1/findings/"+findingID+"/audits", nil)
+	requireStatus(t, resp, 200)
+	var audits FindingAuditList
+	if err := json.Unmarshal(body, &audits); err != nil {
+		t.Fatalf("unmarshal audits: %v", err)
+	}
+	if audits.Count != 1 || audits.Audits[0].NewDisposition != "accepted" {
+		t.Fatalf("unexpected audits: %+v", audits)
+	}
+
+	// File review upsert.
+	resp, _ = doJSON(t, http.MethodPut, ts.URL+"/v1/snapshots/snap_pr42_head/file-reviews", map[string]any{
+		"path": "internal/webhook/client.go", "reviewed": true, "reviewer": "alice",
+	})
+	requireStatus(t, resp, 200)
+	resp, body = get(t, ts.URL+"/v1/snapshots/snap_pr42_head/file-reviews", nil)
+	requireStatus(t, resp, 200)
+	var frs FileReviewList
+	if err := json.Unmarshal(body, &frs); err != nil {
+		t.Fatalf("unmarshal file reviews: %v", err)
+	}
+	if frs.Count != 1 || !frs.FileReviews[0].Reviewed {
+		t.Fatalf("unexpected file reviews: %+v", frs)
+	}
+
+	// Inline note create & resolve.
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/snapshots/snap_pr42_head/notes", map[string]any{
+		"path": "internal/webhook/client.go", "side": "new", "startLine": 23, "endLine": 23, "author": "alice", "body": "Disable skip verify",
+	})
+	requireStatus(t, resp, 201)
+	var note ReviewNote
+	if err := json.Unmarshal(body, &note); err != nil {
+		t.Fatalf("unmarshal note: %v", err)
+	}
+	resp, body = doJSON(t, http.MethodPatch, ts.URL+"/v1/notes/"+note.ID, map[string]any{"resolved": true})
+	requireStatus(t, resp, 200)
+	if err := json.Unmarshal(body, &note); err != nil || !note.Resolved {
+		t.Fatalf("expected resolved note, got %+v err=%v", note, err)
+	}
+
+	// Publish preview succeeds on completed run, conflicts on incomplete run.
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr42_latest/publish-preview", map[string]any{"actor": "alice"})
+	requireStatus(t, resp, 201)
+	var intent PublishIntent
+	if err := json.Unmarshal(body, &intent); err != nil {
+		t.Fatalf("unmarshal intent: %v", err)
+	}
+	if intent.Mode != "preview" || intent.State != "previewed" {
+		t.Fatalf("unexpected publish intent: %+v", intent)
+	}
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr45_incomplete/publish-preview", map[string]any{"actor": "alice"})
+	requireStatus(t, resp, 409)
+
+	// Rerun creates a new completed run over the complete snapshot.
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/snapshots/snap_pr43_clean/runs", nil)
+	requireStatus(t, resp, 201)
+	var rerun Run
+	if err := json.Unmarshal(body, &rerun); err != nil {
+		t.Fatalf("unmarshal rerun: %v", err)
+	}
+	if rerun.State != StateCompleted || rerun.Verdict != VerdictClean {
+		t.Fatalf("unexpected rerun: %+v", rerun)
+	}
+
+	// Policy analyzers and live validator.
+	resp, body = get(t, ts.URL+"/v1/policy/analyzers", nil)
+	requireStatus(t, resp, 200)
+	var analyzers AnalyzerList
+	if err := json.Unmarshal(body, &analyzers); err != nil || analyzers.Count < 6 {
+		t.Fatalf("unexpected analyzers: %+v err=%v", analyzers, err)
+	}
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/validate", map[string]any{
+		"policyJson":   `{"schemaVersion":1,"failOn":"warning","suppressions":[{"category":"secret","path":"docs/*.md","reason":"fixture"}]}`,
+		"testCategory": "secret",
+		"testPath":     "docs/example.md",
+	})
+	requireStatus(t, resp, 200)
+	var pvr PolicyValidateResponse
+	if err := json.Unmarshal(body, &pvr); err != nil {
+		t.Fatalf("unmarshal policy validate: %v", err)
+	}
+	if !pvr.Valid || pvr.Match == nil || !pvr.Match.Matched {
+		t.Fatalf("unexpected policy validation response: %+v", pvr)
+	}
+	// Check that Go AST / file-aware analyzers are registered with scope.
+	if analyzers.Count < 16 {
+		t.Fatalf("expected >= 16 analyzers including Go AST and file-aware checks, got %d", analyzers.Count)
+	}
+
+	// Snapshot summary includes risk signals, subsystems, and cross-revision prior reviewed files.
+	resp, body = get(t, ts.URL+"/v1/snapshots/snap_pr42_head/summary", nil)
+	requireStatus(t, resp, 200)
+	var summary SnapshotSummaryResponse
+	if err := json.Unmarshal(body, &summary); err != nil {
+		t.Fatalf("unmarshal summary: %v", err)
+	}
+	if summary.RiskLevel == "" || len(summary.Subsystems) == 0 || len(summary.Walkthrough) == 0 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+
+	// Prior reviewed file continuity from older snapshot snap_pr42_prev -> snap_pr42_head.
+	resp, _ = doJSON(t, http.MethodPut, ts.URL+"/v1/snapshots/snap_pr42_prev/file-reviews", map[string]any{
+		"path": "internal/webhook/client.go", "reviewed": true, "reviewer": "alice",
+	})
+	requireStatus(t, resp, 200)
+	resp, body = get(t, ts.URL+"/v1/snapshots/snap_pr42_head/summary", nil)
+	requireStatus(t, resp, 200)
+	if err := json.Unmarshal(body, &summary); err != nil || len(summary.PriorReviewedFiles) == 0 {
+		t.Fatalf("expected prior reviewed file continuity, got %+v err=%v", summary.PriorReviewedFiles, err)
+	}
+
+	// Workspace digest returns live computed metrics and markdown summary.
+	resp, body = get(t, ts.URL+"/v1/workspace/digest?workspace=shadow", nil)
+	requireStatus(t, resp, 200)
+	var digest WorkspaceDigest
+	if err := json.Unmarshal(body, &digest); err != nil {
+		t.Fatalf("unmarshal digest: %v", err)
+	}
+	if digest.TotalRepositories == 0 || digest.TotalRuns == 0 || digest.MarkdownSummary == "" {
+		t.Fatalf("unexpected digest: %+v", digest)
+	}
+
+	// Learned rules propose -> approve -> revoke lifecycle + cross-workspace 403.
+	resp, body = get(t, ts.URL+"/v1/policy/learnings?workspace=shadow", nil)
+	requireStatus(t, resp, 200)
+	var lrList LearnedRuleList
+	if err := json.Unmarshal(body, &lrList); err != nil || lrList.Count < 2 {
+		t.Fatalf("expected seeded learned rules, got %+v err=%v", lrList, err)
+	}
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/learnings?workspace=shadow", map[string]any{
+		"category": "security", "pathPattern": "tests/*", "reason": "fixture test", "sourceFindingId": findingID, "proposedBy": "alice",
+	})
+	requireStatus(t, resp, 201)
+	var createdRule LearnedRule
+	if err := json.Unmarshal(body, &createdRule); err != nil {
+		t.Fatalf("unmarshal created rule: %v", err)
+	}
+	resp, _ = doJSON(t, http.MethodPatch, ts.URL+"/v1/policy/learnings/"+createdRule.ID+"?workspace=other-ws", map[string]any{
+		"status": "approved", "reviewedBy": "mallory",
+	})
+	requireStatus(t, resp, 403)
+	resp, body = doJSON(t, http.MethodPatch, ts.URL+"/v1/policy/learnings/"+createdRule.ID+"?workspace=shadow", map[string]any{
+		"status": "approved", "reviewedBy": "lead",
+	})
+	requireStatus(t, resp, 200)
+	var approvedRule LearnedRule
+	if err := json.Unmarshal(body, &approvedRule); err != nil || approvedRule.Status != "approved" {
+		t.Fatalf("unexpected approved rule: %+v err=%v", approvedRule, err)
+	}
+
+	// Policy explain merges layered hierarchy.
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/explain", map[string]any{
+		"layers": []map[string]any{
+			{"scope": "operator", "source": "org.json", "policyJson": `{"schemaVersion":1,"failOn":"error","suppressions":[{"category":"secret","path":"docs/*","reason":"org"}]}`},
+			{"scope": "repository", "source": ".diffotter.json", "policyJson": `{"schemaVersion":1,"failOn":"warning"}`},
+		},
+	})
+	requireStatus(t, resp, 200)
+	var explained PolicyExplainResponse
+	if err := json.Unmarshal(body, &explained); err != nil || !explained.Valid || explained.FailOn != "warning" || len(explained.EffectiveSuppressions) != 1 {
+		t.Fatalf("unexpected explain response: %+v err=%v", explained, err)
+	}
+
+	// Real pilot compare over JSONL ledgers.
+	l1 := `{"schemaVersion":1,"kind":"pilot-ledger-row","caseId":"c1","engine":"diffotter","buildSha":"aaa","manifestDigest":"m1","case":{"repo":"octo/a","mode":"base","base":"b1","head":"h1","patchDigest":"p1"},"engineInput":{"scope":"offline","permissions":"none"},"result":{"state":"completed","verdict":"needs_attention","coverageFilesSeen":1,"coverageFilesAnalyzed":1,"suppressed":0,"evidenceRefs":[]},"ops":{"status":"pass","startedAt":"","finishedAt":"","durationMs":10,"attempts":1,"replayCommand":""},"cost":{"execMs":10,"basis":"provider","costKnown":true,"cost":0.01,"currency":"USD"},"decision":{"matched":1,"matchedFindings":[{"severity":"warning","category":"security","path":"a.go","side":"new","startLine":3,"endLine":3,"message":"m"}],"missed":[],"unexpected":[]}}`
+	l2 := `{"schemaVersion":1,"kind":"pilot-ledger-row","caseId":"c1","engine":"mira","buildSha":"bbb","manifestDigest":"m1","case":{"repo":"octo/a","mode":"base","base":"b1","head":"h1","patchDigest":"p1"},"engineInput":{"scope":"offline","permissions":"none"},"result":{"state":"completed","verdict":"needs_attention","coverageFilesSeen":1,"coverageFilesAnalyzed":1,"suppressed":0,"evidenceRefs":[]},"ops":{"status":"pass","startedAt":"","finishedAt":"","durationMs":15,"attempts":1,"replayCommand":""},"cost":{"execMs":15,"basis":"provider","costKnown":true,"cost":0.02,"currency":"USD"},"decision":{"matched":1,"matchedFindings":[{"severity":"warning","category":"security","path":"a.go","side":"new","startLine":3,"endLine":3,"message":"m"}],"missed":[],"unexpected":[]}}`
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/pilot/compare", map[string]any{
+		"ledgers": []map[string]any{
+			{"name": "diffotter.jsonl", "content": l1},
+			{"name": "mira.jsonl", "content": l2},
+		},
+	})
+	requireStatus(t, resp, 200)
+	if !bytes.Contains(body, []byte(`"matchedAllExact": 1`)) && !bytes.Contains(body, []byte(`"matchedAllExact":1`)) {
+		t.Fatalf("unexpected pilot compare body: %s", string(body))
+	}
+
+	// Local refresh refuses demo mode with 409 Conflict.
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/local/refresh", nil)
+	requireStatus(t, resp, 409)
+
+	// Standalone Patch Workbench executes Go AST checks + custom policy suppression statelessly.
+	samplePatch := "diff --git a/internal/db/q.go b/internal/db/q.go\n--- /dev/null\n+++ b/internal/db/q.go\n@@ -0,0 +1,5 @@\n+package db\n+func f(db any, id string) {\n+  _, _ = db.Query(\"SELECT * FROM u WHERE id=\" + id)\n+  _ = &http.Client{}\n+}\n"
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/review/patch", map[string]any{
+		"patch":      samplePatch,
+		"policyJson": `{"schemaVersion":1,"suppressions":[{"category":"reliability","path":"internal/db/q.go","reason":"sandbox"}]}`,
+	})
+	requireStatus(t, resp, 200)
+	var prr PatchReviewResponse
+	if err := json.Unmarshal(body, &prr); err != nil {
+		t.Fatalf("unmarshal patch review: %v", err)
+	}
+	if len(prr.Result.Findings) != 1 || len(prr.Result.Suppressed) != 1 || !bytes.Contains([]byte(prr.SARIF), []byte(`"2.1.0"`)) || prr.Markdown == "" {
+		t.Fatalf("unexpected patch review response: findings=%d suppressed=%d", len(prr.Result.Findings), len(prr.Result.Suppressed))
+	}
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/review/patch", map[string]any{"patch": ""})
+	requireStatus(t, resp, 400)
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/review/patch", map[string]any{"patch": samplePatch, "policyJson": `{"unknown":1}`})
+	requireStatus(t, resp, 400)
+
+	// Run export (SARIF, Markdown, JSON) + invalid format 400 + cross-workspace 403.
+	for _, fmtName := range []string{"sarif", "markdown", "json"} {
+		resp, body = get(t, ts.URL+"/v1/runs/run_pr42_latest/export?format="+fmtName, nil)
+		requireStatus(t, resp, 200)
+		if len(body) == 0 || resp.Header.Get("Content-Disposition") == "" {
+			t.Fatalf("export %s returned empty body or missing Content-Disposition", fmtName)
+		}
+	}
+	resp, _ = get(t, ts.URL+"/v1/runs/run_pr42_latest/export?format=xml", nil)
+	requireStatus(t, resp, 400)
+	resp, _ = get(t, ts.URL+"/v1/runs/run_pr42_latest/export?format=sarif&workspace=other-ws", nil)
+	requireStatus(t, resp, 403)
+}

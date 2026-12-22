@@ -1,0 +1,1196 @@
+// Package api defines the DiffOtter read API contract: request/response
+// types, validation, and fixtures for the authenticated, paginated,
+// workspace-authorized read endpoints described in docs/ARCHITECTURE.md
+// and api/openapi.yaml.
+//
+// These types are stdlib-only so the package compiles offline without a
+// Postgres or HTTP server dependency. They are the machine contract for the
+// shadow-mode read API planned for R02-01.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/review"
+)
+
+// Mode is the snapshot capture mode.
+type Mode string
+
+const (
+	ModeWorkingTree Mode = "working_tree"
+	ModeStaged      Mode = "staged"
+	ModeBase        Mode = "base"
+)
+
+// Valid reports whether m is a known snapshot mode.
+func (m Mode) Valid() bool {
+	switch m {
+	case ModeWorkingTree, ModeStaged, ModeBase:
+		return true
+	}
+	return false
+}
+
+// State is the durable processing state of a run.
+type State string
+
+const (
+	StatePending    State = "pending"
+	StateCompleted  State = "completed"
+	StateIncomplete State = "incomplete"
+	StateFailed     State = "failed"
+	StateSuperseded State = "superseded"
+	StateCanceled   State = "canceled"
+)
+
+// Valid reports whether s is a known run state.
+func (s State) Valid() bool {
+	switch s {
+	case StatePending, StateCompleted, StateIncomplete, StateFailed, StateSuperseded, StateCanceled:
+		return true
+	}
+	return false
+}
+
+// Verdict is the policy conclusion of a completed run.
+type Verdict string
+
+const (
+	VerdictUnknown        Verdict = "unknown"
+	VerdictClean          Verdict = "clean"
+	VerdictNeedsAttention Verdict = "needs_attention"
+)
+
+// Valid reports whether v is a known verdict.
+func (v Verdict) Valid() bool {
+	switch v {
+	case VerdictUnknown, VerdictClean, VerdictNeedsAttention:
+		return true
+	}
+	return false
+}
+
+// Severity is a finding's priority.
+type Severity string
+
+const (
+	SeverityInfo    Severity = "info"
+	SeverityWarning Severity = "warning"
+	SeverityError   Severity = "error"
+)
+
+// Valid reports whether sev is a known severity.
+func (sev Severity) Valid() bool {
+	switch sev {
+	case SeverityInfo, SeverityWarning, SeverityError:
+		return true
+	}
+	return false
+}
+
+// Side selects the old or new side of a snapshot for an evidence anchor.
+type Side string
+
+const (
+	SideOld Side = "old"
+	SideNew Side = "new"
+)
+
+// Valid reports whether side is old or new.
+func (side Side) Valid() bool {
+	switch side {
+	case SideOld, SideNew:
+		return true
+	}
+	return false
+}
+
+// RepositorySelection is how a GitHub App installation scopes repository access.
+type RepositorySelection string
+
+const (
+	RepositorySelectionAll      RepositorySelection = "all"
+	RepositorySelectionSelected RepositorySelection = "selected"
+)
+
+// Valid reports whether sel is a known repository selection.
+func (sel RepositorySelection) Valid() bool {
+	switch sel {
+	case RepositorySelectionAll, RepositorySelectionSelected:
+		return true
+	}
+	return false
+}
+
+// AccessState is the access state of an installation or repository.
+type AccessState string
+
+const (
+	InstallationActive    AccessState = "active"
+	InstallationSuspended AccessState = "suspended"
+	InstallationDeleted   AccessState = "deleted"
+	InstallationUnknown   AccessState = "unknown"
+
+	RepositoryActive   AccessState = "active"
+	RepositoryInactive AccessState = "inactive"
+	RepositoryUnknown  AccessState = "unknown"
+)
+
+var validAccessStateStrings = []string{
+	string(InstallationActive),
+	string(InstallationSuspended),
+	string(InstallationDeleted),
+	string(RepositoryActive),
+	string(RepositoryInactive),
+	string(InstallationUnknown),
+	string(RepositoryUnknown),
+}
+
+// Valid reports whether as is a known access state.
+func (as AccessState) Valid() bool {
+	s := string(as)
+	for _, v := range validAccessStateStrings {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// Installation is a GitHub App installation tracked by DiffOtter.
+type Installation struct {
+	ID                  int64               `json:"id"`
+	AccountLogin        string              `json:"accountLogin"`
+	AccountType         string              `json:"accountType"`
+	RepositorySelection RepositorySelection `json:"repositorySelection"`
+	Permissions         map[string]string   `json:"permissions"`
+	AccessState         AccessState         `json:"accessState"`
+	LastEventAt         *time.Time          `json:"lastEventAt,omitempty"`
+	LastEventAction     string              `json:"lastEventAction,omitempty"`
+	LastEventDeliveryID string              `json:"lastEventDeliveryId,omitempty"`
+	LastSuccessAt       *time.Time          `json:"lastSuccessAt,omitempty"`
+	LastError           string              `json:"lastError,omitempty"`
+	Repositories        *RepositoryCounts   `json:"repositories"`
+	Snapshots           int                 `json:"snapshots"`
+	RunsPending         int                 `json:"runsPending"`
+	RunsTerminal        int                 `json:"runsTerminal"`
+}
+
+// RepositoryCounts aggregates active/inactive repository counts.
+type RepositoryCounts struct {
+	Active   int `json:"active"`
+	Inactive int `json:"inactive"`
+}
+
+// InstallationList is a page of installations.
+type InstallationList struct {
+	Installations []*Installation `json:"installations"`
+	Count         int             `json:"count"`
+}
+
+// Repository is a forge repository tracked by DiffOtter.
+type Repository struct {
+	ID                   string              `json:"id"`
+	WorkspaceID          string              `json:"workspaceId"`
+	InstallationID       int64               `json:"installationId"`
+	ProviderRepositoryID string              `json:"providerRepositoryId"`
+	Owner                string              `json:"owner"`
+	Name                 string              `json:"name"`
+	FullName             string              `json:"fullName"`
+	RepositorySelection  RepositorySelection `json:"repositorySelection"`
+	AccessState          AccessState         `json:"accessState"`
+	PublishEnabled       bool                `json:"publishEnabled"`
+	LastEventAt          *time.Time          `json:"lastEventAt,omitempty"`
+	LastEventAction      string              `json:"lastEventAction,omitempty"`
+	LastEventDeliveryID  string              `json:"lastEventDeliveryId,omitempty"`
+	LastSuccessAt        *time.Time          `json:"lastSuccessAt,omitempty"`
+	LastError            string              `json:"lastError,omitempty"`
+	CreatedAt            time.Time           `json:"createdAt"`
+}
+
+// RepositoryPage is a page of repositories.
+type RepositoryPage struct {
+	Repositories []*Repository `json:"repositories"`
+	Count        int           `json:"count"`
+	NextCursor   string        `json:"nextCursor,omitempty"`
+}
+
+// Snapshot is an immutable capture of one diff scope.
+type Snapshot struct {
+	ID                string      `json:"id"`
+	RepositoryID      string      `json:"repositoryId"`
+	PullRequestNumber int64       `json:"pullRequestNumber"`
+	PRTitle           string      `json:"prTitle,omitempty"`
+	PRAuthor          string      `json:"prAuthor,omitempty"`
+	PRURL             string      `json:"prUrl,omitempty"`
+	BaseRef           string      `json:"baseRef,omitempty"`
+	HeadRef           string      `json:"headRef,omitempty"`
+	Mode              Mode        `json:"mode"`
+	Base              string      `json:"base"`
+	Head              string      `json:"head"`
+	PatchDigest       string      `json:"patchDigest"`
+	Complete          bool        `json:"complete"`
+	IncompleteReasons []string    `json:"incompleteReasons,omitempty"`
+	CreatedAt         time.Time   `json:"createdAt"`
+	LatestRun         *RunSummary `json:"latestRun,omitempty"`
+}
+
+// SnapshotPage is a page of snapshots.
+type SnapshotPage struct {
+	Snapshots  []*Snapshot `json:"snapshots"`
+	Count      int         `json:"count"`
+	NextCursor string      `json:"nextCursor,omitempty"`
+}
+
+// RunSummary is a compact run reference embedded in snapshot/pull views.
+type RunSummary struct {
+	ID        string    `json:"id"`
+	State     State     `json:"state"`
+	Verdict   Verdict   `json:"verdict"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// Run is one review execution attached to a snapshot.
+type Run struct {
+	ID                string     `json:"id"`
+	SnapshotID        string     `json:"snapshotId"`
+	PolicyRevision    string     `json:"policyRevision"`
+	PolicySource      string     `json:"policySource,omitempty"`
+	State             State      `json:"state"`
+	Verdict           Verdict    `json:"verdict"`
+	Coverage          *Coverage  `json:"coverage,omitempty"`
+	IncompleteReasons []string   `json:"incompleteReasons,omitempty"`
+	Usage             *RunUsage  `json:"usage,omitempty"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	CompletedAt       *time.Time `json:"completedAt,omitempty"`
+	FindingsCount     int        `json:"findingsCount"`
+	SuppressedCount   int        `json:"suppressedCount"`
+}
+
+// RunUsage records provider usage and cost for a run. Unknown values are
+// explicit rather than zero; Basis distinguishes a deterministic local run
+// from a provider run.
+type RunUsage struct {
+	Provider          string  `json:"provider,omitempty"`
+	InputTokens       int64   `json:"inputTokens"`
+	OutputTokens      int64   `json:"outputTokens"`
+	UsageKnown        bool    `json:"usageKnown"`
+	UnknownReason     string  `json:"unknownReason,omitempty"`
+	CostKnown         bool    `json:"costKnown"`
+	CostUSD           float64 `json:"costUsd,omitempty"`
+	UnknownCostReason string  `json:"unknownCostReason,omitempty"`
+	Basis             string  `json:"basis"`
+}
+
+// RunPage is a page of runs.
+type RunPage struct {
+	Runs       []*Run `json:"runs"`
+	Count      int    `json:"count"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+// Coverage accounts for every file seen in a snapshot.
+type Coverage struct {
+	FilesSeen     int           `json:"filesSeen"`
+	FilesAnalyzed int           `json:"filesAnalyzed"`
+	Skipped       []SkippedFile `json:"skipped,omitempty"`
+}
+
+// SkippedFile names a file that was seen but not analyzed.
+type SkippedFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// Evidence anchors a finding to an inclusive 1-based line range on one side.
+type Evidence struct {
+	Path      string `json:"path"`
+	Side      Side   `json:"side"`
+	StartLine int    `json:"startLine"`
+	EndLine   int    `json:"endLine"`
+}
+
+// Finding is one annotated review observation.
+type Finding struct {
+	ID              string     `json:"id"`
+	RunID           string     `json:"runId"`
+	Severity        Severity   `json:"severity"`
+	Category        string     `json:"category"`
+	Message         string     `json:"message"`
+	Evidence        []Evidence `json:"evidence"`
+	Suppressed      bool       `json:"suppressed"`
+	Disposition     string     `json:"disposition,omitempty"`
+	DispositionNote string     `json:"dispositionNote,omitempty"`
+	DispositionBy   string     `json:"dispositionBy,omitempty"`
+	DispositionAt   *time.Time `json:"dispositionAt,omitempty"`
+	Version         int        `json:"version,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+}
+
+// FindingAudit is one immutable disposition transition record.
+type FindingAudit struct {
+	ID                  string    `json:"id"`
+	FindingID           string    `json:"findingId"`
+	Actor               string    `json:"actor"`
+	PreviousDisposition string    `json:"previousDisposition"`
+	NewDisposition      string    `json:"newDisposition"`
+	Note                string    `json:"note,omitempty"`
+	CreatedAt           time.Time `json:"createdAt"`
+}
+
+// FindingAuditList is a list of audit history records for a finding.
+type FindingAuditList struct {
+	Audits []*FindingAudit `json:"audits"`
+	Count  int             `json:"count"`
+}
+
+// FileReview tracks human review progress for one file in a snapshot.
+type FileReview struct {
+	ID            string    `json:"id"`
+	SnapshotID    string    `json:"snapshotId"`
+	Path          string    `json:"path"`
+	ContentDigest string    `json:"contentDigest,omitempty"`
+	Reviewed      bool      `json:"reviewed"`
+	Reviewer      string    `json:"reviewer"`
+	ReviewedAt    time.Time `json:"reviewedAt"`
+}
+
+// FileReviewList holds file review records for a snapshot.
+type FileReviewList struct {
+	FileReviews []*FileReview `json:"fileReviews"`
+	Count       int           `json:"count"`
+}
+
+// ReviewNote is an inline human comment anchored to a diff line range.
+type ReviewNote struct {
+	ID         string    `json:"id"`
+	SnapshotID string    `json:"snapshotId"`
+	Path       string    `json:"path"`
+	Side       Side      `json:"side"`
+	StartLine  int       `json:"startLine"`
+	EndLine    int       `json:"endLine"`
+	Author     string    `json:"author"`
+	Body       string    `json:"body"`
+	Resolved   bool      `json:"resolved"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// ReviewNoteList holds review notes for a snapshot.
+type ReviewNoteList struct {
+	Notes []*ReviewNote `json:"notes"`
+	Count int           `json:"count"`
+}
+
+// PublishIntent records a previewed or requested external GitHub publication.
+type PublishIntent struct {
+	ID          string    `json:"id"`
+	RunID       string    `json:"runId"`
+	SnapshotID  string    `json:"snapshotId"`
+	HeadSHA     string    `json:"headSha"`
+	Mode        string    `json:"mode"`
+	State       string    `json:"state"`
+	SummaryBody string    `json:"summaryBody"`
+	InlineCount int       `json:"inlineCount"`
+	Actor       string    `json:"actor"`
+	ExternalID  string    `json:"externalId,omitempty"`
+	ExternalURL string    `json:"externalUrl,omitempty"`
+	Reconciled  bool      `json:"reconciled,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// PublishIntentList holds publish intents for a run.
+type PublishIntentList struct {
+	Intents []*PublishIntent `json:"intents"`
+	Count   int              `json:"count"`
+}
+
+// DiffLine is one line in a parsed diff hunk.
+type DiffLine struct {
+	Kind    string `json:"kind"`
+	OldLine int    `json:"oldLine,omitempty"`
+	NewLine int    `json:"newLine,omitempty"`
+	Text    string `json:"text"`
+}
+
+// DiffHunk is one parsed hunk inside a diff file.
+type DiffHunk struct {
+	Header   string     `json:"header,omitempty"`
+	OldStart int        `json:"oldStart"`
+	OldCount int        `json:"oldCount"`
+	NewStart int        `json:"newStart"`
+	NewCount int        `json:"newCount"`
+	Lines    []DiffLine `json:"lines"`
+}
+
+// DiffFile is one file in a parsed snapshot diff.
+type DiffFile struct {
+	Path          string     `json:"path"`
+	OldPath       string     `json:"oldPath,omitempty"`
+	Status        string     `json:"status"`
+	Binary        bool       `json:"binary"`
+	Added         int        `json:"added"`
+	Deleted       int        `json:"deleted"`
+	ContentDigest string     `json:"contentDigest,omitempty"`
+	Hunks         []DiffHunk `json:"hunks"`
+}
+
+// RibbonFile is a compact per-file summary used by the Inbox river ribbon.
+type RibbonFile struct {
+	Path          string `json:"path"`
+	Status        string `json:"status"`
+	Binary        bool   `json:"binary"`
+	Added         int    `json:"added"`
+	Deleted       int    `json:"deleted"`
+	Reviewed      bool   `json:"reviewed"`
+	FindingsCount int    `json:"findingsCount"`
+	WorstSeverity string `json:"worstSeverity,omitempty"`
+}
+
+// RevisionRibbon carries lightweight per-file status for instant Inbox rendering.
+type RevisionRibbon struct {
+	Files             []RibbonFile `json:"files"`
+	OpenFindingsCount int          `json:"openFindingsCount"`
+	ReviewedCount     int          `json:"reviewedCount"`
+}
+
+// DeliveryInfo is a redacted webhook delivery row (never includes raw payload body).
+type DeliveryInfo struct {
+	ID         string     `json:"id"`
+	Event      string     `json:"event"`
+	DeliveryID string     `json:"deliveryId"`
+	WorkState  string     `json:"workState"`
+	Attempts   int        `json:"attempts"`
+	LastError  string     `json:"lastError,omitempty"`
+	ClaimedAt  *time.Time `json:"claimedAt,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+}
+
+// DeliveryList holds redacted webhook deliveries.
+type DeliveryList struct {
+	Deliveries []*DeliveryInfo `json:"deliveries"`
+	Count      int             `json:"count"`
+}
+
+// PublishRunRequest requests a gated live GitHub publication bound to headSha.
+type PublishRunRequest struct {
+	Mode           string `json:"mode"` // advisory_check or review_comment
+	ConfirmHeadSHA string `json:"confirmHeadSha"`
+	Actor          string `json:"actor,omitempty"`
+}
+
+// RepositoryUpdateRequest toggles repository-level publishing opt-in.
+type RepositoryUpdateRequest struct {
+	PublishEnabled bool `json:"publishEnabled"`
+}
+
+// SnapshotDiff is the parsed diff view for GET /v1/snapshots/{snapshotId}/diff.
+type SnapshotDiff struct {
+	SnapshotID        string     `json:"snapshotId"`
+	Base              string     `json:"base"`
+	Head              string     `json:"head"`
+	PatchDigest       string     `json:"patchDigest"`
+	PatchBytes        int        `json:"patchBytes"`
+	Complete          bool       `json:"complete"`
+	IncompleteReasons []string   `json:"incompleteReasons,omitempty"`
+	Files             []DiffFile `json:"files"`
+}
+
+// AnalyzerInfo describes one built-in DiffOtter deterministic analyzer.
+type AnalyzerInfo struct {
+	ID          string   `json:"id"`
+	Category    string   `json:"category"`
+	Severity    Severity `json:"severity"`
+	Scope       string   `json:"scope"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+}
+
+// PriorReviewedFile reports a file already marked reviewed on an earlier snapshot of the same PR.
+type PriorReviewedFile struct {
+	Path            string    `json:"path"`
+	PriorSnapshotID string    `json:"priorSnapshotId"`
+	SameDigest      bool      `json:"sameDigest"`
+	Reviewer        string    `json:"reviewer"`
+	ReviewedAt      time.Time `json:"reviewedAt"`
+}
+
+// SnapshotSummaryResponse extends the deterministic engine summary with cross-revision continuity.
+type SnapshotSummaryResponse struct {
+	SnapshotID         string              `json:"snapshotId"`
+	RiskLevel          string              `json:"riskLevel"`
+	RiskScore          int                 `json:"riskScore"`
+	RiskSignals        []RiskSignalDTO     `json:"riskSignals"`
+	Subsystems         []SubsystemGroupDTO `json:"subsystems"`
+	TestFilesChanged   int                 `json:"testFilesChanged"`
+	CodeFilesChanged   int                 `json:"codeFilesChanged"`
+	TotalAdded         int                 `json:"totalAdded"`
+	TotalDeleted       int                 `json:"totalDeleted"`
+	Walkthrough        []string            `json:"walkthrough"`
+	PriorReviewedFiles []PriorReviewedFile `json:"priorReviewedFiles"`
+}
+
+type RiskSignalDTO struct {
+	Kind     string `json:"kind"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+}
+
+type SubsystemGroupDTO struct {
+	Name         string   `json:"name"`
+	Files        []string `json:"files"`
+	Added        int      `json:"added"`
+	Deleted      int      `json:"deleted"`
+	FindingCount int      `json:"findingCount"`
+}
+
+// NamedCount is a generic histogram entry returned by workspace digest aggregations.
+type NamedCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// WorkspaceDigest aggregates live review health across one workspace.
+type WorkspaceDigest struct {
+	Workspace            string       `json:"workspace"`
+	GeneratedAt          time.Time    `json:"generatedAt"`
+	TotalRepositories    int          `json:"totalRepositories"`
+	TotalSnapshots       int          `json:"totalSnapshots"`
+	TotalRuns            int          `json:"totalRuns"`
+	TotalFindings        int          `json:"totalFindings"`
+	SuppressedFindings   int          `json:"suppressedFindings"`
+	OpenFindings         int          `json:"openFindings"`
+	AcceptedFindings     int          `json:"acceptedFindings"`
+	DismissedFindings    int          `json:"dismissedFindings"`
+	ResolvedFindings     int          `json:"resolvedFindings"`
+	AcceptanceRate       *float64     `json:"acceptanceRate,omitempty"`
+	LearnedRulesProposed int          `json:"learnedRulesProposed"`
+	LearnedRulesApproved int          `json:"learnedRulesApproved"`
+	VerdictBreakdown     []NamedCount `json:"verdictBreakdown"`
+	StateBreakdown       []NamedCount `json:"stateBreakdown"`
+	TopCategories        []NamedCount `json:"topCategories"`
+	MarkdownSummary      string       `json:"markdownSummary"`
+}
+
+// LearnedRule is an opt-in suppression proposal retaining provenance and approval actor.
+type LearnedRule struct {
+	ID              string    `json:"id"`
+	WorkspaceID     string    `json:"workspaceId"`
+	RepositoryID    string    `json:"repositoryId,omitempty"`
+	Category        string    `json:"category"`
+	PathPattern     string    `json:"pathPattern,omitempty"`
+	Reason          string    `json:"reason"`
+	Status          string    `json:"status"`
+	SourceFindingID string    `json:"sourceFindingId,omitempty"`
+	ProposedBy      string    `json:"proposedBy"`
+	ReviewedBy      string    `json:"reviewedBy,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+// LearnedRuleList holds learned rule records for a workspace.
+type LearnedRuleList struct {
+	Rules []*LearnedRule `json:"rules"`
+	Count int            `json:"count"`
+}
+
+// PolicyLayerInput submits one named policy layer JSON document for hierarchy explanation.
+type PolicyLayerInput struct {
+	Scope      string `json:"scope"`
+	Source     string `json:"source"`
+	PolicyJSON string `json:"policyJson"`
+}
+
+// PolicyExplainRequest submits ordered policy layers (lowest to highest precedence).
+type PolicyExplainRequest struct {
+	Layers []PolicyLayerInput `json:"layers"`
+}
+
+// PolicyExplainResponse returns the merged effective policy and per-rule provenance.
+type PolicyExplainResponse struct {
+	Valid                 bool                    `json:"valid"`
+	EffectiveRevision     string                  `json:"effectiveRevision,omitempty"`
+	FailOn                string                  `json:"failOn"`
+	FailOnSource          string                  `json:"failOnSource"`
+	Layers                []PolicyLayerSummaryDTO `json:"layers"`
+	EffectiveSuppressions []PolicyRuleProvDTO     `json:"effectiveSuppressions"`
+	Errors                []string                `json:"errors"`
+}
+
+type PolicyLayerSummaryDTO struct {
+	Scope            string `json:"scope"`
+	Source           string `json:"source"`
+	FailOn           string `json:"failOn,omitempty"`
+	SuppressionCount int    `json:"suppressionCount"`
+	Revision         string `json:"revision"`
+}
+
+type PolicyRuleProvDTO struct {
+	Category string `json:"category"`
+	Path     string `json:"path,omitempty"`
+	Reason   string `json:"reason"`
+	Scope    string `json:"scope"`
+	Source   string `json:"source"`
+}
+
+// PilotLedgerInput submits one raw JSONL ledger document to POST /v1/pilot/compare.
+type PilotLedgerInput struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+// PilotCompareRequest submits one or more JSONL ledgers for comparison.
+type PilotCompareRequest struct {
+	Ledgers []PilotLedgerInput `json:"ledgers"`
+}
+
+// LocalRefreshRequest optionally changes the capture mode when refreshing a local repo.
+type LocalRefreshRequest struct {
+	Mode    string `json:"mode,omitempty"`
+	BaseRef string `json:"baseRef,omitempty"`
+}
+
+// LocalRefreshResponse reports the updated snapshot/run IDs after re-capturing a local repo.
+type LocalRefreshResponse struct {
+	SnapshotID  string `json:"snapshotId"`
+	RunID       string `json:"runId"`
+	PatchDigest string `json:"patchDigest"`
+	Complete    bool   `json:"complete"`
+	Mode        string `json:"mode,omitempty"`
+	BaseRef     string `json:"baseRef,omitempty"`
+}
+
+// PatchReviewRequest submits a raw unified diff (and optional policy JSON) for stateless analysis.
+type PatchReviewRequest struct {
+	Patch      string `json:"patch"`
+	PolicyJSON string `json:"policyJson,omitempty"`
+}
+
+// PatchReviewResponse returns parsed diff, risk walkthrough, v1 review result, SARIF, Markdown, and Agent prompt.
+type PatchReviewResponse struct {
+	Diff     SnapshotDiff            `json:"diff"`
+	Summary  SnapshotSummaryResponse `json:"summary"`
+	Result   review.Result           `json:"result"`
+	SARIF    string                  `json:"sarif"`
+	Markdown string                  `json:"markdown"`
+	Prompt   string                  `json:"prompt,omitempty"`
+}
+
+// AnalyzerList holds built-in analyzers.
+type AnalyzerList struct {
+	Analyzers []AnalyzerInfo `json:"analyzers"`
+	Count     int            `json:"count"`
+}
+
+// PolicyValidateRequest validates a policy JSON document and optionally tests a finding match.
+type PolicyValidateRequest struct {
+	PolicyJSON   string `json:"policyJson"`
+	TestCategory string `json:"testCategory,omitempty"`
+	TestPath     string `json:"testPath,omitempty"`
+}
+
+// PolicyRuleInfo summarizes one validated suppression rule.
+type PolicyRuleInfo struct {
+	Category string `json:"category"`
+	Path     string `json:"path,omitempty"`
+	Reason   string `json:"reason"`
+}
+
+// PolicyMatchResult reports whether a test finding matches a suppression rule.
+type PolicyMatchResult struct {
+	Matched  bool   `json:"matched"`
+	Category string `json:"category"`
+	Path     string `json:"path,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// PolicyValidateResponse is returned by POST /v1/policy/validate.
+type PolicyValidateResponse struct {
+	Valid          bool               `json:"valid"`
+	PolicyRevision string             `json:"policyRevision,omitempty"`
+	FailOn         string             `json:"failOn"`
+	Suppressions   []PolicyRuleInfo   `json:"suppressions"`
+	Errors         []string           `json:"errors"`
+	Match          *PolicyMatchResult `json:"match,omitempty"`
+}
+
+// ServerMeta describes the running API instance mode and safety boundaries.
+type ServerMeta struct {
+	Mode                   string `json:"mode"` // "postgres", "demo", or "local"
+	SampleData             bool   `json:"sampleData"`
+	ShadowOnly             bool   `json:"shadowOnly"`
+	AuthRequired           bool   `json:"authRequired"`
+	PublishGloballyEnabled bool   `json:"publishGloballyEnabled"`
+	Version                string `json:"version"`
+	Workspace              string `json:"workspace"`
+	LocalMode              string `json:"localMode,omitempty"`
+	LocalBaseRef           string `json:"localBaseRef,omitempty"`
+	RepoName               string `json:"repoName,omitempty"`
+}
+
+// SuppressedFinding is a finding withheld by policy with the matching reason.
+type SuppressedFinding struct {
+	Finding Finding `json:"finding"`
+	Reason  string  `json:"reason"`
+}
+
+// FindingPage is a page of findings for a run.
+type FindingPage struct {
+	Findings   []*Finding           `json:"findings"`
+	Suppressed []*SuppressedFinding `json:"suppressed,omitempty"`
+	Count      int                  `json:"count"`
+	NextCursor string               `json:"nextCursor,omitempty"`
+}
+
+// PullRequestRevision is the latest snapshot view for a pull request.
+type PullRequestRevision struct {
+	SnapshotID        string          `json:"snapshotId"`
+	RepositoryID      string          `json:"repositoryId"`
+	PullRequestNumber int64           `json:"pullRequestNumber"`
+	PRTitle           string          `json:"prTitle,omitempty"`
+	PRAuthor          string          `json:"prAuthor,omitempty"`
+	PRURL             string          `json:"prUrl,omitempty"`
+	BaseRef           string          `json:"baseRef,omitempty"`
+	HeadRef           string          `json:"headRef,omitempty"`
+	Base              string          `json:"base"`
+	Head              string          `json:"head"`
+	Mode              Mode            `json:"mode"`
+	PatchDigest       string          `json:"patchDigest"`
+	Complete          bool            `json:"complete"`
+	IncompleteReasons []string        `json:"incompleteReasons,omitempty"`
+	LatestRun         *RunSummary     `json:"latestRun"`
+	Coverage          *Coverage       `json:"coverage,omitempty"`
+	Ribbon            *RevisionRibbon `json:"ribbon,omitempty"`
+	CreatedAt         time.Time       `json:"createdAt"`
+}
+
+// PullRequestRevisionPage is a page of pull request revisions.
+type PullRequestRevisionPage struct {
+	Revisions  []*PullRequestRevision `json:"revisions"`
+	Count      int                    `json:"count"`
+	NextCursor string                 `json:"nextCursor,omitempty"`
+}
+
+// Problem is a RFC 7807 problem detail for API errors.
+type Problem struct {
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Status   int    `json:"status"`
+	Detail   string `json:"detail"`
+	Instance string `json:"instance,omitempty"`
+}
+
+// Error implements the error interface for Problem.
+func (p *Problem) Error() string {
+	return fmt.Sprintf("%s: %s (status %d)", p.Title, p.Detail, p.Status)
+}
+
+// Unwrap returns the sentinel error corresponding to the problem's status code,
+// so errors.Is works with api sentinel errors.
+func (p *Problem) Unwrap() error {
+	switch p.Status {
+	case 404:
+		return ErrNotFound
+	case 403:
+		return ErrForbidden
+	case 401:
+		return ErrUnauthorized
+	case 400:
+		return ErrInvalidInput
+	case 409:
+		return ErrConflict
+	default:
+		return nil
+	}
+}
+
+// ErrNotFound means a requested API resource does not exist.
+var ErrNotFound = errors.New("api: record not found")
+
+// ErrForbidden means the caller lacks workspace/repository authorization.
+var ErrForbidden = errors.New("api: forbidden")
+
+// ErrUnauthorized means the request lacks valid authentication.
+var ErrUnauthorized = errors.New("api: unauthorized")
+
+// ErrInvalidInput means the caller supplied invalid input.
+var ErrInvalidInput = errors.New("api: invalid input")
+
+// ErrConflict means an optimistic concurrency check or state precondition failed.
+var ErrConflict = errors.New("api: conflict")
+
+// Conflict returns a 409 Problem detail.
+func Conflict(instance, detail string) *Problem {
+	return &Problem{
+		Type:     "https://diffotter.example.com/problems/conflict",
+		Title:    "Conflict",
+		Status:   409,
+		Detail:   detail,
+		Instance: instance,
+	}
+}
+
+// NotFound returns a Problem for a missing resource.
+func NotFound(instance, detail string) *Problem {
+	return &Problem{
+		Type:     "https://diffotter.example.com/problems/not-found",
+		Title:    "Not Found",
+		Status:   404,
+		Detail:   detail,
+		Instance: instance,
+	}
+}
+
+// Forbidden returns a Problem for an authorization failure.
+func Forbidden(instance, detail string) *Problem {
+	return &Problem{
+		Type:     "https://diffotter.example.com/problems/forbidden",
+		Title:    "Forbidden",
+		Status:   403,
+		Detail:   detail,
+		Instance: instance,
+	}
+}
+
+// Unauthorized returns a Problem for a missing or invalid authentication.
+func Unauthorized(instance, detail string) *Problem {
+	return &Problem{
+		Type:     "https://diffotter.example.com/problems/unauthorized",
+		Title:    "Unauthorized",
+		Status:   401,
+		Detail:   detail,
+		Instance: instance,
+	}
+}
+
+// InvalidInput returns a Problem for invalid caller input.
+func InvalidInput(instance, detail string) *Problem {
+	return &Problem{
+		Type:     "https://diffotter.example.com/problems/invalid-input",
+		Title:    "Invalid Input",
+		Status:   400,
+		Detail:   detail,
+		Instance: instance,
+	}
+}
+
+// Validate checks the installation invariants required by the API contract.
+func (i *Installation) Validate() error {
+	var problems []string
+	if i.ID <= 0 {
+		problems = append(problems, "id is required")
+	}
+	if strings.TrimSpace(i.AccountLogin) == "" {
+		problems = append(problems, "accountLogin is required")
+	}
+	if !i.RepositorySelection.Valid() {
+		problems = append(problems, fmt.Sprintf("repositorySelection %q is not supported", i.RepositorySelection))
+	}
+	if !i.AccessState.Valid() {
+		problems = append(problems, fmt.Sprintf("accessState %q is not supported", i.AccessState))
+	}
+	for name, value := range i.Permissions {
+		if value != "read" && value != "write" {
+			problems = append(problems, fmt.Sprintf("permissions.%s must be read or write, got %q", name, value))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// Validate checks the repository invariants required by the API contract.
+func (r *Repository) Validate() error {
+	var problems []string
+	if strings.TrimSpace(string(r.ID)) == "" {
+		problems = append(problems, "id is required")
+	}
+	if strings.TrimSpace(r.WorkspaceID) == "" {
+		problems = append(problems, "workspaceId is required")
+	}
+	if r.InstallationID <= 0 {
+		problems = append(problems, "installationId is required")
+	}
+	if strings.TrimSpace(string(r.ProviderRepositoryID)) == "" {
+		problems = append(problems, "providerRepositoryId is required")
+	}
+	if strings.TrimSpace(r.Owner) == "" || strings.TrimSpace(r.Name) == "" {
+		problems = append(problems, "owner and name are required")
+	}
+	if !r.RepositorySelection.Valid() {
+		problems = append(problems, fmt.Sprintf("repositorySelection %q is not supported", r.RepositorySelection))
+	}
+	if !r.AccessState.Valid() {
+		problems = append(problems, fmt.Sprintf("accessState %q is not supported", r.AccessState))
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// Validate checks the snapshot invariants required by the API contract.
+func (s *Snapshot) Validate() error {
+	var problems []string
+	if strings.TrimSpace(string(s.ID)) == "" {
+		problems = append(problems, "id is required")
+	}
+	if strings.TrimSpace(string(s.RepositoryID)) == "" {
+		problems = append(problems, "repositoryId is required")
+	}
+	if !s.Mode.Valid() {
+		problems = append(problems, fmt.Sprintf("mode %q is not supported", s.Mode))
+	}
+	if strings.TrimSpace(s.Base) == "" {
+		problems = append(problems, "base is required")
+	}
+	if strings.TrimSpace(s.Head) == "" {
+		problems = append(problems, "head is required")
+	}
+	if strings.TrimSpace(s.PatchDigest) == "" {
+		problems = append(problems, "patchDigest is required")
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// Validate checks the run invariants required by the API contract.
+func (r *Run) Validate() error {
+	var problems []string
+	if strings.TrimSpace(string(r.ID)) == "" {
+		problems = append(problems, "id is required")
+	}
+	if strings.TrimSpace(string(r.SnapshotID)) == "" {
+		problems = append(problems, "snapshotId is required")
+	}
+	if strings.TrimSpace(r.PolicyRevision) == "" {
+		problems = append(problems, "policyRevision is required")
+	}
+	if !r.State.Valid() {
+		problems = append(problems, fmt.Sprintf("state %q is not supported", r.State))
+	}
+	if !r.Verdict.Valid() {
+		problems = append(problems, fmt.Sprintf("verdict %q is not supported", r.Verdict))
+	}
+	if r.State == StateCompleted {
+		if r.Verdict == VerdictUnknown {
+			problems = append(problems, "completed run requires a concrete verdict")
+		}
+		if len(r.IncompleteReasons) != 0 {
+			problems = append(problems, "completed run must not include incompleteReasons")
+		}
+	} else if r.Verdict != VerdictUnknown {
+		problems = append(problems, fmt.Sprintf("state %q requires verdict %q", r.State, VerdictUnknown))
+	} else if r.State != StatePending && len(r.IncompleteReasons) == 0 {
+		// A queued/pending run has not executed yet, so it carries no reasons
+		// or coverage. Terminal non-completed states must explain why there is
+		// no result. This keeps the API representable for runs the worker has
+		// claimed but not completed, matching how the store creates them.
+		problems = append(problems, fmt.Sprintf("state %q requires at least one incomplete reason", r.State))
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// Validate checks the finding invariants required by the API contract.
+func (f *Finding) Validate() error {
+	var problems []string
+	if strings.TrimSpace(string(f.ID)) == "" {
+		problems = append(problems, "id is required")
+	}
+	if strings.TrimSpace(string(f.RunID)) == "" {
+		problems = append(problems, "runId is required")
+	}
+	if !f.Severity.Valid() {
+		problems = append(problems, fmt.Sprintf("severity %q is not supported", f.Severity))
+	}
+	if strings.TrimSpace(f.Category) == "" {
+		problems = append(problems, "category is required")
+	}
+	if strings.TrimSpace(f.Message) == "" {
+		problems = append(problems, "message is required")
+	}
+	if len(f.Evidence) == 0 {
+		problems = append(problems, "evidence requires at least one anchor")
+	}
+	for j, anchor := range f.Evidence {
+		if strings.TrimSpace(anchor.Path) == "" {
+			problems = append(problems, fmt.Sprintf("evidence[%d].path is required", j))
+		}
+		if !anchor.Side.Valid() {
+			problems = append(problems, fmt.Sprintf("evidence[%d].side %q must be %q or %q", j, anchor.Side, SideOld, SideNew))
+		}
+		if anchor.StartLine < 1 {
+			problems = append(problems, fmt.Sprintf("evidence[%d].startLine must be >= 1", j))
+		}
+		if anchor.EndLine < anchor.StartLine {
+			problems = append(problems, fmt.Sprintf("evidence[%d].endLine %d is before startLine %d", j, anchor.EndLine, anchor.StartLine))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// Validate checks the coverage invariants required by the API contract.
+func (c *Coverage) Validate() error {
+	var problems []string
+	if c.FilesSeen < 0 {
+		problems = append(problems, "filesSeen must not be negative")
+	}
+	if c.FilesAnalyzed < 0 {
+		problems = append(problems, "filesAnalyzed must not be negative")
+	}
+	if c.FilesAnalyzed > c.FilesSeen {
+		problems = append(problems, fmt.Sprintf("filesAnalyzed (%d) exceeds filesSeen (%d)", c.FilesAnalyzed, c.FilesSeen))
+	}
+	if len(c.Skipped) > c.FilesSeen {
+		problems = append(problems, fmt.Sprintf("skipped (%d) exceeds filesSeen (%d)", len(c.Skipped), c.FilesSeen))
+	}
+	seen := make(map[string]struct{}, len(c.Skipped))
+	for i, sk := range c.Skipped {
+		if strings.TrimSpace(sk.Path) == "" {
+			problems = append(problems, fmt.Sprintf("skipped[%d].path is required", i))
+		} else if _, ok := seen[sk.Path]; ok {
+			problems = append(problems, fmt.Sprintf("skipped has duplicate path %q", sk.Path))
+		} else {
+			seen[sk.Path] = struct{}{}
+		}
+		if strings.TrimSpace(sk.Reason) == "" {
+			problems = append(problems, fmt.Sprintf("skipped[%d].reason is required", i))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// ToReviewCoverage converts an api.Coverage to a review.Coverage.
+func ToReviewCoverage(c *Coverage) review.Coverage {
+	skipped := make([]review.SkippedFile, 0, len(c.Skipped))
+	for _, sk := range c.Skipped {
+		skipped = append(skipped, review.SkippedFile{Path: sk.Path, Reason: sk.Reason})
+	}
+	return review.Coverage{
+		FilesSeen:     c.FilesSeen,
+		FilesAnalyzed: c.FilesAnalyzed,
+		Skipped:       skipped,
+	}
+}
+
+// FromReviewCoverage converts a review.Coverage to an api.Coverage.
+func FromReviewCoverage(c review.Coverage) Coverage {
+	skipped := make([]SkippedFile, 0, len(c.Skipped))
+	for _, sk := range c.Skipped {
+		skipped = append(skipped, SkippedFile{Path: sk.Path, Reason: sk.Reason})
+	}
+	return Coverage{
+		FilesSeen:     c.FilesSeen,
+		FilesAnalyzed: c.FilesAnalyzed,
+		Skipped:       skipped,
+	}
+}
+
+// MarshalJSON writes deterministic indented JSON for the Installation.
+func (i *Installation) MarshalJSON() ([]byte, error) {
+	type Alias Installation
+	return json.Marshal(&struct {
+		*Alias
+	}{
+		Alias: (*Alias)(i),
+	})
+}
+
+// MarshalJSON writes deterministic indented JSON for the Repository.
+func (r *Repository) MarshalJSON() ([]byte, error) {
+	type Alias Repository
+	return json.Marshal(&struct {
+		*Alias
+	}{
+		Alias: (*Alias)(r),
+	})
+}
+
+// MarshalJSON writes deterministic indented JSON for the Snapshot.
+func (s *Snapshot) MarshalJSON() ([]byte, error) {
+	type Alias Snapshot
+	return json.Marshal(&struct {
+		*Alias
+	}{
+		Alias: (*Alias)(s),
+	})
+}
+
+// MarshalJSON writes deterministic indented JSON for the Run.
+func (r *Run) MarshalJSON() ([]byte, error) {
+	type Alias Run
+	return json.Marshal(&struct {
+		*Alias
+	}{
+		Alias: (*Alias)(r),
+	})
+}
+
+// MarshalJSON writes deterministic indented JSON for the Finding.
+func (f *Finding) MarshalJSON() ([]byte, error) {
+	type Alias Finding
+	return json.Marshal(&struct {
+		*Alias
+	}{
+		Alias: (*Alias)(f),
+	})
+}
+
+// MarshalJSON writes deterministic indented JSON for the Problem.
+func (p *Problem) MarshalJSON() ([]byte, error) {
+	type Alias Problem
+	return json.Marshal(&struct {
+		*Alias
+	}{
+		Alias: (*Alias)(p),
+	})
+}
+
+// IsNotFound reports whether err is an api not-found error.
+func IsNotFound(err error) bool {
+	return errors.Is(err, ErrNotFound)
+}
+
+// IsForbidden reports whether err is an api forbidden error.
+func IsForbidden(err error) bool {
+	return errors.Is(err, ErrForbidden)
+}
+
+// IsUnauthorized reports whether err is an api unauthorized error.
+func IsUnauthorized(err error) bool {
+	return errors.Is(err, ErrUnauthorized)
+}
+
+// ToAPIState converts an engine review state to its API representation. The
+// two share the same six values, so this is a total mapping for valid states.
+func ToAPIState(s review.State) State {
+	return State(s)
+}
+
+// FromAPIState converts an API state back to the engine review state,
+// rejecting values the engine does not produce.
+func FromAPIState(s State) (review.State, error) {
+	if !s.Valid() {
+		return "", fmt.Errorf("api: unknown run state %q", s)
+	}
+	return review.State(s), nil
+}
