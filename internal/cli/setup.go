@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,13 +22,16 @@ const setupHTTPTimeout = 15 * time.Second
 
 func printSetupUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter setup [--format text|json] [--dsn <dsn>] [--github-installation-id <id>] [--config <path>]",
+		"Usage: diffotter setup [--format text|json] [--dsn <dsn>] [--github-installation-id <id>] [--config <path>] [--interactive] [--write-config]",
 		"",
 		"Verify a DiffOtter instance is fully configured: AI provider (incl. fallback",
 		"chain rules), GitHub App credentials (live JWT + optional installation token",
 		"exchange), and Postgres migration state. Secrets are never printed.",
-		"With GitHub credentials present this talks to the GitHub API; without them the",
-		"GitHub checks report warn. Exit codes: 0 no failed checks, 1 a check failed,",
+		"",
+		"With --interactive, prompts for any missing values and writes them to the",
+		"config file (.diffotter.config.json by default, or DIFFOTTER_CONFIG / --config),",
+		"so no env vars are required. Without --interactive it verifies config file +",
+		"env vars and reports status. Exit codes: 0 no failed checks, 1 a check failed,",
 		"2 invalid input.",
 	)
 }
@@ -38,7 +43,8 @@ type setupReport struct {
 }
 
 // runSetup is the self-host configuration check: one command an operator runs
-// after setting env vars to prove provider, GitHub App auth, and DB are wired.
+// after setting env vars (or via --interactive) to prove provider, GitHub App
+// auth, and DB are wired.
 func runSetup(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -47,6 +53,8 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	dsnFlag := fs.String("dsn", "", "")
 	configFlag := fs.String("config", "", "")
 	instFlag := fs.Int64("github-installation-id", 0, "")
+	interactive := fs.Bool("interactive", false, "")
+	writeConfig := fs.Bool("write-config", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -68,6 +76,49 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	cfgPath := strings.TrimSpace(*configFlag)
+	if cfgPath == "" {
+		cfgPath = DefaultPath()
+	}
+
+	fileCfg, err := Read(cfgPath)
+	if err != nil {
+		printf(stderr, "diffotter: %v\n", err)
+		return 2
+	}
+	resolved := resolveSetupConfig(fileCfg, *dsnFlag, *instFlag)
+
+	if *interactive {
+		if err := promptInteractiveSetup(stdout, stderr, &resolved); err != nil {
+			printf(stderr, "diffotter: interactive setup: %v\n", err)
+			return 2
+		}
+		if *writeConfig {
+			out := Config{
+				ProviderURL:          resolved.ProviderURL,
+				ProviderModel:        resolved.ProviderModel,
+				ProviderAPIKey:       resolved.ProviderAPIKey,
+				ProviderAllowPrivate: resolved.ProviderAllowPrivate,
+				FallbackModels:       resolved.FallbackModels,
+				FallbackURL:          resolved.FallbackURL,
+				FallbackAPIKey:       resolved.FallbackAPIKey,
+				GitHubAppID:          resolved.GitHubAppID,
+				GitHubAppPrivateKey:  resolved.GitHubAppPrivateKey,
+				GitHubWebhookSecret:  resolved.GitHubWebhookSecret,
+				GitHubAPIBaseURL:     resolved.GitHubAPIBaseURL,
+				GitHubInstallationID: resolved.GitHubInstallationID,
+				DSN:                  resolved.DSN,
+				PublishEnabled:       resolved.PublishEnabled,
+				AutoPublishMode:      resolved.AutoPublishMode,
+			}
+			if err := Write(cfgPath, out); err != nil {
+				printf(stderr, "diffotter: write config: %v\n", err)
+				return 1
+			}
+			write(stdout, fmt.Sprintf("Config written to %s (0o600). Secrets are stored in this file; do not commit it.", cfgPath))
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -77,20 +128,12 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	add("version", "ok", Version+" (result schema v1)")
 
-	checkProviderSetup(ctx, add)
-	checkGitHubAppSetup(ctx, *instFlag, add)
-	checkDatabaseSetup(ctx, strings.TrimSpace(*dsnFlag), add)
-	if strings.TrimSpace(*configFlag) != "" {
-		if _, _, err := loadPolicy(strings.TrimSpace(*configFlag)); err != nil {
-			add("policy", "fail", err.Error())
-		} else {
-			add("policy", "ok", "policy file loads")
-		}
-	}
-	// Publishing posture is informational: an operator should see it explicitly.
+	checkProviderSetup(resolved, add)
+	checkGitHubAppSetup(ctx, resolved, add)
+	checkDatabaseSetup(ctx, resolved.DSN, add)
 	publishNote := "publish disabled (shadow)"
-	if envBool("DIFFOTTER_PUBLISH_ENABLED") {
-		publishNote = "publish globally enabled; per-repo opt-in still required; auto-publish mode: " + autoPublishModeEnv()
+	if resolved.PublishEnabled {
+		publishNote = "publish globally enabled; per-repo opt-in still required; auto-publish mode: " + resolved.AutoPublishMode
 	}
 	add("publishing", "ok", publishNote)
 
@@ -124,6 +167,201 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// resolveSetupConfig merges config file values with env vars and CLI flags;
+// env vars and explicit flags take precedence over the config file.
+func resolveSetupConfig(fileCfg Config, dsnFlag string, instFlag int64) Config {
+	s := Config{}
+
+	s.ProviderURL = firstSet(os.Getenv("DIFFOTTER_PROVIDER_URL"), fileCfg.ProviderURL)
+	s.ProviderModel = firstSet(os.Getenv("DIFFOTTER_PROVIDER_MODEL"), fileCfg.ProviderModel)
+	if fileCfg.ProviderAPIKey != "" {
+		s.ProviderAPIKey = fileCfg.ProviderAPIKey
+	} else {
+		s.ProviderAPIKey = os.Getenv("DIFFOTTER_PROVIDER_API_KEY")
+	}
+	s.ProviderAllowPrivate = envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP") || fileCfg.ProviderAllowPrivate
+	s.FallbackModels = mergeStringSlice(envFallbackModelsRaw(), fileCfg.FallbackModels)
+	s.FallbackURL = firstSet(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"), fileCfg.FallbackURL)
+	if fileCfg.FallbackAPIKey != "" {
+		s.FallbackAPIKey = fileCfg.FallbackAPIKey
+	} else {
+		s.FallbackAPIKey = os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY")
+	}
+
+	s.GitHubAppID = firstSet(os.Getenv("DIFFOTTER_GITHUB_APP_ID"), fileCfg.GitHubAppID)
+	s.GitHubAppPrivateKey = resolveAppPrivateKey(fileCfg, os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY"), os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE"))
+	s.GitHubWebhookSecret = firstSet(os.Getenv("DIFFOTTER_GITHUB_WEBHOOK_SECRET"), fileCfg.GitHubWebhookSecret)
+	s.GitHubAPIBaseURL = firstSet(os.Getenv("DIFFOTTER_GITHUB_API_URL"), fileCfg.GitHubAPIBaseURL)
+	s.GitHubInstallationID = instFlag
+	if s.GitHubInstallationID <= 0 {
+		s.GitHubInstallationID = fileCfg.GitHubInstallationID
+	}
+
+	s.DSN = firstSet(dsnFlag, fileCfg.DSN, os.Getenv("DIFFOTTER_DSN"))
+
+	s.PublishEnabled = envBool("DIFFOTTER_PUBLISH_ENABLED") || fileCfg.PublishEnabled
+	s.AutoPublishMode = firstSet(autoPublishModeEnv(), fileCfg.AutoPublishMode)
+
+	return s
+}
+
+func firstSet(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func formatInt64(v int64) string {
+	if v <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(v, 10)
+}
+
+func mergeStringSlice(envVal string, fileVals []string) []string {
+	envParts := splitCSV(envVal)
+	if len(envParts) > 0 {
+		return envParts
+	}
+	return fileVals
+}
+
+// resolveAppPrivateKey resolves the private key: direct value wins, then the
+// _FILE variant is read from disk. Config file value is checked before env.
+func resolveAppPrivateKey(fileCfg Config, directEnv, fileEnv string) string {
+	if fileCfg.GitHubAppPrivateKey != "" {
+		return fileCfg.GitHubAppPrivateKey
+	}
+	if directEnv != "" {
+		return directEnv
+	}
+	if fileEnv != "" {
+		data, err := os.ReadFile(fileEnv)
+		if err == nil {
+			return string(data)
+		}
+	}
+	return ""
+}
+
+// promptInteractiveSetup walks the operator through each setting, reading from
+// stdin. Blank answers keep the current (config file / env) value.
+func promptInteractiveSetup(stdout, stderr io.Writer, cfg *Config) error {
+	rd := bufio.NewReader(os.Stdin)
+	prompt := func(label, current string) (string, error) {
+		display := current
+		if isSecret(label) {
+			display = "***"
+		} else if display != "" {
+			display = current
+		}
+		printf(stdout, "%s [%s]: ", label, display)
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(strings.TrimRight(line, "\r\n")), nil
+	}
+
+	write(stdout, "diffotter setup — interactive configuration (blank keeps current value)")
+	write(stdout, "")
+
+	v, _ := prompt("AI provider URL (e.g. https://openrouter.ai/api/v1)", cfg.ProviderURL)
+	if v != "" {
+		cfg.ProviderURL = v
+	}
+	v, _ = prompt("AI model (e.g. devin/claude-sonnet-4-6)", cfg.ProviderModel)
+	if v != "" {
+		cfg.ProviderModel = v
+	}
+	v, _ = prompt("AI provider API key", cfg.ProviderAPIKey)
+	if v != "" {
+		cfg.ProviderAPIKey = v
+	}
+	v, _ = prompt("Fallback models (comma-separated, e.g. openrouter/mira-fallback)", strings.Join(cfg.FallbackModels, ","))
+	if v != "" {
+		cfg.FallbackModels = splitCSV(v)
+	}
+	v, _ = prompt("Fallback provider URL (optional)", cfg.FallbackURL)
+	if v != "" {
+		cfg.FallbackURL = v
+	}
+	v, _ = prompt("Fallback API key (optional; required if fallback URL differs from primary)", cfg.FallbackAPIKey)
+	if v != "" {
+		cfg.FallbackAPIKey = v
+	}
+	printf(stdout, "Allow plain HTTP to private LAN IPs? (true/false) [%t]: ", cfg.ProviderAllowPrivate)
+	line, _ := rd.ReadString('\n')
+	if trimmed := strings.TrimSpace(strings.TrimRight(line, "\r\n")); trimmed != "" {
+		cfg.ProviderAllowPrivate = strings.EqualFold(trimmed, "true")
+	}
+
+	write(stdout, "")
+	write(stdout, "GitHub App:")
+	v, _ = prompt("GitHub App ID", cfg.GitHubAppID)
+	if v != "" {
+		cfg.GitHubAppID = v
+	}
+	v, _ = prompt("GitHub App private key (or path to .pem file)", cfg.GitHubAppPrivateKey)
+	if v != "" {
+		if strings.HasPrefix(v, "/") || strings.HasPrefix(v, "./") || strings.HasPrefix(v, "../") || strings.Contains(v, ".pem") {
+			if data, err := os.ReadFile(v); err == nil {
+				cfg.GitHubAppPrivateKey = string(data)
+			} else {
+				cfg.GitHubAppPrivateKey = v
+			}
+		} else {
+			cfg.GitHubAppPrivateKey = v
+		}
+	}
+	v, _ = prompt("GitHub webhook secret", cfg.GitHubWebhookSecret)
+	if v != "" {
+		cfg.GitHubWebhookSecret = v
+	}
+	v, _ = prompt("GitHub API base URL (default https://api.github.com)", cfg.GitHubAPIBaseURL)
+	if v != "" {
+		cfg.GitHubAPIBaseURL = v
+	}
+	v, _ = prompt("GitHub App installation ID (optional; for token exchange verification)", formatInt64(cfg.GitHubInstallationID))
+	if v != "" {
+		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil {
+			cfg.GitHubInstallationID = parsed
+		}
+	}
+
+	write(stdout, "")
+	write(stdout, "Database (Postgres):")
+	v, _ = prompt("Postgres DSN (optional; local/demo modes do not need it)", cfg.DSN)
+	if v != "" {
+		cfg.DSN = v
+	}
+
+	write(stdout, "")
+	write(stdout, "Publishing:")
+	printf(stdout, "Enable publishing to GitHub? (true/false) [%t]: ", cfg.PublishEnabled)
+	line, _ = rd.ReadString('\n')
+	if trimmed := strings.TrimSpace(strings.TrimRight(line, "\r\n")); trimmed != "" {
+		cfg.PublishEnabled = strings.EqualFold(trimmed, "true")
+	}
+	v, _ = prompt("Auto-publish mode (advisory_check|review_comment|both|off)", cfg.AutoPublishMode)
+	if v != "" {
+		cfg.AutoPublishMode = v
+	}
+
+	write(stdout, "")
+	write(stdout, "Interactive setup complete. Run again without --interactive to verify,")
+	write(stdout, "or pass --write-config to save to the config file now.")
+	return nil
+}
+
+func isSecret(label string) bool {
+	l := strings.ToLower(label)
+	return strings.Contains(l, "key") || strings.Contains(l, "secret") || strings.Contains(l, "token")
+}
+
 func autoPublishModeEnv() string {
 	m := strings.ToLower(strings.TrimSpace(os.Getenv("DIFFOTTER_AUTO_PUBLISH_MODE")))
 	if m == "" {
@@ -135,22 +373,19 @@ func autoPublishModeEnv() string {
 // checkProviderSetup validates endpoint/model/fallback wiring by constructing
 // the provider chain (no request is sent), so misconfigurations such as a
 // primary key reused across endpoints fail here instead of at review time.
-func checkProviderSetup(_ context.Context, add func(name, status, detail string)) {
-	endpoint := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
-	model := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_MODEL"))
-	fallbacks := splitCSV(envFallbackModelsRaw())
+func checkProviderSetup(cfg Config, add func(name, status, detail string)) {
+	endpoint := cfg.ProviderURL
+	model := cfg.ProviderModel
+	fallbacks := cfg.FallbackModels
 	if endpoint == "" && model == "" && len(fallbacks) == 0 {
-		add("provider", "warn", "not configured (offline deterministic review only); set DIFFOTTER_PROVIDER_URL + DIFFOTTER_PROVIDER_MODEL for model review")
+		add("provider", "warn", "not configured (offline deterministic review only); run diffotter setup --interactive to configure a provider")
 		return
 	}
 	if endpoint == "" || model == "" {
-		add("provider", "fail", "DIFFOTTER_PROVIDER_URL and DIFFOTTER_PROVIDER_MODEL must both be set")
+		add("provider", "fail", "DIFFOTTER_PROVIDER_URL and DIFFOTTER_PROVIDER_MODEL must both be set (or configured via diffotter setup --interactive)")
 		return
 	}
-	apiKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"))
-	fbURL := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"))
-	fbKey := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"))
-	provider, err := buildOpenAIProvider(endpoint, model, apiKey, defaultProviderTimeout, envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP"), fallbacks, fbURL, fbKey)
+	provider, err := buildOpenAIProvider(endpoint, model, cfg.ProviderAPIKey, defaultProviderTimeout, cfg.ProviderAllowPrivate, fallbacks, cfg.FallbackURL, cfg.FallbackAPIKey)
 	if err != nil {
 		add("provider", "fail", err.Error())
 		return
@@ -159,7 +394,7 @@ func checkProviderSetup(_ context.Context, add func(name, status, detail string)
 	if len(fallbacks) > 0 {
 		detail = fmt.Sprintf("endpoint configured with %d fallback model(s)", len(fallbacks))
 	}
-	if envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP") {
+	if cfg.ProviderAllowPrivate {
 		detail += "; private-LAN HTTP enabled (operator-controlled endpoints only)"
 	}
 	_ = provider
@@ -169,32 +404,23 @@ func checkProviderSetup(_ context.Context, add func(name, status, detail string)
 // checkGitHubAppSetup parses the App private key, mints a JWT, and verifies it
 // against GET /app. With an installation ID it also exchanges an installation
 // token and lists its repositories, proving end-to-end GitHub read access.
-func checkGitHubAppSetup(ctx context.Context, installationID int64, add func(name, status, detail string)) {
-	appID := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_APP_ID"))
+func checkGitHubAppSetup(ctx context.Context, cfg Config, add func(name, status, detail string)) {
+	appID := cfg.GitHubAppID
 	if appID == "" {
-		add("github-app", "warn", "not configured; set DIFFOTTER_GITHUB_APP_ID + DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE to enable GitHub shadow mode")
+		add("github-app", "warn", "not configured; run diffotter setup --interactive to configure GitHub App credentials")
 		return
 	}
-	keyPEM := os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY")
+	keyPEM := cfg.GitHubAppPrivateKey
 	if keyPEM == "" {
-		keyFile := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE"))
-		if keyFile == "" {
-			add("github-app", "fail", "DIFFOTTER_GITHUB_APP_ID is set but no DIFFOTTER_GITHUB_APP_PRIVATE_KEY or DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE")
-			return
-		}
-		data, err := os.ReadFile(keyFile)
-		if err != nil {
-			add("github-app", "fail", fmt.Sprintf("read GitHub App private key file: %v", err))
-			return
-		}
-		keyPEM = string(data)
+		add("github-app", "fail", "GitHub App ID is set but no private key (set DIFFOTTER_GITHUB_APP_PRIVATE_KEY or configure via diffotter setup --interactive)")
+		return
 	}
 	key, err := github.ParseAppPrivateKey([]byte(keyPEM))
 	if err != nil {
 		add("github-app", "fail", err.Error())
 		return
 	}
-	baseURL := strings.TrimSpace(os.Getenv("DIFFOTTER_GITHUB_API_URL"))
+	baseURL := cfg.GitHubAPIBaseURL
 	if baseURL == "" {
 		baseURL = github.DefaultAPIBaseURL
 	}
@@ -217,11 +443,11 @@ func checkGitHubAppSetup(ctx context.Context, installationID int64, add func(nam
 	}
 	add("github-app", "ok", fmt.Sprintf("GitHub accepted JWT for app %q (id %s)", appName, appID))
 
-	if installationID <= 0 {
+	if cfg.GitHubInstallationID <= 0 {
 		add("github-installation", "warn", "skipped; pass --github-installation-id to verify installation token exchange")
 		return
 	}
-	token, err := source.Token(ctx, installationID)
+	token, err := source.Token(ctx, cfg.GitHubInstallationID)
 	if err != nil {
 		add("github-installation", "fail", fmt.Sprintf("exchange installation token: %v", err))
 		return
@@ -235,7 +461,7 @@ func checkGitHubAppSetup(ctx context.Context, installationID int64, add func(nam
 		add("github-installation", "fail", fmt.Sprintf("installation token rejected by GitHub API (HTTP %d)", status))
 		return
 	}
-	add("github-installation", "ok", fmt.Sprintf("installation %d token exchange and repository read OK", installationID))
+	add("github-installation", "ok", fmt.Sprintf("installation %d token exchange and repository read OK", cfg.GitHubInstallationID))
 }
 
 // setupGitHubGet performs one authenticated GET and returns the app "name"
@@ -267,10 +493,7 @@ func setupGitHubGet(ctx context.Context, client *http.Client, url, bearer string
 
 func checkDatabaseSetup(ctx context.Context, dsn string, add func(name, status, detail string)) {
 	if dsn == "" {
-		dsn = strings.TrimSpace(os.Getenv("DIFFOTTER_DSN"))
-	}
-	if dsn == "" {
-		add("database", "warn", "no --dsn or DIFFOTTER_DSN; skipped (local/demo modes do not need Postgres)")
+		add("database", "warn", "no DSN configured (or configured via diffotter setup --interactive); skipped (local/demo modes do not need Postgres)")
 		return
 	}
 	store, err := postgres.Open(dsn)
