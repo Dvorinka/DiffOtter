@@ -54,4 +54,4 @@ ui-local:
     bin/diffotter ui --local --listen 127.0.0.1:8080
 
 sbom:
-    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 0.7.0
+    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 0.8.0
