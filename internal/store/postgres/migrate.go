@@ -8,6 +8,15 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/store/migrations"
 )
 
+// migrateLockKey serializes concurrent --auto-migrate callers (api, webhook,
+// and worker commonly start at the same time against a fresh database).
+const migrateLockKey = 727272727
+
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 const createMigrationsTableSQL = `CREATE TABLE IF NOT EXISTS diffotter_schema_migrations (
     version    TEXT PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -26,7 +35,21 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 	if err := db.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("ping migrate db: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, createMigrationsTableSQL); err != nil {
+	// Serialize migrate callers on one dedicated connection: session-level
+	// advisory locks are per-connection, so every statement below (including
+	// per-migration transactions) must run on this conn.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("migrate conn: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, migrateLockKey); err != nil {
+		return nil, fmt.Errorf("acquire migration lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, migrateLockKey)
+	}()
+	if _, err := conn.ExecContext(ctx, createMigrationsTableSQL); err != nil {
 		return nil, fmt.Errorf("ensure migrations table: %w", err)
 	}
 	files, err := migrations.Files()
@@ -34,7 +57,7 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 		return nil, err
 	}
 	applied := make(map[string]bool, len(files))
-	rows, err := db.QueryContext(ctx, `SELECT version FROM diffotter_schema_migrations`)
+	rows, err := conn.QueryContext(ctx, `SELECT version FROM diffotter_schema_migrations`)
 	if err != nil {
 		return nil, fmt.Errorf("read applied migrations: %w", err)
 	}
@@ -53,8 +76,8 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 	_ = rows.Close()
 
 	// Baseline databases prepared manually before the ledger table existed.
-	if len(applied) == 0 && tableExists(ctx, db, "workspaces") {
-		if err := baselineExistingSchema(ctx, db, files, applied); err != nil {
+	if len(applied) == 0 && tableExists(ctx, conn, "workspaces") {
+		if err := baselineExistingSchema(ctx, conn, files, applied); err != nil {
 			return nil, err
 		}
 	}
@@ -68,7 +91,7 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 		if err != nil {
 			return newlyApplied, err
 		}
-		tx, err := db.BeginTx(ctx, nil)
+		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return newlyApplied, fmt.Errorf("begin migration %s: %w", file, err)
 		}
@@ -91,7 +114,7 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 	return newlyApplied, nil
 }
 
-func baselineExistingSchema(ctx context.Context, db *sql.DB, files []string, applied map[string]bool) error {
+func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, applied map[string]bool) error {
 	// Checks ordered from 0001..0009; stop once a migration is not yet present.
 	present := map[string]bool{
 		"0001_initial.sql":                     tableExists(ctx, db, "workspaces"),
@@ -118,7 +141,7 @@ func baselineExistingSchema(ctx context.Context, db *sql.DB, files []string, app
 	return nil
 }
 
-func tableExists(ctx context.Context, db *sql.DB, table string) bool {
+func tableExists(ctx context.Context, db rowQuerier, table string) bool {
 	var ok bool
 	_ = db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name=$1)`,
@@ -126,7 +149,7 @@ func tableExists(ctx context.Context, db *sql.DB, table string) bool {
 	return ok
 }
 
-func columnExists(ctx context.Context, db *sql.DB, table, column string) bool {
+func columnExists(ctx context.Context, db rowQuerier, table, column string) bool {
 	var ok bool
 	_ = db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2)`,
