@@ -51,6 +51,7 @@ func printApiServeUsage(w io.Writer) {
 		"  --policy <path>      With --local, load an explicit policy JSON file",
 		"  --listen <addr>      HTTP listen address (default 127.0.0.1:8080)",
 		"  --cors-origin <url>  Optional allowed CORS origin for local dev",
+		"  --log-format <fmt>   Request log format: text, json, or off (default text)",
 		"",
 		"Set DIFFOTTER_API_TOKEN to require bearer auth on all non-health API routes.",
 		"Exit codes: 0 server stopped, 1 serve failure, 2 invalid input or config.",
@@ -106,6 +107,7 @@ type apiServeConfig struct {
 	PolicyPath     string
 	Listen         string
 	CORSOrigin     string
+	LogFormat      string
 }
 
 func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*apiServeConfig, int) {
@@ -121,6 +123,7 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 	policyPath := fs.String("policy", "", "")
 	listen := fs.String("listen", "127.0.0.1:8080", "")
 	corsOrigin := fs.String("cors-origin", "", "")
+	logFormat := fs.String("log-format", "text", "")
 	fs.Usage = func() {
 		if defaultLocal {
 			printUIUsage(stderr)
@@ -176,6 +179,13 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 	if listenAddr == "" {
 		listenAddr = "127.0.0.1:8080"
 	}
+	logFmt := strings.ToLower(strings.TrimSpace(*logFormat))
+	switch logFmt {
+	case "text", "json", "off":
+	default:
+		printf(stderr, "diffotter: unsupported --log-format %q (want text, json, or off)\n", *logFormat)
+		return nil, 2
+	}
 	return &apiServeConfig{
 		DSN:            dsnValue,
 		ConfigPath:     cfgPath,
@@ -188,6 +198,7 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 		PolicyPath:     strings.TrimSpace(*policyPath),
 		Listen:         listenAddr,
 		CORSOrigin:     strings.TrimSpace(*corsOrigin),
+		LogFormat:      logFmt,
 	}, 0
 }
 
@@ -297,7 +308,14 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 		mux.Handle("/", uiHandler)
 	}
 
-	handler := withCORS(api.WithGzip(mux), cfg.CORSOrigin)
+	handler := withCORS(
+		api.WithSecurityHeaders(
+			server.WithMetrics(
+				api.WithRequestLogger(api.WithGzip(mux), cfg.LogFormat, stderr),
+			),
+		),
+		cfg.CORSOrigin,
+	)
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           handler,

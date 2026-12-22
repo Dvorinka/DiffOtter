@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-22
+
+### Added
+
+- Operational readiness and observability: `GET /v1/readyz` (checking Postgres connectivity and pending migrations; returns 503 `not_ready` without echoing raw DB errors) on both the API server and `webhook serve` (plus `GET /v1/health` on `webhook serve`), and auth-gated Prometheus exposition at `GET /v1/metrics` (`diffotter_info`, `diffotter_http_requests_total`, `diffotter_migrations_{applied,pending}`, `diffotter_deliveries`, `diffotter_installations_total`, `diffotter_repositories_total`).
+- Structured HTTP request logging: `api.WithRequestLogger` and `diffotter api serve --log-format text|json|off` (default `text`), recording method, path only (never query strings, headers, tokens, or bodies), status, bytes, and duration.
+- Strict HTTP security headers (`api.WithSecurityHeaders`): `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and `Content-Security-Policy` with `script-src 'self'` (zero `'unsafe-inline'` scripts). Replaced inline dark-mode bootstrap script in `web/index.html` with external `web/public/theme-init.js`.
+- Per-repository data deletion UI in `InstallationsPage.tsx`: `"Delete data"` button and typed-confirmation Riverbed dialog requiring exact `owner/repo` match before invoking `DELETE /v1/repos/{owner}/{repo}/data`.
+- Large-PR performance guards and benchmarks: Split-view search match highlights (`data-search-match`) and large-file render guard (`1500` line threshold, `400` line preview with expand button) in `DiffViewer.tsx`; `BenchmarkParseLargePatch` (`internal/patch/bench_test.go`), `BenchmarkEngineRunLargePR` and `TestEngineRunLargePRDeterminismAndCoverage` (`internal/engine/bench_test.go`), and `just bench`.
+- Expanded browser QA (`web/scripts/qa_browser.sh`): live assertions for `/v1/readyz`, `/v1/metrics`, `/theme-init.js`, and CSP/security headers, Delete data confirmation dialog guard, automated WCAG 2.2 AA DOM checks (`<main>`, single `<h1>`, labeled buttons/fields, keyboard `Tab` focus), `prefers-reduced-motion: reduce` emulation, and `320x640` reflow checks.
+
+### Changed
+
+- Version aligned to `1.0.0` across CLI, API, OpenAPI 3.0.3 (`info.version: 1.0.0`, `/v1/readyz`, `/v1/metrics`, `ReadyResponse`), generated `web/src/api/schema.d.ts`, `web/package.json`, `scripts/generate_sbom.py`, `Dockerfile` (healthcheck switched to `/v1/readyz`), `docker-compose.yml` (API and webhook healthchecks enabled on `/v1/readyz`), and `justfile`.
+- Fixed `PanelHead` layout (`items-start`, `min-w-0 flex-1`) and added `shrink-0` on `SetupPage` panel header icons so icons no longer wrap beneath long descriptions.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

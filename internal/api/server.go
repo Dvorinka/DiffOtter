@@ -72,6 +72,7 @@ type Server struct {
 	configPath             string // operator config file path (.diffotter.config.json)
 	metaMu                 sync.RWMutex
 	meta                   ServerMeta
+	metrics                httpMetrics
 }
 
 // ServerOption configures optional server metadata or integrations.
@@ -120,7 +121,7 @@ func New(st ReadStore, opts ...ServerOption) *Server {
 			Mode:       "postgres",
 			SampleData: false,
 			ShadowOnly: true,
-			Version:    "0.9.0",
+			Version:    "1.0.0",
 			Workspace:  "shadow",
 		},
 	}
@@ -196,6 +197,10 @@ type repoDataDeleter interface {
 
 type retentionPruner interface {
 	PruneOldData(ctx context.Context, olderThan time.Time, apply bool) (*store.PruneReport, error)
+}
+
+type dbStatsReader interface {
+	DBStats(ctx context.Context) (*store.DBStats, error)
 }
 
 func (s *Server) listSnapshotsMeta(ctx context.Context, repoID store.ID) ([]*store.Snapshot, error) {
@@ -342,6 +347,8 @@ func paginate[T any](items []*T, ext idExtractor[T], createdAt func(*T) time.Tim
 // Mux registers all API routes on the given mux and returns it.
 func (s *Server) Mux(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/health", s.handleHealth)
+	mux.HandleFunc("GET /v1/readyz", s.handleReady)
+	mux.HandleFunc("GET /v1/metrics", s.handleMetrics)
 	mux.HandleFunc("GET /v1/meta", s.handleMeta)
 	mux.HandleFunc("GET /v1/installations", s.handleListInstallations)
 	mux.HandleFunc("GET /v1/installations/{installationId}", s.handleGetInstallation)

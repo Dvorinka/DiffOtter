@@ -242,6 +242,9 @@ function isLineHighlighted(
   return false;
 }
 
+const LARGE_FILE_LINE_THRESHOLD = 1500;
+const LARGE_FILE_PREVIEW_LINES = 400;
+
 export function DiffViewer({
   file,
   findings,
@@ -274,7 +277,33 @@ export function DiffViewer({
   const [searchOpen, setSearchOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findIndex, setFindIndex] = useState(0);
+  const [expandedLargeFiles, setExpandedLargeFiles] = useState<Set<string>>(new Set());
   const lang = useMemo(() => detectLanguage(file.path), [file.path]);
+
+  const totalHunkLines = useMemo(
+    () => file.hunks.reduce((sum, h) => sum + h.lines.length, 0),
+    [file.hunks],
+  );
+  const isLargeCollapsed = totalHunkLines > LARGE_FILE_LINE_THRESHOLD && !expandedLargeFiles.has(file.path);
+
+  const visibleHunkIndices = useMemo(() => {
+    if (!isLargeCollapsed) return null;
+    const keep = new Set<number>();
+    let shownLines = 0;
+    file.hunks.forEach((h, idx) => {
+      const hasAttachment =
+        findings.some((f) => {
+          const ev = f.evidence[0];
+          return ev && ev.path === file.path && h.lines.some((l) => (ev.side === "old" ? l.oldLine : l.newLine) === ev.endLine);
+        }) ||
+        notes.some((n) => n.path === file.path && h.lines.some((l) => (n.side === "old" ? l.oldLine : l.newLine) === n.endLine));
+      if (hasAttachment || shownLines < LARGE_FILE_PREVIEW_LINES) {
+        keep.add(idx);
+        shownLines += h.lines.length;
+      }
+    });
+    return keep;
+  }, [file.hunks, file.path, findings, isLargeCollapsed, notes]);
 
   // Memoize hunk pairing and intraline diffs so typing/hovering never recomputes LCS.
   const splitRowsByHunk = useMemo(
@@ -820,7 +849,33 @@ export function DiffViewer({
         </div>
       ) : (
         <div className="w-full max-w-full overflow-hidden">
+          {isLargeCollapsed ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-inset px-4 py-2 text-[13px] text-ink-muted"
+              data-testid="large-file-guard"
+            >
+              <span>
+                Large diff ({plural(totalHunkLines, "line")}). Showing hunks with findings or notes plus the opening lines to keep scrolling responsive.
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="large-file-expand-btn"
+                onClick={() =>
+                  setExpandedLargeFiles((prev) => {
+                    const next = new Set(prev);
+                    next.add(file.path);
+                    return next;
+                  })
+                }
+              >
+                Show all {totalHunkLines} lines
+              </Button>
+            </div>
+          ) : null}
           {file.hunks.map((hunk: DiffHunk, hunkIdx: number) => {
+            if (visibleHunkIndices && !visibleHunkIndices.has(hunkIdx)) return null;
             const collapsed = collapsedHunks.has(hunkIdx);
             const unifiedSpans = mode === "unified" && !collapsed ? (unifiedSpansByHunk[hunkIdx] ?? null) : null;
             const hunkAdds = hunk.lines.filter((l) => l.kind === "add").length;
@@ -956,12 +1011,15 @@ export function DiffViewer({
                     {(splitRowsByHunk[hunkIdx] ?? []).map((pair, pi) => {
                       const leftHl = pair.left ? isLineHighlighted(file.path, pair.left, highlightedAnchor) : false;
                       const rightHl = pair.right ? isLineHighlighted(file.path, pair.right, highlightedAnchor) : false;
+                      const leftMatch = Boolean(lowerQuery && pair.left && pair.left.text.toLowerCase().includes(lowerQuery));
+                      const rightMatch = Boolean(lowerQuery && pair.right && pair.right.text.toLowerCase().includes(lowerQuery));
                       return (
                         <React.Fragment key={`${hunkIdx}-s-${pi}`}>
                           <div className="grid grid-cols-2 divide-x divide-line w-full min-w-0">
                             <div
                               id={pair.left?.kind === "delete" ? `diff-old-${pair.left.oldLine}` : undefined}
                               data-highlighted={leftHl ? "true" : undefined}
+                              data-search-match={leftMatch ? "true" : undefined}
                               className={cn(
                                 "group flex items-stretch min-w-0 overflow-hidden",
                                 pair.left?.kind === "delete"
@@ -969,6 +1027,7 @@ export function DiffViewer({
                                   : pair.left
                                     ? "bg-code-bg"
                                     : "hatched opacity-40",
+                                leftMatch && "shadow-[inset_3px_0_0_var(--amber-brand)]",
                                 leftHl && "diff-line-highlight",
                               )}
                             >
@@ -1006,6 +1065,7 @@ export function DiffViewer({
                             <div
                               id={pair.right?.newLine ? `diff-new-${pair.right.newLine}` : undefined}
                               data-highlighted={rightHl ? "true" : undefined}
+                              data-search-match={rightMatch ? "true" : undefined}
                               className={cn(
                                 "group flex items-stretch min-w-0 overflow-hidden scroll-mt-32",
                                 pair.right?.kind === "add"
@@ -1013,6 +1073,7 @@ export function DiffViewer({
                                   : pair.right
                                     ? "bg-code-bg"
                                     : "hatched opacity-40",
+                                rightMatch && "shadow-[inset_3px_0_0_var(--amber-brand)]",
                                 rightHl && "diff-line-highlight",
                               )}
                             >
