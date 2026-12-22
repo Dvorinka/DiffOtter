@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+<title id="title">DiffOtter icon</title>
+<style>
+@media (prefers-color-scheme: dark) {
+  .tile { fill: #171914; }
+  .fur { fill: #fcfaf1; }
+}
+</style>
+<rect class="tile" width="128" height="128" rx="25" fill="#f8f6ef"/>
+<g transform="translate(-2.56 -2.56) scale(1.04)">
+<g transform="translate(-8 -3)">
+<path fill="#171914" fill-rule="evenodd" class="fur" d="M18 45C18 40 22 37 28 35C34 33 38 27 47 25C55 23 62 24 68 27C72 23 77 23 80 26C83 29 83 34 80 37C86 43 88 49 90 55C104 64 109 78 104 91C111 91 116 87 121 83C124 80 127 83 125 87C117 101 104 109 87 110C68 111 53 106 46 94C42 88 40 81 41 73C31 71 25 65 25 58C20 56 17 51 18 45Z  M58 37A3.6 3.6 0 1 1 50.8 37A3.6 3.6 0 0 1 58 37Z  M28 48C34 42 46 42 54 44C58 46 62 48 64 52C63 59 69 64 77 68C88 73 94 83 90 92C85 100 71 98 62 91C56 85 51 76 49 68C38 66 28 62 28 55Z"/>
+<path fill="#171914" class="fur" d="M19 43C21 40 28 39 32 42C35 44 33 49 30 52C26 55 21 51 19 47Z"/>
+<path fill="#171914" class="fur" d="M34 49L45 47L46 51L35 53ZM35 55H47V59H35Z"/>
+<path fill="#ffb24e" d="M31 68H73C78 68 81 71 81 76V84C81 89 78 92 73 92H31C26 92 23 89 23 84V76C23 71 26 68 31 68Z"/>
+<path fill="#171914" d="M32 77H44V83H32ZM54 77H60V71H66V77H72V83H66V89H60V83H54Z"/>
+<path fill="#171914" class="fur" d="M25 64C28 62 33 62 37 65L40 67C44 70 42 75 38 76L29 76C23 75 20 68 25 64ZM71 65C75 62 81 63 84 67C88 72 83 78 78 78L71 76.12C66 75 66 69 71 65Z"/>
+</g>
+</g>
+</svg>

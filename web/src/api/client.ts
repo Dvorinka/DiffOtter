@@ -1,0 +1,420 @@
+import type { components } from "./schema";
+
+export type ServerMeta = components["schemas"]["ServerMeta"];
+export type Installation = components["schemas"]["Installation"];
+export type InstallationList = components["schemas"]["InstallationList"];
+export type Repository = components["schemas"]["Repository"];
+export type RepositoryPage = components["schemas"]["RepositoryPage"];
+export type PullRequestRevision = components["schemas"]["PullRequestRevision"];
+export type PullRequestRevisionPage = components["schemas"]["PullRequestRevisionPage"];
+export type Snapshot = components["schemas"]["Snapshot"];
+export type SnapshotDiff = components["schemas"]["SnapshotDiff"];
+export type DiffFile = components["schemas"]["DiffFile"];
+export type DiffHunk = components["schemas"]["DiffHunk"];
+export type DiffLine = components["schemas"]["DiffLine"];
+export type RibbonFile = components["schemas"]["RibbonFile"];
+export type RevisionRibbon = components["schemas"]["RevisionRibbon"];
+export type DeliveryInfo = components["schemas"]["DeliveryInfo"];
+export type DeliveryList = components["schemas"]["DeliveryList"];
+export type Run = components["schemas"]["Run"];
+export type RunPage = components["schemas"]["RunPage"];
+export type Finding = components["schemas"]["Finding"];
+export type SuppressedFinding = components["schemas"]["SuppressedFinding"];
+export type FindingPage = components["schemas"]["FindingPage"];
+export type FindingAudit = components["schemas"]["FindingAudit"];
+export type FindingAuditList = components["schemas"]["FindingAuditList"];
+export type FileReview = components["schemas"]["FileReview"];
+export type FileReviewList = components["schemas"]["FileReviewList"];
+export type ReviewNote = components["schemas"]["ReviewNote"];
+export type ReviewNoteList = components["schemas"]["ReviewNoteList"];
+export type PublishIntent = components["schemas"]["PublishIntent"];
+export type PublishIntentList = components["schemas"]["PublishIntentList"];
+export type AnalyzerInfo = components["schemas"]["AnalyzerInfo"];
+export type AnalyzerList = components["schemas"]["AnalyzerList"];
+export type PolicyValidateResponse = components["schemas"]["PolicyValidateResponse"];
+export type SnapshotSummaryResponse = components["schemas"]["SnapshotSummaryResponse"];
+export type PriorReviewedFile = components["schemas"]["PriorReviewedFile"];
+export type WorkspaceDigest = components["schemas"]["WorkspaceDigest"];
+export type LearnedRule = components["schemas"]["LearnedRule"];
+export type LearnedRuleList = components["schemas"]["LearnedRuleList"];
+export type PolicyExplainResponse = components["schemas"]["PolicyExplainResponse"];
+export type LocalRefreshResponse = components["schemas"]["LocalRefreshResponse"];
+export type PatchReviewResponse = components["schemas"]["PatchReviewResponse"];
+export type Problem = components["schemas"]["Problem"];
+
+export interface PilotCompareSummary {
+  cases: number;
+  comparableCases: number;
+  partialCases: number;
+  notComparableCases: number;
+  matchedAllExact: number;
+  matchedAllAnchorVariant: number;
+  matchedSome: number;
+  missedAll: number;
+  unexpectedAll: number;
+  mixed: number;
+  evidenceLossIssues: number;
+  duplicateRows: number;
+  engines: number;
+  casesWithAdjudication: number;
+  casesWithDisagreement: number;
+  missingRationale: number;
+}
+
+export interface PilotCompareCostEngine {
+  engine: string;
+  casesIncluded: number;
+  costKnown: number;
+  costUnknown: number;
+  costSum?: number;
+  costAverage?: number;
+  currency?: string;
+  basis: string;
+  execMsSum: number;
+  execMsAverage: number;
+  tokenInSum?: number;
+  tokenOutSum?: number;
+}
+
+export interface PilotCompareCase {
+  caseId: string;
+  input: { status: string; documented: boolean; differences?: string[] };
+  comparable: boolean;
+  partial: boolean;
+  reasons?: string[];
+  engines: Array<{
+    engine: string;
+    resultState: string;
+    opsStatus: string;
+    scorable: boolean;
+    scoreReason?: string;
+    matched: number;
+    missed: number;
+    unexpected: number;
+    costKnown: boolean;
+    basis: string;
+    execMs: number;
+  }>;
+  evidenceLoss?: Array<{ engine: string; kind: string; detail: string }>;
+  findings: {
+    groups: number;
+    matchedAllExact: number;
+    matchedAllAnchorVariant: number;
+    matchedSome: number;
+    missedAll: number;
+    unexpectedAll: number;
+    mixed: number;
+  };
+}
+
+export interface PilotCompareReport {
+  schemaVersion: number;
+  kind: string;
+  ledgers: string[];
+  summary: PilotCompareSummary;
+  cost: {
+    comparable: boolean;
+    reason?: string;
+    basis?: string;
+    engines: PilotCompareCostEngine[];
+    excludedCases: number;
+    limitations?: string[];
+  };
+  cases: PilotCompareCase[];
+  limitations?: string[];
+}
+
+export class ApiProblemError extends Error {
+  readonly status: number;
+  readonly title: string;
+  readonly detail: string;
+  readonly instance: string;
+  readonly problemType: string;
+
+  constructor(problem: Problem) {
+    super(`${problem.title}: ${problem.detail}`);
+    this.name = "ApiProblemError";
+    this.status = problem.status;
+    this.title = problem.title;
+    this.detail = problem.detail;
+    this.instance = problem.instance ?? "";
+    this.problemType = problem.type;
+  }
+}
+
+const TOKEN_STORAGE_KEY = "diffotter-api-token";
+
+export function getStoredToken(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredToken(token: string): void {
+  try {
+    if (token.trim()) sessionStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
+    else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function authHeaders(init?: HeadersInit): Headers {
+  const headers = new Headers(init);
+  const tok = getStoredToken();
+  if (tok && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${tok}`);
+  }
+  return headers;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = authHeaders(init?.headers);
+  if (init?.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const resp = await fetch(path, { ...init, headers });
+  if (!resp.ok) {
+    const contentType = resp.headers.get("Content-Type") ?? "";
+    if (contentType.includes("json")) {
+      const payload = (await resp.json()) as Partial<Problem>;
+      if (typeof payload.status === "number" && typeof payload.title === "string") {
+        throw new ApiProblemError({
+          type: payload.type ?? "about:blank",
+          title: payload.title,
+          status: payload.status,
+          detail: payload.detail ?? resp.statusText,
+          instance: payload.instance ?? path,
+        });
+      }
+    }
+    throw new ApiProblemError({
+      type: "about:blank",
+      title: resp.statusText || "Request Failed",
+      status: resp.status,
+      detail: `HTTP ${resp.status} for ${path}`,
+      instance: path,
+    });
+  }
+  return (await resp.json()) as T;
+}
+
+function withQuery(path: string, params: Record<string, string | number | boolean | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") {
+      qs.set(key, String(value));
+    }
+  }
+  const encoded = qs.toString();
+  return encoded ? `${path}?${encoded}` : path;
+}
+
+export const api = {
+  meta: () => request<ServerMeta>("/v1/meta"),
+  listInstallations: (workspace?: string) =>
+    request<InstallationList>(withQuery("/v1/installations", { workspace })),
+  listRepositories: (workspace?: string) =>
+    request<RepositoryPage>(withQuery("/v1/repos", { workspace })),
+  listPullRevisions: (
+    owner: string,
+    repo: string,
+    opts?: { workspace?: string; state?: string; complete?: boolean; limit?: number },
+  ) =>
+    request<PullRequestRevisionPage>(
+      withQuery(`/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`, {
+        workspace: opts?.workspace,
+        state: opts?.state,
+        complete: opts?.complete,
+        limit: opts?.limit ?? 100,
+      }),
+    ),
+  getSnapshot: (snapshotId: string, workspace?: string) =>
+    request<Snapshot>(withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}`, { workspace })),
+  getSnapshotDiff: (snapshotId: string, workspace?: string) =>
+    request<SnapshotDiff>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/diff`, { workspace }),
+    ),
+  listRuns: (snapshotId: string, workspace?: string) =>
+    request<RunPage>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/runs`, { workspace, limit: 50 }),
+    ),
+  createRun: (snapshotId: string, workspace?: string) =>
+    request<Run>(withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/runs`, { workspace }), {
+      method: "POST",
+    }),
+  listFindings: (
+    runId: string,
+    opts?: { workspace?: string; suppressed?: boolean; severity?: string },
+  ) =>
+    request<FindingPage>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/findings`, {
+        workspace: opts?.workspace,
+        suppressed: opts?.suppressed,
+        severity: opts?.severity,
+        limit: 100,
+      }),
+    ),
+  updateFindingDisposition: (
+    findingId: string,
+    body: {
+      disposition: "open" | "accepted" | "dismissed" | "resolved";
+      note?: string;
+      actor?: string;
+      expectedVersion?: number;
+    },
+    workspace?: string,
+  ) =>
+    request<Finding>(withQuery(`/v1/findings/${encodeURIComponent(findingId)}`, { workspace }), {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  listFindingAudits: (findingId: string, workspace?: string) =>
+    request<FindingAuditList>(
+      withQuery(`/v1/findings/${encodeURIComponent(findingId)}/audits`, { workspace }),
+    ),
+  listFileReviews: (snapshotId: string, workspace?: string) =>
+    request<FileReviewList>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/file-reviews`, { workspace }),
+    ),
+  upsertFileReview: (
+    snapshotId: string,
+    body: { path: string; reviewed: boolean; contentDigest?: string; reviewer?: string },
+    workspace?: string,
+  ) =>
+    request<FileReview>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/file-reviews`, { workspace }),
+      { method: "PUT", body: JSON.stringify(body) },
+    ),
+  listReviewNotes: (snapshotId: string, workspace?: string) =>
+    request<ReviewNoteList>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/notes`, { workspace }),
+    ),
+  createReviewNote: (
+    snapshotId: string,
+    body: {
+      path: string;
+      side: "old" | "new";
+      startLine: number;
+      endLine: number;
+      author?: string;
+      body: string;
+    },
+    workspace?: string,
+  ) =>
+    request<ReviewNote>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/notes`, { workspace }),
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  updateReviewNote: (
+    noteId: string,
+    body: { body?: string; resolved?: boolean },
+    workspace?: string,
+  ) =>
+    request<ReviewNote>(withQuery(`/v1/notes/${encodeURIComponent(noteId)}`, { workspace }), {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  createPublishPreview: (runId: string, actor = "reviewer", workspace?: string) =>
+    request<PublishIntent>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish-preview`, { workspace }),
+      { method: "POST", body: JSON.stringify({ actor }) },
+    ),
+  listPublishIntents: (runId: string, workspace?: string) =>
+    request<PublishIntentList>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish-intents`, { workspace }),
+    ),
+  listAnalyzers: () => request<AnalyzerList>("/v1/policy/analyzers"),
+  validatePolicy: (body: { policyJson: string; testCategory?: string; testPath?: string }) =>
+    request<PolicyValidateResponse>("/v1/policy/validate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getSnapshotSummary: (snapshotId: string, workspace?: string) =>
+    request<SnapshotSummaryResponse>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/summary`, { workspace }),
+    ),
+  getWorkspaceDigest: (workspace?: string) =>
+    request<WorkspaceDigest>(withQuery("/v1/workspace/digest", { workspace })),
+  listLearnedRules: (workspace?: string) =>
+    request<LearnedRuleList>(withQuery("/v1/policy/learnings", { workspace })),
+  createLearnedRule: (
+    body: {
+      repositoryId?: string;
+      category: string;
+      pathPattern?: string;
+      reason: string;
+      sourceFindingId?: string;
+      proposedBy?: string;
+    },
+    workspace?: string,
+  ) =>
+    request<LearnedRule>(withQuery("/v1/policy/learnings", { workspace }), {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateLearnedRule: (
+    ruleId: string,
+    body: { status: "proposed" | "approved" | "revoked"; reviewedBy?: string },
+    workspace?: string,
+  ) =>
+    request<LearnedRule>(withQuery(`/v1/policy/learnings/${encodeURIComponent(ruleId)}`, { workspace }), {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  explainPolicy: (layers: Array<{ scope: string; source?: string; policyJson: string }>) =>
+    request<PolicyExplainResponse>("/v1/policy/explain", {
+      method: "POST",
+      body: JSON.stringify({ layers }),
+    }),
+  comparePilotLedgers: (ledgers: Array<{ name: string; content: string }>) =>
+    request<PilotCompareReport>("/v1/pilot/compare", {
+      method: "POST",
+      body: JSON.stringify({ ledgers }),
+    }),
+  refreshLocal: (opts?: { mode?: "working_tree" | "staged" | "base"; baseRef?: string }) =>
+    request<LocalRefreshResponse>("/v1/local/refresh", {
+      method: "POST",
+      body: opts ? JSON.stringify(opts) : undefined,
+    }),
+  reviewPatch: (body: { patch: string; policyJson?: string }) =>
+    request<PatchReviewResponse>("/v1/review/patch", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  exportRunUrl: (runId: string, format: "sarif" | "markdown" | "json" | "prompt", workspace?: string) =>
+    withQuery(`/v1/runs/${encodeURIComponent(runId)}/export`, { format, workspace }),
+  downloadRunExport: async (runId: string, format: "sarif" | "markdown" | "json" | "prompt", workspace?: string) => {
+    const url = withQuery(`/v1/runs/${encodeURIComponent(runId)}/export`, { format, workspace });
+    const resp = await fetch(url, { headers: authHeaders() });
+    if (!resp.ok) {
+      throw new Error(`Export failed (HTTP ${resp.status})`);
+    }
+    const blob = await resp.blob();
+    const ext = format === "sarif" ? "sarif.json" : format === "markdown" ? "md" : format === "prompt" ? "prompt.md" : "json";
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = `diffotter-${runId}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(objUrl);
+  },
+  listDeliveries: (workState?: string) =>
+    request<DeliveryList>(withQuery("/v1/deliveries", { workState })),
+  updateRepository: (owner: string, repo: string, publishEnabled: boolean, workspace?: string) =>
+    request<Repository>(
+      withQuery(`/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, { workspace }),
+      { method: "PATCH", body: JSON.stringify({ publishEnabled }) },
+    ),
+  publishRun: (
+    runId: string,
+    body: { mode: "advisory_check" | "review_comment"; confirmHeadSha: string; actor?: string },
+    workspace?: string,
+  ) =>
+    request<PublishIntent>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish`, { workspace }),
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+};
