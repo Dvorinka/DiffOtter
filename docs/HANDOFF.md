@@ -99,18 +99,19 @@ All code-local work for v1.0.0 is complete and verified. The following gates can
 | Gate | ID | What's needed | Why it's blocked |
 |---|---|---|---|
 | Live GitHub App sandbox pilot | R02-06 / R10-01 | Approved sandbox installation + secured GitHub App ID, private key, webhook secret | Sandbox install and credentials are operator-controlled; zero live GitHub writes have been performed |
-| Local/open-weight provider verification | R03-01 | Self-hosted open-weight model endpoint (Ollama, vLLM, or llama.cpp) on `localhost` or private LAN | Ollama is not installed; no model endpoint is reachable; never paid APIs |
-| Paired Mira comparison | R03-02 | Mira walkthrough output from local/open-weight runs | Depends on R03-01 model access |
+| Local/open-weight provider verification | R03-01 | Self-hosted open-weight model endpoint (Ollama, vLLM, or llama.cpp) on `localhost` or private LAN | Ollama CLI installed (`/usr/local/bin/ollama`, v0.40.25) but `llama-server` binary missing from `/usr/local/lib/ollama/` — `/v1/chat/completions` returns 500 "llama-server binary not found". Cannot reinstall without root access to `/usr/local/bin`. Provider chain itself already verified with mock OpenAI-compatible server (state completed, 1 finding, usage tracked). |
+| Paired Mira comparison | R03-02 | Mira walkthrough output from local/open-weight runs | Mira installed on Proxmox CT 907 (`ghcr.io/miracodeai/mira:latest`, port 8000). `mira review --stdin --dry-run --output json` against test diff returns LLM API 401 "User not found" from cliproxy backend at 10.0.0.160:8317. Mira's CLIPROXY_API_KEY not accessible from container. Depends on R03-01 model access or valid model backend credentials. |
 | Repo-by-repo publishing promotion | R04-02 | Live GitHub.com soak, repo-by-repo promotion, rollback proof | Gated behind sandbox/pilot promotion; Mira remains sole publisher |
 | Two-week team pilot soak | R10-01 | Live operator soak period | External timeline |
 | Release hardening (signed tag) | R10-02 | Signed annotated tag, GHCR publish, SLSA attestation artifacts | Already published unsigned; signing/attestation is operator-driven |
 
 ### Immediate next step (choose one)
 
-- **"Provide sandbox URL/token"** → I'll create the repo and execute the `diffotter <verb> <repo> <branch>` flow on the sandbox
-- **"Start Ollama / model verification"** → I'll install Ollama locally, pull an open-weight model, and run `diffotter review --mira` / `diffotter worker --mira` paired comparison
-- **"Begin repo-by-repo promotion"** → Point me at target repos; I'll execute export/delete/gate-toggle flows with loopback fakes
-- **"Review / fix remaining code tasks"** → No deferred code items remain; all local checks are green
+- **"Provide GitHub App credentials"** → I'll create a sandbox repo and execute the `diffotter <verb> <repo> <branch>` flow (App ID, private key PEM, webhook secret needed; GitHub App can't be created via CLI)
+- **"Fix Ollama / model endpoint"** → Reinstall Ollama with root access so `llama-server` is present, or provide a running OpenAI-compatible model endpoint; then I'll run `diffotter review --model` against it
+- **"Provide Mira model credentials"** → Valid CLIPROXY_API_KEY or alternative model backend for Mira on CT 907; then I'll run paired Mira vs DiffOtter comparison
+- **"Begin repo-by-repo promotion"** → Point me at target repos (owner/name); I'll execute export/delete/gate-toggle flows with loopback fakes
+- **"Provide GPG signing key"** → I'll re-tag `v1.0.0` as a signed annotated tag with SLSA attestation
 - **"Nothing — wait on external"** → Hold until credentials/approvals are available
 
 No emojis.
