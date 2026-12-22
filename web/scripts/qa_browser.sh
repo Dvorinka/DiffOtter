@@ -125,6 +125,24 @@ $AB wait '[data-testid="shortcuts-dialog"]' >/dev/null
 $AB press Escape >/dev/null
 $AB wait 120 >/dev/null
 
+# Display preferences popover smoke & persistence
+$AB click '[data-testid="display-prefs-btn"]' >/dev/null
+$AB wait '[data-testid="display-prefs-popover"]' >/dev/null
+$AB click '[data-testid="prefs-size-lg"]' >/dev/null
+$AB click '[data-testid="prefs-density-compact"]' >/dev/null
+$AB wait 120 >/dev/null
+DENSITY="$($AB eval "document.documentElement.dataset.density")"
+echo "display_prefs_density: $DENSITY"
+if [[ "$DENSITY" != *"compact"* ]]; then
+  echo "FAIL: expected compact density after toggle, got $DENSITY" >&2
+  exit 1
+fi
+$AB click '[data-testid="prefs-reset-btn"]' >/dev/null
+$AB wait 120 >/dev/null
+$AB press Escape >/dev/null
+$AB wait 120 >/dev/null
+echo "display_prefs_popover: OK"
+
 ensure_theme dark
 $AB wait 300 >/dev/null
 check_no_overflow inbox-desktop-dark
