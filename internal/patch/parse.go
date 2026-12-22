@@ -18,20 +18,33 @@ type Line struct {
 	Text   string
 }
 
+// HunkLine is one structured line inside a unified diff hunk.
+type HunkLine struct {
+	Kind    string `json:"kind"`              // "context", "add", or "delete"
+	OldLine int    `json:"oldLine,omitempty"` // 0 for added lines
+	NewLine int    `json:"newLine,omitempty"` // 0 for deleted lines
+	Text    string `json:"text"`
+}
+
 // Hunk is the inclusive line range a unified diff hunk shows on each side.
 type Hunk struct {
-	OldStart int
-	OldCount int
-	NewStart int
-	NewCount int
+	Header   string     `json:"header,omitempty"`
+	OldStart int        `json:"oldStart"`
+	OldCount int        `json:"oldCount"`
+	NewStart int        `json:"newStart"`
+	NewCount int        `json:"newCount"`
+	Lines    []HunkLine `json:"lines,omitempty"`
 }
 
 // File describes the added lines and visible line bounds for one changed file.
 type File struct {
-	Path    string // new-side path, empty when the file was deleted
-	OldPath string // old-side path, empty when the file was added
-	Added   []Line
-	Hunks   []Hunk
+	Path       string // new-side path, empty when the file was deleted
+	OldPath    string // old-side path, empty when the file was added
+	BinaryPath string // original path recorded from "Binary files a/... and b/... differ"
+	Binary     bool
+	Deleted    int
+	Added      []Line
+	Hunks      []Hunk
 }
 
 // HasNewRange reports whether start..end is visible in a new-side hunk.
@@ -92,6 +105,7 @@ func Parse(data []byte) []File {
 				current = &File{}
 			}
 			hunk := Hunk{
+				Header:   line,
 				OldStart: atoi(m[1]),
 				OldCount: 1,
 				NewStart: atoi(m[3]),
@@ -114,15 +128,31 @@ func Parse(data []byte) []File {
 				inHunk = false
 				continue
 			}
+			var activeHunk *Hunk
+			if current != nil && len(current.Hunks) > 0 {
+				activeHunk = &current.Hunks[len(current.Hunks)-1]
+			}
 			switch line[0] {
 			case '+':
 				if current != nil {
 					current.Added = append(current.Added, Line{Number: newLine, Text: line[1:]})
 				}
+				if activeHunk != nil {
+					activeHunk.Lines = append(activeHunk.Lines, HunkLine{Kind: "add", NewLine: newLine, Text: line[1:]})
+				}
 				newLine++
 			case '-':
+				if current != nil {
+					current.Deleted++
+				}
+				if activeHunk != nil {
+					activeHunk.Lines = append(activeHunk.Lines, HunkLine{Kind: "delete", OldLine: oldLine, Text: line[1:]})
+				}
 				oldLine++
 			case ' ':
+				if activeHunk != nil {
+					activeHunk.Lines = append(activeHunk.Lines, HunkLine{Kind: "context", OldLine: oldLine, NewLine: newLine, Text: line[1:]})
+				}
 				oldLine++
 				newLine++
 			case '\\':
@@ -134,6 +164,18 @@ func Parse(data []byte) []File {
 		}
 
 		switch {
+		case strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ"):
+			if current == nil {
+				current = &File{}
+			}
+			current.Binary = true
+			if rest, ok := strings.CutPrefix(line, "Binary files "); ok {
+				rest = strings.TrimSuffix(rest, " differ")
+				if _, right, ok := strings.Cut(rest, " and "); ok && right != "/dev/null" {
+					p, _ := parseHeaderPath(right, 'b')
+					current.BinaryPath = p
+				}
+			}
 		case strings.HasPrefix(line, "--- "):
 			path, isNull := parseHeaderPath(line[len("--- "):], 'a')
 			if current == nil {

@@ -22,11 +22,25 @@ func TestParseModifiedFileWithCRLFAndNoNewlineMarker(t *testing.T) {
 	want := []File{{
 		Path:    "a.txt",
 		OldPath: "a.txt",
+		Deleted: 1,
 		Added: []Line{
 			{Number: 2, Text: "new"},
 			{Number: 3, Text: ""},
 		},
-		Hunks: []Hunk{{OldStart: 1, OldCount: 3, NewStart: 1, NewCount: 4}},
+		Hunks: []Hunk{{
+			Header:   "@@ -1,3 +1,4 @@",
+			OldStart: 1,
+			OldCount: 3,
+			NewStart: 1,
+			NewCount: 4,
+			Lines: []HunkLine{
+				{Kind: "context", OldLine: 1, NewLine: 1, Text: "keep"},
+				{Kind: "delete", OldLine: 2, Text: "old"},
+				{Kind: "add", NewLine: 2, Text: "new"},
+				{Kind: "add", NewLine: 3, Text: ""},
+				{Kind: "context", OldLine: 3, NewLine: 4, Text: "tail"},
+			},
+		}},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Parse() =\n%+v\nwant\n%+v", got, want)
@@ -90,7 +104,7 @@ func TestParseAddedDeletedBinaryAndRename(t *testing.T) {
 	if got[2].HasNewRange(10, 13) {
 		t.Fatalf("rename range extended beyond hunk")
 	}
-	if got[3].Path != "" || got[3].OldPath != "" || len(got[3].Added) != 0 {
+	if got[3].Path != "" || got[3].OldPath != "" || !got[3].Binary || got[3].BinaryPath != "logo.png" || len(got[3].Added) != 0 {
 		t.Fatalf("binary entry = %+v", got[3])
 	}
 }

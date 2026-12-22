@@ -21,6 +21,7 @@
     ]
   },
   "policyRevision": "policy_example",
+  "policySource": "policy_example",
   "findings": [
     {
       "id": "finding_example",

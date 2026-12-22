@@ -119,6 +119,9 @@ func TestOpenAIProviderRequestAndResponse(t *testing.T) {
 	if len(response.Findings) != 1 {
 		t.Fatalf("findings = %+v", response.Findings)
 	}
+	if response.Usage == nil || response.Usage.UsageKnown {
+		t.Fatalf("expected UsageKnown=false when provider omits usage, got %+v", response.Usage)
+	}
 	got := response.Findings[0]
 	if got.Severity != "warning" || got.Category != "correctness" || got.Message != "Handle the empty case." ||
 		len(got.Evidence) != 1 || got.Evidence[0].Path != "a.go" || got.Evidence[0].StartLine != 2 {
@@ -146,6 +149,24 @@ func TestOpenAIProviderOmitsAuthWhenKeyMissingWithProxyFreeLoopback(t *testing.T
 	}
 	if len(gotAuth) != 1 || gotAuth[0] != "" {
 		t.Fatalf("Authorization headers = %#v", gotAuth)
+	}
+}
+
+func TestOpenAIProviderParsesTokenUsage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"findings\":[]}"}}],"usage":{"prompt_tokens":120,"completion_tokens":34,"total_tokens":154}}`))
+	}))
+	defer server.Close()
+	provider, err := NewOpenAICompatible(OpenAIConfig{Endpoint: server.URL, Model: "usage-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Run(context.Background(), testSnapshot("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n", snapshot.File{Path: "a.go", Status: snapshot.FileModified, Added: 1}), Options{Provider: provider})
+	if res.Usage == nil || !res.Usage.UsageKnown || res.Usage.InputTokens != 120 || res.Usage.OutputTokens != 34 || res.Usage.TotalTokens != 154 {
+		t.Fatalf("unexpected usage propagated: %+v", res.Usage)
+	}
+	if res.Usage.Provider != provider.ID() {
+		t.Fatalf("usage provider = %q, want %q", res.Usage.Provider, provider.ID())
 	}
 }
 

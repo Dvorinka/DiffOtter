@@ -425,3 +425,96 @@ func TestEvalEdgeCases(t *testing.T) {
 		t.Fatalf("matched counts = %+v", matched)
 	}
 }
+
+func TestEvalMultipleFindingCategoriesInOneFile(t *testing.T) {
+	clearProviderEnv(t)
+	workspace := t.TempDir()
+	repo := filepath.Join(workspace, "repo")
+	initEvalRepo(t, repo)
+	writeFile(t, repo, "a.txt", "one\n")
+	commitAll(t, repo, "initial")
+	writeFile(t, repo, "a.txt", "one\n<<<<<<< HEAD\nAKIAIOSFODNN7EXAMPLE\n=======\n>>>>>>>\n")
+
+	manifest := filepath.Join(workspace, "manifest.json")
+	writeFile(t, workspace, "manifest.json", `{
+		"schemaVersion": 1,
+		"name": "multi-category",
+		"cases": [
+			{
+				"id": "conflict-and-secret",
+				"repo": "repo",
+				"expect": {
+					"state": "completed",
+					"verdict": "needs_attention",
+					"findings": [
+						{"severity": "error", "category": "merge-conflict", "path": "a.txt", "side": "new", "startLine": 2},
+						{"severity": "error", "category": "secret", "path": "a.txt", "side": "new", "startLine": 3},
+						{"severity": "error", "category": "merge-conflict", "path": "a.txt", "side": "new", "startLine": 5}
+					]
+				}
+			}
+		]
+	}`)
+
+	code, out, errOut := runCLI(t, workspace, "eval", "--manifest", manifest, "--format", "json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("eval multi-category: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	var report evalReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("eval report invalid: %v\n%s", err, out)
+	}
+	if !report.OK || report.Summary != (evalSummary{Cases: 1, Passed: 1, Matched: 3}) {
+		t.Fatalf("summary = %+v ok=%v", report.Summary, report.OK)
+	}
+	if len(report.Cases) != 1 || report.Cases[0].Status != "pass" {
+		t.Fatalf("case = %+v", report.Cases)
+	}
+}
+
+func TestEvalSubdirectoryChange(t *testing.T) {
+	clearProviderEnv(t)
+	workspace := t.TempDir()
+	repo := filepath.Join(workspace, "repo")
+	initEvalRepo(t, repo)
+	if err := os.MkdirAll(filepath.Join(repo, "sub", "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, "sub/dir/a.txt", "one\n")
+	commitAll(t, repo, "initial")
+	writeFile(t, repo, "sub/dir/a.txt", "one\n<<<<<<< HEAD\n")
+
+	manifest := filepath.Join(workspace, "manifest.json")
+	writeFile(t, workspace, "manifest.json", `{
+		"schemaVersion": 1,
+		"name": "subdirectory",
+		"cases": [
+			{
+				"id": "nested-conflict",
+				"repo": "repo",
+				"expect": {
+					"state": "completed",
+					"verdict": "needs_attention",
+					"findings": [
+						{"severity": "error", "category": "merge-conflict", "path": "sub/dir/a.txt", "side": "new", "startLine": 2}
+					]
+				}
+			}
+		]
+	}`)
+
+	code, out, errOut := runCLI(t, workspace, "eval", "--manifest", manifest, "--format", "json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("eval subdirectory: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	var report evalReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("eval report invalid: %v\n%s", err, out)
+	}
+	if !report.OK || report.Summary != (evalSummary{Cases: 1, Passed: 1, Matched: 1}) {
+		t.Fatalf("summary = %+v ok=%v", report.Summary, report.OK)
+	}
+	if len(report.Cases) != 1 || report.Cases[0].Status != "pass" {
+		t.Fatalf("case = %+v", report.Cases)
+	}
+}

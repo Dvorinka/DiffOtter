@@ -77,6 +77,17 @@ const (
 	PublicationPartial      PublicationState = "partial"
 )
 
+// Usage records optional token usage reported by an external review provider.
+// Unknown values stay explicit (UsageKnown=false) rather than defaulting to 0.
+type Usage struct {
+	Provider      string `json:"provider,omitempty"`
+	InputTokens   int64  `json:"inputTokens,omitempty"`
+	OutputTokens  int64  `json:"outputTokens,omitempty"`
+	TotalTokens   int64  `json:"totalTokens,omitempty"`
+	UsageKnown    bool   `json:"usageKnown"`
+	UnknownReason string `json:"unknownReason,omitempty"`
+}
+
 // Result is the machine-readable review result contract.
 type Result struct {
 	SchemaVersion     int                 `json:"schemaVersion"`
@@ -86,9 +97,11 @@ type Result struct {
 	Verdict           Verdict             `json:"verdict"`
 	Coverage          Coverage            `json:"coverage"`
 	PolicyRevision    string              `json:"policyRevision"`
+	PolicySource      string              `json:"policySource,omitempty"`
 	Findings          []Finding           `json:"findings"`
 	Suppressed        []SuppressedFinding `json:"suppressed,omitempty"`
 	Publication       Publication         `json:"publication"`
+	Usage             *Usage              `json:"usage,omitempty"`
 	IncompleteReasons []string            `json:"incompleteReasons,omitempty"`
 }
 

@@ -595,3 +595,52 @@ func TestRunBudgetsOverrideDefaults(t *testing.T) {
 		}
 	})
 }
+
+func TestRunPolicySource(t *testing.T) {
+	snap := testSnapshot(
+		"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -0,0 +1,2 @@\n+one\n+two\n",
+		snapshot.File{Path: "a.go", Status: snapshot.FileAdded, Added: 2},
+	)
+	if got := Run(context.Background(), snap, Options{}); got.PolicySource != "built-in" {
+		t.Fatalf("built-in policy source = %q, want built-in", got.PolicySource)
+	}
+	pol := &policy.Policy{SchemaVersion: 1}
+	if got := Run(context.Background(), snap, Options{Policy: pol}); got.PolicySource != "policy" {
+		t.Fatalf("unlabeled policy source = %q, want policy", got.PolicySource)
+	}
+	const path = "/repo/.diffotter.json"
+	if got := Run(context.Background(), snap, Options{Policy: pol, PolicySource: path}); got.PolicySource != path {
+		t.Fatalf("labeled policy source = %q, want %q", got.PolicySource, path)
+	}
+}
+
+func TestRunDeterministicForSameInputs(t *testing.T) {
+	snap := testSnapshot(
+		"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -0,0 +1,3 @@\n+one\n+two\n+three\n",
+		snapshot.File{Path: "a.go", Status: snapshot.FileAdded, Added: 3},
+	)
+	pol := &policy.Policy{SchemaVersion: 1}
+	options := Options{
+		Provider: &fakeProvider{response: Response{Findings: []Candidate{
+			{
+				Severity: "warning",
+				Category: "correctness",
+				Message:  "First",
+				Evidence: []review.Evidence{{Path: "a.go", Side: review.SideNew, StartLine: 1, EndLine: 1}},
+			},
+		}}},
+		Policy:       pol,
+		PolicySource: "/repo/.diffotter.json",
+		Budgets:      Budgets{MaxFindings: 10, MaxPatchBytes: 1024},
+	}
+	first := Run(context.Background(), snap, options)
+	second := Run(context.Background(), snap, options)
+	validateResult(t, first)
+	validateResult(t, second)
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("run results differ for identical inputs:\nfirst:  %+v\nsecond: %+v", first, second)
+	}
+	if first.RunID != second.RunID || first.PolicySource != "/repo/.diffotter.json" {
+		t.Fatalf("identical inputs produced different ids/sources: %q %q", first.RunID, second.RunID)
+	}
+}

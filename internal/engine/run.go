@@ -47,6 +47,7 @@ type Candidate struct {
 type Response struct {
 	Findings          []Candidate
 	IncompleteReasons []string
+	Usage             *review.Usage
 }
 
 // Provider is an explicit external review backend. The local deterministic
@@ -61,7 +62,11 @@ type Options struct {
 	RunID    string
 	Provider Provider
 	Policy   *policy.Policy
-	Budgets  Budgets
+	// PolicySource identifies the effective policy: a path for a loaded
+	// policy file, "policy" when a policy object was supplied without a
+	// path, or "built-in" for the default rules.
+	PolicySource string
+	Budgets      Budgets
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -96,6 +101,19 @@ func (b Budgets) PatchIssue(patchBytes []byte) string {
 	return ""
 }
 
+// effectivePolicySource returns the effective policy source label. A
+// supplied policy object without a path is reported as "policy"; no policy
+// means the built-in rules.
+func effectivePolicySource(p *policy.Policy, source string) string {
+	if source != "" {
+		return source
+	}
+	if p != nil {
+		return "policy"
+	}
+	return "built-in"
+}
+
 // PolicyRevisionFor returns the effective policy revision for an optional policy.
 func PolicyRevisionFor(p *policy.Policy) string {
 	if p == nil {
@@ -119,6 +137,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	}
 	budgets := opts.Budgets.normalized()
 	policyRevision := PolicyRevisionFor(opts.Policy)
+	policySource := effectivePolicySource(opts.Policy, opts.PolicySource)
 	runID := strings.TrimSpace(opts.RunID)
 	if runID == "" {
 		runID = deriveRunID(snap, providerID, policyRevision, budgets)
@@ -131,6 +150,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 		State:          review.StateCompleted,
 		Verdict:        review.VerdictClean,
 		PolicyRevision: policyRevision,
+		PolicySource:   policySource,
 		Findings:       []review.Finding{},
 		Publication:    review.Publication{State: review.PublicationNotRequested},
 	}
@@ -163,6 +183,13 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 			})
 			if err != nil {
 				return failedResult(r, fmt.Sprintf("provider review failed: %s", err))
+			}
+			if response.Usage != nil {
+				usage := *response.Usage
+				if usage.Provider == "" {
+					usage.Provider = providerID
+				}
+				r.Usage = &usage
 			}
 			if len(response.Findings) > budgets.MaxFindings {
 				reasons = appendReason(reasons, fmt.Sprintf(

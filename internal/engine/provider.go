@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/review"
 )
 
 const (
@@ -117,6 +119,11 @@ type chatResponse struct {
 			Content string `json:"content"`
 		} `json:"message"`
 	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int64 `json:"prompt_tokens"`
+		CompletionTokens int64 `json:"completion_tokens"`
+		TotalTokens      int64 `json:"total_tokens"`
+	} `json:"usage"`
 }
 
 type providerPayload struct {
@@ -133,7 +140,8 @@ Return one JSON object with this exact shape and no Markdown fences:
 {"findings":[{"severity":"info|warning|error","category":"short-label","message":"concise explanation","evidence":[{"path":"repo/relative/path","side":"new","startLine":1,"endLine":1}]}]}
 If there are no actionable findings, return {"findings":[]}.`
 
-// Review sends the bounded snapshot patch to the configured endpoint.
+// Review sends the bounded snapshot patch to the configured endpoint with
+// bounded retry on transient 429/502/503/504 responses.
 func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, error) {
 	payload, err := json.Marshal(chatRequest{
 		Model:       p.model,
@@ -147,28 +155,58 @@ func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, err
 	if err != nil {
 		return Response{}, fmt.Errorf("encode provider request: %w", err)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return Response{}, fmt.Errorf("create provider request: %w", err)
+	const maxAttempts = 3
+	var body []byte
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return Response{}, fmt.Errorf("create provider request: %w", err)
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Accept", "application/json")
+		if strings.TrimSpace(p.apiKey) != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		resp, err := p.client.Do(httpReq)
+		if err != nil {
+			lastErr = fmt.Errorf("provider request failed: %w", err)
+			if ctx.Err() != nil || attempt == maxAttempts-1 {
+				return Response{}, lastErr
+			}
+			select {
+			case <-ctx.Done():
+				return Response{}, ctx.Err()
+			case <-time.After(time.Duration(1<<attempt) * 200 * time.Millisecond):
+				continue
+			}
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			status := resp.StatusCode
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+			_ = resp.Body.Close()
+			lastErr = fmt.Errorf("provider returned HTTP %d", status)
+			retryable := status == http.StatusTooManyRequests || status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+			if !retryable || attempt == maxAttempts-1 {
+				return Response{}, lastErr
+			}
+			select {
+			case <-ctx.Done():
+				return Response{}, ctx.Err()
+			case <-time.After(time.Duration(1<<attempt) * 200 * time.Millisecond):
+				continue
+			}
+		}
+		body, err = io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse+1))
+		_ = resp.Body.Close()
+		if err != nil {
+			return Response{}, fmt.Errorf("read provider response: %w", err)
+		}
+		lastErr = nil
+		break
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	if strings.TrimSpace(p.apiKey) != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return Response{}, fmt.Errorf("provider request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
-		return Response{}, fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse+1))
-	if err != nil {
-		return Response{}, fmt.Errorf("read provider response: %w", err)
+	if lastErr != nil {
+		return Response{}, lastErr
 	}
 	if len(body) > maxProviderResponse {
 		return Response{}, fmt.Errorf("provider response exceeds %d bytes", maxProviderResponse)
@@ -191,7 +229,25 @@ func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, err
 	if parsed.Findings == nil {
 		return Response{}, errors.New("provider response is missing findings")
 	}
-	return Response{Findings: *parsed.Findings}, nil
+	usage := &review.Usage{
+		Provider:      p.id,
+		UsageKnown:    false,
+		UnknownReason: "provider omitted usage object",
+	}
+	if chat.Usage != nil && (chat.Usage.PromptTokens > 0 || chat.Usage.CompletionTokens > 0 || chat.Usage.TotalTokens > 0) {
+		total := chat.Usage.TotalTokens
+		if total == 0 {
+			total = chat.Usage.PromptTokens + chat.Usage.CompletionTokens
+		}
+		usage = &review.Usage{
+			Provider:     p.id,
+			InputTokens:  chat.Usage.PromptTokens,
+			OutputTokens: chat.Usage.CompletionTokens,
+			TotalTokens:  total,
+			UsageKnown:   true,
+		}
+	}
+	return Response{Findings: *parsed.Findings, Usage: usage}, nil
 }
 
 func buildProviderPrompt(req Request) string {

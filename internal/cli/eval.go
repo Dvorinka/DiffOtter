@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
@@ -26,10 +27,15 @@ const (
 func printEvalUsage(w io.Writer) {
 	write(w,
 		"Usage: diffotter eval --manifest <path> [--config <path>] [--format text|json]",
+		"                    [--engine <name>] [--build <sha>]",
+		"                    [--ledger <path>] [--export <path>]",
 		"",
 		"Run an offline evaluation manifest of pinned local Git cases and compare",
 		"the deterministic review result with each case's expected state, verdict,",
-		"and findings. Exit codes: 0 all cases passed, 1 a case failed or errored,",
+		"and findings. With --ledger and/or --export it also writes a reproducible",
+		"pilot ledger (one row per case and engine) and/or a redacted export;",
+		"credentials and secret-shaped values are stripped from the export.",
+		"Exit codes: 0 all cases passed, 1 a case failed or errored,",
 		"2 invalid input, manifest, or policy.",
 	)
 }
@@ -82,6 +88,21 @@ type evalCaseReport struct {
 	Missed      []evalExpectedFinding `json:"missed"`
 	Unexpected  []evalActualFinding   `json:"unexpected"`
 	Differences []string              `json:"differences"`
+
+	// Rich per-case evidence used to build pilot ledger/export rows. These are
+	// excluded from the eval stdout contract so existing output is unchanged.
+	Coverage          review.Coverage  `json:"-"`
+	PolicyRevision    string           `json:"-"`
+	PolicySource      string           `json:"-"`
+	IncompleteReasons []string         `json:"-"`
+	SuppressedCount   int              `json:"-"`
+	MatchedActuals    []review.Finding `json:"-"`
+	Base              string           `json:"-"`
+	Head              string           `json:"-"`
+	PatchDigest       string           `json:"-"`
+	StartedAt         time.Time        `json:"-"`
+	FinishedAt        time.Time        `json:"-"`
+	Err               string           `json:"-"`
 }
 
 type evalSummary struct {
@@ -110,6 +131,10 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	manifestPath := fs.String("manifest", "", "")
 	config := fs.String("config", "", "")
 	format := fs.String("format", "text", "")
+	engine := fs.String("engine", "diffotter", "")
+	build := fs.String("build", "", "")
+	ledger := fs.String("ledger", "", "")
+	export := fs.String("export", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -149,6 +174,14 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: unsupported format %q (want text or json)\n", *format)
 		return 2
 	}
+	if strings.TrimSpace(*engine) == "" {
+		write(stderr, "diffotter: --engine requires a non-empty name")
+		return 2
+	}
+	buildSHA := strings.TrimSpace(*build)
+	if buildSHA == "" {
+		buildSHA = BuildSHA
+	}
 
 	var explicitPolicy *policy.Policy
 	if configFile != "" {
@@ -174,6 +207,18 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	if abs, absErr := filepath.Abs(baseDir); absErr == nil {
 		baseDir = abs
 	}
+	manifestAbs, absErr := filepath.Abs(manifestFile)
+	if absErr == nil {
+		manifestFile = manifestAbs
+	}
+	meta := pilotMeta{
+		Engine:         strings.TrimSpace(*engine),
+		BuildSHA:       buildSHA,
+		ManifestDigest: sha256Hex(data),
+		ManifestName:   manifest.Name,
+		ManifestAbs:    manifestFile,
+	}
+	pilotRows := make([]pilotRow, 0, len(manifest.Cases))
 
 	report := evalReport{
 		SchemaVersion: evalManifestSchemaVersion,
@@ -185,7 +230,8 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		report.Name = "eval"
 	}
 	for _, c := range manifest.Cases {
-		caseReport := runEvalCase(c, baseDir, explicitPolicy)
+		caseReport := runEvalCase(c, baseDir, explicitPolicy, configFile)
+		pilotRows = append(pilotRows, buildPilotRow(c, caseReport, meta))
 		report.Cases = append(report.Cases, caseReport)
 		report.Summary.Cases++
 		report.Summary.Matched += caseReport.Matched
@@ -247,6 +293,12 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		}
 		if _, err := io.WriteString(stdout, b.String()); err != nil {
 			printf(stderr, "diffotter: write eval report: %v\n", err)
+			return 2
+		}
+	}
+	if *ledger != "" || *export != "" {
+		if err := writePilotArtifacts(*ledger, *export, pilotRows, meta, time.Now()); err != nil {
+			printf(stderr, "diffotter: %v\n", err)
 			return 2
 		}
 	}
@@ -376,7 +428,7 @@ func parseEvalManifest(data []byte) (*evalManifest, error) {
 	return &m, nil
 }
 
-func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy) evalCaseReport {
+func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy, explicitPolicyPath string) evalCaseReport {
 	report := evalCaseReport{
 		ID:          c.ID,
 		Status:      "pass",
@@ -385,6 +437,7 @@ func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy) eval
 		Unexpected:  []evalActualFinding{},
 		Differences: []string{},
 	}
+	report.StartedAt = time.Now()
 	repoDir := c.Repo
 	if !filepath.IsAbs(repoDir) {
 		repoDir = filepath.Join(baseDir, repoDir)
@@ -402,15 +455,20 @@ func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy) eval
 	if err != nil {
 		report.Status = "error"
 		report.Differences = append(report.Differences, "capture failed: "+err.Error())
+		report.FinishedAt = time.Now()
+		report.Err = err.Error()
 		return report
 	}
 
 	activePolicy := explicitPolicy
+	effectivePolicyPath := explicitPolicyPath
 	if activePolicy == nil {
 		policyPath, discoverErr := policy.Discover(snap.RepoRoot, snap.RepoRoot)
 		if discoverErr != nil {
 			report.Status = "error"
 			report.Differences = append(report.Differences, "policy discovery failed: "+discoverErr.Error())
+			report.FinishedAt = time.Now()
+			report.Err = discoverErr.Error()
 			return report
 		}
 		if policyPath != "" {
@@ -418,16 +476,29 @@ func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy) eval
 			if loadErr != nil {
 				report.Status = "error"
 				report.Differences = append(report.Differences, "policy load failed: "+loadErr.Error())
+				report.FinishedAt = time.Now()
+				report.Err = loadErr.Error()
 				return report
 			}
 			activePolicy = loaded
+			effectivePolicyPath = policyPath
+		} else {
+			effectivePolicyPath = "built-in"
 		}
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Policy: activePolicy})
+	result := engine.Run(context.Background(), snap, engine.Options{Policy: activePolicy, PolicySource: effectivePolicyPath})
 	report.RunID = result.RunID
 	report.State = string(result.State)
 	report.Verdict = string(result.Verdict)
+	report.Coverage = result.Coverage
+	report.PolicyRevision = result.PolicyRevision
+	report.PolicySource = result.PolicySource
+	report.IncompleteReasons = result.IncompleteReasons
+	report.SuppressedCount = len(result.Suppressed)
+	report.Base = snap.Base
+	report.Head = snap.Head
+	report.PatchDigest = snap.PatchDigest
 
 	expectedState := c.Expect.State
 	if expectedState == "" {
@@ -454,6 +525,7 @@ func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy) eval
 			used[i] = true
 			matched = true
 			report.Matched++
+			report.MatchedActuals = append(report.MatchedActuals, actual)
 			break
 		}
 		if matched {
@@ -477,6 +549,7 @@ func runEvalCase(c evalCase, baseDir string, explicitPolicy *policy.Policy) eval
 	if len(report.Differences) > 0 {
 		report.Status = "fail"
 	}
+	report.FinishedAt = time.Now()
 	return report
 }
 

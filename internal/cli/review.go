@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/mira"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
@@ -31,10 +32,13 @@ func printReviewUsage(w io.Writer) {
 		"  --working-tree          review tracked unstaged changes (default scope)",
 		"  --staged                review the index against HEAD, including staged new files",
 		"  --base <ref>            review committed HEAD against its merge base with the local ref",
-		"  --format <format>       text, json, markdown, or sarif (default text)",
+		"  --format <format>       text, json, markdown, sarif, or prompt (default text)",
 		"  --fail-on <severity>    none, info, warning, or error (default none, or policy failOn)",
 		"  --config <path>         policy file (default: discover .diffotter.json up to repo root)",
 		"  --model <name>          enable an explicit OpenAI-compatible provider",
+		"  --mira                enable the local Mira review adapter (mutually exclusive with --model)",
+		"  --mira-command <cmd>  Mira review command (default: mira review)",
+		"  --mira-timeout <d>    Mira command timeout (default 60s)",
 		"  --provider-url <url>    full chat completions endpoint (or DIFFOTTER_PROVIDER_URL)",
 		"  --provider-timeout <d>  provider request timeout (default 60s)",
 		"  --max-patch-bytes <n>   provider patch input limit in bytes (default 131072)",
@@ -59,6 +63,9 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	failOn := fs.String("fail-on", "none", "")
 	config := fs.String("config", "", "")
 	model := fs.String("model", "", "")
+	miraEnabled := fs.Bool("mira", false, "")
+	miraCommand := fs.String("mira-command", "", "")
+	miraTimeout := fs.Duration("mira-timeout", 0, "")
 	providerURL := fs.String("provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
 	maxPatchBytes := fs.Int("max-patch-bytes", engine.MaxProviderPatchBytes, "")
@@ -116,9 +123,9 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch *format {
-	case "text", "json", "markdown", "sarif":
+	case "text", "json", "markdown", "sarif", "prompt":
 	default:
-		printf(stderr, "diffotter: unsupported format %q (want text, json, markdown, or sarif)\n", *format)
+		printf(stderr, "diffotter: unsupported format %q (want text, json, markdown, sarif, or prompt)\n", *format)
 		return 2
 	}
 	switch *failOn {
@@ -133,10 +140,18 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		write(stderr, "diffotter: --config requires a non-empty path")
 		return 2
 	}
-	activePolicy, _, err := loadPolicy(configPath)
+	activePolicy, policyPath, err := loadPolicy(configPath)
 	if err != nil {
 		printf(stderr, "diffotter: %v\n", err)
 		return 2
+	}
+	policySource := "built-in"
+	if activePolicy != nil {
+		if policyPath != "" {
+			policySource = policyPath
+		} else {
+			policySource = "policy"
+		}
 	}
 	threshold := *failOn
 	if !failOnSet && activePolicy != nil {
@@ -147,6 +162,14 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	modelRequested := modelName != ""
 	if modelSet && !modelRequested {
 		write(stderr, "diffotter: --model requires a non-empty model name")
+		return 2
+	}
+	if *miraEnabled && modelRequested {
+		write(stderr, "diffotter: --mira and --model are mutually exclusive")
+		return 2
+	}
+	if *miraEnabled && urlSet {
+		write(stderr, "diffotter: --provider-url requires --model to enable a provider")
 		return 2
 	}
 	endpoint := strings.TrimSpace(*providerURL)
@@ -170,6 +193,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 
 	var provider engine.Provider
 	apiKey := ""
+	pTimeout := *providerTimeout
 	if modelRequested {
 		if endpoint == "" {
 			endpoint = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_URL"))
@@ -178,7 +202,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			write(stderr, "diffotter: provider endpoint is required: set --provider-url or DIFFOTTER_PROVIDER_URL")
 			return 2
 		}
-		if *providerTimeout <= 0 {
+		if pTimeout <= 0 {
 			write(stderr, "diffotter: provider timeout must be positive")
 			return 2
 		}
@@ -187,13 +211,23 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			Endpoint: endpoint,
 			Model:    modelName,
 			APIKey:   apiKey,
-			Timeout:  *providerTimeout,
+			Timeout:  pTimeout,
 		})
 		if err != nil {
 			printf(stderr, "diffotter: invalid provider config: %v\n", err)
 			return 2
 		}
 		provider = client
+	}
+	if *miraEnabled {
+		mtimeout := *miraTimeout
+		if mtimeout <= 0 {
+			mtimeout = mira.DefaultTimeout
+		}
+		provider = mira.New(mira.Config{
+			Command: strings.TrimSpace(*miraCommand),
+			Timeout: mtimeout,
+		})
 	}
 
 	mode := snapshot.ModeWorkingTree
@@ -221,20 +255,38 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if provider != nil && snap.Complete && budgets.PatchIssue(snap.Patch) == "" {
-		auth := "no API key attached"
-		if apiKey != "" {
-			auth = "API key from DIFFOTTER_PROVIDER_API_KEY attached"
+		if *miraEnabled {
+			mtimeout := *miraTimeout
+			if mtimeout <= 0 {
+				mtimeout = mira.DefaultTimeout
+			}
+			printf(
+				stderr,
+				"diffotter: provider request: %s (timeout %v); sends snapshot identifiers and the %d-byte patch\n",
+				provider.ID(), mtimeout, len(snap.Patch),
+			)
+		} else {
+			auth := "no API key attached"
+			if apiKey != "" {
+				auth = "API key from DIFFOTTER_PROVIDER_API_KEY attached"
+			}
+			printf(
+				stderr,
+				"diffotter: provider request: POST %s model %s (%s); sends snapshot identifiers and the %d-byte patch\n",
+				endpoint, modelName, auth, len(snap.Patch),
+			)
 		}
-		printf(
-			stderr,
-			"diffotter: provider request: POST %s model %s (%s); sends snapshot identifiers and the %d-byte patch\n",
-			endpoint, modelName, auth, len(snap.Patch),
-		)
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, Budgets: budgets})
-	if err := writeReviewOutput(stdout, *format, result); err != nil {
-		printf(stderr, "diffotter: write review: %v\n", err)
+	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: policySource, Budgets: budgets})
+	var errOut error
+	if *format == "prompt" {
+		errOut = writeReviewPrompt(stdout, result, snap.Patch)
+	} else {
+		errOut = writeReviewOutput(stdout, *format, result)
+	}
+	if errOut != nil {
+		printf(stderr, "diffotter: write review: %v\n", errOut)
 		return 3
 	}
 	return reviewExitCode(result, threshold)
@@ -267,6 +319,21 @@ func loadPolicy(explicitPath string) (*policy.Policy, string, error) {
 		return nil, path, fmt.Errorf("policy %s: %w", path, err)
 	}
 	return p, path, nil
+}
+
+func writeReviewPrompt(w io.Writer, result review.Result, patchBytes []byte) error {
+	if err := review.Validate(result); err != nil {
+		return fmt.Errorf("invalid review result: %w", err)
+	}
+	text := review.RenderAgentPrompt(result, patchBytes)
+	n, err := io.WriteString(w, text)
+	if err != nil {
+		return err
+	}
+	if n != len(text) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 func writeReviewOutput(w io.Writer, format string, result review.Result) error {

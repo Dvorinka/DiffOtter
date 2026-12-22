@@ -156,6 +156,33 @@ func deterministicFindings(parsed []patch.File, validator *anchorValidator) ([]r
 				findings = append(findings, finding)
 			}
 		}
+
+		// File-aware and Go AST analyzers anchored strictly to added lines.
+		extra := append(goASTFindings(file), filePatchFindings(file)...)
+		for _, cand := range extra {
+			anchor := review.Evidence{
+				Path:      file.Path,
+				Side:      review.SideNew,
+				StartLine: cand.line,
+				EndLine:   cand.line,
+			}
+			if !validator.valid(anchor) {
+				continue
+			}
+			finding := review.Finding{
+				Severity: cand.severity,
+				Category: cand.category,
+				Message:  cand.message,
+				Evidence: []review.Evidence{anchor},
+			}
+			finding.ID = findingID("local_", finding)
+			signature := findingSignature(finding)
+			if _, duplicate := seen[signature]; duplicate {
+				continue
+			}
+			seen[signature] = struct{}{}
+			findings = append(findings, finding)
+		}
 	}
 	sortFindings(findings)
 	return findings, issues
@@ -168,20 +195,15 @@ type lineCheck struct {
 }
 
 func deterministicLineChecks(text string) []lineCheck {
-	checks := make([]lineCheck, 0, 2)
-	if hasConflictMarker(text) {
-		checks = append(checks, lineCheck{
-			severity: review.SeverityError,
-			category: "merge-conflict",
-			message:  "A merge conflict marker is present in added code.",
-		})
-	}
-	if message := detectCredential(text); message != "" {
-		checks = append(checks, lineCheck{
-			severity: review.SeverityError,
-			category: "secret",
-			message:  message,
-		})
+	checks := make([]lineCheck, 0, len(builtinAnalyzerRegistry))
+	for _, spec := range builtinAnalyzerRegistry {
+		if msg := spec.detect(text); msg != "" {
+			checks = append(checks, lineCheck{
+				severity: spec.Severity,
+				category: spec.Category,
+				message:  msg,
+			})
+		}
 	}
 	return checks
 }

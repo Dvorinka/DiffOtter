@@ -11,7 +11,12 @@ import (
 
 // Version can be overridden at build time with -ldflags
 // "-X github.com/Dvorinka/DiffOtter/internal/cli.Version=<version>".
-var Version = "0.1.0-dev"
+var Version = "0.7.0"
+
+// BuildSHA can be overridden at build time with -ldflags
+// "-X github.com/Dvorinka/DiffOtter/internal/cli.BuildSHA=<sha>". It is
+// recorded in pilot ledger and export rows so a run is reproducible.
+var BuildSHA = "unknown"
 
 func printVersionUsage(w io.Writer) {
 	write(w,
