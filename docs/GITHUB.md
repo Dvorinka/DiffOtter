@@ -27,9 +27,28 @@ Start with GitHub.com and repository selection. Test missing write scopes, org a
 
 Treat the event as a trigger to fetch the current authoritative state. Store delivery and queue intent durably before acknowledging. Run jobs with bounded retries and backoff. Keep immutable review inputs. Track job completion, coverage, verdict and GitHub delivery as different facts. [Webhook delivery best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)
 
-The standard-library `internal/github` package currently implements signed delivery verification and bounded payload reading (`X-Hub-Signature-256` HMAC-SHA256, required event and delivery headers, JSON object payload, 10 MiB default cap), a `net/http` handler that calls a `DeliveryStore` and acknowledges only after `Record` succeeds (202 accepted, 200 duplicate, 401/400/413 for rejected requests, 503 when persistence fails), a durable `FileStore` that atomically writes one private JSON file per delivery, deduplicates by delivery ID across restarts, and lists stored deliveries in deterministic order with explicit errors on corrupt entries, normalized pull request and installation event parsers with lifecycle predicates (`ShouldAutoReview`, `ShouldCancelWork`), and delivery planning (`PlanDelivery`) that classifies each verified delivery into `review`, `ignore`, or `cancel`. `diffotter webhook serve` runs the ingress locally with `DIFFOTTER_GITHUB_WEBHOOK_SECRET`, binding `127.0.0.1:8787` by default and shutting down gracefully. `diffotter worker (--store <dir> | --dsn <dsn>)` reads stored deliveries (file store or Postgres) and classifies each one, with no GitHub API calls; `webhook serve` accepts the same `--store`/`--dsn` choice and acknowledges only after the delivery row is persisted. GitHub App onboarding and the review inbox remain unimplemented.
+## Current shadow implementation
 
-## Publishing behavior
+| Stage | Implemented behavior | Boundary to finish |
+| --- | --- | --- |
+| Ingress | HMAC over the raw body, 10 MiB default cap, durable recording before 202 or 200 duplicate. Store failure returns 503. Default loopback listener with graceful shutdown | Managed HTTPS and operational health go through the deployment gate |
+| Plan | `opened`, `reopened`, `ready_for_review`, and `synchronize` review open non-draft PRs. `issue_comment` (`created`) dispatches authorized non-bot `/diffotter review\|rerun` and `@diffotter review\|rerun` commands on open PRs. Installation `created` registers listed repositories. `deleted` and `suspend` cancel pending runs for repositories listed in the delivery. `installation_repositories` and `repository` events reconcile additions, removals, renames, and deletes | Live-installation validation of edge transitions remains in the pilot gate |
+| Authorize reads | App JWT exchange via standard-library signing and per-installation token reuse. Static token fallback for local experiments. GitHub API override is operator-controlled. Bounded 3-attempt retry on transient 429/5xx responses with `Retry-After` | Verify live rate-limit headers against a real installation |
+| Fetch and review | Worker compares live base/head to payload, skips closed/draft PRs, persists PR title/author/branches/URL, applies approved `learned_rules`, and fetches PR files in pages of 100 under its byte cap. The client normalizes GitHub's hunk-only `patch` fields into a unified diff using the reported filename, status and `previous_filename` (additions and removals get a `/dev/null` side; renames/copies carry both paths), then re-checks base/head/open/draft after the last page and fails closed on any change. Continuous mode runs via `worker --watch` | The endpoint caps its total result at 3,000 files. Validate live response shapes against a real installation (R02-06). [List pull request files](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files) |
+| Inspect & gate | `GET /v1/deliveries` exposes redacted webhook delivery status (never raw payload bodies) in the Installations UI alongside a copyable least-privilege GitHub App manifest and per-repo publish toggle (`PATCH /v1/repos/{owner}/{repo}`). `POST /v1/runs/{runId}/publish` enforces all 4 gates (`DIFFOTTER_PUBLISH_ENABLED`, `repositories.publish_enabled`, App write scopes, complete matched snapshot) and fails closed with `409` in shadow mode | Live publish remains disabled until R02-06/R04-02 pilot promotion |
+
+The worker is a batch pass over stored deliveries. Receipt dedupe, execution retries, freshness, and permission revocation have distinct acceptance tests. See [CLI](CLI.md#webhook-worker), [Operations](OPERATIONS.md), and the [0.2 execution queue](ROADMAP.md#02-execution-queue).
+
+## Manual sandbox setup
+
+Start with the [local synthetic replay](OPERATIONS.md#run-a-shadow-smoke-without-github-or-a-model). For an approved live trial:
+
+1. Register a GitHub App on a controlled account and set its webhook URL to the HTTPS ingress for `/v1/hooks/github`. Configure a dedicated secret. Give Pull requests read and required Metadata access, and subscribe to pull request deliveries. Request Contents read only when a planned capture path requires it. Keep write scopes disabled. [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app) · [Pull request API permissions](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files)
+2. Install on only the authorized sandbox repository. Configure the listener secret and worker App ID/key through the local secret mechanism in [Operations](OPERATIONS.md#egress-and-operator-configuration). [Install your GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)
+3. Open an approved synthetic PR and inspect GitHub delivery status, then run one Postgres worker pass and inspect snapshots and installations. Compare the exact reviewed commits and coverage to the PR. Record incomplete or failed cases with reasons.
+4. Redeliver and replay the same event, then test a new head and removed access as allowed by the pilot. Record actual behavior against the roadmap gates. Leave Mira as the repository's publisher.
+
+## Planned publishing behavior
 
 Use one concise summary listing actionable issues, important skipped scope, and coverage with a deep link. Include a small and configurable number of inline comments. Link to evidence before offering a remediation. Failures with no findings, approved suppressions, and successful clean reviews have different explanations.
 
@@ -37,7 +56,7 @@ Checks and comments are scoped to the reviewed SHA. Validate line ranges on the 
 
 A manual rerun, pause, or resume is one action on an eligible repo. Later, add GitHub comment commands with actor authorization, predictable replies and no self-triggering. Prior findings carry forward only when evidence maps to the new revision. Open discussion status remains visible when an anchor has become obsolete.
 
-## Pilot acceptance
+## Pilot and publication acceptance
 
 1. A maintainer can install on a chosen sandbox repo, understand permissions, and verify one successful shadow review from a fresh setup.
 2. Captured fixtures cover deduplication, partial fetches, draft transitions, fork access, blocked installs, force-pushes, API rate limits, timeouts and permission withdrawal.

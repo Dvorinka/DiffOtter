@@ -11,3 +11,5 @@
 **DiffOtter is the selected name.** Use `diffotter` for the CLI and project slug. The owner selected the name on December 20, 2026.
 
 An initial exact-name search on December 20, 2026 found no exact public GitHub repository names or packages with these spellings on npm or PyPI. Those checks do not determine trademark rights, domain availability, or namespace ownership. Rerun availability checks before public release. OtterWise and OtterSight already operate in related developer-tool categories. [GitHub repository search](https://github.com/search?q=diffotter&type=repositories), [npm search](https://registry.npmjs.org/-/v1/search?text=diffotter), [PyPI search](https://pypi.org/search/?q=diffotter), [OtterWise](https://getotterwise.com/docs), [OtterSight](https://github.com/Ottersight/ottersight-cli)
+
+The [asset kit](../assets/README.md) contains approved artwork. See the [project map](PROJECT_MAP.md) for executable and package names.

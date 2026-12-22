@@ -1,6 +1,6 @@
 # CLI specification
 
-The CLI should be useful from an ordinary checkout before a GitHub App is installed. `diff`, local `review` modes (including SARIF output), `config validate`, `doctor`, and `version` are implemented. Server-backed commands (`review --pr` and `status`) remain proposed.
+Local Git review and shadow inspection use the same binary. Use `diffotter help` to enumerate commands and the examples below for their contracts. [Build and setup](OPERATIONS.md) · [Project map](PROJECT_MAP.md)
 
 ## Commands and scopes
 
@@ -9,17 +9,23 @@ The CLI should be useful from an ordinary checkout before a GitHub App is instal
 | `diffotter diff` | Write a unified diff of unstaged tracked changes to stdout. Return success with empty stdout when there are no changes |
 | `diffotter diff --staged` | Read the index against HEAD, including staged new files. Handle the unborn branch explicitly |
 | `diffotter diff --base main` | Compare committed HEAD to its merge base with the validated local ref. State what is included and how to fetch a missing base ref |
-| `diffotter review --working-tree` | Review a bounded, coherent capture of the working-tree changes and matching source context. Mark the result stale if the files change before review finishes |
+| `diffotter review --working-tree` | Review tracked unstaged changes. A change detected during capture makes the snapshot incomplete |
 | `diffotter review --staged` | Read the index consistently and use the indexed version of changed files for evidence |
 | `diffotter review --base main` | Read committed source at HEAD and use the same merge-base semantics as `diff` |
-| `diffotter review --pr URL` | Submit a review of a scoped repository via the configured DiffOtter instance, returning base/head and run ID. Publishing is a separate authorized operation |
-| `diffotter status RUN_ID` | Read run state and delivery diagnostics from the configured instance |
-| `diffotter doctor` | Identify missing Git/provider configuration and connectivity issues, with opt-in online checks and redacted diagnostics. Implemented for local Git, worktree, policy, and provider configuration with text and JSON reports |
+| `diffotter review --pr URL` (planned) | Submit a review of a scoped repository via the configured DiffOtter instance, returning base/head and run ID. Publishing is a separate authorized operation |
+| `diffotter status <run-id> (--dsn <dsn> \| --api-url <url>)` | Inspect one run's state, verdict, policy source, usage, coverage, and findings from Postgres or a running API (`--format text\|json`) |
+| `diffotter migrate --dsn <dsn>` | Apply embedded Postgres migrations (`0001..0009`) using the `diffotter_schema_migrations` ledger, auto-baselining pre-migrated raw-SQL schemas. Idempotent |
+| `diffotter retention prune --dsn <dsn> [--older-than 30d] [--apply]` | Report or prune old terminal deliveries and superseded/canceled patch bytes while preserving metadata, findings, and audit history. Dry-run by default |
+| `diffotter api serve (--dsn <dsn> \| --demo \| --local) [--auto-migrate]` | Serve the authenticated workspace API (gzip enabled, constant-time bearer compare) and embedded React Review Desk web UI with graceful SIGINT/SIGTERM shutdown |
+| `diffotter ui [--demo \| --local \| --dsn <dsn>]` | Convenience alias for `api serve` defaulting to `--local` capture of the current Git checkout |
+| `diffotter pilot (pair \| compare \| annotate)` | Group, compare, and annotate JSONL evaluation ledgers produced by `diffotter eval --ledger` |
+| `diffotter doctor [--dsn <dsn>]` | Identify missing Git/provider configuration and connectivity issues, with opt-in online checks, redacted diagnostics, and Postgres migration/queue health when `--dsn` is provided |
 | `diffotter eval --manifest <path>` | Run an offline evaluation manifest of pinned local Git cases and report matched, missed, unexpected, and errored cases |
-| `diffotter webhook serve` | Run the GitHub webhook ingress endpoint (`POST /v1/hooks/github`), verifying signatures and recording deliveries durably before acknowledgement. No GitHub API calls or writes |
-| `diffotter worker (--store <dir> \| --dsn <dsn>)` | Read stored GitHub webhook deliveries from `--store` or Postgres (`--dsn`) and classify each into a review, ignore, or cancel action. Prints one line per delivery and a summary. No GitHub API calls or writes |
+| `diffotter webhook serve [--auto-migrate]` | Run the GitHub webhook ingress endpoint (`POST /v1/hooks/github`), verifying signatures and recording deliveries durably before acknowledgement. No GitHub API calls or writes |
+| `diffotter worker (--store <dir> \| --dsn <dsn>) [--watch] [--poll-interval <d>] [--auto-migrate]` | Classify stored deliveries (`pull_request`, `issue_comment`, `installation`, `installation_repositories`, `repository`). Postgres mode persists shadow state and PR metadata, dispatches authorized `/diffotter review\|rerun` commands, applies approved learned rules, cancels pending PR runs on `closed`/`converted_to_draft`, reconciles repo changes, persists provider token usage/cost, and supports continuous `--watch` polling until SIGINT/SIGTERM. No GitHub writes |
 | `diffotter snapshots --dsn <dsn>` | List snapshots stored by `worker --dsn` with completeness, incomplete reasons, latest run state, and latest-vs-historical marking per pull request. Read-only |
 | `diffotter installations --dsn <dsn>` | List GitHub App installations registered in the shadow workspace with repositories, selection, delivery event counts, last event, and snapshot/run counts. Read-only |
+| `diffotter init [--output <path>] [--preset standard\|strict] [--fail-on <sev>] [--force]` | Create and validate a starter v1 `.diffotter.json` policy file (`standard` sets `failOn: warning`, `strict` sets `failOn: info`). Refuses overwrite without `--force` |
 | `diffotter config validate` | Validate policy, report effective precedence with sources, and explain unrecognized or disallowed keys. Implemented for `.diffotter.json` or `--config <path>` with text and JSON reports |
 | `diffotter version` | Report the binary version and supported result schema versions |
 
@@ -27,7 +33,7 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 
 ## Local implementation
 
-`diffotter diff`, `diffotter review` (working-tree, staged, and base scopes, with text, JSON, Markdown, and SARIF output), `diffotter config validate`, `diffotter doctor`, `diffotter eval`, `diffotter webhook serve`, `diffotter worker`, `diffotter snapshots`, `diffotter installations`, and `diffotter version` are implemented. `review --pr` and `status` remain proposed.
+`diffotter review` also supports `--mira` (`--mira-command`, `--mira-timeout`) to run the read-only local Mira adapter (mutually exclusive with `--model`), stripping GitHub/forge credentials from the child environment.
 
 - `diff` captures unstaged tracked changes; `--staged` captures the index against HEAD, including staged new files on an unborn branch; `--base <ref>` captures committed HEAD against its merge base with the locally resolved ref. `--staged` and `--base` are mutually exclusive. Path filters follow `--` and are passed to Git as pathspec arguments without a shell.
 - The snapshot model records source, mode, repository root, base and head commits, a SHA-256 patch digest, completeness, incomplete reasons, and per-file status and line counts. Working tree and staged snapshots on an unborn branch use the empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904` as base and leave head empty.
@@ -42,11 +48,58 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 `diffotter review [--working-tree | --staged | --base <ref>] [options] [-- <path>...]` captures the same coherent, read-only snapshot as `diff` and writes one schema version 1 result to stdout. With no selector it reviews tracked unstaged changes and reports `working_tree` in the result.
 
 - The three selectors are mutually exclusive. `--working-tree` selects the default scope explicitly and rejects `=false`; `--base` requires a non-empty local ref and uses merge-base semantics; missing refs fail with exit 2 and a fetch hint. Path filters follow `--` and are passed to Git without a shell. Untracked files are excluded unless staged.
-- The local engine always runs deterministic checks over added lines in the parsed patch. An added line starting with `<<<<<<<`, `|||||||`, or `>>>>>>>` followed by end-of-line or a space is a merge-conflict `error`. A line containing a private-key boundary (`-----BEGIN ... PRIVATE KEY-----`) or a high-confidence credential literal (GitHub, AWS access key ID, Google API key, Slack token, Stripe live secret key, or common `sk-` API key forms) is a secret `error`. Findings use deterministic `local_` IDs and evidence on the new side at the exact added line. These checks are heuristics over added lines only; they do not inspect old/context lines or files outside the patch.
+- The local engine always runs deterministic checks over added lines in the parsed patch (22 built-in analyzers registered in `engine.BuiltinAnalyzers()` across line regex, Go stdlib AST, GitHub Actions workflows, Dockerfiles, SQL up migrations, JS/TS injection sinks, Python security/bare-except, and HTTP CORS wildcard+credentials). Findings use deterministic `local_` IDs and evidence on the new side anchored strictly to exact added lines visible in parsed hunks. Provider token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) is captured into `result.Usage` and persisted when reported; omitted usage stays explicitly unknown (`usageKnown: false`).
 - Coverage counts every snapshot file as seen and as analyzed unless the snapshot marks it binary or skipped. Binary or skipped files appear in `coverage.skipped` with their snapshot reason. An incomplete capture skips all checks and provider calls, marks every captured file skipped with reason `snapshot_incomplete`, sets `state: incomplete` and `verdict: unknown`, and records the capture reasons.
 - A completed run with no `warning` or `error` findings has verdict `clean`; an `info` finding alone stays `clean`. Any `warning` or `error` finding yields verdict `needs_attention`. Non-completed results always have verdict `unknown` and non-empty `incompleteReasons`.
 - Run IDs are deterministic `run_` plus 16 hex characters derived from the policy revision, per-run provider budgets (`--max-patch-bytes`, `--max-findings`), snapshot identity (source, mode, base, head, unborn flag, patch digest), and provider identity. The provider identity hashes the provider type, model name, and endpoint, never the API key. Identical inputs and budgets produce the same run ID.
 - Findings are deduplicated and sorted by severity (`error`, `warning`, `info`), then first evidence path, side, start line, end line, and finding ID. The built-in policy revision is `local-review-v1`; with a policy file it becomes `local-review-v1+policy_<16 hex>` derived from the policy content.
+
+### Review provider and output
+
+By default review is offline and silent on stderr. An explicit OpenAI-compatible provider is enabled only when `--model <name>` is non-empty:
+
+| Option or variable | Behavior |
+| --- | --- |
+| `--model <name>` | Opt in to a local review provider request with this model name. `--model=` is invalid |
+| `--mira` | Run the local Mira review adapter instead of an OpenAI-compatible provider. Mutually exclusive with `--model`. `--mira` requires `--dsn` in worker mode |
+| `--mira-command <cmd>` | Mira review command (default: `mira review`) |
+| `--mira-timeout <duration>` | Mira command timeout, default `60s`. Must be positive |
+| `--provider-url <url>` | Full chat completions endpoint. Falls back to `DIFFOTTER_PROVIDER_URL`. An endpoint flag without `--model` is invalid; an ambient env endpoint alone does not enable a provider |
+| `DIFFOTTER_PROVIDER_API_KEY` | Optional bearer token. Sent only as `Authorization: Bearer ...`; never printed, stored in the result, or included in the run ID |
+| `--provider-timeout <duration>` | Request timeout, default `60s`. Must be positive |
+| `--max-patch-bytes <n>` | Per-run provider patch input budget in bytes, default `131072` (128 KiB). Must be positive. Applies to the UTF-8 patch check and the pre-send egress notice |
+| `--max-findings <n>` | Per-run accepted provider finding budget, default `50`. Must be positive. Findings over the budget are ignored and the result becomes `incomplete` |
+
+Provider requests are bounded and explicit:
+
+- The endpoint must be a full URL with a host, without userinfo, query, fragment, or opaque parts. It must use `https`, or `http` only when the host is `localhost` or a loopback IP. Redirects are never followed. The request is a `POST` with `Content-Type: application/json`, a single non-streaming chat completion (`temperature: 0`, `stream: false`), a fixed system prompt that treats patch content as untrusted repository data, and a user message containing snapshot identifiers and the unified patch between explicit markers.
+- Before sending, stderr receives one notice naming the endpoint, model, whether an API key is attached, and the patch byte count. Request bodies, response bodies, and the API key are never written to stderr.
+- Provider input is capped at `--max-patch-bytes` (default 128 KiB) of UTF-8 patch text. If the snapshot patch exceeds the budget or is not valid UTF-8, no request is made; deterministic findings are retained and the result becomes `incomplete` with a reason naming the limit.
+- Responses are capped at 2 MiB. The response envelope must be JSON with at least one choice and a message `content` that is a single JSON object (optionally wrapped in a plain or `json` code fence) with a non-null `findings` array. Unsupported severity, missing category or message, malformed JSON, a missing or null findings field, an HTTP error status, a network error, a timeout, or an oversized response fails the run: `state: failed`, `verdict: unknown`, an explicit reason that does not echo the response body, and exit 3. Provider failure never reads as approval.
+- Accepted severities are `info`, `warning`, and `error`. At most `--max-findings` (default 50) provider findings are accepted; additional findings are ignored and the result becomes `incomplete` with a limit reason. Candidates with no evidence or with any anchor that cannot be resolved are dropped; if any candidate is dropped, the result becomes `incomplete` with the dropped count and affected paths. Duplicate candidates and deterministic duplicates are deduplicated. Accepted provider findings receive deterministic `provider_` IDs.
+- An evidence anchor is accepted only when the path exists on the named side in the captured snapshot, the file is neither skipped nor binary, and `startLine..endLine` lies wholly inside a visible hunk range on that side. New-side paths exclude deleted files; old-side paths exclude added files and use the old path for renames. Anchors are validated by DiffOtter, not trusted from the provider. Provider findings do not change coverage counts.
+
+Output and exit codes for `review`:
+
+- `--format text` (default), `json`, `markdown`, `sarif`, or `prompt`. `text` prints the run ID, state, verdict, snapshot identity, patch digest, policy revision, publication state, coverage and skipped files, findings with exact anchors, any suppressed findings with their reason, and any reasons. `markdown` renders the same information with escaped text. `prompt` emits a prompt-injection-safe remediation brief (`# DiffOtter Remediation Brief`) with quoted code context and instructions treating repository text as untrusted data. `json` emits the validated schema version 1 result with two-space indentation and a trailing newline. `sarif` emits a SARIF 2.1.0 log with a single run: the tool driver is `DiffOtter` with the binary version, one rule per finding category (first-finding order, level set to the highest severity in that category), one result per finding (`ruleId` = category, level `error`/`warning`/`note` for `error`/`warning`/`info`, message text, one physical location per evidence anchor with a percent-encoded relative URI, `startLine`/`endLine`, and `properties.diffotterSide` = `new` or `old`), and a partial fingerprint `diffotterFinding/v1` holding the finding ID. Suppressed findings are emitted as results with `suppressions` (`kind: "external"`, `justification` = reason). A non-completed result sets `invocations[0].executionSuccessful` to false and lists each reason as an `error` tool execution notification; findings already anchored are still emitted. Only the selected format is written to stdout.
+- `--fail-on none` (default, or the policy `failOn` when no flag is given), `info`, `warning`, or `error`. Exit 0 means the run completed below the threshold, including clean runs and completed runs with findings below `--fail-on`. Exit 1 means the run completed and at least one active finding meets or exceeds the threshold. Non-completed results always exit 3 regardless of threshold. Exit 2 means invalid flags, invalid policy or provider configuration, conflicting selectors, missing/invalid base ref, or another input/environment error from snapshot capture. Exit 3 also covers incomplete captures, failed providers, incomplete results, and stdout write failures.
+- Review always produces a result for capture or provider failures that occur after argument and provider configuration validation, except when snapshot capture itself fails (which exits 2 for input errors or 3 for Git failures). With `--format json`, stdout stays parsable schema version 1 in those cases.
+
+Local limitations:
+
+| Area | Behavior |
+| --- | --- |
+| Untracked files | Excluded from every mode. Stage new files and use `--staged` to include them |
+| Binary files | Patch contains `Binary files ... differ`. Snapshot metadata marks the file skipped with reason `binary`; review reports it in `coverage.skipped` and never accepts evidence on it |
+| Submodules | Submodule working trees are not traversed. The diff reports gitlink pointer changes and dirty markers from Git |
+| Renames and copies | Git rename detection is enabled at the default threshold; a heavily modified move may appear as a delete plus an add |
+| Initial commit and unborn HEAD | `diff` and `diff --staged` compare against the empty tree. `--base` rejects an unborn HEAD with exit 2 |
+| Missing base and shallow clones | `--base` validates only local refs and fails with a fetch hint when the ref or merge base is absent. Fetch enough history for the merge base |
+| Detached HEAD | Supported. Snapshot head and base are commit IDs; branch names are not recorded |
+| Sparse working trees | No special handling; scope is whatever Git compares in the current checkout |
+| Subdirectory | Running from a subdirectory still covers the whole checkout. Path filters are interpreted by Git relative to the current directory; snapshot paths and patch paths stay repository-relative |
+| Large patches | Buffered in memory with no configurable cap for `diff` or deterministic review; provider input is capped by `--max-patch-bytes` (default 128 KiB). Mid-capture edits mark the snapshot incomplete |
+| CRLF and encodings | Bytes and CRLF line endings are preserved; Git attributes still apply to line-ending normalization |
 
 ### Policy file and suppressions
 
@@ -74,13 +127,13 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 
 ### Doctor
 
-`diffotter doctor [--online] [--config <path>] [--format text|json]` runs local diagnostics and writes a report to stdout. Offline by default. Checks are `git` (presence and version), `worktree` (repository root), `policy` (loads the same policy as `review`; invalid policy is a failed check with every problem listed), and `provider` (whether `DIFFOTTER_PROVIDER_URL` is set and valid, with `DIFFOTTER_PROVIDER_API_KEY` reported only as attached or not attached; the key value is never printed). Text output is one `[ok|warn|fail] name: detail` line per check followed by `result: healthy` or `result: problems found`. JSON emits `healthy`, `policyRevision`, and `checks` with `name`, `status`, and `detail`.
+`diffotter doctor [--dsn <dsn>] [--online] [--config <path>] [--format text|json]` runs local diagnostics and writes a report to stdout. Offline by default. Checks are `git` (presence and version), `worktree` (repository root), `policy` (loads the same policy as `review`; invalid policy is a failed check with every problem listed), `provider` (whether `DIFFOTTER_PROVIDER_URL` is set and valid, with `DIFFOTTER_PROVIDER_API_KEY` reported only as attached or not attached; the key value is never printed), and `database` (when `--dsn` is provided: connectivity, applied migration count, and pending/claimed/dead delivery counts). Text output is one `[ok|warn|fail] name: detail` line per check followed by `result: healthy` or `result: problems found`. JSON emits `healthy`, `policyRevision`, and `checks` with `name`, `status`, and `detail`.
 
 `--online` adds an `online` check that dials the configured provider host (TLS handshake for HTTPS, plain TCP otherwise) with a 5 second timeout. It sends no HTTP request, headers, or credentials; success reports `reachable at <host>:<port> (no request sent)`. Without a valid configured provider it records a `warn` check instead of dialing. Exit 0 means no check failed (warnings allowed); exit 1 means at least one check failed; exit 2 means invalid input.
 
 ### Offline evaluation
 
-`diffotter eval --manifest <path> [--config <path>] [--format text|json]` runs the local deterministic engine over a pinned JSON manifest and compares each case with its expected result. The manifest is capped at 1 MiB, rejects unknown keys and trailing data, and requires `schemaVersion: 1` and at least one case:
+`diffotter eval --manifest <path> [--config <path>] [--format text|json]` runs the local deterministic engine using a JSON manifest and compares each case with its expected result. The manifest is capped at 1 MiB, rejects unknown keys and trailing data, and requires `schemaVersion: 1` and at least one case:
 
 ```json
 {
@@ -97,7 +150,7 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
         "state": "completed",
         "verdict": "needs_attention",
         "findings": [
-          {"severity": "error", "category": "merge-conflict", "path": "a.txt", "side": "new", "startLine": 2}
+          {"severity": "error", "category": "merge-conflict", "path": "src/a.txt", "side": "new", "startLine": 2}
         ]
       }
     }
@@ -108,50 +161,8 @@ Require mutually exclusive selectors. Default `review` to the unstaged tracked s
 - `id` is required and unique; `repo` is required and resolved relative to the manifest directory (or used as-is when absolute). `mode` is `working-tree` (default), `staged`, or `base`; `base` is required only for `base` mode. `paths` optionally restricts the snapshot scope.
 - `expect.state` defaults to `completed` and accepts `completed`, `incomplete`, or `failed`. `expect.verdict` is checked only when present (`clean`, `needs_attention`, or `unknown`). Each expected finding requires `severity`, `category`, `path`, and `startLine` (>= 1); `side` defaults to `new` (`new` or `old`), `endLine` defaults to `startLine`, and `message` optionally requires an exact message match. Findings match when severity, category, optional message, and one evidence anchor agree; expected findings are matched one-to-one against active findings.
 - Without `--config`, a `.diffotter.json` at the case repository root is discovered and applied. An explicit `--config` policy replaces discovery for every case. Policy validation failures are input errors.
-- Each case captures a real snapshot with the same Git capture rules as `review` and runs the deterministic engine offline (no provider). Cases report `pass`, `fail` (state/verdict mismatch, missing expected finding, or unexpected active finding), or `error` (capture or policy failure). Differences list explicit state, verdict, missing, and unexpected messages.
+- Pin the checkout and any referenced base separately for repeatability. Each case captures a real snapshot with the same Git capture rules as `review` and runs the deterministic engine offline (no provider). Cases report `pass`, `fail` (state/verdict mismatch, missing expected finding, or unexpected active finding), or `error` (capture or policy failure). Differences list explicit state, verdict, missing, and unexpected messages.
 - Text output prints the manifest name, case and finding totals, each case status with differences, and `result: passed` or `result: failed`. JSON emits `schemaVersion`, `name`, `ok`, `summary` (`cases`, `passed`, `failed`, `errors`, `matched`, `missed`, `unexpected`), and `cases` with `id`, `status`, `runId`, `state`, `verdict`, `matched`, `missed`, `unexpected`, and `differences`. Exit 0 means every case passed; exit 1 means at least one case failed or errored; exit 2 means invalid input, manifest, or policy.
-
-By default review is offline and silent on stderr. An explicit OpenAI-compatible provider is enabled only when `--model <name>` is non-empty:
-
-| Option or variable | Behavior |
-| --- | --- |
-| `--model <name>` | Opt in to a provider request with this model name. This is the only switch that enables network egress. `--model=` is invalid |
-| `--provider-url <url>` | Full chat completions endpoint. Falls back to `DIFFOTTER_PROVIDER_URL`. An endpoint flag without `--model` is invalid; an ambient env endpoint alone does not enable a provider |
-| `DIFFOTTER_PROVIDER_API_KEY` | Optional bearer token. Sent only as `Authorization: Bearer ...`; never printed, stored in the result, or included in the run ID |
-| `--provider-timeout <duration>` | Request timeout, default `60s`. Must be positive |
-| `--max-patch-bytes <n>` | Per-run provider patch input budget in bytes, default `131072` (128 KiB). Must be positive. Applies to the UTF-8 patch check and the pre-send egress notice |
-| `--max-findings <n>` | Per-run accepted provider finding budget, default `50`. Must be positive. Findings over the budget are ignored and the result becomes `incomplete` |
-
-Provider requests are bounded and explicit:
-
-- The endpoint must be a full URL with a host, without userinfo, query, fragment, or opaque parts. It must use `https`, or `http` only when the host is `localhost` or a loopback IP. Redirects are never followed. The request is a `POST` with `Content-Type: application/json`, a single non-streaming chat completion (`temperature: 0`, `stream: false`), a fixed system prompt that treats patch content as untrusted repository data, and a user message containing snapshot identifiers and the unified patch between explicit markers.
-- Before sending, stderr receives one notice naming the endpoint, model, whether an API key is attached, and the patch byte count. Request bodies, response bodies, and the API key are never written to stderr.
-- Provider input is capped at `--max-patch-bytes` (default 128 KiB) of UTF-8 patch text. If the snapshot patch exceeds the budget or is not valid UTF-8, no request is made; deterministic findings are retained and the result becomes `incomplete` with a reason naming the limit.
-- Responses are capped at 2 MiB. The response envelope must be JSON with at least one choice and a message `content` that is a single JSON object (optionally wrapped in a plain or `json` code fence) with a non-null `findings` array. Unsupported severity, missing category or message, malformed JSON, a missing or null findings field, an HTTP error status, a network error, a timeout, or an oversized response fails the run: `state: failed`, `verdict: unknown`, an explicit reason that does not echo the response body, and exit 3. Provider failure never reads as approval.
-- Accepted severities are `info`, `warning`, and `error`. At most `--max-findings` (default 50) provider findings are accepted; additional findings are ignored and the result becomes `incomplete` with a limit reason. Candidates with no evidence or with any anchor that cannot be resolved are dropped; if any candidate is dropped, the result becomes `incomplete` with the dropped count and affected paths. Duplicate candidates and deterministic duplicates are deduplicated. Accepted provider findings receive deterministic `provider_` IDs.
-- An evidence anchor is accepted only when the path exists on the named side in the captured snapshot, the file is neither skipped nor binary, and `startLine..endLine` lies wholly inside a visible hunk range on that side. New-side paths exclude deleted files; old-side paths exclude added files and use the old path for renames. Anchors are validated by DiffOtter, not trusted from the provider. Provider findings do not change coverage counts.
-
-Output and exit codes for `review`:
-
-- `--format text` (default), `json`, `markdown`, or `sarif`. `text` prints the run ID, state, verdict, snapshot identity, patch digest, policy revision, publication state, coverage and skipped files, findings with exact anchors, any suppressed findings with their reason, and any reasons. `markdown` renders the same information with escaped text. `json` emits the validated schema version 1 result with two-space indentation and a trailing newline. `sarif` emits a SARIF 2.1.0 log with a single run: the tool driver is `DiffOtter` with the binary version, one rule per finding category (first-finding order, level set to the highest severity in that category), one result per finding (`ruleId` = category, level `error`/`warning`/`note` for `error`/`warning`/`info`, message text, one physical location per evidence anchor with a percent-encoded relative URI, `startLine`/`endLine`, and `properties.diffotterSide` = `new` or `old`), and a partial fingerprint `diffotterFinding/v1` holding the finding ID. Suppressed findings are emitted as results with `suppressions` (`kind: "external"`, `justification` = reason). A non-completed result sets `invocations[0].executionSuccessful` to false and lists each reason as an `error` tool execution notification; findings already anchored are still emitted. Only the selected format is written to stdout.
-- `--fail-on none` (default, or the policy `failOn` when no flag is given), `info`, `warning`, or `error`. Exit 0 means the run completed below the threshold, including clean runs and completed runs with findings below `--fail-on`. Exit 1 means the run completed and at least one active finding meets or exceeds the threshold. Non-completed results always exit 3 regardless of threshold. Exit 2 means invalid flags, invalid policy or provider configuration, conflicting selectors, missing/invalid base ref, or another input/environment error from snapshot capture. Exit 3 also covers incomplete captures, failed providers, incomplete results, and stdout write failures.
-- Review always produces a result for capture or provider failures that occur after argument and provider configuration validation, except when snapshot capture itself fails (which exits 2 for input errors or 3 for Git failures). With `--format json`, stdout stays parsable schema version 1 in those cases.
-
-Local limitations:
-
-| Area | Behavior |
-| --- | --- |
-| Untracked files | Excluded from every mode. Stage new files and use `--staged` to include them |
-| Binary files | Patch contains `Binary files ... differ`. Snapshot metadata marks the file skipped with reason `binary`; review reports it in `coverage.skipped` and never accepts evidence on it |
-| Submodules | Submodule working trees are not traversed. The diff reports gitlink pointer changes and dirty markers from Git |
-| Renames and copies | Git rename detection is enabled at the default threshold; a heavily modified move may appear as a delete plus an add |
-| Initial commit and unborn HEAD | `diff` and `diff --staged` compare against the empty tree. `--base` rejects an unborn HEAD with exit 2 |
-| Missing base and shallow clones | `--base` validates only local refs and fails with a fetch hint when the ref or merge base is absent. Fetch enough history for the merge base |
-| Detached HEAD | Supported. Snapshot head and base are commit IDs; branch names are not recorded |
-| Sparse working trees | No special handling; scope is whatever Git compares in the current checkout |
-| Subdirectory | Running from a subdirectory still covers the whole checkout. Path filters are interpreted by Git relative to the current directory; snapshot paths and patch paths stay repository-relative |
-| Large patches | Buffered in memory with no configurable cap for `diff` or deterministic review; provider input is capped by `--max-patch-bytes` (default 128 KiB). Mid-capture edits mark the snapshot incomplete |
-| CRLF and encodings | Bytes and CRLF line endings are preserved; Git attributes still apply to line-ending normalization |
 
 ### Webhook ingress
 
@@ -161,33 +172,45 @@ Local limitations:
 - Requests require `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` (`sha256=<hex>` HMAC-SHA256 over the raw body). `Content-Type` must be `application/json` when present; a missing content type is accepted. The body is capped at `--max-bytes` (default 10 MiB) and must be a JSON object without trailing data.
 - Deliveries are recorded durably before acknowledgement: in `--store` as one private JSON file per delivery, keyed by the SHA-256 of the delivery ID, or in Postgres with `--dsn` as one row per delivery ID (the row is the pending processing intent). A new delivery returns `202 {"status":"accepted","deliveryId":"..."}`; a repeated delivery ID returns `200 {"status":"duplicate","deliveryId":"..."}` without a second record, including after a restart.
 - Rejections return JSON `{"error":...}` with `Cache-Control: no-store`: `401 unauthorized` for missing, malformed, or invalid signatures, `400 invalid_request` for invalid headers, content type, or payload, `413 payload_too_large` for oversized bodies, `503 delivery_not_recorded` when the store fails, and `500 internal_error` for missing server configuration. Nothing is acknowledged when recording fails. Responses never echo the secret, request body, or store error.
-- Startup and shutdown lines go to stderr and name the listen address, store directory, and max body bytes. SIGINT and SIGTERM trigger a graceful shutdown. Exit 0 means a clean shutdown, 1 a listen or serve failure, 2 invalid input or configuration.
+- The startup line goes to stderr and shows the listener, store directory or `postgres`, and body cap. Shutdown diagnostics go to stderr. SIGINT and SIGTERM trigger a graceful shutdown. Exit 0 means a clean shutdown, 1 a listen or serve failure, 2 invalid input or configuration.
 
 ### Webhook worker
 
-`diffotter worker (--store <dir> | --dsn <dsn>)` reads stored deliveries from `--store` (the same directory used by `webhook serve`) or from Postgres with `--dsn`, and classifies each one with `PlanDelivery`. It prints one line per delivery (`delivery <id> event=<event> action=<action> reason=<reason>`) followed by a summary line (`processed <n> deliveries: <r> review, <i> ignore, <c> cancel`). No GitHub API calls are made unless credentials are configured (see below), and then only read-only calls.
+`diffotter worker (--store <dir> | --dsn <dsn>) [--watch] [--poll-interval <d>] [--auto-migrate]` runs one batch over stored deliveries, or polls continuously until `SIGINT`/`SIGTERM` when `--watch` is set. It prints a line per successfully planned/applied delivery and a summary. Make one store choice.
 
-- Exactly one of `--store` (must be a directory) and `--dsn` is required. With `--dsn`, a `review` delivery also persists its workspace/repository row and a snapshot for the payload's base/head SHAs with a `pending` run, printed as `snapshot=<id> run=<id>`; repeating the delivery reuses the same snapshot/run, a newer head for the same pull request supersedes the stale pending run, a `cancel` delivery cancels pending runs for its repositories (printed as `canceled=<n>`), and an `installation` delivery registers its repositories (printed as `repositories=<n>`). Without GitHub credentials the snapshot is incomplete (reason `patch not fetched in shadow mode`). With credentials (`DIFFOTTER_GITHUB_TOKEN`, or `DIFFOTTER_GITHUB_APP_ID` plus `DIFFOTTER_GITHUB_APP_PRIVATE_KEY`/`_FILE`, API base overridable with `DIFFOTTER_GITHUB_API_URL`), the worker rechecks the pull request read-only: a moved head prints `stale=true` and creates nothing, a closed/draft pull request prints `current=<state>`, and a matching head fetches its patch (paginated, capped by `--max-patch-bytes`, default 10485760) into a complete snapshot whose digest is `sha256:` of the stored patch. Fetch failures leave an incomplete snapshot with the failure in its reason. A fetched patch is reviewed by the deterministic local engine in the same worker pass: findings are stored against the run and the run moves from `pending` to the result state/verdict (printed as `outcome=<state>/<verdict>`); re-running the worker does not re-execute a terminal run. `--model <name>` (or `DIFFOTTER_PROVIDER_MODEL`, requires `--dsn`) additionally sends fetched patches to the configured provider (`--provider-url` or `DIFFOTTER_PROVIDER_URL`, key from `DIFFOTTER_PROVIDER_API_KEY`, `--provider-timeout` default 60s) with a startup egress notice on stderr; the key is never printed.
-- Deliveries are listed in deterministic order by delivery ID; leftover temporary files are ignored.
-- Each delivery is classified into `review` (open non-draft `opened`/`reopened`/`ready_for_review`/`synchronize` pull requests), `ignore` (all other supported events), or `cancel` (`deleted`/`suspend` installations). Unsupported event names are ignored with an explicit reason.
-- A delivery that fails to plan is reported on stderr and counted as failed; processing continues for the remaining deliveries.
-- Exit 0 means every delivery was planned, 1 means at least one delivery failed to plan, 2 means invalid input or configuration.
+| Mode or input | Behavior |
+| --- | --- |
+| `--store <dir>` | Classify each stored file. Sort by delivery ID and ignore temporary files |
+| `--dsn <dsn>` | Read deliveries in storage time order. Review creates or reuses snapshot/run by repo, PR and base/head, persists PR metadata (`pr_title`, `pr_author`, `pr_url`, `base_ref`, `head_ref`), and applies approved `learned_rules`. Authorized non-bot `issue_comment` commands (`/diffotter review\|rerun` or `@diffotter review\|rerun`) trigger reruns on open PRs. New snapshots supersede older pending runs. Installation create/modify/unsuspend/delete/suspend reconcile repos and cancel pending runs |
+| `--watch` / `--poll-interval` | Keep claiming and draining deliveries continuously on `--poll-interval` (default `2s`) until `SIGINT`/`SIGTERM` |
+| `--auto-migrate` | Apply embedded Postgres migrations (`0001..0009`) before starting |
+| GitHub credential environment | With a configured App or token, Postgres mode rechecks live head and open/draft state. A mismatch emits `stale=true`, and closed/draft emits `current=<state>`. See [configuration](OPERATIONS.md#egress-and-operator-configuration) |
+| `--max-patch-bytes <n>` | GitHub patch fetch cap, default 10 MiB. The engine's default provider input budget is separate, 128 KiB |
+| `--model <name>` / `DIFFOTTER_PROVIDER_MODEL` | Requires `--dsn`. Enables the optional model on fetched patches. Default engine is deterministic |
+| `--policy <path>` | Requires `--dsn`. Loads a policy file for worker runs and records its source and revision on each run |
+| `--provider-url <url>`, `--provider-timeout <duration>` | Full endpoint or `DIFFOTTER_PROVIDER_URL`, default 60s timeout. Optional bearer key comes from `DIFFOTTER_PROVIDER_API_KEY` |
+
+The worker prints `action=review|ignore|cancel` and `reason`, with applicable snapshot/run IDs, cancellation count or repo count. Missing credentials and fetch errors initially produce an incomplete snapshot with a pending run. A later successful fetch can fill an incomplete snapshot. A nonempty complete patch goes through the engine and prints `outcome=<state>/<verdict>`. Terminal runs are not executed again, although the worker can still recheck and fetch. Current implementation limitations are in [GitHub](GITHUB.md#current-shadow-implementation).
+
+Exit 0 means the pass had no planning or apply errors. Fetch failure or an engine failure recorded as state can still yield exit 0. Exit 1 means delivery listing, planning or apply failed. Per-delivery failures are reported on stderr and the rest of the batch continues. Exit 2 means invalid input or setup, including opening the store.
 
 ### Snapshots
 
-`diffotter snapshots --dsn <dsn>` lists snapshots stored by `worker --dsn` in the `shadow` workspace, one line per snapshot followed by a summary (`processed <n> snapshots`). Each line shows the repository, pull request number, short head SHA, completeness, latest run state (`pending`, `superseded`, `canceled`, `incomplete`, `failed`, `completed`, or `none`), latest run finding count, incomplete reasons when present, and whether the snapshot is the latest head for its pull request (`latest=true`) or historical (`latest=false`), followed by the latest run's findings indented underneath with severity, category, first evidence anchor, suppression flag, and message. Exit 0 means listed, 1 means a store read failed, 2 means invalid input or configuration.
+`diffotter snapshots --dsn <dsn>` lists snapshots stored by `worker --dsn` in the `shadow` workspace, one line per snapshot followed by a summary (`processed <n> snapshots`). Each line shows the repository, pull request number, short head SHA, completeness, latest run state (`pending`, `superseded`, `canceled`, `incomplete`, `failed`, `completed`, or `none`), latest run finding count, incomplete reasons when present, and whether the snapshot is the newest stored revision for its pull request (`latest=true`) or historical (`latest=false`), followed by the latest run's findings indented underneath with severity, category, first evidence anchor, suppression flag, and message. Exit 0 means listed, 1 means a store read failed, 2 means invalid input or configuration.
 
-`diffotter installations --dsn <dsn>` lists installations registered in the `shadow` workspace, one line per installation followed by a summary (`processed <n> installations`). Each line shows the repository count and names, repository selection, stored delivery event count with the last event/action/time seen for that installation, snapshot count, and latest-run counts split into pending and terminal. Token scope and missing permissions are not shown because the shadow store does not record them. Exit codes match `snapshots`.
+### Installations
+
+`diffotter installations --dsn <dsn>` lists installations registered in the `shadow` workspace, one line per installation followed by a summary (`processed <n> installations`). Each line shows the repository count and names, repository selection, permission health (`metadata`, `contents`, `pull_requests`), stored delivery event count with the last event/action/time seen for that installation, snapshot count, and latest-run counts split into pending and terminal. Exit codes match `snapshots`.
 
 Review result validation, parser behavior, and machine-output invariants are in [Architecture](ARCHITECTURE.md#implemented-result-contract). The local review engine and provider boundary are also documented there.
 
-## User-facing and machine output
+## Output compatibility and future requirements
 
 - Support a compact terminal summary, JSON, Markdown, and SARIF for CI. Local review text, Markdown, and SARIF output list snapshot, coverage, findings, exact anchors, and reasons; duration, cost, and color are later additions. Keep a plain text mode.
 - Send only the requested format to stdout. Progress, diagnostics, and update information go to stderr. Respect noninteractive pipes, script-friendly timeouts, terminal cancellation, and an explicit quiet flag.
 - Return a result even when a review is incomplete, including why, what was skipped, and which attempts exhausted budget. Downstream scripts can distinguish an empty result from a failed or partial one.
 - Use one machine result schema across local and server modes, with a stable schema version and documented additive keys. Local `review` implements codes 0 complete below threshold, 1 complete with configured threshold reached, 2 invalid input/config, 3 incomplete or failed. `diff` uses normal success/failure codes independent of a review threshold.
-- Scope all egress. Offline `diff` and local deterministic review work without an account. Show, before first model use, the selected provider and what source it receives. Allow opt-in billing limits, request timeouts, and a local inference endpoint. Avoid ambient provider choice in CI.
+- Scope all egress. Offline `diff` and local deterministic review work without an account. Show, before first model use, the selected provider and what source it receives. Allow opt-in patch/finding limits, request timeouts, and a local or self-hosted open-weight inference endpoint (never paid cloud requirements). Avoid ambient provider choice in CI.
 
 ## Acceptance checks
 

@@ -56,3 +56,5 @@ Copy the contents of `web/` to a public folder and add the following to the page
 ```
 
 Set `start_url` and `scope` in the manifest to suit your app when using installable web app metadata. Keep the PNGs beside the manifest, or update the relative paths together. The maskable art fits inside the manifest safe area. [Web Application Manifest](https://www.w3.org/TR/appmanifest/#icon-masks), [Apple pinned tab masks](https://developer.apple.com/library/archive/documentation/AppleApplications/Reference/SafariWebContent/pinnedTabs/pinnedTabs.html)
+
+These assets are available for the source docs and future interface. See [Product](../docs/PRODUCT.md#visual-clarity-requirements) for interaction and accessibility requirements.
