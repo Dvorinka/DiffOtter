@@ -23,6 +23,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runConfig(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "setup":
+		return runSetup(args[1:], stdout, stderr)
 	case "eval":
 		return runEval(args[1:], stdout, stderr)
 	case "pilot":
@@ -78,6 +80,7 @@ func printUsage(w io.Writer) {
 		"  review   Review local changes and emit a versioned result",
 		"  config   Validate the local review policy",
 		"  doctor   Check local Git, policy, and provider setup",
+		"  setup    Verify provider, GitHub App, and database configuration end to end",
 		"  eval     Run an offline evaluation manifest of pinned local cases",
 		"  pilot    Pilot harness: pair eval ledgers by case",
 		"  webhook  Run the GitHub webhook ingress endpoint",
@@ -115,6 +118,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "doctor":
 		printDoctorUsage(stdout)
+		return 0
+	case "setup":
+		printSetupUsage(stdout)
 		return 0
 	case "eval":
 		printEvalUsage(stdout)
