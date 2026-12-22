@@ -57,10 +57,15 @@ services:
       - 0.0.0.0:8787
     ports:
       - "${DIFFOTTER_WEBHOOK_PORT:-8787}:8787"
+    # The image HEALTHCHECK targets the API on 8080; the webhook has no health route.
+    healthcheck:
+      test: ["NONE"]
 
   worker:
     build: .
     profiles: ["shadow"]
+    healthcheck:
+      test: ["NONE"]
     depends_on:
       postgres:
         condition: service_healthy

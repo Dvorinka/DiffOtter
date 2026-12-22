@@ -36,6 +36,8 @@ function appManifest(): string {
         metadata: "read",
         contents: "read",
         pull_requests: "read",
+        // Required by GitHub before it accepts the issue_comment event.
+        issues: "read",
       },
       default_events: [
         "pull_request",
@@ -334,7 +336,7 @@ export function InstallationsPage({
         >
           <div>
             <h2 className="text-[15px] font-semibold text-ink">GitHub App setup and manifest</h2>
-            <p className="text-[13px] text-ink-subtle">Least-privilege shadow permissions (read-only metadata, contents, pull requests).</p>
+            <p className="text-[13px] text-ink-subtle">Least-privilege shadow permissions (read-only metadata, contents, pull requests, issues for comment commands).</p>
           </div>
           <ChevronDown className={cn("size-4 shrink-0 text-ink-subtle transition-transform", !manifestOpen && "-rotate-90")} />
         </button>
