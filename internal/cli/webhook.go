@@ -42,11 +42,12 @@ func printWebhookServeUsage(w io.Writer) {
 }
 
 type webhookServeConfig struct {
-	Addr     string
-	StoreDir string
-	DSN      string
-	MaxBytes int64
-	Secret   []byte
+	Addr        string
+	StoreDir    string
+	DSN         string
+	AutoMigrate bool
+	MaxBytes    int64
+	Secret      []byte
 }
 
 func runWebhook(args []string, stdout, stderr io.Writer) int {
@@ -80,6 +81,12 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 	var deliveryStore github.DeliveryStore
 	storeLabel := cfg.StoreDir
 	if cfg.DSN != "" {
+		if cfg.AutoMigrate {
+			if _, migErr := postgres.Migrate(context.Background(), cfg.DSN); migErr != nil {
+				printf(stderr, "diffotter: auto-migrate: %s\n", redactedDSNError(migErr, cfg.DSN))
+				return 2
+			}
+		}
 		pgStore, err := postgres.Open(cfg.DSN)
 		if err != nil {
 			printf(stderr, "diffotter: open postgres store: %s\n", redactedDSNError(err, cfg.DSN))
@@ -120,6 +127,7 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 	addr := fs.String("addr", "127.0.0.1:8787", "")
 	storeDir := fs.String("store", "", "")
 	dsn := fs.String("dsn", "", "")
+	autoMigrate := fs.Bool("auto-migrate", false, "")
 	maxBytes := fs.Int64("max-bytes", github.DefaultMaxWebhookBytes, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -152,11 +160,12 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 		return nil, 2
 	}
 	return &webhookServeConfig{
-		Addr:     addrValue,
-		StoreDir: storeValue,
-		DSN:      dsnValue,
-		MaxBytes: *maxBytes,
-		Secret:   []byte(secret),
+		Addr:        addrValue,
+		StoreDir:    storeValue,
+		DSN:         dsnValue,
+		AutoMigrate: *autoMigrate,
+		MaxBytes:    *maxBytes,
+		Secret:      []byte(secret),
 	}, 0
 }
 

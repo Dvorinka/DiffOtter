@@ -1,0 +1,84 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+)
+
+func TestIssueCommentCommandsAndAuthz(t *testing.T) {
+	makeDelivery := func(action, senderType, senderLogin, assoc, body string, isPR bool) *Delivery {
+		issue := map[string]any{"number": 12, "state": "open"}
+		if isPR {
+			issue["pull_request"] = map[string]any{"url": "https://api.github.com/repos/o/r/pulls/12"}
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"action":       action,
+			"installation": map[string]any{"id": 7},
+			"repository":   map[string]any{"id": 99, "full_name": "octo/api"},
+			"issue":        issue,
+			"comment":      map[string]any{"id": 55, "body": body, "author_association": assoc},
+			"sender":       map[string]any{"login": senderLogin, "type": senderType},
+		})
+		return &Delivery{Event: "issue_comment", DeliveryID: "dlv-ic", Body: raw}
+	}
+
+	cases := []struct {
+		name string
+		d    *Delivery
+		want Action
+	}{
+		{"authorized slash review", makeDelivery("created", "User", "alice", "MEMBER", "/diffotter review", true), ActionCommand},
+		{"authorized mention rerun", makeDelivery("created", "User", "bob", "OWNER", "Please check\n@diffotter rerun", true), ActionCommand},
+		{"bot ignored", makeDelivery("created", "Bot", "renovate[bot]", "CONTRIBUTOR", "/diffotter review", true), ActionIgnore},
+		{"outsider ignored", makeDelivery("created", "User", "eve", "NONE", "/diffotter review", true), ActionIgnore},
+		{"issue not pr ignored", makeDelivery("created", "User", "alice", "OWNER", "/diffotter review", false), ActionIgnore},
+		{"edited ignored", makeDelivery("edited", "User", "alice", "OWNER", "/diffotter review", true), ActionIgnore},
+		{"plain comment ignored", makeDelivery("created", "User", "alice", "OWNER", "looks good", true), ActionIgnore},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := PlanDelivery(tc.d)
+			if err != nil {
+				t.Fatalf("PlanDelivery: %v", err)
+			}
+			if plan.Action != tc.want {
+				t.Fatalf("action = %s, want %s (reason=%s)", plan.Action, tc.want, plan.Reason)
+			}
+		})
+	}
+}
+
+func TestClientRetryAndPullMetadata(t *testing.T) {
+	var attempts atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"number": 42, "title": "Fix retry loop", "html_url": "https://github.com/octo/api/pull/42",
+			"user":  map[string]any{"login": "alice"},
+			"state": "open", "draft": false,
+			"head": map[string]any{"sha": "2222222222222222222222222222222222222222", "ref": "fix/retry"},
+			"base": map[string]any{"sha": "1111111111111111111111111111111111111111", "ref": "main"},
+		})
+	}))
+	defer ts.Close()
+
+	c := &Client{BaseURL: ts.URL, Token: func(context.Context, int64) (string, error) { return "tok", nil }}
+	pull, err := c.FetchPull(context.Background(), 1, "octo", "api", 42)
+	if err != nil {
+		t.Fatalf("FetchPull: %v", err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts.Load())
+	}
+	if pull.Title != "Fix retry loop" || pull.Author != "alice" || pull.HeadRef != "fix/retry" || pull.BaseRef != "main" {
+		t.Fatalf("unexpected pull metadata: %+v", pull)
+	}
+}

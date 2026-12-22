@@ -148,7 +148,11 @@ func TestParsePullRequestEventRejectsInvalidPayloads(t *testing.T) {
 func TestParseInstallationEvent(t *testing.T) {
 	body := []byte(`{
 		"action": "created",
-		"installation": {"id": 99},
+		"installation": {
+			"id": 99,
+			"account": {"login": "octo-org", "type": "Organization"},
+			"permissions": {"metadata": "read", "contents": "write", "pull_requests": "read"}
+		},
 		"repository_selection": "selected",
 		"repositories": [
 			{"id": 123, "full_name": "octo/example"},
@@ -165,8 +169,22 @@ func TestParseInstallationEvent(t *testing.T) {
 		event.Repositories[1] != (Repository{ID: 456, FullName: "octo/other"}) {
 		t.Fatalf("event = %+v", event)
 	}
+	if event.AccountLogin != "octo-org" || event.AccountType != "Organization" {
+		t.Fatalf("account = %q/%q, want octo-org/Organization", event.AccountLogin, event.AccountType)
+	}
+	if event.Permissions["metadata"] != "read" || event.Permissions["contents"] != "write" || event.Permissions["pull_requests"] != "read" {
+		t.Fatalf("permissions = %+v", event.Permissions)
+	}
 	if event.ShouldCancelWork() {
 		t.Fatal("created installation should not cancel work")
+	}
+
+	unsuspended, err := ParseInstallationEvent([]byte(`{"action":"unsuspend","installation":{"id":99,"account":{"login":"octo-org"}},"repository_selection":"selected","repositories":[]}`))
+	if err != nil {
+		t.Fatalf("unsuspend ParseInstallationEvent() error = %v", err)
+	}
+	if unsuspended.ShouldCancelWork() {
+		t.Fatal("unsuspend should not cancel work")
 	}
 
 	deleted, err := ParseInstallationEvent([]byte(`{"action":"deleted","installation":{"id":99}}`))
@@ -217,5 +235,47 @@ func TestParseInstallationEvent(t *testing.T) {
 				t.Fatalf("ParseInstallationEvent() = (%+v, %v), want error containing %q", event, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestParseInstallationRepositoriesEvent(t *testing.T) {
+	body := []byte(`{
+		"action": "added",
+		"installation": {"id": 99},
+		"repository_selection": "selected",
+		"repositories_added": [{"id": 10, "full_name": "octo/added"}],
+		"repositories_removed": [{"id": 20, "full_name": "octo/removed"}]
+	}`)
+	ev, err := ParseInstallationRepositoriesEvent(body)
+	if err != nil {
+		t.Fatalf("ParseInstallationRepositoriesEvent() error = %v", err)
+	}
+	if ev.Action != "added" || ev.InstallationID != 99 || len(ev.RepositoriesAdded) != 1 || len(ev.RepositoriesRemoved) != 1 {
+		t.Fatalf("unexpected event: %+v", ev)
+	}
+	if _, err := ParseInstallationRepositoriesEvent([]byte(`{"action":"added","installation":{"id":99},"repositories_added":[{"id":1,"full_name":"o/a"},{"id":1,"full_name":"o/b"}]}`)); !errors.Is(err, ErrInvalidEventPayload) {
+		t.Fatalf("expected duplicate error, got %v", err)
+	}
+	if _, err := ParseInstallationRepositoriesEvent([]byte(`{"action":"added"}`)); !errors.Is(err, ErrInvalidEventPayload) {
+		t.Fatalf("expected missing installation error, got %v", err)
+	}
+}
+
+func TestParseRepositoryEvent(t *testing.T) {
+	body := []byte(`{
+		"action": "renamed",
+		"installation": {"id": 99},
+		"repository": {"id": 123, "full_name": "octo/new-name"},
+		"changes": {"repository": {"name": {"from": "old-name"}}}
+	}`)
+	ev, err := ParseRepositoryEvent(body)
+	if err != nil {
+		t.Fatalf("ParseRepositoryEvent() error = %v", err)
+	}
+	if ev.Action != "renamed" || ev.Repository.FullName != "octo/new-name" || ev.PreviousName != "old-name" {
+		t.Fatalf("unexpected event: %+v", ev)
+	}
+	if _, err := ParseRepositoryEvent([]byte(`{"action":"renamed","installation":{"id":99}}`)); !errors.Is(err, ErrInvalidEventPayload) {
+		t.Fatalf("expected missing repository error, got %v", err)
 	}
 }

@@ -29,6 +29,9 @@ type Repository struct {
 // PullRequest is the bounded pull request state extracted from a delivery.
 type PullRequest struct {
 	Number  int    `json:"number"`
+	Title   string `json:"title,omitempty"`
+	Author  string `json:"author,omitempty"`
+	HTMLURL string `json:"htmlUrl,omitempty"`
 	State   string `json:"state"`
 	Draft   bool   `json:"draft"`
 	Merged  bool   `json:"merged"`
@@ -65,7 +68,10 @@ func (e *PullRequestEvent) ShouldAutoReview() bool {
 type InstallationEvent struct {
 	Action              string
 	InstallationID      int64
+	AccountLogin        string
+	AccountType         string
 	RepositorySelection string
+	Permissions         map[string]string
 	Repositories        []Repository
 }
 
@@ -73,6 +79,129 @@ type InstallationEvent struct {
 // the installation and requires pending work to stop.
 func (e *InstallationEvent) ShouldCancelWork() bool {
 	return e != nil && (e.Action == "deleted" || e.Action == "suspend")
+}
+
+// InstallationRepositoriesEvent is the normalized subset of an
+// installation_repositories delivery (action: added or removed).
+type InstallationRepositoriesEvent struct {
+	Action              string
+	InstallationID      int64
+	RepositorySelection string
+	RepositoriesAdded   []Repository
+	RepositoriesRemoved []Repository
+}
+
+// RepositoryEvent is the normalized subset of a repository delivery
+// (for example renamed or deleted).
+type RepositoryEvent struct {
+	Action         string
+	InstallationID int64
+	Repository     Repository
+	PreviousName   string
+}
+
+// IssueCommentEvent is the normalized subset of an issue_comment delivery on
+// a pull request or issue, used for explicit /diffotter comment commands.
+type IssueCommentEvent struct {
+	Action            string
+	InstallationID    int64
+	Repository        Repository
+	IssueNumber       int
+	IssueState        string
+	IsPullRequest     bool
+	CommentID         int64
+	CommentBody       string
+	AuthorAssociation string
+	SenderLogin       string
+	SenderType        string
+	Command           string
+}
+
+// ExtractDiffOtterCommand finds an explicit /diffotter or @diffotter command
+// (review or rerun) starting a line in a PR comment body.
+func ExtractDiffOtterCommand(body string) string {
+	for _, rawLine := range strings.Split(body, "\n") {
+		line := strings.ToLower(strings.TrimSpace(rawLine))
+		for _, prefix := range []string{"/diffotter ", "@diffotter "} {
+			if strings.HasPrefix(line, prefix) {
+				rest := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+				token, _, _ := strings.Cut(rest, " ")
+				switch token {
+				case "review", "rerun":
+					return token
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// ParseIssueCommentEvent parses and validates an issue_comment delivery body.
+func ParseIssueCommentEvent(body []byte) (*IssueCommentEvent, error) {
+	var raw struct {
+		Action       string `json:"action"`
+		Installation *struct {
+			ID int64 `json:"id"`
+		} `json:"installation"`
+		Repository *Repository `json:"repository"`
+		Issue      *struct {
+			Number      int    `json:"number"`
+			State       string `json:"state"`
+			PullRequest *struct {
+				URL string `json:"url"`
+			} `json:"pull_request"`
+		} `json:"issue"`
+		Comment *struct {
+			ID                int64  `json:"id"`
+			Body              string `json:"body"`
+			AuthorAssociation string `json:"author_association"`
+		} `json:"comment"`
+		Sender *struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"sender"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, invalidEvent("payload is not valid JSON")
+	}
+	if err := validateAction(raw.Action); err != nil {
+		return nil, err
+	}
+	if raw.Installation == nil || raw.Installation.ID <= 0 {
+		return nil, invalidEvent("installation.id is required")
+	}
+	if raw.Repository == nil {
+		return nil, invalidEvent("repository is required")
+	}
+	if err := validateRepository(*raw.Repository, "repository"); err != nil {
+		return nil, err
+	}
+	if raw.Issue == nil || raw.Issue.Number <= 0 {
+		return nil, invalidEvent("issue.number must be positive")
+	}
+	if raw.Comment == nil {
+		return nil, invalidEvent("comment is required")
+	}
+	senderLogin := ""
+	senderType := ""
+	if raw.Sender != nil {
+		senderLogin = strings.TrimSpace(raw.Sender.Login)
+		senderType = strings.TrimSpace(raw.Sender.Type)
+	}
+	return &IssueCommentEvent{
+		Action:            raw.Action,
+		InstallationID:    raw.Installation.ID,
+		Repository:        *raw.Repository,
+		IssueNumber:       raw.Issue.Number,
+		IssueState:        raw.Issue.State,
+		IsPullRequest:     raw.Issue.PullRequest != nil,
+		CommentID:         raw.Comment.ID,
+		CommentBody:       raw.Comment.Body,
+		AuthorAssociation: strings.ToUpper(strings.TrimSpace(raw.Comment.AuthorAssociation)),
+		SenderLogin:       senderLogin,
+		SenderType:        senderType,
+		Command:           ExtractDiffOtterCommand(raw.Comment.Body),
+	}, nil
 }
 
 // ParsePullRequestEvent parses and validates a pull_request delivery body.
@@ -86,7 +215,12 @@ func ParsePullRequestEvent(body []byte) (*PullRequestEvent, error) {
 		} `json:"installation"`
 		Repository  *Repository `json:"repository"`
 		PullRequest *struct {
-			Number int    `json:"number"`
+			Number  int    `json:"number"`
+			Title   string `json:"title"`
+			HTMLURL string `json:"html_url"`
+			User    *struct {
+				Login string `json:"login"`
+			} `json:"user"`
 			State  string `json:"state"`
 			Draft  bool   `json:"draft"`
 			Merged bool   `json:"merged"`
@@ -139,12 +273,23 @@ func ParsePullRequestEvent(body []byte) (*PullRequestEvent, error) {
 	if err := validateCommitSHA(raw.PullRequest.Head.SHA, "pull_request.head.sha"); err != nil {
 		return nil, err
 	}
+	title := strings.TrimSpace(raw.PullRequest.Title)
+	if len(title) > 512 {
+		title = title[:512]
+	}
+	author := ""
+	if raw.PullRequest.User != nil {
+		author = strings.TrimSpace(raw.PullRequest.User.Login)
+	}
 	return &PullRequestEvent{
 		Action:         raw.Action,
 		InstallationID: raw.Installation.ID,
 		Repository:     *raw.Repository,
 		PullRequest: PullRequest{
 			Number:  raw.PullRequest.Number,
+			Title:   title,
+			Author:  author,
+			HTMLURL: strings.TrimSpace(raw.PullRequest.HTMLURL),
 			State:   raw.PullRequest.State,
 			Draft:   raw.PullRequest.Draft,
 			Merged:  raw.PullRequest.Merged,
@@ -161,10 +306,17 @@ func ParseInstallationEvent(body []byte) (*InstallationEvent, error) {
 	var raw struct {
 		Action       string `json:"action"`
 		Installation *struct {
-			ID int64 `json:"id"`
+			ID      int64 `json:"id"`
+			Account *struct {
+				Login string `json:"login"`
+				Type  string `json:"type"`
+			} `json:"account"`
+			Permissions         map[string]string `json:"permissions"`
+			RepositorySelection string            `json:"repository_selection"`
 		} `json:"installation"`
-		RepositorySelection string       `json:"repository_selection"`
-		Repositories        []Repository `json:"repositories"`
+		RepositorySelection string            `json:"repository_selection"`
+		Permissions         map[string]string `json:"permissions"`
+		Repositories        []Repository      `json:"repositories"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, invalidEvent("payload is not valid JSON")
@@ -193,12 +345,130 @@ func ParseInstallationEvent(body []byte) (*InstallationEvent, error) {
 		}
 		seen[repo.ID] = struct{}{}
 	}
+	selection := raw.RepositorySelection
+	if selection == "" {
+		selection = raw.Installation.RepositorySelection
+	}
+	permissions := raw.Permissions
+	if permissions == nil {
+		permissions = raw.Installation.Permissions
+	}
+	accountLogin := ""
+	accountType := ""
+	if raw.Installation.Account != nil {
+		accountLogin = raw.Installation.Account.Login
+		accountType = raw.Installation.Account.Type
+	}
 	return &InstallationEvent{
 		Action:              raw.Action,
 		InstallationID:      raw.Installation.ID,
-		RepositorySelection: raw.RepositorySelection,
+		AccountLogin:        accountLogin,
+		AccountType:         accountType,
+		RepositorySelection: selection,
+		Permissions:         permissions,
 		Repositories:        raw.Repositories,
 	}, nil
+}
+
+// ParseInstallationRepositoriesEvent parses and validates an
+// installation_repositories delivery body.
+func ParseInstallationRepositoriesEvent(body []byte) (*InstallationRepositoriesEvent, error) {
+	var raw struct {
+		Action       string `json:"action"`
+		Installation *struct {
+			ID int64 `json:"id"`
+		} `json:"installation"`
+		RepositorySelection string       `json:"repository_selection"`
+		RepositoriesAdded   []Repository `json:"repositories_added"`
+		RepositoriesRemoved []Repository `json:"repositories_removed"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, invalidEvent("payload is not valid JSON")
+	}
+	if err := validateAction(raw.Action); err != nil {
+		return nil, err
+	}
+	if raw.Installation == nil || raw.Installation.ID <= 0 {
+		return nil, invalidEvent("installation.id is required")
+	}
+	switch raw.RepositorySelection {
+	case "", "all", "selected":
+	default:
+		return nil, invalidEvent("repository_selection must be all or selected")
+	}
+	if err := validateRepositorySlice(raw.RepositoriesAdded, "repositories_added"); err != nil {
+		return nil, err
+	}
+	if err := validateRepositorySlice(raw.RepositoriesRemoved, "repositories_removed"); err != nil {
+		return nil, err
+	}
+	return &InstallationRepositoriesEvent{
+		Action:              raw.Action,
+		InstallationID:      raw.Installation.ID,
+		RepositorySelection: raw.RepositorySelection,
+		RepositoriesAdded:   raw.RepositoriesAdded,
+		RepositoriesRemoved: raw.RepositoriesRemoved,
+	}, nil
+}
+
+// ParseRepositoryEvent parses and validates a repository delivery body.
+func ParseRepositoryEvent(body []byte) (*RepositoryEvent, error) {
+	var raw struct {
+		Action       string `json:"action"`
+		Installation *struct {
+			ID int64 `json:"id"`
+		} `json:"installation"`
+		Repository *Repository `json:"repository"`
+		Changes    *struct {
+			Repository *struct {
+				Name *struct {
+					From string `json:"from"`
+				} `json:"name"`
+			} `json:"repository"`
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, invalidEvent("payload is not valid JSON")
+	}
+	if err := validateAction(raw.Action); err != nil {
+		return nil, err
+	}
+	if raw.Installation == nil || raw.Installation.ID <= 0 {
+		return nil, invalidEvent("installation.id is required")
+	}
+	if raw.Repository == nil {
+		return nil, invalidEvent("repository is required")
+	}
+	if err := validateRepository(*raw.Repository, "repository"); err != nil {
+		return nil, err
+	}
+	previousName := ""
+	if raw.Changes != nil && raw.Changes.Repository != nil && raw.Changes.Repository.Name != nil {
+		previousName = strings.TrimSpace(raw.Changes.Repository.Name.From)
+	}
+	return &RepositoryEvent{
+		Action:         raw.Action,
+		InstallationID: raw.Installation.ID,
+		Repository:     *raw.Repository,
+		PreviousName:   previousName,
+	}, nil
+}
+
+func validateRepositorySlice(repos []Repository, field string) error {
+	if len(repos) > maxRepositoryLength {
+		return invalidEvent("%s exceeds %d entries", field, maxRepositoryLength)
+	}
+	seen := make(map[int64]struct{}, len(repos))
+	for i, repo := range repos {
+		if err := validateRepository(repo, fmt.Sprintf("%s[%d]", field, i)); err != nil {
+			return err
+		}
+		if _, exists := seen[repo.ID]; exists {
+			return invalidEvent("%s[%d].id %d is duplicated", field, i, repo.ID)
+		}
+		seen[repo.ID] = struct{}{}
+	}
+	return nil
 }
 
 func invalidEvent(format string, args ...any) error {

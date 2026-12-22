@@ -66,7 +66,7 @@ func (s *AppTokenSource) httpClient() *http.Client {
 	if s.HTTP != nil {
 		return s.HTTP
 	}
-	return http.DefaultClient
+	return defaultHTTPClient()
 }
 
 func (s *AppTokenSource) baseURL() string {

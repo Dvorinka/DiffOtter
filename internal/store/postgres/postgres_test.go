@@ -2,7 +2,15 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,15 +19,132 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
-func testDSN() string {
+// testAdminDSN returns the control DSN used to create isolated test
+// databases. DIFFOTTER_TEST_DSN overrides the local development default;
+// when it is set explicitly, connection failures fail instead of skipping.
+func testAdminDSN() string {
+	if v := strings.TrimSpace(os.Getenv("DIFFOTTER_TEST_DSN")); v != "" {
+		return v
+	}
 	return "host=127.0.0.1 port=5434 user=diffotter password=diffotter dbname=diffotter sslmode=disable"
+}
+
+var testDBCounter atomic.Int64
+
+func withDBName(dsn, name string) string {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		if u, err := url.Parse(dsn); err == nil {
+			u.Path = "/" + name
+			return u.String()
+		}
+	}
+	fields := strings.Fields(dsn)
+	for i, f := range fields {
+		if strings.HasPrefix(f, "dbname=") {
+			fields[i] = "dbname=" + name
+			return strings.Join(fields, " ")
+		}
+	}
+	return dsn + " dbname=" + name
+}
+
+// createTestDatabase creates a fresh database from the control DSN, applies
+// no schema, and drops it at cleanup. The returned DSN targets it.
+func createTestDatabase(t *testing.T) string {
+	t.Helper()
+	adminDSN := testAdminDSN()
+	admin, err := sql.Open("pgx", adminDSN)
+	if err != nil {
+		t.Fatalf("open test admin db: %v", err)
+	}
+	defer func() { _ = admin.Close() }()
+	if err := admin.Ping(); err != nil {
+		if os.Getenv("DIFFOTTER_TEST_DSN") != "" {
+			t.Fatalf("postgres unavailable at DIFFOTTER_TEST_DSN: %v", err)
+		}
+		t.Skipf("postgres unavailable: %v", err)
+	}
+	name := fmt.Sprintf("diffotter_test_%d_%d", time.Now().UnixNano(), testDBCounter.Add(1))
+	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
+		t.Fatalf("create test database: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanup, err := sql.Open("pgx", adminDSN)
+		if err != nil {
+			return
+		}
+		defer func() { _ = cleanup.Close() }()
+		_, _ = cleanup.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name)
+		_, _ = cleanup.Exec("DROP DATABASE IF EXISTS " + name)
+	})
+	return withDBName(adminDSN, name)
+}
+
+func openRawDB(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.Ping(); err != nil {
+		t.Fatalf("ping db: %v", err)
+	}
+	return db
+}
+
+// applyMigrationUps applies the Up sections of migrations[start:] (capped
+// at start+limit files when limit > 0) in filename order.
+func applyMigrationUps(t *testing.T, db *sql.DB, start, limit int) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "migrations", "*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("list migrations: %v (%d files)", err, len(files))
+	}
+	sort.Strings(files)
+	files = files[start:]
+	if limit > 0 && limit < len(files) {
+		files = files[:limit]
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", file, err)
+		}
+		text := string(data)
+		start := strings.Index(text, "-- +goose Up")
+		if start < 0 {
+			t.Fatalf("migration %s has no Up section", file)
+		}
+		text = text[start+len("-- +goose Up"):]
+		if end := strings.Index(text, "-- +goose Down"); end >= 0 {
+			text = text[:end]
+		}
+		for _, stmt := range strings.Split(text, ";") {
+			var kept []string
+			for _, line := range strings.Split(stmt, "\n") {
+				if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "--") {
+					kept = append(kept, line)
+				}
+			}
+			if len(kept) == 0 {
+				continue
+			}
+			if _, err := db.Exec(strings.Join(kept, "\n")); err != nil {
+				t.Fatalf("apply migration %s: %v", file, err)
+			}
+		}
+	}
 }
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(testDSN())
+	dsn := createTestDatabase(t)
+	mig := openRawDB(t, dsn)
+	applyMigrationUps(t, mig, 0, 0)
+	_ = mig.Close()
+	s, err := Open(dsn)
 	if err != nil {
-		t.Skipf("postgres unavailable: %v", err)
+		t.Fatalf("open test store: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
@@ -310,5 +435,280 @@ func TestStoreSnapshotRunFindingLifecycle(t *testing.T) {
 	}
 	if gotSn2.Complete || len(gotSn2.IncompleteReasons) != 1 || gotSn2.IncompleteReasons[0] != "working tree changed" {
 		t.Fatalf("incomplete snapshot = %+v", gotSn2)
+	}
+}
+
+func TestMigrationsEmptySchemaAndUpgrade(t *testing.T) {
+	dsn := createTestDatabase(t)
+	db := openRawDB(t, dsn)
+	defer func() { _ = db.Close() }()
+
+	// Empty schema: first two migrations only, no snapshot patch column yet.
+	applyMigrationUps(t, db, 0, 2)
+	var patchCol int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_name = 'snapshots' AND column_name = 'patch'`).Scan(&patchCol); err != nil {
+		t.Fatalf("count patch column: %v", err)
+	}
+	if patchCol != 0 {
+		t.Fatalf("patch column exists before 0003")
+	}
+	if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-upgrade', 'upgrade-ws')`); err != nil {
+		t.Fatalf("insert pre-upgrade row: %v", err)
+	}
+
+	// Upgrade: applying 0003 preserves existing rows and adds the column.
+	applyMigrationUps(t, db, 2, 0)
+	if err := db.QueryRow(`SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_name = 'snapshots' AND column_name = 'patch'`).Scan(&patchCol); err != nil {
+		t.Fatalf("count patch column after upgrade: %v", err)
+	}
+	if patchCol != 1 {
+		t.Fatalf("patch column count = %d after 0003, want 1", patchCol)
+	}
+	var wsName string
+	if err := db.QueryRow(`SELECT name FROM workspaces WHERE id = 'w-upgrade'`).Scan(&wsName); err != nil {
+		t.Fatalf("read pre-upgrade row after upgrade: %v", err)
+	}
+	if wsName != "upgrade-ws" {
+		t.Fatalf("workspace name = %q, want upgrade-ws", wsName)
+	}
+	rows, err := db.Query(`SELECT table_name FROM information_schema.tables
+		WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name`)
+	if err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatalf("scan table: %v", err)
+		}
+		tables = append(tables, name)
+	}
+	want := "deliveries,file_reviews,finding_audits,findings,installations,learned_rules,publish_intents,repositories,review_notes,runs,snapshots,workspaces"
+	if got := strings.Join(tables, ","); got != want {
+		t.Fatalf("tables = %s, want %s", got, want)
+	}
+}
+
+func TestStoreLearnedRulesAndPublishMetadata(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	ws := &store.Workspace{Name: "team-ws"}
+	if err := s.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	repo := &store.Repository{
+		WorkspaceID: ws.ID, InstallationID: 7, ProviderRepository: "prov-7",
+		Owner: "octo", Name: "svc", FullName: "octo/svc", AccessState: store.RepositoryActive,
+	}
+	if err := s.CreateRepository(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	if repo.PublishEnabled {
+		t.Fatal("expected publishEnabled to default false in shadow mode")
+	}
+	snap := &store.Snapshot{RepositoryID: repo.ID, PullRequestNumber: 1, Mode: snapshot.ModeBase, Base: "a", Head: "b", PatchDigest: "sha256:x", Complete: true}
+	if err := s.CreateSnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	run := &store.Run{SnapshotID: snap.ID, PolicyRevision: "v1", State: review.StatePending, Verdict: review.VerdictUnknown}
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateRunUsage(ctx, run.ID, &store.RunUsage{Provider: "openai", InputTokens: 50, OutputTokens: 12, UsageKnown: true, CostKnown: false, Basis: "provider", UnknownCostReason: "no rate"}); err != nil {
+		t.Fatalf("UpdateRunUsage: %v", err)
+	}
+	gotRun, err := s.GetRun(ctx, run.ID)
+	if err != nil || gotRun.Usage == nil || !gotRun.Usage.UsageKnown || gotRun.Usage.InputTokens != 50 {
+		t.Fatalf("gotRun usage = %+v, err = %v", gotRun, err)
+	}
+	pi, err := s.CreatePublishIntent(ctx, &store.PublishIntent{
+		RunID: run.ID, SnapshotID: snap.ID, HeadSHA: "b", Mode: "advisory_check", State: "published",
+		SummaryBody: "ok", ExternalID: "700", ExternalURL: "https://github.com/octo/svc/runs/700", Reconciled: true,
+	})
+	if err != nil || pi.ExternalID != "700" || !pi.Reconciled {
+		t.Fatalf("CreatePublishIntent = %+v, err = %v", pi, err)
+	}
+	lr, err := s.CreateLearnedRule(ctx, &store.LearnedRule{
+		WorkspaceID: ws.ID, RepositoryID: repo.ID, Category: "security", PathPattern: "docs/*",
+		Reason: "synthetic example", SourceFindingID: "f_1", ProposedBy: "alice",
+	})
+	if err != nil || lr.Status != store.LearnedRuleProposed {
+		t.Fatalf("CreateLearnedRule = %+v, err = %v", lr, err)
+	}
+	updated, err := s.UpdateLearnedRuleStatus(ctx, lr.ID, store.LearnedRuleApproved, "bob")
+	if err != nil || updated.Status != store.LearnedRuleApproved || updated.ReviewedBy != "bob" {
+		t.Fatalf("UpdateLearnedRuleStatus = %+v, err = %v", updated, err)
+	}
+	list, err := s.ListLearnedRules(ctx, ws.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListLearnedRules = %+v, err = %v", list, err)
+	}
+}
+
+func TestStoreRecordDeliveryConcurrentDuplicate(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	const goroutines = 8
+	type result struct {
+		duplicate bool
+		err       error
+	}
+	results := make(chan result, goroutines)
+	for i := 0; i < goroutines; i++ {
+		go func() {
+			d := &store.Delivery{Event: "pull_request", DeliveryID: "concurrent-delivery", Body: []byte(`{"action":"opened"}`)}
+			dup, err := s.RecordDelivery(ctx, d)
+			results <- result{dup, err}
+		}()
+	}
+	inserted, duplicates := 0, 0
+	for i := 0; i < goroutines; i++ {
+		r := <-results
+		if r.err != nil {
+			t.Fatalf("concurrent RecordDelivery: %v", r.err)
+		}
+		if r.duplicate {
+			duplicates++
+		} else {
+			inserted++
+		}
+	}
+	if inserted != 1 || duplicates != goroutines-1 {
+		t.Fatalf("inserted=%d duplicates=%d, want 1 and %d", inserted, duplicates, goroutines-1)
+	}
+	deliveries, err := s.ListDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("ListDeliveries: %v", err)
+	}
+	if len(deliveries) != 1 {
+		t.Fatalf("persisted deliveries = %d, want 1", len(deliveries))
+	}
+}
+
+func TestStoreWorkspaceReviewEntities(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	ws := &store.Workspace{Name: "review-ws"}
+	if err := s.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+	repo := &store.Repository{
+		WorkspaceID:         ws.ID,
+		InstallationID:      1,
+		ProviderRepository:  "repo-1",
+		Owner:               "octo",
+		Name:                "demo",
+		FullName:            "octo/demo",
+		RepositorySelection: "selected",
+		AccessState:         store.RepositoryActive,
+	}
+	if err := s.CreateRepository(ctx, repo); err != nil {
+		t.Fatalf("CreateRepository: %v", err)
+	}
+	snap := &store.Snapshot{
+		RepositoryID:      repo.ID,
+		PullRequestNumber: 12,
+		Mode:              snapshot.ModeBase,
+		Base:              "1111111111111111111111111111111111111111",
+		Head:              "2222222222222222222222222222222222222222",
+		PatchDigest:       "sha256:abc",
+		Complete:          true,
+	}
+	if err := s.CreateSnapshot(ctx, snap); err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+	run := &store.Run{
+		SnapshotID:     snap.ID,
+		PolicyRevision: "local-review-v1",
+		State:          review.StateCompleted,
+		Verdict:        review.VerdictNeedsAttention,
+	}
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	finding := &store.Finding{
+		RunID:             run.ID,
+		Severity:          review.SeverityWarning,
+		Category:          "security",
+		Message:           "test warning",
+		Suppressed:        false,
+		SuppressionReason: "",
+		Evidence:          []review.Evidence{{Path: "main.go", Side: review.SideNew, StartLine: 10, EndLine: 10}},
+	}
+	if err := s.RecordFinding(ctx, finding); err != nil {
+		t.Fatalf("RecordFinding: %v", err)
+	}
+	if finding.Version != 1 || finding.Disposition != store.DispositionOpen {
+		t.Fatalf("default finding disposition/version = %q/%d", finding.Disposition, finding.Version)
+	}
+
+	// Optimistic lock mismatch must fail with ErrConflict.
+	if _, err := s.UpdateFindingDisposition(ctx, finding.ID, 99, store.DispositionAccepted, "stale", "alice"); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("expected ErrConflict, got %v", err)
+	}
+
+	// Matching version succeeds, bumps version, and writes audit record.
+	updated, err := s.UpdateFindingDisposition(ctx, finding.ID, 1, store.DispositionAccepted, "confirmed bug", "alice")
+	if err != nil {
+		t.Fatalf("UpdateFindingDisposition: %v", err)
+	}
+	if updated.Version != 2 || updated.Disposition != store.DispositionAccepted || updated.DispositionBy != "alice" {
+		t.Fatalf("updated finding = %+v", updated)
+	}
+	audits, err := s.ListFindingAudits(ctx, finding.ID)
+	if err != nil {
+		t.Fatalf("ListFindingAudits: %v", err)
+	}
+	if len(audits) != 1 || audits[0].PreviousDisposition != store.DispositionOpen || audits[0].NewDisposition != store.DispositionAccepted {
+		t.Fatalf("audits = %+v", audits)
+	}
+
+	// File review upsert is idempotent per (snapshot_id, path).
+	fr, err := s.UpsertFileReview(ctx, &store.FileReview{SnapshotID: snap.ID, Path: "main.go", ContentDigest: "d1", Reviewed: true, Reviewer: "alice"})
+	if err != nil {
+		t.Fatalf("UpsertFileReview: %v", err)
+	}
+	if !fr.Reviewed {
+		t.Fatal("expected reviewed=true")
+	}
+	if _, err := s.UpsertFileReview(ctx, &store.FileReview{SnapshotID: snap.ID, Path: "main.go", ContentDigest: "d1", Reviewed: false, Reviewer: "alice"}); err != nil {
+		t.Fatalf("UpsertFileReview toggle: %v", err)
+	}
+	frs, err := s.ListFileReviews(ctx, snap.ID)
+	if err != nil || len(frs) != 1 || frs[0].Reviewed {
+		t.Fatalf("ListFileReviews = %+v, err=%v", frs, err)
+	}
+
+	// Review note create + update + list.
+	note, err := s.CreateReviewNote(ctx, &store.ReviewNote{
+		SnapshotID: snap.ID, Path: "main.go", Side: review.SideNew, StartLine: 10, EndLine: 12, Author: "bob", Body: "Check error return",
+	})
+	if err != nil {
+		t.Fatalf("CreateReviewNote: %v", err)
+	}
+	updatedNote, err := s.UpdateReviewNote(ctx, note.ID, "Checked and resolved", true)
+	if err != nil || !updatedNote.Resolved {
+		t.Fatalf("UpdateReviewNote = %+v, err=%v", updatedNote, err)
+	}
+	notes, err := s.ListReviewNotes(ctx, snap.ID)
+	if err != nil || len(notes) != 1 || !notes[0].Resolved {
+		t.Fatalf("ListReviewNotes = %+v, err=%v", notes, err)
+	}
+
+	// Publish preview intent create + list.
+	intent, err := s.CreatePublishIntent(ctx, &store.PublishIntent{
+		RunID: run.ID, SnapshotID: snap.ID, HeadSHA: snap.Head, Mode: "preview", State: "previewed",
+		SummaryBody: "Dry run summary", InlineCount: 1, Actor: "alice",
+	})
+	if err != nil {
+		t.Fatalf("CreatePublishIntent: %v", err)
+	}
+	intents, err := s.ListPublishIntents(ctx, run.ID)
+	if err != nil || len(intents) != 1 || intents[0].ID != intent.ID {
+		t.Fatalf("ListPublishIntents = %+v, err=%v", intents, err)
 	}
 }

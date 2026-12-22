@@ -17,17 +17,19 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
 
 const doctorOnlineTimeout = 5 * time.Second
 
 func printDoctorUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter doctor [--online] [--config <path>] [--format text|json]",
+		"Usage: diffotter doctor [--online] [--config <path>] [--dsn <dsn>] [--format text|json]",
 		"",
-		"Report local Git, policy, and provider configuration problems with redacted",
+		"Report local Git, policy, database, and provider configuration problems with redacted",
 		"diagnostics. Offline by default; --online adds a reachability dial to the",
 		"configured provider host without sending any request or credentials.",
+		"--dsn checks Postgres connectivity, migration readiness, and delivery queue depth.",
 		"Exit codes: 0 no failed checks, 1 one or more checks failed, 2 invalid input.",
 	)
 }
@@ -51,6 +53,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	online := fs.Bool("online", false, "")
 	config := fs.String("config", "", "")
+	dsn := fs.String("dsn", "", "")
 	format := fs.String("format", "text", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -128,6 +131,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if dsnValue := strings.TrimSpace(*dsn); dsnValue != "" {
+		status, detail := doctorDatabaseCheck(dsnValue)
+		add("database", status, detail)
+	}
+
 	if *online {
 		if endpointURL == nil {
 			add("online", "warn", "no valid provider endpoint configured; reachability not checked")
@@ -165,6 +173,23 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func doctorDatabaseCheck(dsn string) (string, string) {
+	pgStore, err := postgres.Open(dsn)
+	if err != nil {
+		return "fail", "postgres unreachable: " + redactedDSNError(err, dsn)
+	}
+	defer func() { _ = pgStore.Close() }()
+	stats, err := pgStore.DBStats(context.Background())
+	if err != nil {
+		return "fail", "postgres stats failed: " + redactedDSNError(err, dsn)
+	}
+	if stats.PendingMigrations > 0 {
+		return "fail", fmt.Sprintf("connected; %d pending migration(s) (run diffotter migrate)", stats.PendingMigrations)
+	}
+	return "ok", fmt.Sprintf("connected; %d migrations applied, deliveries pending=%d claimed=%d dead=%d",
+		stats.AppliedMigrations, stats.PendingDeliveries, stats.ClaimedDeliveries, stats.DeadDeliveries)
 }
 
 func doctorGitCheck() (string, string) {

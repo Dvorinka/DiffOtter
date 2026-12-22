@@ -5,14 +5,20 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,16 +29,116 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
 
-const testPostgresDSN = "host=127.0.0.1 port=5434 user=diffotter password=diffotter dbname=diffotter sslmode=disable"
+// testAdminDSN returns the control DSN used to create isolated test
+// databases. DIFFOTTER_TEST_DSN overrides the local development default;
+// when set explicitly, connection failures fail instead of skipping. Each
+// test gets a fresh migrated database, dropped at cleanup, so the batch
+// worker never reprocesses another test's deliveries.
+func testAdminDSN() string {
+	if v := strings.TrimSpace(os.Getenv("DIFFOTTER_TEST_DSN")); v != "" {
+		return v
+	}
+	return "host=127.0.0.1 port=5434 user=diffotter password=diffotter dbname=diffotter sslmode=disable"
+}
 
-func openTestPostgres(t *testing.T) *postgres.Store {
+var testDBCounter atomic.Int64
+
+func withTestDBName(dsn, name string) string {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		if u, err := url.Parse(dsn); err == nil {
+			u.Path = "/" + name
+			return u.String()
+		}
+	}
+	fields := strings.Fields(dsn)
+	for i, f := range fields {
+		if strings.HasPrefix(f, "dbname=") {
+			fields[i] = "dbname=" + name
+			return strings.Join(fields, " ")
+		}
+	}
+	return dsn + " dbname=" + name
+}
+
+func createTestDatabase(t *testing.T) string {
 	t.Helper()
-	s, err := postgres.Open(testPostgresDSN)
+	adminDSN := testAdminDSN()
+	admin, err := sql.Open("pgx", adminDSN)
 	if err != nil {
+		t.Fatalf("open test admin db: %v", err)
+	}
+	defer func() { _ = admin.Close() }()
+	if err := admin.Ping(); err != nil {
+		if os.Getenv("DIFFOTTER_TEST_DSN") != "" {
+			t.Fatalf("postgres unavailable at DIFFOTTER_TEST_DSN: %v", err)
+		}
 		t.Skipf("postgres unavailable: %v", err)
 	}
+	name := fmt.Sprintf("diffotter_test_%d_%d", time.Now().UnixNano(), testDBCounter.Add(1))
+	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
+		t.Fatalf("create test database: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanup, err := sql.Open("pgx", adminDSN)
+		if err != nil {
+			return
+		}
+		defer func() { _ = cleanup.Close() }()
+		_, _ = cleanup.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name)
+		_, _ = cleanup.Exec("DROP DATABASE IF EXISTS " + name)
+	})
+	dsn := withTestDBName(adminDSN, name)
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	files, err := filepath.Glob(filepath.Join("..", "store", "migrations", "*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("list migrations: %v (%d files)", err, len(files))
+	}
+	sort.Strings(files)
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", file, err)
+		}
+		text := string(data)
+		start := strings.Index(text, "-- +goose Up")
+		if start < 0 {
+			t.Fatalf("migration %s has no Up section", file)
+		}
+		text = text[start+len("-- +goose Up"):]
+		if end := strings.Index(text, "-- +goose Down"); end >= 0 {
+			text = text[:end]
+		}
+		for _, stmt := range strings.Split(text, ";") {
+			var kept []string
+			for _, line := range strings.Split(stmt, "\n") {
+				if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "--") {
+					kept = append(kept, line)
+				}
+			}
+			if len(kept) == 0 {
+				continue
+			}
+			if _, err := db.Exec(strings.Join(kept, "\n")); err != nil {
+				t.Fatalf("apply migration %s: %v", file, err)
+			}
+		}
+	}
+	return dsn
+}
+
+func openTestPostgres(t *testing.T) (*postgres.Store, string) {
+	t.Helper()
+	dsn := createTestDatabase(t)
+	s, err := postgres.Open(dsn)
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
 	t.Cleanup(func() { _ = s.Close() })
-	return s
+	return s, dsn
 }
 
 func signedCLIRequest(deliveryID string, body []byte, signingSecret []byte) *http.Request {
@@ -47,7 +153,7 @@ func signedCLIRequest(deliveryID string, body []byte, signingSecret []byte) *htt
 }
 
 func TestPostgresWebhookAcksAfterPersistence(t *testing.T) {
-	pgStore := openTestPostgres(t)
+	pgStore, _ := openTestPostgres(t)
 	secret := []byte("test-secret")
 	deliveryID := fmt.Sprintf("cli-dsn-%d", time.Now().UnixNano())
 	body := []byte(`{"action":"opened","installation":{"id":99},"repository":{"id":123,"full_name":"octo/example"},"pull_request":{"number":42,"state":"open","draft":false,"merged":false,"base":{"ref":"main","sha":"1111111111111111111111111111111111111111"},"head":{"ref":"feature","sha":"2222222222222222222222222222222222222222"}}}`)
@@ -88,10 +194,7 @@ func TestPostgresWebhookAcksAfterPersistence(t *testing.T) {
 }
 
 func TestPostgresWebhookNoAckAfterFailedPersist(t *testing.T) {
-	pgStore, err := postgres.Open(testPostgresDSN)
-	if err != nil {
-		t.Skipf("postgres unavailable: %v", err)
-	}
+	pgStore, _ := openTestPostgres(t)
 	if err := pgStore.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -106,13 +209,13 @@ func TestPostgresWebhookNoAckAfterFailedPersist(t *testing.T) {
 }
 
 func TestWorkerPostgresDSNClassifies(t *testing.T) {
-	pgStore := openTestPostgres(t)
+	pgStore, testDSN := openTestPostgres(t)
 	deliveryID := fmt.Sprintf("cli-worker-%d", time.Now().UnixNano())
 	body := []byte(`{"action":"opened","installation":{"id":99},"repository":{"id":123,"full_name":"octo/example"},"pull_request":{"number":42,"state":"open","draft":false,"merged":false,"base":{"ref":"main","sha":"1111111111111111111111111111111111111111"},"head":{"ref":"feature","sha":"2222222222222222222222222222222222222222"}}}`)
 	if _, err := pgStore.RecordDelivery(context.Background(), &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: body}); err != nil {
 		t.Fatalf("RecordDelivery: %v", err)
 	}
-	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN)
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
 	if code != 0 && code != 1 {
 		t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
 	}
@@ -141,7 +244,7 @@ func workerIDsForDelivery(t *testing.T, out, deliveryID string) (store.ID, store
 }
 
 func TestWorkerPostgresPersistsSupersedesAndCancels(t *testing.T) {
-	pgStore := openTestPostgres(t)
+	pgStore, testDSN := openTestPostgres(t)
 	ctx := context.Background()
 	nano := time.Now().UnixNano()
 	prNumber := int(nano%1000000000) + 1000000
@@ -159,20 +262,31 @@ func TestWorkerPostgresPersistsSupersedesAndCancels(t *testing.T) {
 	}
 	runWorker := func() string {
 		t.Helper()
-		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN)
+		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
 		if code != 0 && code != 1 {
 			t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
 		}
 		return out
 	}
 
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("cli-w-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+
 	del1 := fmt.Sprintf("cli-w1-%d", nano)
 	record("pull_request", del1, prPayload("opened", head1))
 	snap1, run1 := workerIDsForDelivery(t, runWorker(), del1)
 
-	snap2, run2 := workerIDsForDelivery(t, runWorker(), del1)
-	if snap1 != snap2 || run1 != run2 {
-		t.Fatalf("retry duplicated work: first (%s,%s), second (%s,%s)", snap1, run1, snap2, run2)
+	// Durable claim: the done delivery is not reprocessed on a second pass,
+	// and no duplicate snapshot or run is created.
+	secondPass := runWorker()
+	if strings.Contains(secondPass, "delivery "+del1+" ") {
+		t.Fatalf("done delivery reprocessed on second pass:\n%s", secondPass)
+	}
+	runsAfterRetry, err := pgStore.ListRunsBySnapshot(ctx, snap1)
+	if err != nil {
+		t.Fatalf("ListRunsBySnapshot: %v", err)
+	}
+	if len(runsAfterRetry) != 1 {
+		t.Fatalf("runs after claimed retry = %d, want 1", len(runsAfterRetry))
 	}
 	gotRun, err := pgStore.GetRun(ctx, run1)
 	if err != nil {
@@ -220,37 +334,47 @@ func TestWorkerPostgresPersistsSupersedesAndCancels(t *testing.T) {
 }
 
 func TestWorkerPostgresInstallationRegistersRepositories(t *testing.T) {
-	pgStore := openTestPostgres(t)
+	pgStore, testDSN := openTestPostgres(t)
 	ctx := context.Background()
 	nano := time.Now().UnixNano()
 	repoID := int64(700000000 + nano%100000000)
 	deliveryID := fmt.Sprintf("cli-inst-%d", nano)
-	body := []byte(fmt.Sprintf(`{"action":"created","installation":{"id":4242},"repository_selection":"selected","repositories":[{"id":%d,"full_name":"octo/install"}]}`, repoID))
+	body := []byte(fmt.Sprintf(`{"action":"created","installation":{"id":4242,"account":{"login":"octo-org","type":"Organization"},"repository_selection":"selected","permissions":%s},"repository_selection":"selected","repositories":[{"id":%d,"full_name":"octo/install"}]}`, fullInstallationPermissions, repoID))
 	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "installation", DeliveryID: deliveryID, Body: body}); err != nil {
 		t.Fatalf("RecordDelivery: %v", err)
 	}
-	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN)
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
 	if code != 0 && code != 1 {
 		t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
 	}
-	want := "delivery " + deliveryID + " event=installation action=ignore"
-	if !strings.Contains(out, want) || !strings.Contains(out, want+" reason=installation action created does not cancel work repositories=1") {
+	want := "delivery " + deliveryID + " event=installation action=install"
+	if !strings.Contains(out, want) || !strings.Contains(out, want+" reason=installation created repositories=1") {
 		t.Fatalf("stdout=%q missing %q", out, want)
+	}
+	installation, err := pgStore.GetInstallation(ctx, 4242)
+	if err != nil {
+		t.Fatalf("GetInstallation: %v", err)
+	}
+	if installation.AccountLogin != "octo-org" || installation.AccessState != store.InstallationActive ||
+		installation.Permissions["metadata"] != "read" || installation.Permissions["contents"] != "read" ||
+		installation.Permissions["pull_requests"] != "read" || installation.RepositorySelection != "selected" {
+		t.Fatalf("installation = %+v", installation)
 	}
 	found, err := pgStore.GetRepositoryByProvider(ctx, 4242, store.ID(strconv.FormatInt(repoID, 10)))
 	if err != nil {
 		t.Fatalf("GetRepositoryByProvider: %v", err)
 	}
-	if found.FullName != "octo/install" || found.RepositorySelection != "selected" || found.WorkspaceID == "" {
+	if found.FullName != "octo/install" || found.RepositorySelection != "selected" || found.WorkspaceID == "" ||
+		found.AccessState != store.RepositoryActive || found.LastEventAction != "created" {
 		t.Fatalf("repository = %+v", found)
 	}
 }
 
 func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
-	pgStore := openTestPostgres(t)
+	pgStore, testDSN := openTestPostgres(t)
 	ctx := context.Background()
 	filePatch := "@@ -1 +1 @@\n-old\n+new"
-	wantPatch := "diff --git a/a.go b/a.go\n" + filePatch + "\n"
+	wantPatch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n" + filePatch + "\n"
 	newFake := func(headSHA string) *httptest.Server {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
@@ -278,7 +402,7 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 	}
 	runWorker := func() string {
 		t.Helper()
-		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN)
+		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
 		if code != 0 && code != 1 {
 			t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
 		}
@@ -287,12 +411,15 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 
 	nano := time.Now().UnixNano()
 	repoID := strconv.FormatInt(600000000+nano%100000000, 10)
+	repoID2 := strconv.FormatInt(500000000+nano%100000000, 10)
 	srv := newFake("2222222222222222222222222222222222222222")
 	t.Setenv("DIFFOTTER_GITHUB_APP_ID", "")
 	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
 	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
 
 	delFetch := fmt.Sprintf("cli-fetch-%d", nano)
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("cli-fetch-install-%d", nano), 99, "created", "octo-org", "all", fullInstallationPermissions,
+		[]int64{600000000 + nano%100000000, 500000000 + nano%100000000, 300000000 + nano%100000000, 200000000 + nano%100000000, 150000000 + nano%100000000, 120000000 + nano%100000000, 100000000 + nano%100000000})
 	record(delFetch, prPayload("opened", "2222222222222222222222222222222222222222", repoID))
 	snapID, runID := workerIDsForDelivery(t, runWorker(), delFetch)
 	snap, err := pgStore.GetSnapshot(ctx, snapID)
@@ -322,7 +449,6 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 	}
 
 	delStale := fmt.Sprintf("cli-stale-%d", nano)
-	repoID2 := strconv.FormatInt(500000000+nano%100000000, 10)
 	record(delStale, prPayload("opened", "4444444444444444444444444444444444444444", repoID2))
 	out := runWorker()
 	if !strings.Contains(out, "delivery "+delStale+" event=pull_request action=review") || !strings.Contains(out, "stale=true") {
@@ -340,7 +466,7 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 		t.Fatalf("stale delivery created snapshots: %+v", snaps)
 	}
 
-	secretPatch := "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n one\n+AKIAIOSFODNN7EXAMPLE"
+	secretPatch := "@@ -1 +1,2 @@\n one\n+AKIAIOSFODNN7EXAMPLE"
 	mux2 := http.NewServeMux()
 	mux2.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"5555555555555555555555555555555555555555"},"base":{"sha":"1111111111111111111111111111111111111111"}}`))
@@ -368,6 +494,156 @@ func TestWorkerPostgresFetchesPatchAndDetectsStale(t *testing.T) {
 	}
 	if len(secretFindings) != 1 || secretFindings[0].Severity != review.SeverityError || secretFindings[0].Category != "secret" {
 		t.Fatalf("secret findings = %+v, want one secret error", secretFindings)
+	}
+	if ev := secretFindings[0].Evidence; len(ev) != 1 || ev[0].Path != "a.txt" || ev[0].Side != review.SideNew || ev[0].StartLine != 2 || ev[0].EndLine != 2 {
+		t.Fatalf("secret evidence = %+v, want a.txt new-side line 2", ev)
+	}
+
+	assertStaleNoSnapshot := func(name, deliveryID, repoID string) {
+		t.Helper()
+		out := runWorker()
+		if !strings.Contains(out, "delivery "+deliveryID+" event=pull_request action=review") || !strings.Contains(out, "stale=true") {
+			t.Fatalf("%s: stale line missing in:\n%s", name, out)
+		}
+		repoRow, err := pgStore.GetRepositoryByProvider(ctx, 99, store.ID(repoID))
+		if err != nil {
+			t.Fatalf("%s: GetRepositoryByProvider: %v", name, err)
+		}
+		snaps, err := pgStore.ListSnapshots(ctx, repoRow.ID)
+		if err != nil {
+			t.Fatalf("%s: ListSnapshots: %v", name, err)
+		}
+		if len(snaps) != 0 {
+			t.Fatalf("%s: stale delivery created snapshots: %+v", name, snaps)
+		}
+	}
+
+	// Base-only change: head matches the payload but the live base moved.
+	muxBase := http.NewServeMux()
+	muxBase.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"1212121212121212121212121212121212121212"},"base":{"sha":"9999999999999999999999999999999999999999"}}`))
+	})
+	muxBase.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"filename":"a.go","status":"modified","patch":%q}]`, filePatch)
+	})
+	srvBase := httptest.NewServer(muxBase)
+	defer srvBase.Close()
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srvBase.URL)
+	repoIDBase := strconv.FormatInt(200000000+nano%100000000, 10)
+	delBase := fmt.Sprintf("cli-base-%d", nano)
+	record(delBase, prPayload("opened", "1212121212121212121212121212121212121212", repoIDBase))
+	assertStaleNoSnapshot("base-only change", delBase, repoIDBase)
+
+	// Head moves after page 1 of a paginated fetch: the post-fetch recheck
+	// must fail closed before any snapshot is stored for the old pair.
+	var flipped atomic.Bool
+	muxMid := http.NewServeMux()
+	muxMid.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		head := "7777777777777777777777777777777777777777"
+		if flipped.Load() {
+			head = "8888888888888888888888888888888888888888"
+		}
+		_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":"1111111111111111111111111111111111111111"}}`, head)
+	})
+	muxMid.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		if page == "1" {
+			flipped.Store(true)
+			entries := make([]map[string]any, 100)
+			for i := range entries {
+				entries[i] = map[string]any{"filename": fmt.Sprintf("f%d.txt", i), "status": "modified", "patch": filePatch}
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `[{"filename":"last.txt","status":"modified","patch":%q}]`, filePatch)
+	})
+	srvMid := httptest.NewServer(muxMid)
+	defer srvMid.Close()
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srvMid.URL)
+	repoIDMid := strconv.FormatInt(150000000+nano%100000000, 10)
+	delMid := fmt.Sprintf("cli-mid-%d", nano)
+	record(delMid, prPayload("opened", "7777777777777777777777777777777777777777", repoIDMid))
+	assertStaleNoSnapshot("head change mid-pagination", delMid, repoIDMid)
+
+	// Known empty patch: the file list is empty, so the review completes
+	// clean over zero files instead of staying pending.
+	muxEmpty := http.NewServeMux()
+	muxEmpty.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"sha":"1111111111111111111111111111111111111111"}}`))
+	})
+	muxEmpty.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[]`))
+	})
+	srvEmpty := httptest.NewServer(muxEmpty)
+	defer srvEmpty.Close()
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srvEmpty.URL)
+	repoIDEmpty := strconv.FormatInt(120000000+nano%100000000, 10)
+	delEmpty := fmt.Sprintf("cli-empty-%d", nano)
+	record(delEmpty, prPayload("opened", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", repoIDEmpty))
+	emptySnapID, emptyRunID := workerIDsForDelivery(t, runWorker(), delEmpty)
+	emptySnap, err := pgStore.GetSnapshot(ctx, emptySnapID)
+	if err != nil {
+		t.Fatalf("GetSnapshot empty: %v", err)
+	}
+	if !emptySnap.Complete || len(emptySnap.Patch) != 0 {
+		t.Fatalf("empty snapshot complete=%v patch=%q, want complete empty patch", emptySnap.Complete, emptySnap.Patch)
+	}
+	emptyRun, err := pgStore.GetRun(ctx, emptyRunID)
+	if err != nil {
+		t.Fatalf("GetRun empty: %v", err)
+	}
+	if emptyRun.State != review.StateCompleted || emptyRun.Verdict != review.VerdictClean {
+		t.Fatalf("empty run = %+v, want completed/clean", emptyRun)
+	}
+
+	// Add/remove/rename identity through normalization: a secret added in a
+	// renamed file anchors on the new-side path.
+	renPatch := "@@ -1 +1,2 @@\n ctx\n+AKIAIOSFODNN7EXAMPLE"
+	addPatch := "@@ -0,0 +1 @@\n+fresh"
+	delPatch := "@@ -1 +0,0 @@\n-gone"
+	muxStatus := http.NewServeMux()
+	muxStatus.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"base":{"sha":"1111111111111111111111111111111111111111"}}`))
+	})
+	muxStatus.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"filename":"add.txt","status":"added","patch":%q},{"filename":"gone.txt","status":"removed","patch":%q},{"filename":"new.txt","previous_filename":"old.txt","status":"renamed","patch":%q}]`, addPatch, delPatch, renPatch)
+	})
+	srvStatus := httptest.NewServer(muxStatus)
+	defer srvStatus.Close()
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srvStatus.URL)
+	repoIDStatus := strconv.FormatInt(100000000+nano%100000000, 10)
+	delStatus := fmt.Sprintf("cli-status-%d", nano)
+	record(delStatus, prPayload("opened", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", repoIDStatus))
+	statusSnapID, statusRunID := workerIDsForDelivery(t, runWorker(), delStatus)
+	statusSnap, err := pgStore.GetSnapshot(ctx, statusSnapID)
+	if err != nil {
+		t.Fatalf("GetSnapshot status: %v", err)
+	}
+	for _, want := range []string{"--- /dev/null\n+++ b/add.txt", "--- a/gone.txt\n+++ /dev/null", "--- a/old.txt\n+++ b/new.txt"} {
+		if !strings.Contains(string(statusSnap.Patch), want) {
+			t.Fatalf("status snapshot patch missing %q:\n%s", want, statusSnap.Patch)
+		}
+	}
+	if statusSnap.Base != "1111111111111111111111111111111111111111" || statusSnap.Head != "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || !statusSnap.Complete {
+		t.Fatalf("status snapshot = %+v, want exact base/head complete", statusSnap)
+	}
+	statusRun, err := pgStore.GetRun(ctx, statusRunID)
+	if err != nil {
+		t.Fatalf("GetRun status: %v", err)
+	}
+	if statusRun.State != review.StateCompleted || statusRun.Verdict != review.VerdictNeedsAttention {
+		t.Fatalf("status run = %+v, want completed/needs_attention", statusRun)
+	}
+	statusFindings, err := pgStore.ListFindings(ctx, statusRunID)
+	if err != nil {
+		t.Fatalf("ListFindings status: %v", err)
+	}
+	if len(statusFindings) != 1 {
+		t.Fatalf("status findings = %+v, want one rename secret", statusFindings)
+	}
+	if ev := statusFindings[0].Evidence; len(ev) != 1 || ev[0].Path != "new.txt" || ev[0].Side != review.SideNew || ev[0].StartLine != 2 {
+		t.Fatalf("status evidence = %+v, want new.txt new-side line 2", ev)
 	}
 }
 
@@ -404,7 +680,7 @@ func TestSnapshotsCommandInput(t *testing.T) {
 }
 
 func TestSnapshotsListsLatestAndHistorical(t *testing.T) {
-	pgStore := openTestPostgres(t)
+	pgStore, testDSN := openTestPostgres(t)
 	ctx := context.Background()
 	ws := &store.Workspace{Name: "shadow"}
 	// Reuse the worker-created shadow workspace when present.
@@ -472,7 +748,7 @@ func TestSnapshotsListsLatestAndHistorical(t *testing.T) {
 		t.Fatalf("RecordFinding: %v", err)
 	}
 
-	code, out, errOut := runCLI(t, t.TempDir(), "snapshots", "--dsn", testPostgresDSN)
+	code, out, errOut := runCLI(t, t.TempDir(), "snapshots", "--dsn", testDSN)
 	if code != 0 {
 		t.Fatalf("snapshots: code=%d stderr=%q stdout=%q", code, errOut, out)
 	}
@@ -517,7 +793,7 @@ func TestInstallationsCommandInputAndListing(t *testing.T) {
 		})
 	}
 
-	pgStore := openTestPostgres(t)
+	pgStore, testDSN := openTestPostgres(t)
 	ctx := context.Background()
 	var ws *store.Workspace
 	for _, existing := range mustListWorkspaces(t, pgStore) {
@@ -534,6 +810,23 @@ func TestInstallationsCommandInputAndListing(t *testing.T) {
 	}
 	nano := time.Now().UnixNano()
 	instID := int64(300000 + nano%1000000)
+	successTime := time.Now().UTC().Truncate(time.Second)
+	installation := &store.Installation{
+		ID:                  instID,
+		AccountLogin:        "octo-org",
+		AccountType:         "Organization",
+		RepositorySelection: "selected",
+		Permissions: map[string]string{
+			"metadata":      "read",
+			"contents":      "read",
+			"pull_requests": "read",
+		},
+		AccessState:   store.InstallationActive,
+		LastSuccessAt: &successTime,
+	}
+	if err := pgStore.UpsertInstallation(ctx, installation); err != nil {
+		t.Fatalf("UpsertInstallation: %v", err)
+	}
 	repo := &store.Repository{
 		WorkspaceID:         ws.ID,
 		InstallationID:      instID,
@@ -542,6 +835,8 @@ func TestInstallationsCommandInputAndListing(t *testing.T) {
 		Name:                "health",
 		FullName:            "octo/health",
 		RepositorySelection: "selected",
+		AccessState:         store.RepositoryActive,
+		LastSuccessAt:       &successTime,
 	}
 	if err := pgStore.CreateRepository(ctx, repo); err != nil {
 		t.Fatalf("CreateRepository: %v", err)
@@ -563,18 +858,23 @@ func TestInstallationsCommandInputAndListing(t *testing.T) {
 		t.Fatalf("RecordDelivery: %v", err)
 	}
 
-	code, out, errOut := runCLI(t, dir, "installations", "--dsn", testPostgresDSN)
+	code, out, errOut := runCLI(t, dir, "installations", "--dsn", testDSN)
 	if code != 0 {
 		t.Fatalf("installations: code=%d stderr=%q stdout=%q", code, errOut, out)
 	}
-	want := fmt.Sprintf("installation %d repos=1 (octo/health) selection=selected events=1 last_event=pull_request last_action=opened", instID)
-	if !strings.Contains(out, want) || !strings.Contains(out, "snapshots=1 runs_pending=1 runs_terminal=0") {
+	stored, err := pgStore.GetInstallation(ctx, instID)
+	if err != nil {
+		t.Fatalf("GetInstallation: %v", err)
+	}
+	want := fmt.Sprintf("installation %d account=octo-org access=active selection=selected permissions=ok repos=1 (octo/health) active=1 inactive=0 events=1 last_event=pull_request last_action=opened", instID)
+	if !strings.Contains(out, want) ||
+		!strings.Contains(out, "last_success="+formatTime(stored.LastSuccessAt)+" last_error=- snapshots=1 runs_pending=1 runs_terminal=0") {
 		t.Fatalf("stdout missing health line:\n%s", out)
 	}
 }
 
 func TestWorkerPostgresProviderExecutes(t *testing.T) {
-	pgStore := openTestPostgres(t)
+	pgStore, testDSN := openTestPostgres(t)
 	ctx := context.Background()
 	filePatch := "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n one\n+two"
 	ghMux := http.NewServeMux()
@@ -608,13 +908,18 @@ func TestWorkerPostgresProviderExecutes(t *testing.T) {
 
 	nano := time.Now().UnixNano()
 	repoID := strconv.FormatInt(100000000+nano%100000000, 10)
+	installationBody := []byte(fmt.Sprintf(`{"action":"created","installation":{"id":99,"account":{"login":"octo-org","type":"Organization"},"repository_selection":"selected","permissions":{"metadata":"read","contents":"read","pull_requests":"read"}},"repository_selection":"selected","repositories":[{"id":%s,"full_name":"octo/example"}]}`, repoID))
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "installation", DeliveryID: "cli-provider-install", Body: installationBody}); err != nil {
+		t.Fatalf("RecordDelivery installation: %v", err)
+	}
+
 	deliveryID := fmt.Sprintf("cli-provider-%d", nano)
 	body := []byte(fmt.Sprintf(`{"action":"opened","installation":{"id":99},"repository":{"id":%s,"full_name":"octo/example"},"pull_request":{"number":42,"state":"open","draft":false,"merged":false,"base":{"ref":"main","sha":"1111111111111111111111111111111111111111"},"head":{"ref":"feature","sha":"6666666666666666666666666666666666666666"}}}`, repoID))
 	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: body}); err != nil {
 		t.Fatalf("RecordDelivery: %v", err)
 	}
 
-	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testPostgresDSN, "--model", "test-model")
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN, "--model", "test-model")
 	if code != 0 && code != 1 {
 		t.Fatalf("worker provider: code=%d stderr=%q stdout=%q", code, errOut, out)
 	}
@@ -629,6 +934,12 @@ func TestWorkerPostgresProviderExecutes(t *testing.T) {
 	if run.State != review.StateCompleted || run.Verdict != review.VerdictNeedsAttention {
 		t.Fatalf("provider run = %+v, want completed/needs_attention", run)
 	}
+	if run.PolicySource != "built-in" {
+		t.Fatalf("provider run policy source = %q, want built-in", run.PolicySource)
+	}
+	if run.Usage == nil || run.Usage.Basis != "provider" || run.Usage.UsageKnown || run.Usage.CostKnown || run.Usage.UnknownReason == "" {
+		t.Fatalf("provider run usage = %+v, want explicitly unknown provider usage", run.Usage)
+	}
 	findings, err := pgStore.ListFindings(ctx, runID)
 	if err != nil {
 		t.Fatalf("ListFindings: %v", err)
@@ -638,5 +949,105 @@ func TestWorkerPostgresProviderExecutes(t *testing.T) {
 	}
 	if providerCalls != 1 || gotAuth != "Bearer provider-secret-key" {
 		t.Fatalf("provider calls=%d auth=%q", providerCalls, gotAuth)
+	}
+}
+
+func TestWorkerPostgresRunMetadataShadow(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(960000000 + nano%10000000)
+	prNumber := 45
+	baseSHA := "1111111111111111111111111111111111111111"
+	head := "2222222222222222222222222222222222222222"
+
+	// Shadow mode: no GitHub token, so the run stays pending with an
+	// incomplete snapshot; metadata is still recorded at creation.
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "")
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("cli-meta-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	del := fmt.Sprintf("cli-meta-review-%d", nano)
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: del, Body: prPullPayload(99, repoID, prNumber, baseSHA, head)}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 0 && code != 1 {
+		t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	_, runID := workerIDsForDelivery(t, out, del)
+	run, err := pgStore.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.PolicySource != "built-in" || run.PolicyRevision != "local-review-v1" {
+		t.Fatalf("run policy = %q/%q, want built-in/local-review-v1", run.PolicySource, run.PolicyRevision)
+	}
+	if run.Usage == nil {
+		t.Fatalf("run usage = nil, want deterministic-local metadata")
+	}
+	if run.Usage.Basis != "deterministic-local" || !run.Usage.UsageKnown || run.Usage.CostKnown {
+		t.Fatalf("run usage = %+v, want known no-provider usage with unknown cost", run.Usage)
+	}
+	if run.Usage.UnknownCostReason == "" {
+		t.Fatalf("deterministic run cost unknown reason = empty, want a reason")
+	}
+}
+
+func TestWorkerPostgresPolicyAppliesAndRecordsSource(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(970000000 + nano%10000000)
+	prNumber := 46
+	baseSHA := "1111111111111111111111111111111111111111"
+	head := "2222222222222222222222222222222222222222"
+	patch := "--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n one\n+<<<<<<< HEAD"
+
+	ghMux := http.NewServeMux()
+	ghMux.HandleFunc("/repos/octo/example/pulls/46", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"number":46,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, head, baseSHA)
+	})
+	ghMux.HandleFunc("/repos/octo/example/pulls/46/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"filename":"a.go","status":"modified","patch":%q}]`, patch)
+	})
+	ghSrv := httptest.NewServer(ghMux)
+	t.Cleanup(ghSrv.Close)
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", ghSrv.URL)
+
+	policyPath := filepath.Join(t.TempDir(), "policy.json")
+	policyBody := `{"schemaVersion":1,"failOn":"none","suppressions":[{"category":"merge-conflict","path":"a.go","reason":"test fixture"}]}`
+	if err := os.WriteFile(policyPath, []byte(policyBody), 0o644); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("cli-policy-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	del := fmt.Sprintf("cli-policy-review-%d", nano)
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: del, Body: prPullPayload(99, repoID, prNumber, baseSHA, head)}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN, "--policy", policyPath)
+	if code != 0 && code != 1 {
+		t.Fatalf("worker --dsn --policy: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	_, runID := workerIDsForDelivery(t, out, del)
+	run, err := pgStore.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.PolicySource != policyPath {
+		t.Fatalf("run policy source = %q, want %q", run.PolicySource, policyPath)
+	}
+	if !strings.HasPrefix(run.PolicyRevision, "local-review-v1+policy_") {
+		t.Fatalf("run policy revision = %q, want a policy hash suffix", run.PolicyRevision)
+	}
+	if run.State != review.StateCompleted || run.Verdict != review.VerdictClean {
+		t.Fatalf("run = %+v, want completed/clean with the conflict suppressed", run)
+	}
+	findings, err := pgStore.ListFindings(ctx, runID)
+	if err != nil {
+		t.Fatalf("ListFindings: %v", err)
+	}
+	if len(findings) != 1 || !findings[0].Suppressed || findings[0].Category != "merge-conflict" {
+		t.Fatalf("findings = %+v, want one suppressed merge-conflict finding", findings)
 	}
 }

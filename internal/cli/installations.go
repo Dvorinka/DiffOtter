@@ -9,6 +9,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
@@ -19,26 +20,54 @@ func printInstallationsUsage(w io.Writer) {
 	write(w,
 		"Usage: diffotter installations --dsn <dsn>",
 		"",
-		"List GitHub App installations registered by `worker --dsn` in the shadow",
-		"workspace: repositories, repository selection, stored delivery event",
-		"counts with the last event seen, and snapshot counts. Read-only; no",
-		"GitHub API calls are made and token scope or missing permissions are not",
-		"shown because the shadow store does not record them. Exit codes: 0",
+		"List GitHub App installations reconciled by `worker --dsn` in the shadow",
+		"workspace: account/access state, repository selection, recorded permission",
+		"health (metadata, contents and pull_requests must be read or write),",
+		"repositories with active/inactive counts, stored delivery event counts with",
+		"the last event seen, last success/error and snapshot counts. Read-only; no",
+		"GitHub API calls are made and token scope is not re-validated, so health",
+		"reflects the last installation event and can be stale. Exit codes: 0",
 		"listed, 1 a store read failed, 2 invalid input or configuration.",
 	)
 }
 
 type installationSummary struct {
-	id            int64
-	repositories  []string
-	selections    map[string]struct{}
-	events        int
-	lastEvent     string
-	lastAction    string
-	lastAt        string
-	snapshotCount int
-	pendingRuns   int
-	terminalRuns  int
+	id                   int64
+	account              string
+	access               string
+	selection            string
+	permissions          string
+	repositories         []string
+	activeRepositories   int
+	inactiveRepositories int
+	events               int
+	lastEvent            string
+	lastAction           string
+	lastAt               string
+	lastSuccess          string
+	lastError            string
+	snapshotCount        int
+	pendingRuns          int
+	terminalRuns         int
+}
+
+func installationPermissionHealth(permissions map[string]string) string {
+	if len(permissions) == 0 {
+		return "unknown"
+	}
+	for _, name := range []string{"metadata", "contents", "pull_requests"} {
+		if value := permissions[name]; value != "read" && value != "write" {
+			return "missing:" + name
+		}
+	}
+	return "ok"
+}
+
+func formatTime(value *time.Time) string {
+	if value == nil {
+		return "-"
+	}
+	return value.Format(time.RFC3339)
 }
 
 func runInstallations(args []string, stdout, stderr io.Writer) int {
@@ -85,21 +114,53 @@ func runInstallations(args []string, stdout, stderr io.Writer) int {
 		write(stdout, "diffotter: processed 0 installations")
 		return 0
 	}
+	installations, err := pgStore.ListInstallations(ctx)
+	if err != nil {
+		printf(stderr, "diffotter: list installations: %v\n", err)
+		return 1
+	}
 	repos, err := pgStore.ListRepositories(ctx, shadow.ID)
 	if err != nil {
 		printf(stderr, "diffotter: list repositories: %v\n", err)
 		return 1
 	}
 
-	byID := make(map[int64]*installationSummary)
-	for _, repo := range repos {
-		summary := byID[repo.InstallationID]
-		if summary == nil {
-			summary = &installationSummary{id: repo.InstallationID, selections: make(map[string]struct{})}
-			byID[repo.InstallationID] = summary
+	byID := make(map[int64]*installationSummary, len(installations))
+	for _, installation := range installations {
+		byID[installation.ID] = &installationSummary{
+			id:          installation.ID,
+			account:     installation.AccountLogin,
+			access:      installation.AccessState,
+			selection:   installation.RepositorySelection,
+			permissions: installationPermissionHealth(installation.Permissions),
+			lastSuccess: formatTime(installation.LastSuccessAt),
+			lastError:   installation.LastError,
 		}
+	}
+	summaryFor := func(id int64) *installationSummary {
+		summary := byID[id]
+		if summary == nil {
+			summary = &installationSummary{
+				id:          id,
+				account:     "-",
+				access:      store.InstallationUnknown,
+				selection:   "unknown",
+				permissions: "unknown",
+				lastSuccess: "-",
+				lastError:   "-",
+			}
+			byID[id] = summary
+		}
+		return summary
+	}
+	for _, repo := range repos {
+		summary := summaryFor(repo.InstallationID)
 		summary.repositories = append(summary.repositories, repo.FullName)
-		summary.selections[repo.RepositorySelection] = struct{}{}
+		if repo.AccessState == store.RepositoryActive {
+			summary.activeRepositories++
+		} else {
+			summary.inactiveRepositories++
+		}
 		snapshots, err := pgStore.ListSnapshots(ctx, repo.ID)
 		if err != nil {
 			printf(stderr, "diffotter: list snapshots: %v\n", err)
@@ -138,10 +199,7 @@ func runInstallations(args []string, stdout, stderr io.Writer) int {
 		if err := json.Unmarshal(d.Body, &raw); err != nil || raw.Installation == nil || raw.Installation.ID == 0 {
 			continue
 		}
-		summary := byID[raw.Installation.ID]
-		if summary == nil {
-			continue
-		}
+		summary := summaryFor(raw.Installation.ID)
 		summary.events++
 		summary.lastEvent = d.Event
 		summary.lastAction = raw.Action
@@ -155,15 +213,12 @@ func runInstallations(args []string, stdout, stderr io.Writer) int {
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for _, id := range ids {
 		s := byID[id]
-		selections := make([]string, 0, len(s.selections))
-		for sel := range s.selections {
-			selections = append(selections, sel)
-		}
-		sort.Strings(selections)
 		sort.Strings(s.repositories)
-		write(stdout, fmt.Sprintf("installation %d repos=%d (%s) selection=%s events=%d last_event=%s last_action=%s last_at=%s snapshots=%d runs_pending=%d runs_terminal=%d",
-			s.id, len(s.repositories), strings.Join(s.repositories, ","), strings.Join(selections, ","),
-			s.events, emptyDash(s.lastEvent), emptyDash(s.lastAction), emptyDash(s.lastAt),
+		write(stdout, fmt.Sprintf("installation %d account=%s access=%s selection=%s permissions=%s repos=%d (%s) active=%d inactive=%d events=%d last_event=%s last_action=%s last_at=%s last_success=%s last_error=%s snapshots=%d runs_pending=%d runs_terminal=%d",
+			s.id, s.account, s.access, s.selection, s.permissions, len(s.repositories), strings.Join(s.repositories, ","),
+			s.activeRepositories, s.inactiveRepositories, s.events,
+			emptyDash(s.lastEvent), emptyDash(s.lastAction), emptyDash(s.lastAt),
+			s.lastSuccess, emptyDash(s.lastError),
 			s.snapshotCount, s.pendingRuns, s.terminalRuns))
 	}
 	write(stdout, fmt.Sprintf("diffotter: processed %d installations", len(ids)))

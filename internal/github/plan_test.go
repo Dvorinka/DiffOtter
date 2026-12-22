@@ -154,21 +154,54 @@ func TestPlanDeliveryInstallationCancel(t *testing.T) {
 	}
 }
 
-func TestPlanDeliveryInstallationIgnored(t *testing.T) {
-	body := []byte(`{"action":"created","installation":{"id":7},"repository_selection":"all","repositories":[]}`)
+func TestPlanDeliveryInstallationReconciles(t *testing.T) {
+	body := []byte(`{"action":"created","installation":{"id":7,"account":{"login":"octo-org","type":"Organization"},"permissions":{"metadata":"read"}},"repository_selection":"all","repositories":[]}`)
 	d := delivery("installation", body)
 	plan, err := PlanDelivery(d)
 	if err != nil {
 		t.Fatalf("PlanDelivery() error = %v", err)
 	}
-	if plan.Action != ActionIgnore {
-		t.Fatalf("plan.Action = %q, want %q", plan.Action, ActionIgnore)
+	if plan.Action != ActionReconcile {
+		t.Fatalf("plan.Action = %q, want %q", plan.Action, ActionReconcile)
 	}
-	if !strings.Contains(plan.Reason, "installation action created does not cancel work") {
-		t.Fatalf("plan.Reason = %q, want cancel message", plan.Reason)
+	if !strings.Contains(plan.Reason, "installation created") {
+		t.Fatalf("plan.Reason = %q, want creation reason", plan.Reason)
+	}
+	if plan.Installation == nil || plan.Installation.AccountLogin != "octo-org" ||
+		plan.Installation.Permissions["metadata"] != "read" {
+		t.Fatalf("plan.Installation = %+v", plan.Installation)
 	}
 }
 
 func strQuote(s string) string {
 	return `"` + s + `"`
+}
+
+func TestPlanDeliveryInstallationRepositoriesAndRepository(t *testing.T) {
+	addBody := []byte(`{"action":"added","installation":{"id":7},"repository_selection":"selected","repositories_added":[{"id":1,"full_name":"octo/one"}]}`)
+	plan, err := PlanDelivery(delivery("installation_repositories", addBody))
+	if err != nil {
+		t.Fatalf("installation_repositories plan error = %v", err)
+	}
+	if plan.Action != ActionReconcile || plan.InstallationRepositories == nil || plan.Reason != "installation_repositories added" {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+
+	renameBody := []byte(`{"action":"renamed","installation":{"id":7},"repository":{"id":1,"full_name":"octo/two"},"changes":{"repository":{"name":{"from":"one"}}}}`)
+	plan, err = PlanDelivery(delivery("repository", renameBody))
+	if err != nil || plan.Action != ActionReconcile || plan.Reason != "repository renamed" || plan.Repository == nil {
+		t.Fatalf("repository renamed plan = %+v, err = %v", plan, err)
+	}
+
+	deleteBody := []byte(`{"action":"deleted","installation":{"id":7},"repository":{"id":1,"full_name":"octo/two"}}`)
+	plan, err = PlanDelivery(delivery("repository", deleteBody))
+	if err != nil || plan.Action != ActionCancel || plan.Reason != "repository deleted" || plan.Repository == nil {
+		t.Fatalf("repository deleted plan = %+v, err = %v", plan, err)
+	}
+
+	otherBody := []byte(`{"action":"publicized","installation":{"id":7},"repository":{"id":1,"full_name":"octo/two"}}`)
+	plan, err = PlanDelivery(delivery("repository", otherBody))
+	if err != nil || plan.Action != ActionIgnore {
+		t.Fatalf("repository publicized plan = %+v, err = %v", plan, err)
+	}
 }

@@ -84,9 +84,9 @@ func TestWorkerClassifiesDeliveries(t *testing.T) {
 	}
 	for _, want := range []string{
 		"delivery del-review event=pull_request action=review",
-		"delivery del-ignore event=installation action=ignore",
+		"delivery del-ignore event=installation action=install reason=installation created",
 		"delivery del-unsupported event=push action=ignore",
-		"processed 3 deliveries: 1 review, 2 ignore, 0 cancel",
+		"processed 3 deliveries: 1 review, 2 ignore, 0 cancel, 0 reconcile, 0 deferred",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("stdout=%q missing %q", out, want)

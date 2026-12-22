@@ -16,7 +16,9 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func fakeGitHub(t *testing.T, headSHA string, pages [][]pullFile) *httptest.Server {
@@ -68,11 +70,11 @@ func TestFetchPullAndPatch(t *testing.T) {
 	if pull.Number != 42 || pull.State != "open" || pull.Draft || pull.HeadSHA != "2222222222222222222222222222222222222222" {
 		t.Fatalf("pull = %+v", pull)
 	}
-	patch, err := client.FetchPullPatch(ctx, 99, "octo", "example", 42)
+	patch, err := client.FetchPullPatch(ctx, 99, "octo", "example", 42, "", "")
 	if err != nil {
 		t.Fatalf("FetchPullPatch: %v", err)
 	}
-	want := "diff --git a/a.go b/a.go\n" + patch1 + "\n"
+	want := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n" + patch1 + "\n"
 	if string(patch) != want {
 		t.Fatalf("patch = %q, want %q", patch, want)
 	}
@@ -85,7 +87,7 @@ func TestFetchPullPatchCapsAndUnavailable(t *testing.T) {
 	})
 	client := testClient(srv.URL)
 	client.MaxPatchBytes = 8
-	if _, err := client.FetchPullPatch(context.Background(), 99, "octo", "example", 42); !errors.Is(err, ErrPatchTooLarge) {
+	if _, err := client.FetchPullPatch(context.Background(), 99, "octo", "example", 42, "", ""); !errors.Is(err, ErrPatchTooLarge) {
 		t.Fatalf("err = %v, want ErrPatchTooLarge", err)
 	}
 
@@ -93,7 +95,7 @@ func TestFetchPullPatchCapsAndUnavailable(t *testing.T) {
 		{{Filename: "bin.dat", Status: "modified", Patch: nil}},
 	})
 	client2 := testClient(srv2.URL)
-	if _, err := client2.FetchPullPatch(context.Background(), 99, "octo", "example", 42); !errors.Is(err, ErrPatchUnavailable) {
+	if _, err := client2.FetchPullPatch(context.Background(), 99, "octo", "example", 42, "", ""); !errors.Is(err, ErrPatchUnavailable) {
 		t.Fatalf("err = %v, want ErrPatchUnavailable", err)
 	}
 }
@@ -109,12 +111,98 @@ func TestFetchPullPatchPaginates(t *testing.T) {
 		files,
 		{{Filename: "last.txt", Status: "added", Patch: &last}},
 	})
-	patch, err := testClient(srv.URL).FetchPullPatch(context.Background(), 99, "octo", "example", 42)
+	patch, err := testClient(srv.URL).FetchPullPatch(context.Background(), 99, "octo", "example", 42, "", "")
 	if err != nil {
 		t.Fatalf("FetchPullPatch: %v", err)
 	}
 	if !strings.Contains(string(patch), "diff --git a/last.txt b/last.txt") || !strings.Contains(string(patch), "diff --git a/f0.txt b/f0.txt") {
 		t.Fatalf("patch missing pages, len=%d", len(patch))
+	}
+}
+
+func TestFetchPullPatchNormalizesFileStatuses(t *testing.T) {
+	mod := "@@ -1 +1 @@\n-old\n+new"
+	add := "@@ -0,0 +1 @@\n+one"
+	del := "@@ -1 +0,0 @@\n-gone"
+	ren := "@@ -1 +1 @@\n-keep-old\n+keep-new"
+	srv := fakeGitHub(t, "2222222222222222222222222222222222222222", [][]pullFile{{
+		{Filename: "mod.go", Status: "modified", Patch: &mod},
+		{Filename: "add.go", Status: "added", Patch: &add},
+		{Filename: "del.go", Status: "removed", Patch: &del},
+		{Filename: "new.go", PreviousFilename: "old.go", Status: "renamed", Patch: &ren},
+		{Filename: "pure.go", PreviousFilename: "before.go", Status: "renamed", Patch: nil},
+		{Filename: "empty.go", Status: "modified", Patch: strPtr("")},
+	}})
+	patch, err := testClient(srv.URL).FetchPullPatch(context.Background(), 99, "octo", "example", 42, "", "")
+	if err != nil {
+		t.Fatalf("FetchPullPatch: %v", err)
+	}
+	want := "diff --git a/mod.go b/mod.go\n--- a/mod.go\n+++ b/mod.go\n" + mod + "\n" +
+		"diff --git a/add.go b/add.go\n--- /dev/null\n+++ b/add.go\n" + add + "\n" +
+		"diff --git a/del.go b/del.go\n--- a/del.go\n+++ /dev/null\n" + del + "\n" +
+		"diff --git a/old.go b/new.go\n--- a/old.go\n+++ b/new.go\n" + ren + "\n" +
+		"diff --git a/before.go b/pure.go\n--- a/before.go\n+++ b/pure.go\n" +
+		"diff --git a/empty.go b/empty.go\n--- a/empty.go\n+++ b/empty.go\n"
+	if string(patch) != want {
+		t.Fatalf("patch =\n%q\nwant\n%q", patch, want)
+	}
+}
+
+func strPtr(s string) *string { return &s }
+
+func TestFetchPullPatchEmptyFileListIsKnownEmpty(t *testing.T) {
+	srv := fakeGitHub(t, "2222222222222222222222222222222222222222", [][]pullFile{{}})
+	patch, err := testClient(srv.URL).FetchPullPatch(context.Background(), 99, "octo", "example", 42, "", "")
+	if err != nil {
+		t.Fatalf("FetchPullPatch: %v", err)
+	}
+	if len(patch) != 0 {
+		t.Fatalf("patch = %q, want empty", patch)
+	}
+}
+
+func TestFetchPullPatchDetectsRefChangeMidPagination(t *testing.T) {
+	const head1, head2 = "2222222222222222222222222222222222222222", "3333333333333333333333333333333333333333"
+	const base1, base2 = "1111111111111111111111111111111111111111", "9999999999999999999999999999999999999999"
+	cases := []struct {
+		name       string
+		head, base string
+	}{
+		{"head moves", head2, base1},
+		{"base moves only", head1, base2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var flipped atomic.Bool
+			mux := http.NewServeMux()
+			mux.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+				head, base := head1, base1
+				if flipped.Load() {
+					head, base = tc.head, tc.base
+				}
+				_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, head, base)
+			})
+			page1 := make([]pullFile, 100)
+			hunk := "@@ -1 +1 @@\n-old\n+new"
+			for i := range page1 {
+				page1[i] = pullFile{Filename: fmt.Sprintf("f%d.txt", i), Status: "modified", Patch: &hunk}
+			}
+			mux.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+				page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+				if page == 1 {
+					flipped.Store(true)
+					_ = json.NewEncoder(w).Encode(page1)
+					return
+				}
+				_ = json.NewEncoder(w).Encode([]pullFile{{Filename: "last.txt", Status: "modified", Patch: &hunk}})
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			_, err := testClient(srv.URL).FetchPullPatch(context.Background(), 99, "octo", "example", 42, base1, head1)
+			if !errors.Is(err, ErrPullChanged) {
+				t.Fatalf("err = %v, want ErrPullChanged", err)
+			}
+		})
 	}
 }
 
@@ -179,5 +267,86 @@ func TestAppJWTAndTokenExchange(t *testing.T) {
 	token2, err := source.Token(context.Background(), 99)
 	if err != nil || token2 != "inst-token" {
 		t.Fatalf("cached Token = %q, %v", token2, err)
+	}
+}
+
+func TestGitHubHTTPClientDefaults(t *testing.T) {
+	c := &Client{}
+	if got := c.httpClient().Timeout; got != defaultHTTPTimeout {
+		t.Fatalf("default client timeout = %v, want %v", got, defaultHTTPTimeout)
+	}
+	custom := &http.Client{Timeout: time.Second}
+	c.HTTP = custom
+	if c.httpClient() != custom {
+		t.Fatal("custom HTTP client was not used")
+	}
+	s := &AppTokenSource{}
+	if got := s.httpClient().Timeout; got != defaultHTTPTimeout {
+		t.Fatalf("default app token client timeout = %v, want %v", got, defaultHTTPTimeout)
+	}
+	s.HTTP = custom
+	if s.httpClient() != custom {
+		t.Fatal("custom app token HTTP client was not used")
+	}
+}
+
+func TestFetchPullPatchUnauthorized(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+	}))
+	defer srv.Close()
+	client := testClient(srv.URL)
+	_, err := client.FetchPullPatch(context.Background(), 99, "octo", "example", 42, "", "")
+	if err == nil || !errors.Is(err, ErrUnexpectedStatus) {
+		t.Fatalf("err = %v, want ErrUnexpectedStatus (unauthorized)", err)
+	}
+	if !strings.Contains(err.Error(), "401") {
+		t.Fatalf("err = %v, want 401 status in message", err)
+	}
+}
+
+func TestFetchPullPatchForbidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
+	}))
+	defer srv.Close()
+	client := testClient(srv.URL)
+	_, err := client.FetchPullPatch(context.Background(), 99, "octo", "example", 42, "", "")
+	if err == nil || !errors.Is(err, ErrUnexpectedStatus) {
+		t.Fatalf("err = %v, want ErrUnexpectedStatus (forbidden)", err)
+	}
+	if !strings.Contains(err.Error(), "403") {
+		t.Fatalf("err = %v, want 403 status in message", err)
+	}
+}
+
+func TestAppTokenSourceUnauthorized(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	parsed, err := ParseAppPrivateKey(pemBytes)
+	if err != nil {
+		t.Fatalf("ParseAppPrivateKey: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/installations/99/access_tokens" || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+	}))
+	defer srv.Close()
+	source := &AppTokenSource{BaseURL: srv.URL, AppID: "12345", PrivateKey: parsed}
+	_, err = source.Token(context.Background(), 99)
+	if err == nil || !errors.Is(err, ErrUnexpectedStatus) {
+		t.Fatalf("err = %v, want ErrUnexpectedStatus (unauthorized token request)", err)
+	}
+	if !strings.Contains(err.Error(), "401") {
+		t.Fatalf("err = %v, want 401 status in message", err)
 	}
 }

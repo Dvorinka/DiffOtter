@@ -227,12 +227,15 @@ func TestUnmarshalEvidenceRejectsBadSide(t *testing.T) {
 }
 
 func TestNewID(t *testing.T) {
-	id := NewID("test_")
-	if !strings.HasPrefix(string(id), "test_") {
-		t.Fatalf("NewID() = %q, want prefix test_", id)
-	}
-	id2 := NewID("test_")
-	if id == id2 {
-		t.Fatal("NewID() should return unique IDs")
+	seen := make(map[ID]struct{}, 100)
+	for i := 0; i < 100; i++ {
+		id := NewID("test_")
+		if !strings.HasPrefix(string(id), "test_") {
+			t.Fatalf("NewID() = %q, want prefix test_", id)
+		}
+		if _, dup := seen[id]; dup {
+			t.Fatalf("NewID() returned duplicate ID %q on iteration %d", id, i)
+		}
+		seen[id] = struct{}{}
 	}
 }
