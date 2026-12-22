@@ -6,6 +6,20 @@ import (
 	"time"
 )
 
+// Explicit fallback flags without --model must fail loudly, not be silently
+// ignored (review and eval).
+func TestStrayFallbackFlagsRequireModel(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var errOut strings.Builder
+	if code := runReview([]string{"--fallback-model", "m2"}, &errOut, &errOut); code != 2 || !strings.Contains(errOut.String(), "--fallback-model") {
+		t.Fatalf("review stray fallback: code=%d stderr=%q", code, errOut.String())
+	}
+	errOut.Reset()
+	if code := runEval([]string{"--manifest", "unused.json", "--fallback-provider-url", "https://fallback.example.test/v1"}, &errOut, &errOut); code != 2 || !strings.Contains(errOut.String(), "--fallback-model") {
+		t.Fatalf("eval stray fallback: code=%d stderr=%q", code, errOut.String())
+	}
+}
+
 // The primary API key must never be sent to a different fallback endpoint:
 // buildOpenAIProvider is the shared root for review, worker, and eval.
 func TestBuildOpenAIProviderFallbackKeyRules(t *testing.T) {

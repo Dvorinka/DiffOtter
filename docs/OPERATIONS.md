@@ -61,7 +61,7 @@ Release tags also publish a multi-arch container image to GHCR (`ghcr.io/dvorink
 Provider fallback and publishing environment (worker service in `docker-compose.yml` passes these through):
 
 - `DIFFOTTER_PROVIDER_FALLBACK_MODELS`: ordered comma-separated fallback models tried after the primary fails. `DIFFOTTER_PROVIDER_FALLBACK_URL` / `DIFFOTTER_PROVIDER_FALLBACK_API_KEY` optionally override the fallback endpoint/key (defaults: primary endpoint/key).
-- `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP=true`: allow plain HTTP to private/LAN provider IPs (loopback always allowed; public plain HTTP rejected).
+- `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP=true`: allow plain HTTP to private/LAN provider IPs (loopback always allowed; public plain HTTP, hostnames, link-local/cloud-metadata, unspecified, and multicast hosts rejected). Endpoint values are operator configuration, never user input - enable only for private addresses you operate (for example a LAN model proxy).
 - `DIFFOTTER_PUBLISH_ENABLED=true` plus `DIFFOTTER_AUTO_PUBLISH_MODE=advisory_check|review_comment|both`: opt-in worker auto-publish after completed runs, still gated per-repo. Default `off` (shadow).
 
 ### Integration tests

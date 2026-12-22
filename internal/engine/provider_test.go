@@ -390,7 +390,8 @@ func TestFallbackProviderChain(t *testing.T) {
 		t.Fatalf("expected winning provider %q, got %+v", p2.ID(), resp.Usage)
 	}
 
-	// Primary success skips fallback.
+	// Primary (first in chain) success skips fallback. p2 is first here, so
+	// secondaryHits counts hits on the first provider.
 	secondaryHits = 0
 	chainOK, err := NewFallbackProvider(p2, p1)
 	if err != nil {
@@ -400,7 +401,7 @@ func TestFallbackProviderChain(t *testing.T) {
 		t.Fatalf("primary ok chain failed: %v", err)
 	}
 	if secondaryHits != 1 {
-		t.Fatalf("expected 1 primary hit, got %d", secondaryHits)
+		t.Fatalf("expected 1 hit on first provider, got %d", secondaryHits)
 	}
 
 	// All fail returns joined error.

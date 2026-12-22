@@ -158,6 +158,7 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	manifestSet, configSet, modelSet, urlSet := false, false, false, false
+	fallbackSet := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "manifest":
@@ -168,6 +169,8 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			modelSet = true
 		case "provider-url":
 			urlSet = true
+		case "fallback-model", "fallback-provider-url":
+			fallbackSet = true
 		}
 	})
 	manifestFile := strings.TrimSpace(*manifestPath)
@@ -211,6 +214,10 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	}
 	if urlSet && modelName == "" {
 		write(stderr, "diffotter: --provider-url requires --model to enable a provider")
+		return 2
+	}
+	if fallbackSet && modelName == "" {
+		write(stderr, "diffotter: --fallback-model/--fallback-provider-url require --model to enable a provider")
 		return 2
 	}
 	var provider engine.Provider

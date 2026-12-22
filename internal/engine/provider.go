@@ -25,10 +25,15 @@ const (
 
 // OpenAIConfig configures an explicit OpenAI-compatible chat completions endpoint.
 type OpenAIConfig struct {
-	Endpoint         string
-	Model            string
-	APIKey           string
-	Timeout          time.Duration
+	Endpoint string
+	Model    string
+	APIKey   string
+	Timeout  time.Duration
+	// AllowPrivateHTTP additionally permits plain HTTP to RFC1918/CGNAT IP
+	// literals. The endpoint is operator-supplied configuration, never user
+	// input: only enable it for private addresses the operator runs (for
+	// example a LAN-hosted model proxy). Link-local, unspecified, and
+	// multicast hosts stay rejected, and hostnames never qualify.
 	AllowPrivateHTTP bool
 }
 

@@ -87,6 +87,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 
 	workingSet, baseSet := false, false
 	modelSet, urlSet := false, false
+	fallbackSet := false
 	failOnSet, configSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -98,6 +99,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			modelSet = true
 		case "provider-url":
 			urlSet = true
+		case "fallback-model", "fallback-provider-url":
+			fallbackSet = true
 		case "fail-on":
 			failOnSet = true
 		case "config":
@@ -187,6 +190,10 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	}
 	if !modelRequested && urlSet {
 		write(stderr, "diffotter: --provider-url requires --model to enable a provider")
+		return 2
+	}
+	if !modelRequested && fallbackSet {
+		write(stderr, "diffotter: --fallback-model/--fallback-provider-url require --model to enable a provider")
 		return 2
 	}
 	if *maxPatchBytes <= 0 {
