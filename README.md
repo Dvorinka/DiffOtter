@@ -5,7 +5,7 @@
   <img src="assets/diffotter-logo.svg" alt="DiffOtter" width="320">
 </picture>
 
-DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v0.7.0), and an embedded React 19 Review Desk web UI.
+DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v0.8.0), and an embedded React 19 Review Desk web UI.
 
 - **100% open source, never paid:** Apache-2.0 licensed, self-hosted and local-first, with zero paid tiers, zero hosted lock-in, and zero paid API requirements (optional local/self-hosted open-weight models via Ollama, vLLM, or llama.cpp over OpenAI-compatible HTTP).
 - **Offline by default:** zero outbound source egress unless you explicitly opt in to a local/self-hosted OpenAI-compatible endpoint or GitHub App credentials.
