@@ -1,0 +1,24 @@
+ignore:
+  # Image build arguments, not runtime environment variables.
+  - BUILD_SHA
+  - VERSION
+  # Generated local files intentionally absent from the checkout.
+  - .diffotter.config.json
+  - .diffotter.json
+  # Planned by docs/COMPLETION.md and docs/REPRODUCTIONS.md. Remove each entry
+  # in the slice that creates the file or recipe.
+  - scripts/release_tag.sh
+  - scripts/release_tag_test.sh
+  - release-check
+  - just release-check
+  - 0011_delivery_retry.sql
+  - 0012_publish_claims.sql
+  - 0013_principals.sql
+  - internal/publish
+  - internal/forge
+  - internal/gitlab
+  # Temporary files used only while reproducing a defect.
+  - repro_test.go
+  - internal/cli/repro_test.go
+  - internal/github/repro_test.go
+  - internal/store/postgres/repro_test.go

@@ -21,23 +21,25 @@ The [project map](PROJECT_MAP.md) traces the current local, shadow, and Review D
 | `publish_intents` | Dry-run previews and reconciled publish outcomes (`external_id`, `external_url`, `reconciled`) |
 | `learned_rules` | Workspace/repository opt-in suppression rules proposed from dismissed findings and applied on approval |
 
-Embedded migrations [0001](../internal/store/migrations/0001_initial.sql) through [0010](../internal/store/migrations/0010_issue_context.sql) define these 12 base tables plus 7 B-tree indexes on hot paths and `snapshots.issue_context`. `diffotter migrate --dsn` (or `--auto-migrate` on `api serve`, `webhook serve`, and `worker`) applies them via `internal/store/postgres/migrate.go`, recording state in `diffotter_schema_migrations` and auto-baselining pre-migrated raw-SQL schemas. [Operations](OPERATIONS.md#postgres-schema-and-test-databases) covers schema setup and retention pruning. Durable claims lease deliveries with a 5-minute stale window and a 3-attempt ceiling, and `CompleteRun` writes state, coverage, reasons and findings in one transaction, replacing findings when a pending run is re-executed. See [R02-04b](ROADMAP.md#02-execution-queue) and the [worker](../internal/cli/worker.go).
+Embedded migrations [0001](../internal/store/migrations/0001_initial.sql) through [0010](../internal/store/migrations/0010_issue_context.sql) define these 12 base tables plus 7 B-tree indexes on hot paths and `snapshots.issue_context`. `diffotter migrate --dsn` (or `--auto-migrate` on `api serve`, `webhook serve`, and `worker`) applies them via [the migrator](../internal/store/postgres/migrate.go) and records state in `diffotter_schema_migrations`. `CompleteRun` writes state, coverage, reasons and findings in one transaction. Claims have a five-minute stale window; a reported failure on attempt three goes dead. Expired claims can be reclaimed, but updates do not yet enforce claim ownership. See [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) and [the worker](../internal/cli/worker.go).
 
-## Proposed integrated deployment
+## Integrated deployment
 
 ```text
-GitHub App -> Go ingress -> Postgres deliveries and jobs -> Go review worker
-                                |                              |
-CLI / review desk -> Gin API -> snapshots, findings, notes <- provider or engine adapter
+GitHub App -> Go ingress -> Postgres deliveries -> Go review worker -> GitHub reads
+                                |                       |
+CLI / Review Desk -> Go API -> snapshots, runs, findings, and notes
                                 |
-                 publish outbox -> GitHub adapter
+                 publish previews / outcomes -> gated GitHub adapter
 ```
 
-Ship a Go/Gin modular monolith with the worker runnable as a separate process of the same binary. Use PostgreSQL, goose migrations, and sqlc or explicit pgx where justified. Begin with a Postgres transactional queue and locked job claims. Add DragonflyDB for ephemeral caching only after measuring a need. React 19, Vite, strict TypeScript, Tailwind v4, and shadcn components where they fit. Docker Compose with persistent volumes is the first supported self-host deployment. OpenAPI drives the TS client and public API docs. Ship the CLI from the same repo, depend on the shared Go review contract.
+The CLI, `net/http` API, webhook and worker are commands of one binary. Postgres is accessed via `database/sql` and pgx's stdlib driver. SQL migrations are embedded and applied by the binary. The transactional delivery row doubles as queue intent; no separate broker or cache is required. The embedded Review Desk is React 19, Vite, TypeScript and Tailwind v4. [OpenAPI](../api/openapi.yaml) drives generated browser types; [Compose](../docker-compose.yml) defines the first self-hosted stack.
 
-The GitHub App installation grants repository integration. Browser login is a separate identity and session boundary. Use short-lived Go-native cookie sessions for the single binary, then assess an auth edge if required. Repository ACL checks use the user and installation/repo identity, never just display names. Model provider configuration comes from the operator. Test runs can use a provider stub solely in integration fixtures.
+The GitHub App grants forge access, not browser identity. The operator bearer is instance-wide. Workspace selection limits the query, but is not a membership grant and current actor labels are not verified identities. [R05-06](COMPLETION.md#r05-06-team-access-and-actor-identity) defines true team authorization. Provider access is independent and operator-configured; integration tests use loopback fakes.
 
-## Planned persistent data model
+## Future data invariants
+
+The following are target invariants, not additional tables already present. The current schema is described in [Current Postgres model](#current-postgres-model).
 
 | Record | Identity and invariant |
 | --- | --- |
@@ -51,7 +53,9 @@ The GitHub App installation grants repository integration. Browser login is a se
 | Publish intent and outcome | Snapshot and destination, durable deterministic intent identifier, actor, lifecycle, external references, and a reconciliation status |
 | Policy and audit event | Versioned effective rules with source references. User/platform actions logged with bounded redaction and actor identity |
 
-## Planned GitHub end-to-end sequence
+## GitHub end-to-end sequence
+
+Ingress, read-only processing and preview are implemented. Treat the publishing stages as conditional until the [promotion gates](COMPLETION.md#r04-02b-approved-publishing-and-rollback) pass.
 
 1. Install the App on explicit repositories. Begin with read permissions for contents and pull requests and required metadata. Check-run writes and pull-request writes are enabled with separate product controls and exact permissions when needed. Names and permissions are documented per feature. [GitHub App best practices](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/best-practices-for-creating-a-github-app)
 2. Receive signed delivery, limit body size, verify using the GitHub-documented signature validation and a standard library, persist idempotently and return promptly. Defer API calls to workers. Record legitimate redelivery and forbidden installation actions distinctly. [Webhook best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks), [Signature validation](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
@@ -163,18 +167,18 @@ The Mira adapter is implemented in `internal/mira`. It is a translation boundary
 
 The local `diffotter review --mira` command and `diffotter worker --mira` flag wire the adapter into the CLI and Postgres worker. `--mira` is mutually exclusive with `--model`.
 
-## Planned API and CLI
+## API and CLI contracts
 
 | Interface | Contract |
 | --- | --- |
 | `POST /v1/hooks/github` (implemented) | HMAC-verified GitHub ingress and bounded durable receipt. Worker processing is separate |
-| `GET /v1/repos/{repo}/pulls` | Paginated authorized queue with explicit filter and freshness |
-| `GET /v1/snapshots/{snapshot}` | Immutable scope and coverage metadata, file and diff access via paginated subresources |
-| `POST /v1/runs` | Idempotent request for a snapshot under policy, returns accepted run and background state |
-| `GET /v1/runs/{run}` | Authoritative run state and references to results and publication |
-| `POST /v1/runs/{run}/publish` | Explicit confirmed action, current-head and role checks, outbox dedupe |
-| `PATCH /v1/findings/{finding}` | Human disposition with version precondition and audit record |
-| `diffotter review` | Select `--staged`, `--working-tree`, `--base <ref>`, or `--pr <url>`. Show snapshot, review status, results, policy and actual provider access |
+| `GET /v1/repos/{owner}/{repo}/pulls` | Paginated PR revisions for a repository |
+| `GET /v1/snapshots/{snapshotId}` | Snapshot identity; `/diff` returns the stored patch and per-file information |
+| `POST /v1/snapshots/{snapshotId}/runs` | Rerun the specified snapshot under current eligible policy |
+| `GET /v1/runs/{runId}` | Stored run state, verdict, coverage and usage |
+| `POST /v1/runs/{runId}/publish-preview` and `/publish` | Preview records a dry-run intent. Live publish checks opt-ins, matching head, and GitHub write scope. Durable publication ownership and per-user roles are open |
+| `PATCH /v1/findings/{findingId}` | Human disposition with version precondition and audit record |
+| `diffotter review` | Select `--staged`, `--working-tree`, `--base <ref>`, or `--pr <owner/repo#number>`. Show snapshot, review status, results, policy and provider access |
 | `diffotter review --format json --fail-on warning` | stdout preserves parsable schema, diagnostics go to stderr. Codes 0 complete below threshold, 1 threshold reached, 2 invalid input/config, 3 incomplete or failed review. Existing `diff` exit behavior remains independent |
 | `diffotter status`, `doctor`, `config validate` | Explain provider reachability, selected repo scopes, effective config sources and missing prerequisites |
 

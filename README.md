@@ -12,6 +12,8 @@ DiffOtter is an open-source, self-hostable code review tool for local Git change
 - **Evidence-linked findings:** every finding is anchored to exact visible lines on the captured commit pair; incomplete captures never read as clean approval.
 - **Shadow-mode safe:** GitHub publishing is disabled by default (`repositories.publish_enabled = false`) and fails closed so Mira remains the sole live publisher during shadow evaluation.
 
+**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is published. Local review and self-hosted shadow mode are available. The [roadmap](docs/ROADMAP.md#remaining-execution-order) tracks release-channel hardening, live sandbox acceptance, team authorization, and publishing promotion. Pin the explicit release rather than GitHub or GHCR `latest`. The current browser token is for a trusted instance operator, not independent team members.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/review-desk-dark.png">
   <img src="docs/screenshots/review-desk-light.png" alt="DiffOtter Review Desk showing the whole change as one ribbon of files with findings marked on it, above a syntax-highlighted diff with a finding stitched under its line" width="100%">
@@ -36,7 +38,7 @@ go build -o bin/diffotter ./cmd/diffotter
 bin/diffotter init                           # generate & validate .diffotter.json (standard or strict preset)
 bin/diffotter config validate
 bin/diffotter review --staged --format text   # offline deterministic + Go AST + file-aware checks
-bin/diffotter review --staged --format prompt # prompt-injection-safe remediation brief for coding agents
+bin/diffotter review --staged --format prompt # remediation brief with repository text marked as untrusted
 bin/diffotter review --base main --format sarif > diffotter.sarif
 ```
 
@@ -70,7 +72,7 @@ All 28 built-in checks execute locally inside the Go binary with zero network eg
 | `line` | Merge conflict markers, core secret literals & PEM keys, extended package/VCS tokens & non-loopback HTTP/Postgres URL passwords, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
 | `go-ast` | `defer` inside loops, SQL string concatenation / `fmt.Sprintf`, `http.Client{}` / `http.ListenAndServe` without timeout, empty `if err != nil {}` branches, `context.Background()`/`TODO()` inside request handlers, `time.After()` inside loops, unchecked `rows.Err()` after `rows.Next()`, weak TLS `MinVersion` (`SSL30`/`TLS10`/`TLS11`), `exec.Command` shell concatenation (Go stdlib `go/parser` + `go/ast`) |
 | `workflow` | Unpinned GitHub Actions `uses:` references, PR/issue/comment expression injection in `run:` blocks, `permissions: write-all` |
-| `dockerfile` | `:latest` base images, `USER root`, piped remote script execution (`curl|sh`) |
+| Dockerfile | `:latest` base images, `USER root`, piped remote script execution (`curl|sh`) |
 | `k8s` | `privileged: true` and `allowPrivilegeEscalation: true` in non-workflow YAML manifests |
 | `sql` | Destructive up-only migration statements (`DROP TABLE`, `TRUNCATE`, unfiltered `DELETE`), ignoring `-- +goose Down` |
 | `js-ts` | `eval()`, `new Function()`, raw `innerHTML` assignment, shell `exec` template interpolation, SQL template literal interpolation |
@@ -82,27 +84,35 @@ All 28 built-in checks execute locally inside the Go binary with zero network eg
 
 ```yaml
 - name: Run DiffOtter review
+  id: diffotter
+  env:
+    BASE_REF: ${{ github.base_ref }}
   run: |
-    ./diffotter review --base origin/${{ github.base_ref }} --format sarif > diffotter.sarif
+    status=0
+    ./diffotter review --base "origin/$BASE_REF" --format sarif > diffotter.sarif || status=$?
+    if [ -s diffotter.sarif ]; then
+      echo "sarif=true" >> "$GITHUB_OUTPUT"
+    fi
+    exit "$status"
 
 - name: Upload SARIF report
+  if: ${{ !cancelled() && steps.diffotter.outputs.sarif == 'true' }}
   uses: github/codeql-action/upload-sarif@v3
   with:
     sarif_file: diffotter.sarif
 ```
 
-`diffotter review` exits `0` below threshold, `1` when active findings meet or exceed `--fail-on`, `2` on invalid input/policy, and `3` on incomplete capture or provider failure.
+Use the snippet in a pull-request workflow after fetching the base ref. `diffotter review` exits `0` below threshold, `1` when active findings meet or exceed `--fail-on`, `2` on invalid input/policy, and `3` on incomplete capture or provider failure.
 
 ## Self-hosting with Docker Compose
 
-Containerized artifacts live in [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), and [.env.example](.env.example):
+Containerized artifacts live in [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), and [.env.example](.env.example). Create an environment file from the template, without replacing an existing one. Set a private `POSTGRES_PASSWORD` and `DIFFOTTER_API_TOKEN`, and restrict access to the API's published port before starting:
 
 ```sh
-cp .env.example .env
 docker compose up --build
 ```
 
-The default stack serves Postgres 17 plus the API and embedded Review Desk (`diffotter api serve --auto-migrate`) sharing a persistent `/data` volume for `.diffotter.config.json`. Add `--profile shadow` to include webhook ingress and the continuous worker (`worker --watch --auto-migrate`). Generate a CycloneDX 1.5 SBOM with `just sbom`. Release builds are configured in [.github/workflows/release.yml](.github/workflows/release.yml) for `v*.*.*` tags (`linux`, `darwin`, `windows`, CycloneDX SBOM, SLSA build provenance attestation, GHCR multi-arch images, plus `SHA256SUMS`).
+The default stack serves Postgres 17 plus the API and embedded Review Desk. Use `docker compose --profile shadow up --build` for configured webhook ingress and a continuous worker. See [Operations](docs/OPERATIONS.md#embedded-review-desk-ui-and-docker-compose) for TLS, settings and digest pins, and [Contributing](CONTRIBUTING.md#release-distribution) for archive and provenance verification.
 
 ## Documentation & community
 
@@ -113,7 +123,7 @@ The default stack serves Postgres 17 plus the API and embedded Review Desk (`dif
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, and shadow-mode boundaries |
 | [Operations](docs/OPERATIONS.md) | Postgres setup, migrations, integration tests, and troubleshooting |
 | [GitHub integration](docs/GITHUB.md) | Webhook lifecycle, permissions, and gated publishing |
-| [Roadmap](docs/ROADMAP.md) & [Handoff](docs/HANDOFF.md) | Release gates and continuation state |
+| [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md) & [Completion brief](docs/COMPLETION.md) | What shipped, remaining gates, and implementation instructions |
 | [Evaluation](docs/EVALUATION.md) & [Competitors](docs/COMPETITORS.md) | Offline eval manifests, pilot harness, and benchmarks |
 | [Contributing](CONTRIBUTING.md) & [Code of Conduct](CODE_OF_CONDUCT.md) | Development workflow, checks, and community standards |
 | [Security Policy](SECURITY.md) & [Changelog](CHANGELOG.md) | Private reporting, zero-egress boundaries, and release notes |

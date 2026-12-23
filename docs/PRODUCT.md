@@ -33,9 +33,9 @@ The initial use case starts before opening a PR and continues through reviewing 
 | Settings | Retention, model routing, publishing, notification destinations | Use prose labels and safe defaults. Provide the source and explanation for inherited values |
 | Terminal | Review scope, output, run ID and actionable diagnostic | Pipe JSON/Markdown or open the associated review when configured |
 
-## Review inbox implementation brief
+## Review inbox workflow
 
-The current CLI covers local review and operator inspection of shadow runs. The first signed-in inbox is the R02-05 read-only path. Use the approved visual design when available and start API/fixture work from the following sequence.
+The Review Desk and Inbox ship in the binary. Use `diffotter ui --demo` to exercise synthetic states without GitHub or a model. Team authorization and independent usability validation are separate from the shipped workflow. Use the following sequence for regression and cohort tasks.
 
 1. Choose an authorized repository. Show a distinct state for no selected repo, missing permission, or a temporarily unavailable installation.
 2. Open a PR and revision. Show commit identity and which revision the result covers. Historical items have their own route or selection and clearly state when a newer revision exists.
@@ -43,7 +43,7 @@ The current CLI covers local review and operator inspection of shadow runs. The 
 4. Jump from a finding to its path, side and line range on the reviewed commit. Preserve that selection when moving between the finding and its diff.
 5. Test the same fixture set with keyboard at 1440 px and on a 390 px viewport. Check both historical and incomplete states, plus unauthorized and empty inboxes.
 
-The owner leads the visual design. The workflow, schema, accessibility checks and fixture states can be implemented independently. Disposition, notes, interactive rerun and publishing follow the milestone gates in [Roadmap](ROADMAP.md).
+Preserve the [Riverbed design system](../.claude/skills/riverbed-design/SKILL.md). Dispositions, notes, reruns and publication previews are implemented. The current sign-in is single-operator; live publication and team use require the distinct gates in [Roadmap](ROADMAP.md#remaining-execution-order).
 
 ## Visual clarity requirements
 
@@ -72,7 +72,7 @@ Keep severity, human progress, CI status, and AI coverage separately readable. U
 Target WCAG 2.2 AA for supported surfaces. Provide keyboard access, visible focus, appropriately named controls, reduced motion support, native dialog focus management, explicit labels for diff effects, and code scroll areas that stay within the page. Validate screen-reader flow for file selection, active evidence, line numbers and export. Verify 320 CSS px reflow for surrounding controls and standard 390/1440 px smoke coverage. Diff rows with long lines can scroll inside the code area.
 [WCAG 2.2](https://www.w3.org/TR/WCAG22/)
 
-Test large PRs before GitHub beta. Make file or line limits visible and preserve links to evidence when only part of a diff is available. Measure the effect of pagination or virtualization before selecting an approach.
+Use the existing large-PR benchmarks and fixture UI tests for regression. Make file and line limits visible and preserve links to evidence when only part of a diff is available. Independent accessibility and cohort acceptance are tracked in [R04-01](COMPLETION.md#r04-01-team-usability-and-accessibility).
 
 ## Release boundaries
 

@@ -16,15 +16,22 @@ Publish the same core review engine, browser workflow, GitHub adapter, CLI, rule
 
 ## Development and verification
 
-Read [the project map](docs/PROJECT_MAP.md) to find the runtime path and its tests. For milestone work, use [the roadmap](docs/ROADMAP.md) and record resumption state in [the handoff](docs/HANDOFF.md).
+Read [the project map](docs/PROJECT_MAP.md) to find the runtime path and its tests. For milestone work, use [the remaining queue](docs/ROADMAP.md#remaining-execution-order), then the selected item's [completion brief](docs/COMPLETION.md). Record results and the next ready ID in [the handoff](docs/HANDOFF.md).
 
 ```sh
+mkdir -p "$HOME/.cache/gotmp"
 just check
-go test ./... -count=1
-just test-race
+# For DB changes, export DIFFOTTER_TEST_DSN for an isolated cluster first:
+just test-db
+# For API/web changes (CI uses Node 22 and pnpm 10):
+pnpm --dir web install --frozen-lockfile
+just web-gen
+just web-lint
+just build-all
+diff -qr web/dist internal/webui/dist
 ```
 
-Local `just check` runs the formatting gate, vet, lint, tests and build. [GitHub CI](.github/workflows/ci.yml) runs a separate race suite against `postgres:17-alpine`, a vulnerability scan, and web schema/typecheck/lint/build checks. Browser and operational verification use `web/scripts/qa_browser.sh`, `web/scripts/qa_local_mode.sh`, `just sbom`, and `scripts/backup_restore_drill.sh`. [DB preparation and focused tests](docs/OPERATIONS.md#integration-tests)
+Local `just check` runs Go formatting, vet, lint, tests and build. [GitHub CI](.github/workflows/ci.yml) runs the race suite against PostgreSQL 17, a vulnerability scan, and web schema/typecheck/lint/build checks. Use `just test-race` with an explicit scratch DSN for the full DB-backed race suite. `just build-all` regenerates the tracked embedded assets; inspect generated changes and do not overwrite someone else's work. Browser scripts use `agent-browser`, an available browser and the freshly built binary. Run `just qa-browser` and `just qa-local` in an isolated checkout if existing screenshots or browser sessions must be preserved. Use `just sbom` and `just backup-drill` for release/operations work. See [DB preparation and focused tests](docs/OPERATIONS.md#integration-tests).
 
 | Change | Evidence to collect |
 | --- | --- |
@@ -36,10 +43,11 @@ Local `just check` runs the formatting gate, vet, lint, tests and build. [GitHub
 
 Keep live-provider probes restricted to local or self-hosted open-weight endpoints (never paid APIs). Update the CLI or operations reference with changed commands, the architecture with changed contracts, and the roadmap with measured gate evidence. Use the existing publication authorization and attribution conventions for external PRs and releases.
 
-## Planned release distribution
+## Release distribution
 
-- Validate examples, migration direction, OpenAPI/CLI schema compatibility, dependency provenance, and license notices before release. Put long-running model evals in an opt-in or scheduled workflow with explicit compute/token limits and local/self-hosted open-weight endpoints (never paid runs).
-- Publish checksums, signed manifests, an SBOM, Go CLI binaries, and pinned OCI images with Compose examples when the corresponding artifacts exist. Test installs from release outputs, including no-provider and read-only setups.
-- Use semantic versioning for the stable API and machine-readable outputs. Record support and deprecation windows in release notes. Document tested rollback and restore for releases with data changes.
+- [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) includes five platform archives (Linux/macOS amd64 and arm64, Windows amd64), `SHA256SUMS`, CycloneDX SBOM and build provenance. GHCR has Linux amd64/arm64 images. `v1.0.0` is not itself a signed tag. Its separately signed sibling triggered another publication; pin `v1.0.0` explicitly until [R10-04](docs/COMPLETION.md#r10-04-release-channel-correctness) is closed.
+- For a downloaded archive, place the matching `SHA256SUMS` from the same release beside it. On Linux run `sha256sum --ignore-missing --check SHA256SUMS` and verify that the intended archive was checked. Verify its provenance with `gh attestation verify <archive> --repo Dvorinka/DiffOtter --signer-workflow Dvorinka/DiffOtter/.github/workflows/release.yml`. Inspect and pin the published OCI manifest digest separately; archive attestations do not cover the image. Verify a signed release tag against a trusted maintainer key with `git verify-tag <tag>` when the tag is signed.
+- Before authorized publication, validate migration and rollback, generated contracts, build inputs and licenses. Smoke the actual release outputs (`version --format json`, no-provider review, read-only startup), not just the source build. Record tested platform, commit, image digest, artifacts, verification outcomes and unsupported platforms. Do not change existing release tags to correct a default-channel problem.
+- Use semantic versioning for the stable API and machine-readable outputs. Record deprecations and support in release notes. Long-running model evals remain opt-in with explicit compute/token limits and free, local or self-hosted open-weight endpoints only.
 
 The [roadmap](docs/ROADMAP.md) sets the gates before a new platform, artifact, or shared operational commitment is supported.

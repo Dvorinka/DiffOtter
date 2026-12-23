@@ -56,7 +56,7 @@ Use [Evaluation](EVALUATION.md) to compare these claims. Current versions, model
 
 ## Reuse decision
 
-Use an original DiffOtter frontend, CLI, result contract and GitHub publishing pipeline. Keep review engines behind an internal boundary. Start the pilot by evaluating Mira as a pinned, independently run comparator and optional engine adapter. Its Python implementation can accelerate analysis experiments while the Go service owns job state, access, evidence validation and publishing. Avoid a full fork unless an adapter proves inadequate and a time-boxed prototype demonstrates a concrete gain.
+DiffOtter ships its own frontend, CLI, result contract and GitHub adapter. Mira is an optional comparator and adapter behind the existing review engine boundary. The Go service owns job state, evidence validation and publishing; fixture coverage is not a live comparative result. Live Mira pairing is [deferred](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-mira-evaluation). Do not fork or add a second adapter without a measured gap.
 
 | Starting point | Benefit | Cost | Decision |
 | --- | --- | --- | --- |

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- Reconciled the stable release and shadow rollout status, documented current deployment boundaries, and added ordered implementation and acceptance briefs for all remaining 1.0, 1.x and 2.x work.
+- Documented five confirmed worker and publisher defects in v1.0.0 with failing tests in `docs/REPRODUCTIONS.md`, and operator workarounds until they are fixed.
+
 ## [1.0.0] - 2026-12-22
 
 ### Added
@@ -15,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Strict HTTP security headers (`api.WithSecurityHeaders`): `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and `Content-Security-Policy` with `script-src 'self'` (zero `'unsafe-inline'` scripts). Replaced inline dark-mode bootstrap script in `web/index.html` with external `web/public/theme-init.js`.
 - Per-repository data deletion UI in `InstallationsPage.tsx`: `"Delete data"` button and typed-confirmation Riverbed dialog requiring exact `owner/repo` match before invoking `DELETE /v1/repos/{owner}/{repo}/data`.
 - Large-PR performance guards and benchmarks: Split-view search match highlights (`data-search-match`) and large-file render guard (`1500` line threshold, `400` line preview with expand button) in `DiffViewer.tsx`; `BenchmarkParseLargePatch` (`internal/patch/bench_test.go`), `BenchmarkEngineRunLargePR` and `TestEngineRunLargePRDeterminismAndCoverage` (`internal/engine/bench_test.go`), and `just bench`.
-- Expanded browser QA (`web/scripts/qa_browser.sh`): live assertions for `/v1/readyz`, `/v1/metrics`, `/theme-init.js`, and CSP/security headers, Delete data confirmation dialog guard, automated WCAG 2.2 AA DOM checks (`<main>`, single `<h1>`, labeled buttons/fields, keyboard `Tab` focus), `prefers-reduced-motion: reduce` emulation, and `320x640` reflow checks.
+- Expanded browser QA (`web/scripts/qa_browser.sh`): live assertions for `/v1/readyz`, `/v1/metrics`, `/theme-init.js`, and CSP/security headers, Delete data confirmation dialog guard, accessibility smoke checks (`<main>`, single `<h1>`, labeled buttons/fields, keyboard `Tab` focus), `prefers-reduced-motion: reduce` emulation, and `320x640` reflow checks. These checks do not establish WCAG conformance.
 
 ### Changed
 

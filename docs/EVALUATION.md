@@ -2,9 +2,9 @@
 
 ## Baselines
 
-Compare against the current Mira configuration first, then three classes of challenger: CodeRabbit for GitHub workflow, Greptile for workspace and context, and Macroscope for correctness. Include Kodus for terminal usability, Qodo for rules and agent handoff, GitHub Copilot for friction, and Reviewable for revision progress. Run only free, local, or self-hosted open-source experiments (never paid APIs or commercial hosted services); compare only against publicly documented behavior or authorized local tools.
+Prefer an authorized Mira baseline when available. The current operator deferral of live AI, Proxmox and CLIProxy leaves paired live evaluation open. Use public documentation for competitor workflow comparison; run only free, local, or self-hosted open-source experiments (never paid APIs or commercial hosted services). Do not infer comparative model quality from fixtures or product documentation.
 
-The local CLI can run an offline evaluation manifest of pinned local Git cases (`diffotter eval --manifest <path>`): each case captures a real snapshot, runs deterministic review, and reports matched, missed, unexpected, and errored outcomes explicitly. The manifest schema is in the [CLI specification](CLI.md#offline-evaluation). Baseline/challenger comparison on the same manifest, provider-inclusive evaluation, and human adjudication of high-severity disagreements remain roadmap work.
+The local CLI can run an offline evaluation manifest of pinned Git cases: each case captures a real snapshot and reports matched, missed, unexpected and errored outcomes. The harness can also record optional provider runs and compare ledgers. It does not produce human ground truth or turn incomparable inputs into a quality score. See [CLI specification](CLI.md#offline-evaluation).
 
 Build a test manifest with repo and exact base/head IDs, language, diff size, review category, change intent, licensed fixture reference, task, expected evidence and issue adjudication. Every seeded defect or expected finding has a human explanation tied to the snapshot. Include clean PRs, changes with only nits, ambiguous changes, changes with intentionally missing context, provider rate limiting, stale runs and partial patches.
 
@@ -34,7 +34,32 @@ Two human reviewers independently label actionable findings and missed known iss
 | Cost and latency | Queue and execution time, provider or local compute basis, token counts where available, attributable cost or explicit unknown |
 | Decision | Matched finding, missed issue, unexpected finding, adjudicated severity, reviewer rationale and disagreement resolution |
 
-Pilot export and paired-provider result collection are R02-06 deliverables (the ledger/export/pair CLI is implemented in source and tested; live paired collection remains). Until live collection exists, keep an operator-owned ledger with these fields and use shared fixture IDs. Export only approved metadata and source. Keep App/DB/model credentials, auth headers and private prompts outside the export. [Roadmap](ROADMAP.md#02-execution-queue)
+### Synthetic ledger smoke
+
+From the root after `just build`, run this on a local scratch fixture. It uses no model or GitHub account.
+
+```sh
+scratch=$(mktemp -d)
+git init -q "$scratch/repo"
+printf 'before\n' > "$scratch/repo/sample.txt"
+git -C "$scratch/repo" add sample.txt
+git -C "$scratch/repo" -c user.name=Fixture -c user.email=fixture@example.invalid \
+  -c commit.gpgsign=false commit -qm baseline
+printf 'after\n' > "$scratch/repo/sample.txt"
+git -C "$scratch/repo" add sample.txt
+cat > "$scratch/manifest.json" <<'JSON'
+{"schemaVersion":1,"name":"synthetic-clean","cases":[{"id":"clean","repo":"repo","mode":"staged","expect":{"state":"completed","verdict":"clean","findings":[]}}]}
+JSON
+DIFFOTTER_CONFIG="$scratch/operator-config.json" bin/diffotter eval \
+  --manifest "$scratch/manifest.json" --engine diffotter --build "$(git rev-parse HEAD)" \
+  --ledger "$scratch/diffotter.jsonl" --export "$scratch/export.json" --format json
+bin/diffotter pilot pair --format json "$scratch/diffotter.jsonl"
+bin/diffotter pilot compare --format json "$scratch/diffotter.jsonl"
+```
+
+Expect one passing `clean` case, one ledger row and one unpaired case. `--engine` labels the run; changing the label does not run another engine. For a real comparison, provide both independently produced ledgers to `pilot compare` and keep exact base/head/digest, or document a real input difference with `pilot annotate`. A documented difference is not evidence that the inputs matched.
+
+Export only approved metadata and source. Keep App/DB/model credentials, auth headers and private prompts outside exports. R02-06 proves read-only onboarding and lifecycle export; paired-model quality stays under [R03-01/R03-02](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-mira-evaluation).
 
 ## Measurements and proposed gates
 
