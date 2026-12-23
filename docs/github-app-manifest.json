@@ -1,0 +1,30 @@
+{
+  "name": "DiffOtter",
+  "url": "https://github.com/Dvorinka/DiffOtter",
+  "description": "DiffOtter is a self-hosted pull request review tool. It posts deterministic findings, context-aware review notes and a publishable summary comment to each pull request. Host your own instance and create your own GitHub App from this manifest.",
+  "public": false,
+  "default_permissions": {
+    "contents": "read",
+    "pull_requests": "write",
+    "issues": "read",
+    "checks": "write",
+    "statuses": "write",
+    "metadata": "read"
+  },
+  "default_events": [
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "push"
+  ],
+  "hook_attributes": {
+    "url": "https://YOUR-DIFFOTTER-HOST/webhooks/github",
+    "active": true
+  },
+  "redirect_url": "https://YOUR-DIFFOTTER-HOST/oauth/callback",
+  "callback_urls": [
+    "https://YOUR-DIFFOTTER-HOST/oauth/callback"
+  ],
+  "setup_url": "https://YOUR-DIFFOTTER-HOST/setup",
+  "request_oauth_on_install": true
+}
