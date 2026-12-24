@@ -2436,102 +2436,140 @@ func (s *Store) ListInstallationStatsBatch(ctx context.Context) (map[int64]store
 }
 
 // GetWorkspaceDigestStats aggregates review health metrics for workspaceID
-// (or all workspaces when workspaceID is empty) using SQL aggregates.
-func (s *Store) GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID) (*store.WorkspaceDigestStats, error) {
-	stats := &store.WorkspaceDigestStats{
-		VerdictCounts:  map[string]int{},
-		StateCounts:    map[string]int{},
-		CategoryCounts: map[string]int{},
+// (or all workspaces when workspaceID is empty) inside an optional inclusive
+// range. Facts are read with workspace/range predicates and aggregated by the
+// shared store.BuildWorkspaceDigestStats so Postgres, fallback and tests agree.
+// No new index was added: digest reads are bounded to one workspace and the
+// existing repository/snapshot join indexes cover current usage.
+func (s *Store) GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID, rng store.DigestRange) (*store.WorkspaceDigestStats, error) {
+	var fromParam, toParam any
+	if rng.From != nil {
+		fromParam = rng.From.UTC()
 	}
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT
-			(SELECT COUNT(*) FROM repositories WHERE ($1 = '' OR workspace_id = $1)),
-			(SELECT COUNT(*) FROM snapshots sn JOIN repositories r ON r.id = sn.repository_id WHERE ($1 = '' OR r.workspace_id = $1)),
-			(SELECT COUNT(*) FROM runs ru JOIN snapshots sn ON sn.id = ru.snapshot_id JOIN repositories r ON r.id = sn.repository_id WHERE ($1 = '' OR r.workspace_id = $1)),
-			(SELECT COUNT(*) FROM learned_rules WHERE ($1 = '' OR workspace_id = $1) AND status = 'proposed'),
-			(SELECT COUNT(*) FROM learned_rules WHERE ($1 = '' OR workspace_id = $1) AND status = 'approved')`,
-		string(workspaceID)).Scan(
-		&stats.TotalRepositories,
-		&stats.TotalSnapshots,
-		&stats.TotalRuns,
-		&stats.LearnedRulesProposed,
-		&stats.LearnedRulesApproved,
-	); err != nil {
-		return nil, fmt.Errorf("workspace digest core counts: %w", err)
+	if rng.To != nil {
+		toParam = rng.To.UTC()
+	}
+	in := store.DigestInput{}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM repositories WHERE ($1 = '' OR workspace_id = $1)`,
+		string(workspaceID)).Scan(&in.TotalRepositories); err != nil {
+		return nil, fmt.Errorf("workspace digest repository count: %w", err)
 	}
 
+	snapRows, err := s.db.QueryContext(ctx, `
+		SELECT sn.created_at
+		FROM snapshots sn
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1)
+		  AND ($2::timestamptz IS NULL OR sn.created_at >= $2)
+		  AND ($3::timestamptz IS NULL OR sn.created_at <= $3)
+		ORDER BY sn.created_at, sn.id`, string(workspaceID), fromParam, toParam)
+	if err != nil {
+		return nil, fmt.Errorf("workspace digest snapshots: %w", err)
+	}
+	for snapRows.Next() {
+		var createdAt time.Time
+		if err := snapRows.Scan(&createdAt); err != nil {
+			_ = snapRows.Close()
+			return nil, fmt.Errorf("scan workspace digest snapshot: %w", err)
+		}
+		in.Snapshots = append(in.Snapshots, store.DigestSnapshotFact{CreatedAt: createdAt})
+	}
+	if err := snapRows.Err(); err != nil {
+		_ = snapRows.Close()
+		return nil, fmt.Errorf("iterate workspace digest snapshots: %w", err)
+	}
+	_ = snapRows.Close()
+
 	runRows, err := s.db.QueryContext(ctx, `
-		SELECT ru.verdict, ru.state, COUNT(*)
+		SELECT ru.created_at, ru.verdict, ru.state, ru.coverage
 		FROM runs ru
 		JOIN snapshots sn ON sn.id = ru.snapshot_id
 		JOIN repositories r ON r.id = sn.repository_id
 		WHERE ($1 = '' OR r.workspace_id = $1)
-		GROUP BY ru.verdict, ru.state`, string(workspaceID))
+		  AND ($2::timestamptz IS NULL OR ru.created_at >= $2)
+		  AND ($3::timestamptz IS NULL OR ru.created_at <= $3)
+		ORDER BY ru.created_at, ru.id`, string(workspaceID), fromParam, toParam)
 	if err != nil {
-		return nil, fmt.Errorf("workspace digest run counts: %w", err)
+		return nil, fmt.Errorf("workspace digest runs: %w", err)
 	}
-	defer func() { _ = runRows.Close() }()
 	for runRows.Next() {
+		var createdAt time.Time
 		var verdict, state string
-		var count int
-		if err := runRows.Scan(&verdict, &state, &count); err != nil {
-			return nil, fmt.Errorf("scan workspace digest run counts: %w", err)
+		var coverageRaw []byte
+		if err := runRows.Scan(&createdAt, &verdict, &state, &coverageRaw); err != nil {
+			_ = runRows.Close()
+			return nil, fmt.Errorf("scan workspace digest run: %w", err)
 		}
-		stats.VerdictCounts[verdict] += count
-		stats.StateCounts[state] += count
+		fact := store.DigestRunFact{CreatedAt: createdAt, Verdict: verdict, State: state}
+		if len(coverageRaw) > 0 && strings.TrimSpace(string(coverageRaw)) != "null" {
+			var cov review.Coverage
+			if err := json.Unmarshal(coverageRaw, &cov); err != nil {
+				_ = runRows.Close()
+				return nil, fmt.Errorf("unmarshal workspace digest coverage: %w", err)
+			}
+			fact.Coverage = &cov
+		}
+		in.Runs = append(in.Runs, fact)
 	}
 	if err := runRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate workspace digest run counts: %w", err)
+		_ = runRows.Close()
+		return nil, fmt.Errorf("iterate workspace digest runs: %w", err)
 	}
+	_ = runRows.Close()
 
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT
-			COUNT(*) FILTER (WHERE NOT f.suppressed),
-			COUNT(*) FILTER (WHERE f.suppressed),
-			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition = 'accepted'),
-			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition = 'dismissed'),
-			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition = 'resolved'),
-			COUNT(*) FILTER (WHERE NOT f.suppressed AND f.disposition NOT IN ('accepted','dismissed','resolved'))
+	findingRows, err := s.db.QueryContext(ctx, `
+		SELECT ru.created_at, f.category, f.suppressed, f.disposition
 		FROM findings f
 		JOIN runs ru ON ru.id = f.run_id
 		JOIN snapshots sn ON sn.id = ru.snapshot_id
 		JOIN repositories r ON r.id = sn.repository_id
-		WHERE ($1 = '' OR r.workspace_id = $1)`,
-		string(workspaceID)).Scan(
-		&stats.TotalFindings,
-		&stats.SuppressedFindings,
-		&stats.AcceptedFindings,
-		&stats.DismissedFindings,
-		&stats.ResolvedFindings,
-		&stats.OpenFindings,
-	); err != nil {
-		return nil, fmt.Errorf("workspace digest finding counts: %w", err)
-	}
-
-	catRows, err := s.db.QueryContext(ctx, `
-		SELECT f.category, COUNT(*)
-		FROM findings f
-		JOIN runs ru ON ru.id = f.run_id
-		JOIN snapshots sn ON sn.id = ru.snapshot_id
-		JOIN repositories r ON r.id = sn.repository_id
-		WHERE ($1 = '' OR r.workspace_id = $1) AND NOT f.suppressed
-		GROUP BY f.category`, string(workspaceID))
+		WHERE ($1 = '' OR r.workspace_id = $1)
+		  AND ($2::timestamptz IS NULL OR ru.created_at >= $2)
+		  AND ($3::timestamptz IS NULL OR ru.created_at <= $3)
+		ORDER BY ru.created_at, f.id`, string(workspaceID), fromParam, toParam)
 	if err != nil {
-		return nil, fmt.Errorf("workspace digest category counts: %w", err)
+		return nil, fmt.Errorf("workspace digest findings: %w", err)
 	}
-	defer func() { _ = catRows.Close() }()
-	for catRows.Next() {
-		var cat string
-		var count int
-		if err := catRows.Scan(&cat, &count); err != nil {
-			return nil, fmt.Errorf("scan workspace digest category: %w", err)
+	for findingRows.Next() {
+		var fact store.DigestFindingFact
+		if err := findingRows.Scan(&fact.RunCreatedAt, &fact.Category, &fact.Suppressed, &fact.Disposition); err != nil {
+			_ = findingRows.Close()
+			return nil, fmt.Errorf("scan workspace digest finding: %w", err)
 		}
-		stats.CategoryCounts[cat] = count
+		in.Findings = append(in.Findings, fact)
 	}
-	if err := catRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate workspace digest categories: %w", err)
+	if err := findingRows.Err(); err != nil {
+		_ = findingRows.Close()
+		return nil, fmt.Errorf("iterate workspace digest findings: %w", err)
 	}
-	return stats, nil
+	_ = findingRows.Close()
+
+	ruleRows, err := s.db.QueryContext(ctx, `
+		SELECT created_at, status
+		FROM learned_rules
+		WHERE ($1 = '' OR workspace_id = $1)
+		  AND status IN ('proposed', 'approved')
+		  AND ($2::timestamptz IS NULL OR created_at >= $2)
+		  AND ($3::timestamptz IS NULL OR created_at <= $3)
+		ORDER BY created_at, id`, string(workspaceID), fromParam, toParam)
+	if err != nil {
+		return nil, fmt.Errorf("workspace digest learned rules: %w", err)
+	}
+	for ruleRows.Next() {
+		var fact store.DigestRuleFact
+		if err := ruleRows.Scan(&fact.CreatedAt, &fact.Status); err != nil {
+			_ = ruleRows.Close()
+			return nil, fmt.Errorf("scan workspace digest learned rule: %w", err)
+		}
+		in.Rules = append(in.Rules, fact)
+	}
+	if err := ruleRows.Err(); err != nil {
+		_ = ruleRows.Close()
+		return nil, fmt.Errorf("iterate workspace digest learned rules: %w", err)
+	}
+	_ = ruleRows.Close()
+	return store.BuildWorkspaceDigestStats(in), nil
 }
 
 // AggregateRunUsage returns recorded run usage for workspaceID (all

@@ -197,6 +197,8 @@ type WorkspaceDigestStats struct {
 	VerdictCounts        map[string]int
 	StateCounts          map[string]int
 	CategoryCounts       map[string]int
+	Coverage             DigestCoverageStats
+	Trends               []DigestTrendPoint
 }
 
 // RepoDeleteReport summarizes scoped repository data deletion.

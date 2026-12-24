@@ -1141,97 +1141,31 @@ func (s *Server) handleGetWorkspaceDigest(w http.ResponseWriter, r *http.Request
 		writeProblem(w, prob)
 		return
 	}
-	var totalRepos, totalSnaps, totalRuns, totalFindings, suppressed int
-	var openF, acceptedF, dismissedF, resolvedF int
-	var proposedRules, approvedRules int
-	verdictCounts := map[string]int{}
-	stateCounts := map[string]int{}
-	categoryCounts := map[string]int{}
-
+	rng, rangeErr := store.ParseDigestRange(r.URL.Query().Get("from"), r.URL.Query().Get("to"), time.Now())
+	if rangeErr != nil {
+		writeProblem(w, InvalidInput(routeOf(r), rangeErr.Error()))
+		return
+	}
+	var stats *store.WorkspaceDigestStats
 	if agg, ok := s.store.(workspaceDigestAggregator); ok {
-		stats, err := agg.GetWorkspaceDigestStats(r.Context(), store.ID(workspaceID))
+		var err error
+		stats, err = agg.GetWorkspaceDigestStats(r.Context(), store.ID(workspaceID), rng)
 		if err != nil {
 			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("aggregate workspace digest: %v", err)))
 			return
 		}
-		totalRepos = stats.TotalRepositories
-		totalSnaps = stats.TotalSnapshots
-		totalRuns = stats.TotalRuns
-		totalFindings = stats.TotalFindings
-		suppressed = stats.SuppressedFindings
-		openF = stats.OpenFindings
-		acceptedF = stats.AcceptedFindings
-		dismissedF = stats.DismissedFindings
-		resolvedF = stats.ResolvedFindings
-		proposedRules = stats.LearnedRulesProposed
-		approvedRules = stats.LearnedRulesApproved
-		verdictCounts = stats.VerdictCounts
-		stateCounts = stats.StateCounts
-		categoryCounts = stats.CategoryCounts
 	} else {
-		repos, err := s.store.ListRepositories(r.Context(), store.ID(workspaceID))
+		in, err := s.collectWorkspaceDigestFacts(r.Context(), store.ID(workspaceID), rng)
 		if err != nil {
-			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list repositories: %v", err)))
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("aggregate workspace digest: %v", err)))
 			return
 		}
-		totalRepos = len(repos)
-		for _, repo := range repos {
-			snaps, err := s.listSnapshotsMeta(r.Context(), repo.ID)
-			if err != nil {
-				continue
-			}
-			totalSnaps += len(snaps)
-			for _, snap := range snaps {
-				runs, err := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
-				if err != nil {
-					continue
-				}
-				totalRuns += len(runs)
-				for _, run := range runs {
-					verdictCounts[string(run.Verdict)]++
-					stateCounts[string(run.State)]++
-					findings, err := s.store.ListFindings(r.Context(), run.ID)
-					if err != nil {
-						continue
-					}
-					for _, f := range findings {
-						if f.Suppressed {
-							suppressed++
-							continue
-						}
-						totalFindings++
-						categoryCounts[f.Category]++
-						switch f.Disposition {
-						case store.DispositionAccepted:
-							acceptedF++
-						case store.DispositionDismissed:
-							dismissedF++
-						case store.DispositionResolved:
-							resolvedF++
-						default:
-							openF++
-						}
-					}
-				}
-			}
-		}
-		if ws, ok := s.workspaceStore(); ok {
-			if rules, err := ws.ListLearnedRules(r.Context(), store.ID(workspaceID)); err == nil {
-				for _, lr := range rules {
-					switch lr.Status {
-					case store.LearnedRuleProposed:
-						proposedRules++
-					case store.LearnedRuleApproved:
-						approvedRules++
-					}
-				}
-			}
-		}
+		stats = store.BuildWorkspaceDigestStats(*in)
 	}
 
 	var acceptanceRate *float64
-	if triaged := acceptedF + dismissedF + resolvedF; triaged > 0 {
-		rate := float64(acceptedF+resolvedF) / float64(triaged)
+	if triaged := stats.AcceptedFindings + stats.DismissedFindings + stats.ResolvedFindings; triaged > 0 {
+		rate := float64(stats.AcceptedFindings+stats.ResolvedFindings) / float64(triaged)
 		acceptanceRate = &rate
 	}
 
@@ -1249,19 +1183,42 @@ func (s *Server) handleGetWorkspaceDigest(w http.ResponseWriter, r *http.Request
 		return out
 	}
 
-	verdicts := toSorted(verdictCounts)
-	states := toSorted(stateCounts)
-	cats := toSorted(categoryCounts)
+	verdicts := toSorted(stats.VerdictCounts)
+	states := toSorted(stats.StateCounts)
+	cats := toSorted(stats.CategoryCounts)
+	trends := make([]DigestTrendPoint, 0, len(stats.Trends))
+	for _, trend := range stats.Trends {
+		trends = append(trends, DigestTrendPoint{
+			Day: trend.Day, Runs: trend.Runs, Clean: trend.Clean, NeedsAttention: trend.NeedsAttention,
+			UnknownVerdict: trend.UnknownVerdict, Findings: trend.Findings, Suppressed: trend.Suppressed,
+			Open: trend.Open, Accepted: trend.Accepted, Dismissed: trend.Dismissed, Resolved: trend.Resolved,
+			FilesSeen: trend.FilesSeen, FilesAnalyzed: trend.FilesAnalyzed, SkippedFiles: trend.SkippedFiles,
+			CoverageUnavailableRuns: trend.CoverageUnavailableRuns,
+		})
+	}
 
 	var md strings.Builder
 	fmt.Fprintf(&md, "# DiffOtter Workspace Digest (%s)\n\n", displayWS)
-	fmt.Fprintf(&md, "- Repositories: %d\n- Snapshots: %d\n- Runs: %d\n", totalRepos, totalSnaps, totalRuns)
-	fmt.Fprintf(&md, "- Active findings: %d (suppressed: %d)\n", totalFindings, suppressed)
-	fmt.Fprintf(&md, "- Dispositions: open=%d, accepted=%d, dismissed=%d, resolved=%d\n", openF, acceptedF, dismissedF, resolvedF)
+	fromText, toText := "", ""
+	if rng.From != nil {
+		fromText = rng.From.UTC().Format(time.RFC3339)
+	}
+	if rng.To != nil {
+		toText = rng.To.UTC().Format(time.RFC3339)
+	}
+	if rng.Bounded() {
+		fmt.Fprintf(&md, "- Range: %s to %s (inclusive UTC)\n", rangeLabel(fromText, "start"), rangeLabel(toText, "now"))
+	}
+	fmt.Fprintf(&md, "- Repositories: %d\n- Snapshots: %d\n- Runs: %d\n", stats.TotalRepositories, stats.TotalSnapshots, stats.TotalRuns)
+	fmt.Fprintf(&md, "- Active findings: %d (suppressed: %d)\n", stats.TotalFindings, stats.SuppressedFindings)
+	fmt.Fprintf(&md, "- Dispositions: open=%d, accepted=%d, dismissed=%d, resolved=%d\n",
+		stats.OpenFindings, stats.AcceptedFindings, stats.DismissedFindings, stats.ResolvedFindings)
 	if acceptanceRate != nil {
 		fmt.Fprintf(&md, "- Actionable ratio (accepted+resolved / triaged): %.0f%%\n", *acceptanceRate*100)
 	}
-	fmt.Fprintf(&md, "- Learned rules: %d proposed, %d approved\n", proposedRules, approvedRules)
+	fmt.Fprintf(&md, "- Coverage: %d analyzed / %d seen files, %d skipped (%d runs without coverage)\n",
+		stats.Coverage.FilesAnalyzed, stats.Coverage.FilesSeen, stats.Coverage.SkippedFiles, stats.Coverage.UnavailableRuns)
+	fmt.Fprintf(&md, "- Learned rules: %d proposed, %d approved\n", stats.LearnedRulesProposed, stats.LearnedRulesApproved)
 	if len(cats) > 0 {
 		md.WriteString("\n## Top Finding Categories\n")
 		for i, c := range cats {
@@ -1271,27 +1228,114 @@ func (s *Server) handleGetWorkspaceDigest(w http.ResponseWriter, r *http.Request
 			fmt.Fprintf(&md, "- %s: %d\n", c.Name, c.Count)
 		}
 	}
+	if len(trends) > 0 {
+		md.WriteString("\n## Daily Trend (UTC, last 31 days)\n")
+		md.WriteString("| Day | Runs | Clean | Needs attention | Findings | Accepted | Dismissed | Resolved | Files seen | Analyzed | Skipped |\n")
+		md.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		startIdx := 0
+		if len(trends) > 31 {
+			startIdx = len(trends) - 31
+		}
+		for _, t := range trends[startIdx:] {
+			fmt.Fprintf(&md, "| %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
+				t.Day, t.Runs, t.Clean, t.NeedsAttention, t.Findings, t.Accepted, t.Dismissed, t.Resolved,
+				t.FilesSeen, t.FilesAnalyzed, t.SkippedFiles)
+		}
+	}
 
 	writeJSON(w, http.StatusOK, WorkspaceDigest{
 		Workspace:            displayWS,
 		GeneratedAt:          time.Now().UTC(),
-		TotalRepositories:    totalRepos,
-		TotalSnapshots:       totalSnaps,
-		TotalRuns:            totalRuns,
-		TotalFindings:        totalFindings,
-		SuppressedFindings:   suppressed,
-		OpenFindings:         openF,
-		AcceptedFindings:     acceptedF,
-		DismissedFindings:    dismissedF,
-		ResolvedFindings:     resolvedF,
+		From:                 fromText,
+		To:                   toText,
+		TotalRepositories:    stats.TotalRepositories,
+		TotalSnapshots:       stats.TotalSnapshots,
+		TotalRuns:            stats.TotalRuns,
+		TotalFindings:        stats.TotalFindings,
+		SuppressedFindings:   stats.SuppressedFindings,
+		OpenFindings:         stats.OpenFindings,
+		AcceptedFindings:     stats.AcceptedFindings,
+		DismissedFindings:    stats.DismissedFindings,
+		ResolvedFindings:     stats.ResolvedFindings,
 		AcceptanceRate:       acceptanceRate,
-		LearnedRulesProposed: proposedRules,
-		LearnedRulesApproved: approvedRules,
+		LearnedRulesProposed: stats.LearnedRulesProposed,
+		LearnedRulesApproved: stats.LearnedRulesApproved,
 		VerdictBreakdown:     verdicts,
 		StateBreakdown:       states,
 		TopCategories:        cats,
-		MarkdownSummary:      md.String(),
+		Coverage: DigestCoverage{
+			FilesSeen:       stats.Coverage.FilesSeen,
+			FilesAnalyzed:   stats.Coverage.FilesAnalyzed,
+			SkippedFiles:    stats.Coverage.SkippedFiles,
+			UnavailableRuns: stats.Coverage.UnavailableRuns,
+		},
+		Trends:          trends,
+		MarkdownSummary: md.String(),
 	})
+}
+
+func rangeLabel(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+// collectWorkspaceDigestFacts builds range-filtered digest facts for stores
+// without a SQL aggregator (MemStore/demo/local), using the same shared
+// aggregation builder as Postgres so both paths return equal stats.
+func (s *Server) collectWorkspaceDigestFacts(ctx context.Context, workspaceID store.ID, rng store.DigestRange) (*store.DigestInput, error) {
+	repos, err := s.store.ListRepositories(ctx, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories: %w", err)
+	}
+	in := &store.DigestInput{TotalRepositories: len(repos)}
+	for _, repo := range repos {
+		snaps, err := s.listSnapshotsMeta(ctx, repo.ID)
+		if err != nil {
+			continue
+		}
+		for _, snap := range snaps {
+			if rng.Contains(snap.CreatedAt) {
+				in.Snapshots = append(in.Snapshots, store.DigestSnapshotFact{CreatedAt: snap.CreatedAt})
+			}
+			runs, err := s.store.ListRunsBySnapshot(ctx, snap.ID)
+			if err != nil {
+				continue
+			}
+			for _, run := range runs {
+				if !rng.Contains(run.CreatedAt) {
+					continue
+				}
+				in.Runs = append(in.Runs, store.DigestRunFact{
+					CreatedAt: run.CreatedAt, Verdict: string(run.Verdict), State: string(run.State), Coverage: run.Coverage,
+				})
+				findings, err := s.store.ListFindings(ctx, run.ID)
+				if err != nil {
+					continue
+				}
+				for _, f := range findings {
+					in.Findings = append(in.Findings, store.DigestFindingFact{
+						RunCreatedAt: run.CreatedAt, Category: f.Category, Suppressed: f.Suppressed, Disposition: f.Disposition,
+					})
+				}
+			}
+		}
+	}
+	if ws, ok := s.workspaceStore(); ok {
+		if rules, err := ws.ListLearnedRules(ctx, workspaceID); err == nil {
+			for _, lr := range rules {
+				if !rng.Contains(lr.CreatedAt) {
+					continue
+				}
+				if lr.Status != store.LearnedRuleProposed && lr.Status != store.LearnedRuleApproved {
+					continue
+				}
+				in.Rules = append(in.Rules, store.DigestRuleFact{CreatedAt: lr.CreatedAt, Status: lr.Status})
+			}
+		}
+	}
+	return in, nil
 }
 
 // handleGetWorkspaceUsage serves GET /v1/workspace/usage: recorded run usage

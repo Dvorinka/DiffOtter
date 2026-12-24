@@ -685,6 +685,22 @@ dismiss_toast
 $AB screenshot "$OUT_DIR/policy-learnings-desktop-dark.png"
 
 # Digest Light & Dark + Precision ring check
+apply_digest_range() {
+  $AB eval "(() => {
+    const setVal = (sel, val) => {
+      const el = document.querySelector(sel);
+      if (!el) throw new Error('missing ' + sel);
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setVal('[data-testid=\"digest-from\"]', '$1');
+    setVal('[data-testid=\"digest-to\"]', '$2');
+    document.querySelector('[data-testid=\"digest-apply-range\"]').click();
+    return 'OK';
+  })()" >/dev/null
+}
 ensure_theme light
 $AB click '[data-testid="nav-digest"]' >/dev/null
 $AB wait '[data-testid="digest-page"]' >/dev/null
@@ -692,6 +708,23 @@ $AB wait '[data-testid="precision-ring-value"]' >/dev/null
 $AB wait 300 >/dev/null
 RING_VAL="$($AB eval "document.querySelector('[data-testid=\"precision-ring-value\"]')?.textContent || ''")"
 echo "digest_precision_ring: $RING_VAL"
+$AB wait '[data-testid="digest-trends-table"]' >/dev/null
+TREND_ROWS="$($AB eval "document.querySelectorAll('[data-testid^=\"digest-trend-row-\"]').length")"
+echo "digest_trend_rows: $TREND_ROWS"
+if [[ "$TREND_ROWS" -lt 1 ]]; then echo "FAIL: digest trend table has no rows" >&2; exit 1; fi
+apply_digest_range 2030-01-01 2030-01-02
+$AB wait '[data-testid="digest-trends-empty"]' >/dev/null
+check_no_overflow digest-empty-range-desktop-light
+apply_digest_range 2026-12-21 2026-12-21
+$AB wait '[data-testid="digest-trends-table"]' >/dev/null
+$AB wait 150 >/dev/null
+RANGE_NOTE="$($AB eval "document.querySelector('[data-testid=\"digest-range-note\"]')?.innerText || ''")"
+if [[ "$RANGE_NOTE" != *"2026-12-21"* ]]; then echo "FAIL: digest range note = $RANGE_NOTE" >&2; exit 1; fi
+$AB eval "document.querySelector('[data-testid=\"digest-clear-range\"]').click()" >/dev/null
+$AB wait '[data-testid="digest-trends-table"]' >/dev/null
+$AB wait 150 >/dev/null
+ALL_TIME_NOTE="$($AB eval "document.querySelector('[data-testid=\"digest-range-note\"]')?.innerText || ''")"
+if [[ "$ALL_TIME_NOTE" != *"all recorded history"* ]]; then echo "FAIL: digest all-time note = $ALL_TIME_NOTE" >&2; exit 1; fi
 check_no_overflow digest-desktop-light
 $AB screenshot --full "$OUT_DIR/digest-desktop-light.png"
 
@@ -699,6 +732,19 @@ ensure_theme dark
 $AB wait 250 >/dev/null
 check_no_overflow digest-desktop-dark
 $AB screenshot --full "$OUT_DIR/digest-desktop-dark.png"
+
+# Digest mobile light/dark
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow digest-mobile-light
+$AB screenshot --full "$OUT_DIR/digest-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow digest-mobile-dark
+$AB screenshot --full "$OUT_DIR/digest-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+$AB wait 200 >/dev/null
 
 # Pilot Light (Live Go comparator)
 ensure_theme light

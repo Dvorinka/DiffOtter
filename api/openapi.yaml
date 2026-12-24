@@ -877,10 +877,26 @@ paths:
 
   /v1/workspace/digest:
     get:
-      summary: Get live workspace review digest and exportable Markdown summary
+      summary: Get live workspace review digest, trends and exportable Markdown summary
       tags: [workspace]
+      description: |
+        Aggregates workspace review health with an optional inclusive UTC time
+        range (`from`/`to`, RFC3339 or YYYY-MM-DD; reversed or span > 3660 days
+        is invalid). Trends aggregate runs, findings, dispositions, coverage
+        and skipped files by UTC day. No individual developer rankings or
+        per-person identifiers are returned.
       parameters:
         - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start.
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end.
       responses:
         '200':
           description: Workspace digest
@@ -888,6 +904,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WorkspaceDigest'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
 
   /v1/workspace/retention:
     get:
@@ -2863,12 +2881,70 @@ components:
         count:
           type: integer
 
+    DigestCoverage:
+      type: object
+      required: [filesSeen, filesAnalyzed, skippedFiles, unavailableRuns]
+      properties:
+        filesSeen:
+          type: integer
+        filesAnalyzed:
+          type: integer
+        skippedFiles:
+          type: integer
+        unavailableRuns:
+          type: integer
+          description: Runs with no stored coverage record; never treated as analyzed.
+
+    DigestTrendPoint:
+      type: object
+      required: [day, runs, clean, needsAttention, unknownVerdict, findings, suppressed, open, accepted, dismissed, resolved, filesSeen, filesAnalyzed, skippedFiles, coverageUnavailableRuns]
+      properties:
+        day:
+          type: string
+          example: "2026-12-21"
+        runs:
+          type: integer
+        clean:
+          type: integer
+        needsAttention:
+          type: integer
+        unknownVerdict:
+          type: integer
+        findings:
+          type: integer
+        suppressed:
+          type: integer
+        open:
+          type: integer
+        accepted:
+          type: integer
+        dismissed:
+          type: integer
+        resolved:
+          type: integer
+        filesSeen:
+          type: integer
+        filesAnalyzed:
+          type: integer
+        skippedFiles:
+          type: integer
+        coverageUnavailableRuns:
+          type: integer
+
     WorkspaceDigest:
       type: object
-      required: [workspace, generatedAt, totalRepositories, totalSnapshots, totalRuns, totalFindings, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, learnedRulesProposed, learnedRulesApproved, verdictBreakdown, stateBreakdown, topCategories, markdownSummary]
+      required: [workspace, generatedAt, totalRepositories, totalSnapshots, totalRuns, totalFindings, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, learnedRulesProposed, learnedRulesApproved, verdictBreakdown, stateBreakdown, topCategories, coverage, trends, markdownSummary]
       properties:
         workspace:
           type: string
+        from:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC start bound when one was requested.
+        to:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC end bound when one was requested.
         localMode:
           type: string
           enum: [working_tree, staged, base]
@@ -2915,6 +2991,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NamedCount'
+        coverage:
+          $ref: '#/components/schemas/DigestCoverage'
+        trends:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestTrendPoint'
         markdownSummary:
           type: string
 

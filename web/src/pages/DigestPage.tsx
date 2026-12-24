@@ -3,7 +3,7 @@ import { Check, Copy, RefreshCw } from "lucide-react";
 import { api, type WorkspaceDigest } from "@/api/client";
 import { Bars, PageHead, PanelHead } from "@/components/Page";
 import { Button } from "@/components/ui/button";
-import { Alert, Skeleton } from "@/components/ui/primitives";
+import { Alert, Input, Skeleton } from "@/components/ui/primitives";
 import { plural } from "@/lib/verdict";
 
 const VERDICTS: Record<string, { name: string; fill: string }> = {
@@ -23,18 +23,26 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
-  async function load() {
+  async function load(nextFrom: string = fromDate, nextTo: string = toDate) {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.getWorkspaceDigest(workspace);
+      const res = await api.getWorkspaceDigest(workspace, nextFrom || undefined, nextTo || undefined);
       setDigest(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load workspace digest");
     } finally {
       setLoading(false);
     }
+  }
+
+  function clearRange() {
+    setFromDate("");
+    setToDate("");
+    void load("", "");
   }
 
   useEffect(() => {
@@ -98,6 +106,10 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
   ];
   const decided = digest.acceptedFindings + digest.resolvedFindings + digest.dismissedFindings;
   const rate = typeof digest.acceptanceRate === "number" && decided > 0 ? Math.round(digest.acceptanceRate * 100) : null;
+  const trends = digest.trends;
+  const maxTrendRuns = Math.max(1, ...trends.map((t) => t.runs));
+  const firstTrendDay = trends[0]?.day ?? "";
+  const lastTrendDay = trends[trends.length - 1]?.day ?? "";
 
   return (
     <div className="flex flex-col gap-6" data-testid="digest-page">
@@ -118,6 +130,50 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
         {plural(digest.totalRuns, "run")} over {plural(digest.totalSnapshots, "snapshot")} in{" "}
         {plural(digest.totalRepositories, "repository", "repositories")}, workspace {digest.workspace}.
       </PageHead>
+
+      <section className="panel flex flex-col gap-4 p-4 sm:p-5" data-testid="digest-range-panel">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void load();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-[13px] font-medium text-ink">
+            From
+            <Input
+              type="date"
+              aria-label="From date"
+              data-testid="digest-from"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="w-44 font-mono text-[12.5px]"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[13px] font-medium text-ink">
+            To
+            <Input
+              type="date"
+              aria-label="To date"
+              data-testid="digest-to"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="w-44 font-mono text-[12.5px]"
+            />
+          </label>
+          <Button type="submit" variant="outline" size="sm" data-testid="digest-apply-range">
+            Apply range
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={clearRange} data-testid="digest-clear-range">
+            All time
+          </Button>
+        </form>
+        <p className="text-[13px] text-ink-muted" data-testid="digest-range-note">
+          {digest.from || digest.to
+            ? `Showing ${digest.from || "start"} to ${digest.to || "now"} (inclusive UTC).`
+            : "Showing all recorded history."}
+        </p>
+      </section>
 
       <section className="panel grid gap-x-10 gap-y-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="flex flex-col justify-center gap-1.5">
@@ -169,6 +225,111 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
               </div>
             ))}
           </dl>
+        </div>
+      </section>
+
+      <section className="panel" data-testid="digest-coverage">
+        <PanelHead title="Coverage" hint="Files analyzed, skipped or missing across the runs in this range." />
+        <div className="p-4 sm:p-5">
+          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            {[
+              { name: "Files seen", value: digest.coverage.filesSeen },
+              { name: "Analyzed", value: digest.coverage.filesAnalyzed },
+              { name: "Skipped files", value: digest.coverage.skippedFiles },
+              { name: "Runs without coverage", value: digest.coverage.unavailableRuns },
+            ].map((item) => (
+              <div key={item.name}>
+                <dt className="text-[13px] text-ink-muted">{item.name}</dt>
+                <dd>
+                  <span className="text-xl font-semibold tabular-nums text-ink">{item.value}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {digest.coverage.unavailableRuns > 0 ? (
+            <p className="mt-3 text-[13px] text-ink-subtle" data-testid="digest-coverage-note">
+              {plural(digest.coverage.unavailableRuns, "run")} had no stored coverage record; missing coverage is never counted as analyzed.
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="panel overflow-hidden" data-testid="digest-trends">
+        <PanelHead title="Daily trend" hint="Runs, findings, dispositions, coverage and skipped files by UTC day." />
+        <div className="flex flex-col gap-5 p-4 sm:p-5">
+          {trends.length === 0 ? (
+            <p className="py-6 text-center text-sm text-ink-muted" data-testid="digest-trends-empty">
+              No runs in this time range.
+            </p>
+          ) : (
+            <>
+              <div
+                data-testid="digest-trend-chart"
+                role="img"
+                aria-label={`Daily runs from ${firstTrendDay} to ${lastTrendDay}, peak ${maxTrendRuns} runs. Accessible table follows.`}
+              >
+                <div className="flex h-28 items-end gap-1.5" aria-hidden="true">
+                  {trends.map((t) => {
+                    const height = Math.max(4, Math.round((t.runs / maxTrendRuns) * 100));
+                    return (
+                      <div key={t.day} className="flex h-full min-w-[10px] flex-1 items-end">
+                        <div
+                          className="w-full rounded-t-[3px] bg-ink-muted opacity-80"
+                          style={{ height: `${height}%` }}
+                          title={`${t.day}: ${t.runs} run(s), ${t.findings} finding(s)`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-1 flex justify-between font-mono text-[11px] text-ink-subtle" aria-hidden="true">
+                  <span>{firstTrendDay}</span>
+                  <span>{lastTrendDay}</span>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[820px] border-collapse text-left text-[13px]" data-testid="digest-trends-table">
+                  <caption className="sr-only">Daily workspace review trend by UTC day</caption>
+                  <thead>
+                    <tr className="border-b border-line text-xs text-ink-muted">
+                      <th scope="col" className="py-2 pr-3 font-medium">Day</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Runs</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Clean</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Needs attention</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">No verdict</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Findings</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Accepted</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Dismissed</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Resolved</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Open</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Seen</th>
+                      <th scope="col" className="py-2 pr-3 text-right font-medium">Analyzed</th>
+                      <th scope="col" className="py-2 text-right font-medium">Skipped</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trends.map((t) => (
+                      <tr key={t.day} data-testid={`digest-trend-row-${t.day}`} className="border-b border-line last:border-0">
+                        <th scope="row" className="py-2 pr-3 font-mono text-[12.5px] font-normal text-ink">{t.day}</th>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.runs}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.clean}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.needsAttention}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.unknownVerdict}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.findings}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.accepted}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.dismissed}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.resolved}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.open}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.filesSeen}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{t.filesAnalyzed}</td>
+                        <td className="py-2 text-right tabular-nums">{t.skippedFiles}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       </section>
 

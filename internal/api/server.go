@@ -234,7 +234,7 @@ type installationStatsBatcher interface {
 }
 
 type workspaceDigestAggregator interface {
-	GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID) (*store.WorkspaceDigestStats, error)
+	GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID, rng store.DigestRange) (*store.WorkspaceDigestStats, error)
 }
 
 // usageAggregator is implemented by stores that can aggregate recorded run

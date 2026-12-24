@@ -1537,7 +1537,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get live workspace review digest and exportable Markdown summary */
+        /**
+         * Get live workspace review digest, trends and exportable Markdown summary
+         * @description Aggregates workspace review health with an optional inclusive UTC time
+         *     range (`from`/`to`, RFC3339 or YYYY-MM-DD; reversed or span > 3660 days
+         *     is invalid). Trends aggregate runs, findings, dispositions, coverage
+         *     and skipped files by UTC day. No individual developer rankings or
+         *     per-person identifiers are returned.
+         */
         get: {
             parameters: {
                 query?: {
@@ -1547,6 +1554,10 @@ export interface paths {
                      *     caller's default workspace.
                      */
                     workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start. */
+                    from?: string;
+                    /** @description Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end. */
+                    to?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1563,6 +1574,7 @@ export interface paths {
                         "application/json": components["schemas"]["WorkspaceDigest"];
                     };
                 };
+                400: components["responses"]["InvalidInput"];
             };
         };
         put?: never;
@@ -3360,8 +3372,43 @@ export interface components {
             name: string;
             count: number;
         };
+        DigestCoverage: {
+            filesSeen: number;
+            filesAnalyzed: number;
+            skippedFiles: number;
+            /** @description Runs with no stored coverage record; never treated as analyzed. */
+            unavailableRuns: number;
+        };
+        DigestTrendPoint: {
+            /** @example 2026-12-21 */
+            day: string;
+            runs: number;
+            clean: number;
+            needsAttention: number;
+            unknownVerdict: number;
+            findings: number;
+            suppressed: number;
+            open: number;
+            accepted: number;
+            dismissed: number;
+            resolved: number;
+            filesSeen: number;
+            filesAnalyzed: number;
+            skippedFiles: number;
+            coverageUnavailableRuns: number;
+        };
         WorkspaceDigest: {
             workspace: string;
+            /**
+             * Format: date-time
+             * @description Effective inclusive UTC start bound when one was requested.
+             */
+            from?: string;
+            /**
+             * Format: date-time
+             * @description Effective inclusive UTC end bound when one was requested.
+             */
+            to?: string;
             /** @enum {string} */
             localMode?: "working_tree" | "staged" | "base";
             localBaseRef?: string;
@@ -3383,6 +3430,8 @@ export interface components {
             verdictBreakdown: components["schemas"]["NamedCount"][];
             stateBreakdown: components["schemas"]["NamedCount"][];
             topCategories: components["schemas"]["NamedCount"][];
+            coverage: components["schemas"]["DigestCoverage"];
+            trends: components["schemas"]["DigestTrendPoint"][];
             markdownSummary: string;
         };
         UsageExport: {

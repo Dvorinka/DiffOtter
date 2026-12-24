@@ -612,26 +612,58 @@ type NamedCount struct {
 	Count int    `json:"count"`
 }
 
+// DigestCoverage summarizes run coverage in the digest range.
+type DigestCoverage struct {
+	FilesSeen       int `json:"filesSeen"`
+	FilesAnalyzed   int `json:"filesAnalyzed"`
+	SkippedFiles    int `json:"skippedFiles"`
+	UnavailableRuns int `json:"unavailableRuns"`
+}
+
+// DigestTrendPoint aggregates one UTC day of runs, findings, dispositions,
+// coverage and skipped files. No per-person identifiers are exposed.
+type DigestTrendPoint struct {
+	Day                     string `json:"day"`
+	Runs                    int    `json:"runs"`
+	Clean                   int    `json:"clean"`
+	NeedsAttention          int    `json:"needsAttention"`
+	UnknownVerdict          int    `json:"unknownVerdict"`
+	Findings                int    `json:"findings"`
+	Suppressed              int    `json:"suppressed"`
+	Open                    int    `json:"open"`
+	Accepted                int    `json:"accepted"`
+	Dismissed               int    `json:"dismissed"`
+	Resolved                int    `json:"resolved"`
+	FilesSeen               int    `json:"filesSeen"`
+	FilesAnalyzed           int    `json:"filesAnalyzed"`
+	SkippedFiles            int    `json:"skippedFiles"`
+	CoverageUnavailableRuns int    `json:"coverageUnavailableRuns"`
+}
+
 // WorkspaceDigest aggregates live review health across one workspace.
 type WorkspaceDigest struct {
-	Workspace            string       `json:"workspace"`
-	GeneratedAt          time.Time    `json:"generatedAt"`
-	TotalRepositories    int          `json:"totalRepositories"`
-	TotalSnapshots       int          `json:"totalSnapshots"`
-	TotalRuns            int          `json:"totalRuns"`
-	TotalFindings        int          `json:"totalFindings"`
-	SuppressedFindings   int          `json:"suppressedFindings"`
-	OpenFindings         int          `json:"openFindings"`
-	AcceptedFindings     int          `json:"acceptedFindings"`
-	DismissedFindings    int          `json:"dismissedFindings"`
-	ResolvedFindings     int          `json:"resolvedFindings"`
-	AcceptanceRate       *float64     `json:"acceptanceRate,omitempty"`
-	LearnedRulesProposed int          `json:"learnedRulesProposed"`
-	LearnedRulesApproved int          `json:"learnedRulesApproved"`
-	VerdictBreakdown     []NamedCount `json:"verdictBreakdown"`
-	StateBreakdown       []NamedCount `json:"stateBreakdown"`
-	TopCategories        []NamedCount `json:"topCategories"`
-	MarkdownSummary      string       `json:"markdownSummary"`
+	Workspace            string             `json:"workspace"`
+	GeneratedAt          time.Time          `json:"generatedAt"`
+	From                 string             `json:"from,omitempty"`
+	To                   string             `json:"to,omitempty"`
+	TotalRepositories    int                `json:"totalRepositories"`
+	TotalSnapshots       int                `json:"totalSnapshots"`
+	TotalRuns            int                `json:"totalRuns"`
+	TotalFindings        int                `json:"totalFindings"`
+	SuppressedFindings   int                `json:"suppressedFindings"`
+	OpenFindings         int                `json:"openFindings"`
+	AcceptedFindings     int                `json:"acceptedFindings"`
+	DismissedFindings    int                `json:"dismissedFindings"`
+	ResolvedFindings     int                `json:"resolvedFindings"`
+	AcceptanceRate       *float64           `json:"acceptanceRate,omitempty"`
+	LearnedRulesProposed int                `json:"learnedRulesProposed"`
+	LearnedRulesApproved int                `json:"learnedRulesApproved"`
+	VerdictBreakdown     []NamedCount       `json:"verdictBreakdown"`
+	StateBreakdown       []NamedCount       `json:"stateBreakdown"`
+	TopCategories        []NamedCount       `json:"topCategories"`
+	Coverage             DigestCoverage     `json:"coverage"`
+	Trends               []DigestTrendPoint `json:"trends"`
+	MarkdownSummary      string             `json:"markdownSummary"`
 }
 
 // LearnedRule is an opt-in suppression proposal retaining provenance and approval actor.

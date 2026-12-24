@@ -800,7 +800,7 @@ func TestIssueContextBatchQueriesAndDeleteRepositoryData(t *testing.T) {
 	if st := instStats[inst.ID]; st.ActiveRepos != 1 || st.Snapshots != 1 || st.RunsTerminal != 1 || st.RunsPending != 0 {
 		t.Fatalf("installation stats = %+v", st)
 	}
-	digest, err := s.GetWorkspaceDigestStats(ctx, ws.ID)
+	digest, err := s.GetWorkspaceDigestStats(ctx, ws.ID, store.DigestRange{})
 	if err != nil {
 		t.Fatalf("GetWorkspaceDigestStats: %v", err)
 	}

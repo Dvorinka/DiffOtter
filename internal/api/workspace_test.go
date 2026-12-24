@@ -286,6 +286,27 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	if digest.TotalRepositories == 0 || digest.TotalRuns == 0 || digest.MarkdownSummary == "" {
 		t.Fatalf("unexpected digest: %+v", digest)
 	}
+	if digest.Coverage.FilesSeen < digest.Coverage.FilesAnalyzed || len(digest.Trends) == 0 {
+		t.Fatalf("digest coverage/trends missing: %+v", digest)
+	}
+	// Range filtering excludes runs outside the window and returns an explicit empty trend.
+	resp, body = get(t, ts.URL+"/v1/workspace/digest?workspace=shadow&from=2030-01-01&to=2030-01-02", nil)
+	requireStatus(t, resp, 200)
+	var emptyDigest WorkspaceDigest
+	if err := json.Unmarshal(body, &emptyDigest); err != nil {
+		t.Fatalf("unmarshal filtered digest: %v", err)
+	}
+	if emptyDigest.TotalSnapshots != 0 || emptyDigest.TotalRuns != 0 || emptyDigest.TotalFindings != 0 ||
+		len(emptyDigest.Trends) != 0 || emptyDigest.Coverage.FilesSeen != 0 || emptyDigest.From == "" || emptyDigest.To == "" {
+		t.Fatalf("filtered digest = %+v", emptyDigest)
+	}
+	if strings.Contains(string(body), `"author"`) || strings.Contains(string(body), `"email"`) {
+		t.Fatalf("digest must not expose per-person ranking fields: %s", string(body))
+	}
+	resp, _ = get(t, ts.URL+"/v1/workspace/digest?workspace=shadow&from=2030-01-02&to=2030-01-01", nil)
+	requireStatus(t, resp, 400)
+	resp, _ = get(t, ts.URL+"/v1/workspace/digest?workspace=shadow&from=nope", nil)
+	requireStatus(t, resp, 400)
 
 	// Learned rules propose -> approve -> revoke lifecycle + cross-workspace 403.
 	resp, body = get(t, ts.URL+"/v1/policy/learnings?workspace=shadow", nil)

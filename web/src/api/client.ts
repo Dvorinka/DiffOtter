@@ -371,8 +371,8 @@ export const api = {
     request<SnapshotSummaryResponse>(
       withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/summary`, { workspace }),
     ),
-  getWorkspaceDigest: (workspace?: string) =>
-    request<WorkspaceDigest>(withQuery("/v1/workspace/digest", { workspace })),
+  getWorkspaceDigest: (workspace?: string, from?: string, to?: string) =>
+    request<WorkspaceDigest>(withQuery("/v1/workspace/digest", { workspace, from, to })),
   listLearnedRules: (workspace?: string) =>
     request<LearnedRuleList>(withQuery("/v1/policy/learnings", { workspace })),
   createLearnedRule: (
