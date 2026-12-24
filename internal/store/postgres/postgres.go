@@ -1162,14 +1162,14 @@ func (s *Store) DBStats(ctx context.Context) (*store.DBStats, error) {
 
 // Runs
 
-const runColumns = `id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, usage, created_at, completed_at`
+const runColumns = `id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, usage, created_at, completed_at`
 
 func scanRun(scan func(...any) error) (*store.Run, error) {
 	r := &store.Run{}
 	var completedAt sql.NullTime
 	var policySource string
-	var coverageRaw, reasonsRaw, usageRaw []byte
-	if err := scan(&r.ID, &r.SnapshotID, &r.PolicyRevision, &policySource, &r.State, &r.Verdict, &coverageRaw, &reasonsRaw, &usageRaw, &r.CreatedAt, &completedAt); err != nil {
+	var coverageRaw, reasonsRaw, unanchoredRaw, usageRaw []byte
+	if err := scan(&r.ID, &r.SnapshotID, &r.PolicyRevision, &policySource, &r.State, &r.Verdict, &coverageRaw, &reasonsRaw, &unanchoredRaw, &usageRaw, &r.CreatedAt, &completedAt); err != nil {
 		return nil, fmt.Errorf("scan run: %w", err)
 	}
 	r.PolicySource = policySource
@@ -1185,6 +1185,11 @@ func scanRun(scan func(...any) error) (*store.Run, error) {
 			return nil, fmt.Errorf("unmarshal incomplete reasons: %w", err)
 		}
 	}
+	if len(unanchoredRaw) > 0 {
+		if err := json.Unmarshal(unanchoredRaw, &r.Unanchored); err != nil {
+			return nil, fmt.Errorf("unmarshal unanchored results: %w", err)
+		}
+	}
 	if len(usageRaw) > 0 {
 		if err := json.Unmarshal(usageRaw, &r.Usage); err != nil {
 			return nil, fmt.Errorf("unmarshal usage: %w", err)
@@ -1196,26 +1201,32 @@ func scanRun(scan func(...any) error) (*store.Run, error) {
 	return r, nil
 }
 
-func marshalRunMeta(r *store.Run) (coverage, reasons, usage []byte, err error) {
+func marshalRunMeta(r *store.Run) (coverage, reasons, unanchored, usage []byte, err error) {
 	if r.Coverage != nil {
 		coverage, err = json.Marshal(r.Coverage)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("marshal coverage: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("marshal coverage: %w", err)
 		}
 	}
 	if r.IncompleteReasons != nil {
 		reasons, err = json.Marshal(r.IncompleteReasons)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("marshal incomplete reasons: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("marshal incomplete reasons: %w", err)
+		}
+	}
+	if len(r.Unanchored) > 0 {
+		unanchored, err = json.Marshal(r.Unanchored)
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("marshal unanchored results: %w", err)
 		}
 	}
 	if r.Usage != nil {
 		usage, err = json.Marshal(r.Usage)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("marshal usage: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("marshal usage: %w", err)
 		}
 	}
-	return coverage, reasons, usage, nil
+	return coverage, reasons, unanchored, usage, nil
 }
 
 func (s *Store) CreateRun(ctx context.Context, r *store.Run) error {
@@ -1224,14 +1235,17 @@ func (s *Store) CreateRun(ctx context.Context, r *store.Run) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
-	coverage, reasons, usage, err := marshalRunMeta(r)
+	coverage, reasons, unanchored, usage, err := marshalRunMeta(r)
 	if err != nil {
 		return err
 	}
+	if unanchored == nil {
+		unanchored = []byte("[]")
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, usage, created_at, completed_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		r.ID, r.SnapshotID, r.PolicyRevision, r.PolicySource, r.State, r.Verdict, coverage, reasons, usage, r.CreatedAt, r.CompletedAt)
+		`INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, usage, created_at, completed_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		r.ID, r.SnapshotID, r.PolicyRevision, r.PolicySource, r.State, r.Verdict, coverage, reasons, unanchored, usage, r.CreatedAt, r.CompletedAt)
 	if err != nil {
 		return fmt.Errorf("create run: %w", err)
 	}
@@ -1275,7 +1289,7 @@ func (s *Store) ListRunsBySnapshot(ctx context.Context, snapshotID store.ID) ([]
 // transaction. A run that is missing or no longer pending is an error and
 // leaves stored findings untouched; re-executing a pending run (for
 // example after a crash mid-write) replaces instead of duplicating.
-func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, findings []*store.Finding) error {
+func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, findings []*store.Finding) error {
 	coverageJSON, err := json.Marshal(coverage)
 	if err != nil {
 		return fmt.Errorf("marshal coverage: %w", err)
@@ -1283,6 +1297,13 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 	reasonsJSON, err := json.Marshal(incompleteReasons)
 	if err != nil {
 		return fmt.Errorf("marshal incomplete reasons: %w", err)
+	}
+	unanchoredJSON, err := json.Marshal(unanchored)
+	if err != nil {
+		return fmt.Errorf("marshal unanchored results: %w", err)
+	}
+	if unanchored == nil {
+		unanchoredJSON = []byte("[]")
 	}
 	type prepared struct {
 		finding     *store.Finding
@@ -1313,9 +1334,9 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
-		`UPDATE runs SET state=$1, verdict=$2, completed_at=now(), coverage=$3, incomplete_reasons=$4
-		 WHERE id=$5 AND state='pending'`,
-		state, verdict, coverageJSON, reasonsJSON, runID)
+		`UPDATE runs SET state=$1, verdict=$2, completed_at=now(), coverage=$3, incomplete_reasons=$4, unanchored_results=$5
+		 WHERE id=$6 AND state='pending'`,
+		state, verdict, coverageJSON, reasonsJSON, unanchoredJSON, runID)
 	if err != nil {
 		return fmt.Errorf("complete run: %w", err)
 	}

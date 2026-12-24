@@ -21,6 +21,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/gitlab"
 	"github.com/Dvorinka/DiffOtter/internal/mira"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -77,7 +78,9 @@ func printWorkerUsage(w io.Writer) {
 		"(--provider-url or DIFFOTTER_PROVIDER_URL, key from",
 		"DIFFOTTER_PROVIDER_API_KEY) on fetched patches. Optional --allow-private-http,",
 		"--fallback-model, and --fallback-provider-url configure private-LAN HTTP and",
-		"fallback chains. Auto-publishing is off by default (shadow mode) and requires",
+		"fallback chains. --sarif-in <path> ingests external SARIF 2.1.0 results",
+		"read-only (bounded, no tools executed) when forming review runs.",
+		"Auto-publishing is off by default (shadow mode) and requires",
 		"both --publish-enabled (DIFFOTTER_PUBLISH_ENABLED=true), repo opt-in, and",
 		"--auto-publish-mode (advisory_check, review_comment, or both). Prints one line",
 		"per delivery and a summary. Exit codes: 0 all deliveries",
@@ -94,6 +97,7 @@ type workerConfig struct {
 	Watch               bool
 	PollInterval        time.Duration
 	PolicyPath          string
+	SARIFPath           string
 	MaxPatchBytes       int64
 	Model               string
 	Mira                bool
@@ -115,6 +119,19 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var sarifInput []byte
+	if cfg.SARIFPath != "" {
+		data, readErr := sarifingest.ReadFile(cfg.SARIFPath)
+		if readErr != nil {
+			printf(stderr, "diffotter: %v\n", readErr)
+			return 2
+		}
+		if _, parseErr := sarifingest.Parse(data); parseErr != nil {
+			printf(stderr, "diffotter: invalid sarif input %s: %v\n", cfg.SARIFPath, parseErr)
+			return 2
+		}
+		sarifInput = data
+	}
 	if cfg.DSN != "" {
 		if cfg.AutoMigrate {
 			if _, migErr := postgres.Migrate(ctx, cfg.DSN); migErr != nil {
@@ -183,6 +200,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			provider:               provider,
 			policy:                 workerPolicy,
 			policySource:           policySource,
+			sarifInput:             sarifInput,
 			publishGloballyEnabled: cfg.PublishEnabled,
 			autoPublishMode:        cfg.AutoPublishMode,
 		}
@@ -527,6 +545,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	watch := fs.Bool("watch", false, "")
 	pollInterval := fs.Duration("poll-interval", 3*time.Second, "")
 	policyPath := fs.String("policy", "", "")
+	sarifIn := fs.String("sarif-in", "", "")
 	maxPatchBytes := fs.Int64("max-patch-bytes", github.DefaultMaxWebhookBytes, "")
 	model := fs.String("model", "", "")
 	mira := fs.Bool("mira", false, "")
@@ -601,6 +620,15 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		write(stderr, "diffotter: --policy requires --dsn")
 		return nil, 2
 	}
+	sarifPath := strings.TrimSpace(*sarifIn)
+	if setFlags["sarif-in"] && sarifPath == "" {
+		write(stderr, "diffotter: --sarif-in requires a non-empty path")
+		return nil, 2
+	}
+	if sarifPath != "" && dsnValue == "" {
+		write(stderr, "diffotter: --sarif-in requires --dsn")
+		return nil, 2
+	}
 	allowPriv := *allowPrivateHTTP
 	if !setFlags["allow-private-http"] {
 		allowPriv = opCfg.ProviderAllowPrivate
@@ -634,6 +662,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		Watch:               *watch,
 		PollInterval:        *pollInterval,
 		PolicyPath:          strings.TrimSpace(*policyPath),
+		SARIFPath:           sarifPath,
 		MaxPatchBytes:       *maxPatchBytes,
 		Model:               modelValue,
 		Mira:                *mira,

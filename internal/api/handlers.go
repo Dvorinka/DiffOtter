@@ -15,6 +15,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -935,6 +936,7 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		State:             State(run.State),
 		Verdict:           Verdict(run.Verdict),
 		IncompleteReasons: run.IncompleteReasons,
+		Unanchored:        append([]review.UnanchoredFinding(nil), run.Unanchored...),
 		CreatedAt:         run.CreatedAt,
 		CompletedAt:       run.CompletedAt,
 	}

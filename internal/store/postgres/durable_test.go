@@ -224,7 +224,7 @@ func TestStoreCompleteRunReplacesFindings(t *testing.T) {
 		durableFinding(run.ID, "correctness", "second", "b.go", review.SeverityWarning),
 	}
 	if err := s.CompleteRun(ctx, run.ID, review.StateCompleted, review.VerdictNeedsAttention,
-		review.Coverage{FilesSeen: 2, FilesAnalyzed: 1}, []string{"too large"}, first); err != nil {
+		review.Coverage{FilesSeen: 2, FilesAnalyzed: 1}, []string{"too large"}, nil, first); err != nil {
 		t.Fatalf("first complete: %v", err)
 	}
 	got, err := s.GetRun(ctx, run.ID)
@@ -247,7 +247,7 @@ func TestStoreCompleteRunReplacesFindings(t *testing.T) {
 	blocked := []*store.Finding{
 		durableFinding(run.ID, "security", "blocked", "d.go", review.SeverityError),
 	}
-	if err := s.CompleteRun(ctx, run.ID, review.StateCompleted, review.VerdictClean, review.Coverage{}, nil, blocked); !errors.Is(err, store.ErrInvalidInput) {
+	if err := s.CompleteRun(ctx, run.ID, review.StateCompleted, review.VerdictClean, review.Coverage{}, nil, nil, blocked); !errors.Is(err, store.ErrInvalidInput) {
 		t.Fatalf("completing a non-pending run err = %v, want ErrInvalidInput", err)
 	}
 	findings, err = s.ListFindings(ctx, run.ID)
@@ -276,7 +276,7 @@ func TestStoreCompleteRunReplacesFindings(t *testing.T) {
 		durableFinding(run2.ID, "style", "replaced", "c.go", review.SeverityWarning),
 	}
 	if err := s.CompleteRun(ctx, run2.ID, review.StateCompleted, review.VerdictClean,
-		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, replaced); err != nil {
+		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, replaced); err != nil {
 		t.Fatalf("re-execute complete: %v", err)
 	}
 	findings, err = s.ListFindings(ctx, run2.ID)
@@ -293,7 +293,7 @@ func TestStoreCompleteRunReplacesFindings(t *testing.T) {
 	if got.Verdict != review.VerdictClean || got.Coverage.FilesAnalyzed != 1 || len(got.IncompleteReasons) != 0 {
 		t.Fatalf("run after re-execute = %+v", got)
 	}
-	if err := s.CompleteRun(ctx, run2.ID, review.StateCompleted, review.VerdictClean, review.Coverage{}, nil, blocked); !errors.Is(err, store.ErrInvalidInput) {
+	if err := s.CompleteRun(ctx, run2.ID, review.StateCompleted, review.VerdictClean, review.Coverage{}, nil, nil, blocked); !errors.Is(err, store.ErrInvalidInput) {
 		t.Fatalf("completing a non-pending run2 err = %v, want ErrInvalidInput", err)
 	}
 	findings, err = s.ListFindings(ctx, run2.ID)

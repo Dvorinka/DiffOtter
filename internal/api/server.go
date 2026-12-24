@@ -45,7 +45,7 @@ type ReadStore interface {
 type WorkspaceStore interface {
 	ReadStore
 	CreateRun(ctx context.Context, r *store.Run) error
-	CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, findings []*store.Finding) error
+	CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, findings []*store.Finding) error
 	UpdateFindingDisposition(ctx context.Context, id store.ID, expectedVersion int, disposition, note, actor string) (*store.Finding, error)
 	ListFindingAudits(ctx context.Context, findingID store.ID) ([]*store.FindingAudit, error)
 	UpsertFileReview(ctx context.Context, fr *store.FileReview) (*store.FileReview, error)

@@ -377,7 +377,7 @@ func (m *MemStore) CreateRun(_ context.Context, r *store.Run) error {
 	return nil
 }
 
-func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, findings []*store.Finding) error {
+func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, findings []*store.Finding) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.runs[runID]
@@ -390,6 +390,7 @@ func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.S
 	r.Verdict = verdict
 	r.Coverage = &covCopy
 	r.IncompleteReasons = append([]string(nil), incompleteReasons...)
+	r.Unanchored = append([]review.UnanchoredFinding(nil), unanchored...)
 	r.CompletedAt = &now
 	for id, f := range m.findings {
 		if f.RunID == runID {
@@ -424,6 +425,7 @@ func (m *MemStore) GetRun(_ context.Context, id store.ID) (*store.Run, error) {
 	cp := *r
 	cp.CompletedAt = cloneTimePtr(r.CompletedAt)
 	cp.IncompleteReasons = append([]string(nil), r.IncompleteReasons...)
+	cp.Unanchored = append([]review.UnanchoredFinding(nil), r.Unanchored...)
 	return &cp, nil
 }
 

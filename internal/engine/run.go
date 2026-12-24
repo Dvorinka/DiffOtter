@@ -16,6 +16,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/suggest"
 )
@@ -99,6 +100,9 @@ type Options struct {
 	// from RunID derivation and only reaches a provider prompt under
 	// explicit untrusted delimiters.
 	RelatedContext []RelatedContextItem
+	// SARIFInput is optional untrusted external SARIF 2.1.0 data to parse and
+	// anchor to visible diff lines. DiffOtter never executes tools named in it.
+	SARIFInput []byte
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -172,7 +176,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	policySource := effectivePolicySource(opts.Policy, opts.PolicySource)
 	runID := strings.TrimSpace(opts.RunID)
 	if runID == "" {
-		runID = deriveRunID(snap, providerID, policyRevision, budgets)
+		runID = deriveRunID(snap, providerID, policyRevision, budgets, opts.SARIFInput)
 	}
 
 	r := review.Result{
@@ -266,6 +270,33 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 				seenSignatures[findingSignature(finding)] = struct{}{}
 				r.Findings = append(r.Findings, finding)
 			}
+		}
+	}
+	if len(opts.SARIFInput) > 0 {
+		ingested, ingestErr := sarifingest.Ingest(opts.SARIFInput, snap, parsed)
+		if ingestErr != nil {
+			return failedResult(r, fmt.Sprintf("external SARIF ingestion failed: %v", ingestErr))
+		}
+		r.Unanchored = append(r.Unanchored, ingested.Unanchored...)
+		mergedIdx := make(map[string]int, len(r.Findings)+len(ingested.Findings))
+		for i, existing := range r.Findings {
+			key := sarifingest.MergeKey(existing)
+			if _, seen := mergedIdx[key]; !seen {
+				mergedIdx[key] = i
+			}
+		}
+		for _, external := range ingested.Findings {
+			key := sarifingest.MergeKey(external)
+			if idx, duplicate := mergedIdx[key]; duplicate {
+				// Deterministic duplicate collapse: keep the existing finding
+				// but never hide a stricter severity reported by a duplicate.
+				if severityRank(external.Severity) < severityRank(r.Findings[idx].Severity) {
+					r.Findings[idx].Severity = external.Severity
+				}
+				continue
+			}
+			mergedIdx[key] = len(r.Findings)
+			r.Findings = append(r.Findings, external)
 		}
 	}
 	if providerDropped > 0 {
@@ -368,15 +399,20 @@ func appendReason(reasons []string, reason string) []string {
 	return append(reasons, reason)
 }
 
-func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets) string {
+func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInput []byte) string {
 	h := sha256.New()
 	ref := snap.Ref()
-	for _, part := range []string{
+	parts := []string{
 		"diffotter-run-v1", policyRevision, providerID,
 		fmt.Sprintf("%d", budgets.MaxPatchBytes), fmt.Sprintf("%d", budgets.MaxFindings),
 		ref.Source, string(ref.Mode), ref.Base, ref.Head,
 		fmt.Sprintf("%t", ref.Unborn), ref.PatchDigest,
-	} {
+	}
+	if len(sarifInput) > 0 {
+		sum := sha256.Sum256(sarifInput)
+		parts = append(parts, "sarif:"+hex.EncodeToString(sum[:]))
+	}
+	for _, part := range parts {
 		_, _ = fmt.Fprintf(h, "%d:%s\x00", len(part), part)
 	}
 	return "run_" + hex.EncodeToString(h.Sum(nil)[:8])

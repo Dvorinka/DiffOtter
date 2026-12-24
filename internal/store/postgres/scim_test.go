@@ -28,8 +28,8 @@ func TestMigrateSCIMProvisioningPreserveRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate SCIM upgrade: %v", err)
 	}
-	if len(applied) != 5 || applied[0] != "0017_scim_provisioning.sql" || applied[1] != "0018_audit_events.sql" || applied[2] != "0019_workspace_retention.sql" || applied[3] != "0020_finding_suggestions.sql" || applied[4] != "0021_command_replies.sql" {
-		t.Fatalf("upgrade applied = %v, want [0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
+	if len(applied) != 6 || applied[0] != "0017_scim_provisioning.sql" || applied[1] != "0018_audit_events.sql" || applied[2] != "0019_workspace_retention.sql" || applied[3] != "0020_finding_suggestions.sql" || applied[4] != "0021_command_replies.sql" || applied[5] != "0022_run_unanchored.sql" {
+		t.Fatalf("upgrade applied = %v, want [0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql]", applied)
 	}
 	s, err := Open(dsn)
 	if err != nil {

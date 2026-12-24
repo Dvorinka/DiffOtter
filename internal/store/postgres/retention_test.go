@@ -77,8 +77,8 @@ func TestWorkspaceRetentionSetGetBoundsAndUpgradePreservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 3 || applied[0] != "0019_workspace_retention.sql" || applied[1] != "0020_finding_suggestions.sql" || applied[2] != "0021_command_replies.sql" {
-		t.Fatalf("upgrade applied = %v, want [0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
+	if len(applied) != 4 || applied[0] != "0019_workspace_retention.sql" || applied[1] != "0020_finding_suggestions.sql" || applied[2] != "0021_command_replies.sql" || applied[3] != "0022_run_unanchored.sql" {
+		t.Fatalf("upgrade applied = %v, want [0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql]", applied)
 	}
 	upStore, err := Open(upDSN)
 	if err != nil {

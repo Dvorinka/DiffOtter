@@ -46,7 +46,7 @@ DiffOtter positions as the open-source, self-hosted alternative to CodeRabbit. K
 | Multi-forge shadow | GitHub/GHES, GitLab/gitlab.com/self-managed, Forgejo, Bitbucket Cloud fixture-proven and shadow-safe | GitHub, GitLab, Bitbucket, Azure DevOps |
 | Human-applied fix suggestions | Shipped (R30-01): opt-in (`suggestions.enabled`) deterministic line-anchored unified diff hunks, human-applied only, persisted in migration 0020 | Committable suggestions and autofix workflows |
 | Summary/walkthrough publishing | Shipped (R30-02): shared `publish.BuildReviewBody` renders byte-identical preview and live review bodies with one marker; publishing remains gated off | Published PR summary and reviews |
-| SARIF/tool ingestion | R30-04 queued | Runs and merges many external tools |
+| SARIF/tool ingestion | Shipped (R30-04): opt-in bounded external SARIF 2.1.0 ingestion with deterministic dedup/anchor merge and explicit unanchored reasons; never executes SARIF tools | Runs and merges many external tools |
 | Review profiles | R30-05 queued | Configurable review profiles/tone/scope |
 | Editor integration | R11-06 link-open only; IDE extensions out of scope | Hosted IDE apps |
 | Analytics and cost visibility | Per-run usage/cost plus R11-07 export shipped; R30-06 trends queued | Analytics dashboard |

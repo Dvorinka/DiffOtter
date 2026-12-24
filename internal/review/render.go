@@ -63,9 +63,10 @@ type SARIFResult struct {
 	RuleID              string             `json:"ruleId"`
 	Level               string             `json:"level"`
 	Message             SARIFText          `json:"message"`
-	Locations           []SARIFLocation    `json:"locations"`
+	Locations           []SARIFLocation    `json:"locations,omitempty"`
 	PartialFingerprints map[string]string  `json:"partialFingerprints,omitempty"`
 	Suppressions        []SARIFSuppression `json:"suppressions,omitempty"`
+	Properties          map[string]string  `json:"properties,omitempty"`
 }
 
 type SARIFSuppression struct {
@@ -166,6 +167,28 @@ func RenderSARIF(r Result, version string) ([]byte, error) {
 			Justification: suppressed.Reason,
 		}}
 		results = append(results, result)
+	}
+	for _, unanchored := range r.Unanchored {
+		current, seen := worst[unanchored.Category]
+		if !seen {
+			categories = append(categories, unanchored.Category)
+			worst[unanchored.Category] = unanchored.Severity
+		} else if severityOrder(unanchored.Severity) > severityOrder(current) {
+			worst[unanchored.Category] = unanchored.Severity
+		}
+		props := map[string]string{
+			"diffotterUnanchoredReason": unanchored.Reason,
+			"diffotterUnanchored":       "true",
+		}
+		if unanchored.Path != "" {
+			props["diffotterUnanchoredPath"] = unanchored.Path
+		}
+		results = append(results, SARIFResult{
+			RuleID:     unanchored.Category,
+			Level:      sarifLevel(unanchored.Severity),
+			Message:    SARIFText{Text: unanchored.Message},
+			Properties: props,
+		})
 	}
 
 	rules := make([]SARIFRule, 0, len(categories))
@@ -273,6 +296,22 @@ func RenderText(r Result) string {
 				writeTextEvidence(&b, "     ", anchor)
 			}
 			fmt.Fprintf(&b, "     reason: %s\n", cleanText(suppressed.Reason))
+		}
+	}
+	if len(r.Unanchored) > 0 {
+		fmt.Fprintf(&b, "unanchored external results: %d\n", len(r.Unanchored))
+		for _, u := range r.Unanchored {
+			fmt.Fprintf(&b, "  - [%s] %s: %s", cleanText(string(u.Severity)), cleanText(u.Category), cleanText(u.Message))
+			if u.Path != "" {
+				if u.EndLine > 0 && u.EndLine != u.StartLine {
+					fmt.Fprintf(&b, " (%s lines %d-%d)", cleanText(u.Path), u.StartLine, u.EndLine)
+				} else if u.StartLine > 0 {
+					fmt.Fprintf(&b, " (%s line %d)", cleanText(u.Path), u.StartLine)
+				} else {
+					fmt.Fprintf(&b, " (%s)", cleanText(u.Path))
+				}
+			}
+			fmt.Fprintf(&b, " [unanchored: %s]\n", cleanText(u.Reason))
 		}
 	}
 	if len(r.IncompleteReasons) > 0 {
@@ -413,6 +452,26 @@ func RenderMarkdown(r Result) string {
 		}
 	}
 
+	if len(r.Unanchored) > 0 {
+		b.WriteString("## Unanchored external results\n\n")
+		b.WriteString("These external results are recorded explicitly but not anchored as active findings because they did not match visible changed lines.\n\n")
+		for _, u := range r.Unanchored {
+			loc := ""
+			if u.Path != "" {
+				if u.EndLine > 0 && u.EndLine != u.StartLine {
+					loc = fmt.Sprintf(" at %s lines %d-%d", mdCode(u.Path), u.StartLine, u.EndLine)
+				} else if u.StartLine > 0 {
+					loc = fmt.Sprintf(" at %s line %d", mdCode(u.Path), u.StartLine)
+				} else {
+					loc = fmt.Sprintf(" at %s", mdCode(u.Path))
+				}
+			}
+			fmt.Fprintf(&b, "- %s %s%s - %s [unanchored: %s]\n",
+				mdCode(string(u.Severity)), mdCode(u.Category), loc, mdEscape(u.Message), mdEscape(u.Reason))
+		}
+		b.WriteByte('\n')
+	}
+
 	if len(r.IncompleteReasons) > 0 {
 		b.WriteString("## Reasons\n\n")
 		for _, reason := range r.IncompleteReasons {
@@ -440,6 +499,20 @@ func RenderAgentPrompt(r Result, patchBytes []byte) string {
 		b.WriteString("This run did not complete cleanly. Do not treat missing findings as approval.\n")
 		for _, reason := range r.IncompleteReasons {
 			fmt.Fprintf(&b, "- %s\n", cleanText(reason))
+		}
+	}
+	if len(r.Unanchored) > 0 {
+		b.WriteString("\n## Unanchored External Results\n\n")
+		b.WriteString("These external results did not match visible changed lines and are not active findings. Do not treat them as reviewed or fixed.\n")
+		limit := len(r.Unanchored)
+		if limit > 100 {
+			limit = 100
+		}
+		for _, u := range r.Unanchored[:limit] {
+			fmt.Fprintf(&b, "- [%s] %s: %s [unanchored: %s]\n", u.Severity, cleanText(u.Category), cleanText(u.Message), cleanText(u.Reason))
+		}
+		if len(r.Unanchored) > limit {
+			fmt.Fprintf(&b, "- %d more unanchored results\n", len(r.Unanchored)-limit)
 		}
 	}
 	if len(r.Findings) == 0 {

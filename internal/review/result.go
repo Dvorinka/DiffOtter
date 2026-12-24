@@ -103,6 +103,25 @@ type Result struct {
 	Publication       Publication         `json:"publication"`
 	Usage             *Usage              `json:"usage,omitempty"`
 	IncompleteReasons []string            `json:"incompleteReasons,omitempty"`
+	// Unanchored reports external SARIF results that could not be anchored to
+	// visible changed lines, with the reason. They are evidence-only records,
+	// never active findings and never silently treated as clean.
+	Unanchored []UnanchoredFinding `json:"unanchored,omitempty"`
+}
+
+// UnanchoredFinding records one external result that could not be anchored to
+// a visible diff line. It stays explicit instead of being dropped or forced
+// onto an unrelated line.
+type UnanchoredFinding struct {
+	Category  string   `json:"category"`
+	Tool      string   `json:"tool"`
+	RuleID    string   `json:"ruleId,omitempty"`
+	Severity  Severity `json:"severity"`
+	Message   string   `json:"message"`
+	Path      string   `json:"path,omitempty"`
+	StartLine int      `json:"startLine,omitempty"`
+	EndLine   int      `json:"endLine,omitempty"`
+	Reason    string   `json:"reason"`
 }
 
 // Coverage accounts for every file seen in the snapshot.
@@ -374,6 +393,30 @@ func Validate(r Result) error {
 	}
 	if !validPublicationState(r.Publication.State) {
 		add("publication.state %q is not supported", r.Publication.State)
+	}
+	for i, u := range r.Unanchored {
+		prefix := fmt.Sprintf("unanchored[%d]", i)
+		if strings.TrimSpace(u.Category) == "" {
+			add("%s.category is required", prefix)
+		}
+		if strings.TrimSpace(u.Message) == "" {
+			add("%s.message is required", prefix)
+		}
+		if !validSeverity(u.Severity) {
+			add("%s.severity %q is not supported", prefix, u.Severity)
+		}
+		if strings.TrimSpace(u.Reason) == "" {
+			add("%s.reason is required", prefix)
+		}
+		if u.StartLine < 0 {
+			add("%s.startLine must not be negative", prefix)
+		}
+		if u.EndLine < 0 {
+			add("%s.endLine must not be negative", prefix)
+		}
+		if u.StartLine > 0 && u.EndLine > 0 && u.EndLine < u.StartLine {
+			add("%s.endLine %d is before startLine %d", prefix, u.EndLine, u.StartLine)
+		}
 	}
 
 	return errors.Join(problems...)

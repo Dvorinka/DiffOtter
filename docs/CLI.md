@@ -91,6 +91,7 @@ By default review is offline and silent on stderr. An explicit OpenAI-compatible
 | `--provider-timeout <duration>` | Request timeout, default `60s`. Must be positive |
 | `--max-patch-bytes <n>` | Per-run provider patch input budget in bytes, default `131072` (128 KiB). Must be positive. Applies to the UTF-8 patch check and the pre-send egress notice |
 | `--max-findings <n>` | Per-run accepted provider finding budget, default `50`. Must be positive. Findings over the budget are ignored and the result becomes `incomplete` |
+| `--sarif-in <path>` | Opt in to bounded external SARIF 2.1.0 ingestion (read-only; no tools run). Anchored results merge with built-in/provider findings under deterministic dedup (normalized message + sorted anchors, stricter severity wins); unanchored results are reported in the `unanchored` array with explicit reasons. Rejected with `--pr`; exits 2 on malformed/oversized input |
 
 Provider requests are bounded and explicit:
 
@@ -159,6 +160,16 @@ A policy may add an additive `suggestions` section to attach deterministic, line
 - Each suggestion is a single unified diff hunk with `---`/`+++` headers and up to 3 context lines per side, anchored to one new-side added line inside a visible hunk of the captured patch. Validation rejects path mismatches, old-side or out-of-range anchors, multi-hunk or header-injected diffs, absolute or parent-traversal paths, oversized diffs, and embedded secrets.
 - Suggestions appear in `text`, `json`, `markdown`, and `prompt` outputs when present. Prompt output wraps suggestion diffs as untrusted code snippets. The Review Desk shows them in finding details with a Copy action.
 - DiffOtter never applies, commits, or pushes suggestions. A human copies the diff and applies it manually (for example with `git apply`).
+
+### External SARIF ingestion
+
+`diffotter review --sarif-in <path>` and `diffotter worker --dsn <dsn> --sarif-in <path>` opt in to external SARIF 2.1.0 results. The file is read as untrusted data and bounded (4 MiB input, 500 results, 64 runs, UTF-8, version `2.1.0`, no trailing data); DiffOtter never executes or invokes tools named in it.
+
+- **Normalization and categories:** results use tool and rule identifiers in the category `sarif:<tool>:<rule>` (sanitized and bounded); levels map `error`/`warning`/`note`/`none` to DiffOtter `error`/`warning`/`info` with rule `defaultConfiguration.level` fallback and `warning` default; messages are whitespace-collapsed and bounded at 2000 bytes (falling back to the rule description).
+- **Anchoring:** each result's physical location URI must normalize to a repository-relative path (no URLs, absolute paths, traversal, backslashes or control chars); line regions anchor only inside visible hunk ranges on the new side, or the old side for deleted files and rename sources, clamping spans to the visible range. Multi-location results inspect up to 8 locations.
+- **Dedup/merge:** external findings merge with built-in and provider findings under the deterministic key of normalized message plus sorted anchor set; duplicate results keep one finding and upgrade its severity to the strictest reported. Policy suppressions apply afterwards.
+- **Unanchored reporting:** results that cannot be anchored are never dropped or fabricated onto a line. They appear in the additive `unanchored` array (tool, rule, severity, message, path/lines and reason such as `path_not_in_diff`, `lines_not_visible`, `missing_location`, `unsupported_location_uri`, `absolute_path`, `unsafe_path`, `file_not_analyzed`, `invalid_region` or `missing_line`) in text/Markdown/JSON/prompt/SARIF output, the API `Run` and migration `0022` (`runs.unanchored_results`). In SARIF output they omit locations and carry `diffotterUnanchoredReason` properties.
+- **Exit codes:** malformed, oversized or unsupported-version input exits 2 before capture (or at worker startup); `--sarif-in` is rejected with `--pr`, an empty path, or worker mode without `--dsn`.
 
 ### Cross-repository context (opt-in, worker provider runs)
 
@@ -247,11 +258,12 @@ Exit 0 means no check failed (warnings allowed); exit 1 means at least one check
 | `--store <dir>` | Classify each stored file. Sort by delivery ID and ignore temporary files |
 | `--dsn <dsn>` | Read deliveries in storage time order. Review creates or reuses snapshot/run by repo, PR and base/head, persists PR metadata (`pr_title`, `pr_author`, `pr_url`, `base_ref`, `head_ref`), and applies approved `learned_rules`. Authorized non-bot `issue_comment` commands (`/diffotter review\|rerun\|explain <finding-id>\|why <finding-id>\|summarize` or `@diffotter` variants) trigger reruns on open PRs; explain/why/summarize answer deterministically from the stored review for the exact current head and post replies only through the publication gates, recording a local preview in `command_replies` when the gates are closed. New snapshots supersede older pending runs. Installation create/modify/unsuspend/delete/suspend reconcile repos and cancel pending runs |
 | `--watch` / `--poll-interval` | Keep claiming and draining deliveries continuously on `--poll-interval` (default `2s`) until `SIGINT`/`SIGTERM` |
-| `--auto-migrate` | Apply embedded Postgres migrations (`0001..0018`) before starting |
+| `--auto-migrate` | Apply embedded Postgres migrations (`0001..0022`) before starting |
 | GitHub credential environment | With a configured App or token, Postgres mode rechecks live head and open/draft state. A mismatch emits `stale=true`, and closed/draft emits `current=<state>`. See [configuration](OPERATIONS.md#egress-and-operator-configuration) |
 | `--max-patch-bytes <n>` | GitHub patch fetch cap, default 10 MiB. The engine's default provider input budget is separate, 128 KiB |
 | `--model <name>` / `DIFFOTTER_PROVIDER_MODEL` | Requires `--dsn`. Enables the optional model on fetched patches. Default engine is deterministic |
 | `--policy <path>` | Requires `--dsn`. Loads a policy file for worker runs and records its source and revision on each run. An additive `context.repositories` section opts into bounded cross-repository context for provider runs (see Cross-repository context) |
+| `--sarif-in <path>` | Requires `--dsn`. Ingests bounded external SARIF 2.1.0 results (read-only; no tools run) for worker review runs and persists unanchored results with reasons (see External SARIF ingestion) |
 | `--provider-url <url>`, `--provider-timeout <duration>` | Full endpoint or `DIFFOTTER_PROVIDER_URL`, default 60s timeout. Optional bearer key comes from `DIFFOTTER_PROVIDER_API_KEY` |
 | `--fallback-model <list>`, `--fallback-provider-url <url>`, `--allow-private-http` | Ordered fallback provider chain and private-LAN HTTP (see Review provider). Env: `DIFFOTTER_PROVIDER_FALLBACK_MODELS`, `DIFFOTTER_PROVIDER_FALLBACK_URL`, `DIFFOTTER_PROVIDER_FALLBACK_API_KEY`, `DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP` |
 | `--publish-enabled`, `--auto-publish-mode <off\|advisory_check\|review_comment\|both>` | Opt-in auto-publish after a completed run (requires global and per-repo enablement, current head and App permission). Default `off`, also configurable via `DIFFOTTER_AUTO_PUBLISH_MODE`. Looks up a reconciliation marker and records successful outcomes; `publish_err=` can appear even if delivery processing succeeds. Crash/concurrent recovery is [open](COMPLETION.md#r04-02a-durable-publication) |

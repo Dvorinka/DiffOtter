@@ -18,11 +18,11 @@ func TestMigrateEmptyAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
-	if len(applied) < 21 {
-		t.Fatalf("applied = %d migrations, want >= 21: %v", len(applied), applied)
+	if len(applied) < 22 {
+		t.Fatalf("applied = %d migrations, want >= 22: %v", len(applied), applied)
 	}
-	if applied[len(applied)-1] != "0021_command_replies.sql" {
-		t.Fatalf("last applied = %q, want 0021_command_replies.sql", applied[len(applied)-1])
+	if applied[len(applied)-1] != "0022_run_unanchored.sql" {
+		t.Fatalf("last applied = %q, want 0022_run_unanchored.sql", applied[len(applied)-1])
 	}
 
 	// Second call is a no-op.
@@ -94,8 +94,8 @@ func TestMigrateBaselinesPreMigratedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate on pre-migrated DB: %v", err)
 	}
-	if len(applied) != 12 || applied[0] != "0010_issue_context.sql" || applied[1] != "0011_delivery_retry.sql" || applied[2] != "0012_publish_claims.sql" || applied[3] != "0013_principals.sql" || applied[4] != "0014_actor_ids.sql" || applied[5] != "0015_forge_columns.sql" || applied[6] != "0016_oidc_principals.sql" || applied[7] != "0017_scim_provisioning.sql" || applied[8] != "0018_audit_events.sql" || applied[9] != "0019_workspace_retention.sql" || applied[10] != "0020_finding_suggestions.sql" || applied[11] != "0021_command_replies.sql" {
-		t.Fatalf("applied = %v, want [0010_issue_context.sql 0011_delivery_retry.sql 0012_publish_claims.sql 0013_principals.sql 0014_actor_ids.sql 0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
+	if len(applied) != 13 || applied[0] != "0010_issue_context.sql" || applied[1] != "0011_delivery_retry.sql" || applied[2] != "0012_publish_claims.sql" || applied[3] != "0013_principals.sql" || applied[4] != "0014_actor_ids.sql" || applied[5] != "0015_forge_columns.sql" || applied[6] != "0016_oidc_principals.sql" || applied[7] != "0017_scim_provisioning.sql" || applied[8] != "0018_audit_events.sql" || applied[9] != "0019_workspace_retention.sql" || applied[10] != "0020_finding_suggestions.sql" || applied[11] != "0021_command_replies.sql" || applied[12] != "0022_run_unanchored.sql" {
+		t.Fatalf("applied = %v, want [0010_issue_context.sql 0011_delivery_retry.sql 0012_publish_claims.sql 0013_principals.sql 0014_actor_ids.sql 0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql]", applied)
 	}
 
 	s, err := Open(dsn)
@@ -130,8 +130,8 @@ func TestMigrateOIDCPrincipalsPreserveRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 6 || applied[0] != "0016_oidc_principals.sql" || applied[1] != "0017_scim_provisioning.sql" || applied[2] != "0018_audit_events.sql" || applied[3] != "0019_workspace_retention.sql" || applied[4] != "0020_finding_suggestions.sql" || applied[5] != "0021_command_replies.sql" {
-		t.Fatalf("upgrade applied = %v, want [0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
+	if len(applied) != 7 || applied[0] != "0016_oidc_principals.sql" || applied[1] != "0017_scim_provisioning.sql" || applied[2] != "0018_audit_events.sql" || applied[3] != "0019_workspace_retention.sql" || applied[4] != "0020_finding_suggestions.sql" || applied[5] != "0021_command_replies.sql" || applied[6] != "0022_run_unanchored.sql" {
+		t.Fatalf("upgrade applied = %v, want [0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql]", applied)
 	}
 
 	s, err := Open(dsn)
@@ -216,8 +216,8 @@ func TestMigrateForgeColumnsPreserveRowsAndAllowCrossForgeIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 7 || applied[0] != "0015_forge_columns.sql" || applied[1] != "0016_oidc_principals.sql" || applied[2] != "0017_scim_provisioning.sql" || applied[3] != "0018_audit_events.sql" || applied[4] != "0019_workspace_retention.sql" || applied[5] != "0020_finding_suggestions.sql" || applied[6] != "0021_command_replies.sql" {
-		t.Fatalf("upgrade applied = %v, want [0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
+	if len(applied) != 8 || applied[0] != "0015_forge_columns.sql" || applied[1] != "0016_oidc_principals.sql" || applied[2] != "0017_scim_provisioning.sql" || applied[3] != "0018_audit_events.sql" || applied[4] != "0019_workspace_retention.sql" || applied[5] != "0020_finding_suggestions.sql" || applied[6] != "0021_command_replies.sql" || applied[7] != "0022_run_unanchored.sql" {
+		t.Fatalf("upgrade applied = %v, want [0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql]", applied)
 	}
 
 	s, err := Open(dsn)

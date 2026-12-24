@@ -2952,6 +2952,8 @@ export interface components {
             verdict: "unknown" | "clean" | "needs_attention";
             coverage?: components["schemas"]["Coverage"];
             incompleteReasons?: string[];
+            /** @description External SARIF results that could not be anchored to visible changed lines, with explicit reasons. */
+            unanchored?: components["schemas"]["UnanchoredFinding"][];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -2960,6 +2962,22 @@ export interface components {
             findingsCount?: number;
             /** @example 0 */
             suppressedCount?: number;
+        };
+        UnanchoredFinding: {
+            /** @example sarif:gosec:G101 */
+            category: string;
+            /** @example gosec */
+            tool: string;
+            /** @example G101 */
+            ruleId?: string;
+            /** @enum {string} */
+            severity: "info" | "warning" | "error";
+            message: string;
+            path?: string;
+            startLine?: number;
+            endLine?: number;
+            /** @example path_not_in_diff */
+            reason: string;
         };
         RunPage: {
             runs: components["schemas"]["Run"][];

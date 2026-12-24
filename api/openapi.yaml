@@ -2041,6 +2041,11 @@ components:
           type: array
           items:
             type: string
+        unanchored:
+          type: array
+          description: External SARIF results that could not be anchored to visible changed lines, with explicit reasons.
+          items:
+            $ref: '#/components/schemas/UnanchoredFinding'
         createdAt:
           type: string
           format: date-time
@@ -2053,6 +2058,34 @@ components:
         suppressedCount:
           type: integer
           example: 0
+
+    UnanchoredFinding:
+      type: object
+      required: [category, tool, severity, message, reason]
+      properties:
+        category:
+          type: string
+          example: "sarif:gosec:G101"
+        tool:
+          type: string
+          example: gosec
+        ruleId:
+          type: string
+          example: G101
+        severity:
+          type: string
+          enum: [info, warning, error]
+        message:
+          type: string
+        path:
+          type: string
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        reason:
+          type: string
+          example: path_not_in_diff
 
     RunPage:
       type: object
