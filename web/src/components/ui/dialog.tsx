@@ -25,8 +25,11 @@ export function DialogOverlay({
 export function DialogContent({
   className,
   children,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
+  const returnFocusRef = React.useRef<HTMLElement | null>(null);
   return (
     <DialogPrimitive.Portal>
       <DialogOverlay />
@@ -36,6 +39,20 @@ export function DialogContent({
           className,
         )}
         {...props}
+        onOpenAutoFocus={(e) => {
+          if (document.activeElement instanceof HTMLElement) {
+            returnFocusRef.current = document.activeElement;
+          }
+          onOpenAutoFocus?.(e);
+        }}
+        onCloseAutoFocus={(e) => {
+          const target = returnFocusRef.current;
+          if (target && target.isConnected) {
+            e.preventDefault();
+            target.focus();
+          }
+          onCloseAutoFocus?.(e);
+        }}
       >
         {children}
         <DialogPrimitive.Close
@@ -109,10 +126,13 @@ export function SheetContent({
   className,
   side = "right",
   children,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
   side?: "left" | "right" | "center";
 }) {
+  const returnFocusRef = React.useRef<HTMLElement | null>(null);
   return (
     <DialogPrimitive.Portal>
       <DialogOverlay />
@@ -128,6 +148,20 @@ export function SheetContent({
           "max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[90dvh] max-sm:w-full max-sm:rounded-t-[20px] max-sm:border-t max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]",
         )}
         {...props}
+        onOpenAutoFocus={(e) => {
+          if (document.activeElement instanceof HTMLElement) {
+            returnFocusRef.current = document.activeElement;
+          }
+          onOpenAutoFocus?.(e);
+        }}
+        onCloseAutoFocus={(e) => {
+          const target = returnFocusRef.current;
+          if (target && target.isConnected) {
+            e.preventDefault();
+            target.focus();
+          }
+          onCloseAutoFocus?.(e);
+        }}
       >
         <Grab />
         {children}

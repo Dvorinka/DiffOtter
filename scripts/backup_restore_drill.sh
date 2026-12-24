@@ -48,7 +48,7 @@ psql -X -q -v ON_ERROR_STOP=1 "$ADMIN_DSN" -c "CREATE DATABASE $DST_DB;"
 
 # Seed representative records across tables.
 psql -X -q -v ON_ERROR_STOP=1 "$SRC_DSN" <<'SQL'
-INSERT INTO workspaces (id, name) VALUES ('w_drill', 'drill-ws');
+INSERT INTO workspaces (id, name, retention_days) VALUES ('w_drill', 'drill-ws', 14);
 INSERT INTO installations (id, account_login, account_type, repository_selection, permissions, access_state)
 VALUES (1, 'drill-org', 'Organization', 'selected', '{"metadata":"read","contents":"read","pull_requests":"read"}'::jsonb, 'active');
 INSERT INTO repositories (id, workspace_id, installation_id, provider_repository_id, owner, name, full_name, repository_selection, access_state)
@@ -63,6 +63,12 @@ INSERT INTO finding_audits (id, finding_id, actor, previous_disposition, new_dis
 VALUES ('fa_drill', 'f_drill', 'alice', 'open', 'accepted', 'confirmed');
 INSERT INTO learned_rules (id, workspace_id, repository_id, category, path_pattern, reason, status, proposed_by)
 VALUES ('lr_drill', 'w_drill', 'r_drill', 'debug-leftover', '*.ts', 'drill rule', 'approved', 'alice');
+INSERT INTO principals (id, name, token_hash) VALUES ('p_drill', 'alice', 'sha256:drill-principal');
+INSERT INTO memberships (id, principal_id, workspace_id, capability) VALUES ('m_drill', 'p_drill', 'w_drill', 'review');
+INSERT INTO audit_events (id, workspace_id, principal_id, principal_name, action, target_type, target_id, outcome, detail)
+VALUES ('ae_drill', 'w_drill', 'p_drill', 'alice', 'retention.export', 'repository', 'r_drill', 'success', '{"format":"json"}'::jsonb);
+INSERT INTO command_replies (id, forge, repository_id, pull_number, comment_id, head_sha, command, finding_id, outcome, state, reply_body, idempotency_key, last_error, created_at, updated_at)
+VALUES ('cr_drill', 'github', 'r_drill', 1, 55, repeat('2', 40), 'explain', 'f_drill', 'answered', 'previewed', 'DiffOtter explain drill reply', 'github:cmd:55:drill:explain:f_drill', 'skipped: global publishing opt-in is disabled', now(), now());
 SQL
 
 # Dump and restore into second disposable database.
@@ -79,5 +85,16 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
   exit 1
 fi
 
-echo "backup_restore_drill: PASS ($(echo "$SRC_COUNTS" | wc -l) tables verified)"
+MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
+if [[ "$MIGRATIONS" != "21" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 21" >&2
+  exit 1
+fi
+RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"
+if [[ "$RETENTION" != "14" ]]; then
+  echo "FAIL: restored workspace retention_days is '$RETENTION', want 14" >&2
+  exit 1
+fi
+
+echo "backup_restore_drill: PASS ($(echo "$SRC_COUNTS" | wc -l) tables verified, $MIGRATIONS migrations)"
 echo "$SRC_COUNTS"

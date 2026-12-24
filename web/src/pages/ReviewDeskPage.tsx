@@ -28,9 +28,27 @@ import { DiffViewer } from "@/components/DiffViewer";
 import { EmptyState, Segmented } from "@/components/Page";
 import { Churn, DispositionBadge, RiskMeter, SeverityBadge } from "@/components/StatusBadges";
 import { useDisplayPrefs } from "@/lib/prefs";
+import { buildEditorUrl } from "@/lib/editorLinks";
 import { useNarrow } from "@/lib/useNarrow";
 import { asSentence, cn, formatTimestamp, shortSha, stateLabel } from "@/lib/utils";
 import { bySeverity, describeRun, isDecided, isSettled, plural } from "@/lib/verdict";
+
+function publishIntentLabel(state: string, isLatest: boolean): string {
+  switch (state) {
+    case "published":
+      return "Published";
+    case "pending":
+      return "Pending publication";
+    case "unknown":
+      return "Unknown publication outcome";
+    case "failed":
+      return "Publication failed";
+    case "superseded":
+      return "Publication superseded";
+    default:
+      return isLatest ? "Latest preview" : "Earlier preview";
+  }
+}
 
 interface ReviewDeskPageProps {
   repoFullName: string;
@@ -44,11 +62,15 @@ interface ReviewDeskPageProps {
   onNotify: (msg: string, kind?: "ok" | "error") => void;
   onOpenPolicy?: () => void;
   localMode?: boolean;
+  /** Absolute checkout root from /v1/meta; only present in local mode on loopback. */
+  localRoot?: string;
   publishGloballyEnabled?: boolean;
   repoPublishEnabled?: boolean;
   autoPublishMode?: string;
   installations?: Installation[];
   repoObj?: Repository;
+  canReview?: boolean;
+  canOperate?: boolean;
 }
 
 export function ReviewDeskPage({
@@ -62,11 +84,14 @@ export function ReviewDeskPage({
   onNotify,
   onOpenPolicy,
   localMode = false,
+  localRoot,
   publishGloballyEnabled = false,
   repoPublishEnabled = false,
   autoPublishMode,
   installations = [],
   repoObj,
+  canReview = true,
+  canOperate = true,
 }: ReviewDeskPageProps): React.ReactElement {
   const narrow = useNarrow();
   const [diff, setDiff] = useState<SnapshotDiff | null>(null);
@@ -358,7 +383,7 @@ export function ReviewDeskPage({
   }, [diff, selectedFile, filteredFindings, selectedFindingId, selectedFinding, reviewedMap]);
 
   async function proposeLearnedRule() {
-    if (!selectedFinding) return;
+    if (!selectedFinding || !canReview) return;
     const evPath = selectedFinding.evidence[0]?.path ?? "";
     try {
       const rule = await api.createLearnedRule(
@@ -407,7 +432,7 @@ export function ReviewDeskPage({
   }
 
   async function saveDisposition() {
-    if (!selectedFinding) return;
+    if (!selectedFinding || !canReview) return;
     setSavingDisp(true);
     try {
       const updated = await api.updateFindingDisposition(
@@ -438,6 +463,7 @@ export function ReviewDeskPage({
   }
 
   async function decideFinding(findingId: string, disposition: Decision | "open", quiet = false): Promise<boolean> {
+    if (!canReview) return false;
     const target = findings.find((f) => f.id === findingId);
     if (!target) return false;
     try {
@@ -471,6 +497,7 @@ export function ReviewDeskPage({
   }
 
   async function toggleFileReviewed(path: string) {
+    if (!canReview) return;
     const next = !reviewedMap.get(path);
     const fileDigest = diff?.files.find((f) => f.path === path)?.contentDigest ?? diff?.patchDigest;
     try {
@@ -518,6 +545,7 @@ export function ReviewDeskPage({
 
   /** Marks a file read, then moves to the next one that is not. */
   async function readAndAdvance(path: string) {
+    if (!canReview) return;
     const wasRead = reviewedMap.get(path);
     await toggleFileReviewed(path);
     if (wasRead) return;
@@ -542,6 +570,7 @@ export function ReviewDeskPage({
     endLine: number;
     body: string;
   }) {
+    if (!canReview) return;
     const created = await api.createReviewNote(
       snapshotId,
       { ...input, author: "reviewer" },
@@ -552,11 +581,13 @@ export function ReviewDeskPage({
   }
 
   async function handleToggleNoteResolved(noteId: string, resolved: boolean) {
+    if (!canReview) return;
     const updated = await api.updateReviewNote(noteId, { resolved }, workspace);
     setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
   }
 
   async function handleRerun() {
+    if (!canReview) return;
     setRerunning(true);
     try {
       const run = await api.createRun(snapshotId, workspace);
@@ -571,7 +602,7 @@ export function ReviewDeskPage({
   }
 
   async function handleGeneratePublishPreview() {
-    if (!activeRun) return;
+    if (!activeRun || !canReview) return;
     setPreviewLoading(true);
     try {
       const intent = await api.createPublishPreview(activeRun.id, "reviewer", workspace);
@@ -585,7 +616,7 @@ export function ReviewDeskPage({
   }
 
   async function handlePublishLive(mode: "advisory_check" | "review_comment") {
-    if (!activeRun || !diff) return;
+    if (!activeRun || !diff || !canOperate) return;
     setPublishingMode(mode);
     try {
       const intent = await api.publishRun(
@@ -594,7 +625,15 @@ export function ReviewDeskPage({
         workspace,
       );
       setPublishIntents((prev) => [intent, ...prev]);
-      onNotify(intent.reconciled ? "Reconciled existing GitHub output." : "Published to GitHub.", "ok");
+      if (intent.state === "pending") {
+        onNotify("Publication pending; another request owns the GitHub write.", "ok");
+      } else if (intent.state === "unknown") {
+        onNotify("Publication outcome unknown; the next attempt reconciles the GitHub marker before writing.", "error");
+      } else if (intent.state === "published") {
+        onNotify(intent.reconciled ? "Reconciled existing GitHub output." : "Published to GitHub.", "ok");
+      } else {
+        onNotify(`Publication state: ${intent.state}.`, "error");
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Publish blocked", "error");
     } finally {
@@ -626,6 +665,21 @@ export function ReviewDeskPage({
     () => diff?.files.find((f) => f.path === selectedFile) ?? diff?.files[0] ?? null,
     [diff, selectedFile],
   );
+
+  // "Open in editor" (local mode only): built from the checkout root and the
+  // repository-relative path; null hides the action when the root is absent
+  // or the path would leave the checkout.
+  const editorUrl = useMemo(() => {
+    if (!localRoot || !currentFileObj) return null;
+    const firstHunk = currentFileObj.hunks[0];
+    const line =
+      firstHunk && firstHunk.newStart > 0
+        ? firstHunk.newStart
+        : firstHunk && firstHunk.oldStart > 0
+          ? firstHunk.oldStart
+          : 1;
+    return buildEditorUrl(prefs.editor, localRoot, currentFileObj.path, line, 1);
+  }, [localRoot, currentFileObj, prefs.editor]);
 
   const tourItems = useMemo(() => {
     const items: Array<{ label: string; detail: string; finding?: Finding; filePath?: string }> = [];
@@ -740,20 +794,24 @@ export function ReviewDeskPage({
       ? { label: "Go to latest", hint: "This is an older commit", action: () => onSelectSnapshot(latestSibling.snapshotId) }
       : activeRun?.state === "pending"
         ? { label: "Check again", hint: "The run has not finished", action: () => void loadSnapshot() }
-        : !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
-          ? { label: rerunning ? "Starting" : "Run again", busy: rerunning, action: () => void handleRerun() }
-          : currentFileObj && !currentFileObj.binary && !isRead
-            ? {
-                label: "Mark as read",
-                hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
-                testId: "dock-mark-read",
-                action: () => void readAndAdvance(currentFileObj.path),
-              }
-            : nextUnread
-              ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
-              : open.length > 0
-                ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
-                : { label: "Preview comment", hint: "All read and decided", action: () => setPreviewOpen(true) };
+        : !canReview
+          ? nextUnread
+            ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
+            : { label: "Findings", hint: "Read-only access", action: () => setSheet("evidence") }
+          : !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
+            ? { label: rerunning ? "Starting" : "Run again", busy: rerunning, action: () => void handleRerun() }
+            : currentFileObj && !currentFileObj.binary && !isRead
+              ? {
+                  label: "Mark as read",
+                  hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
+                  testId: "dock-mark-read",
+                  action: () => void readAndAdvance(currentFileObj.path),
+                }
+              : nextUnread
+                ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
+                : open.length > 0
+                  ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
+                  : { label: "Preview comment", hint: "All read and decided", action: () => setPreviewOpen(true) };
 
   const tourAt = Math.min(tourIdx, tourItems.length - 1);
   const tourItem = tourItems[tourAt];
@@ -793,9 +851,13 @@ export function ReviewDeskPage({
         className="min-h-14 text-[13px]"
       />
       <div className="flex items-center justify-between gap-2">
-        <Button size="sm" data-testid="disposition-save-btn" disabled={savingDisp} onClick={() => void saveDisposition()}>
-          {savingDisp ? "Saving" : "Save decision"}
-        </Button>
+        {canReview ? (
+          <Button size="sm" data-testid="disposition-save-btn" disabled={savingDisp} onClick={() => void saveDisposition()}>
+            {savingDisp ? "Saving" : "Save decision"}
+          </Button>
+        ) : (
+          <span className="text-[13px] text-ink-subtle">Read-only access</span>
+        )}
         {sheet ? (
           <Button size="sm" variant="outline" onClick={() => jumpToFinding(selectedFinding)}>
             Show in the diff
@@ -809,11 +871,15 @@ export function ReviewDeskPage({
       </div>
       {dispositionDraft === "dismissed" ? (
         <div className="flex flex-col items-start gap-1.5 border-t border-line pt-2.5">
-          <p className="text-[13px] text-ink-muted">Seeing this often? Suggest a rule so it stops coming up.</p>
+          <p className="text-[13px] text-ink-muted">
+            {canReview ? "Seeing this often? Suggest a rule so it stops coming up." : "Only reviewers can suggest rules."}
+          </p>
           <div className="flex gap-2">
-            <Button size="sm" variant="outline" data-testid="propose-learned-rule-btn" onClick={() => void proposeLearnedRule()}>
-              Suggest a rule
-            </Button>
+            {canReview ? (
+              <Button size="sm" variant="outline" data-testid="propose-learned-rule-btn" onClick={() => void proposeLearnedRule()}>
+                Suggest a rule
+              </Button>
+            ) : null}
             {onOpenPolicy ? (
               <Button size="sm" variant="ghost" onClick={onOpenPolicy}>
                 See rules
@@ -826,7 +892,8 @@ export function ReviewDeskPage({
         <ol className="flex flex-col gap-2 border-t border-line pt-2.5 text-[13px]" data-testid="audit-list">
           {audits.map((a) => (
             <li key={a.id} className="text-ink-muted">
-              <span className="font-medium text-ink">{a.actor}</span> changed {a.previousDisposition} to{" "}
+              <span className="font-medium text-ink">{a.actor}</span>
+              {!a.verified ? <span className="ml-1 text-[11px] text-ink-subtle">(unverified)</span> : null} changed {a.previousDisposition} to{" "}
               <span className="font-medium text-ink">{a.newDisposition}</span>
               {a.note ? <span className="block text-ink-subtle">{a.note}</span> : null}
             </li>
@@ -944,6 +1011,7 @@ export function ReviewDeskPage({
                               )}
                               <button
                                 type="button"
+                                data-testid={`file-select-${file.path}`}
                                 onClick={() => selectFile(file.path)}
                                 aria-current={isActive ? "true" : undefined}
                                 className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
@@ -1062,6 +1130,40 @@ export function ReviewDeskPage({
                             {ev?.path.split("/").pop()}:{ev?.startLine}
                           </span>
                         </button>
+                        {active && f.suggestions && f.suggestions.length > 0 ? (
+                          <div className="flex flex-col gap-2 border-t border-line px-4 py-3" data-testid={`suggestions-${f.id}`}>
+                            {f.suggestions.map((sug, si) => (
+                              <div key={si} className="flex flex-col gap-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[13px] font-medium text-ink">{sug.title}</span>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    data-testid={`copy-suggestion-${f.id}-${si}`}
+                                    aria-label={`Copy suggestion diff: ${sug.title}`}
+                                    onClick={() => void copyText(`sug-${f.id}-${si}`, sug.diff)}
+                                  >
+                                    {copiedKey === `sug-${f.id}-${si}` ? (
+                                      <Check className="size-3.5 text-ok" />
+                                    ) : (
+                                      <Copy className="size-3.5" />
+                                    )}
+                                    {copiedKey === `sug-${f.id}-${si}` ? "Copied" : "Copy diff"}
+                                  </Button>
+                                </div>
+                                <p className="text-[12.5px] text-ink-muted">{sug.summary}</p>
+                                <pre
+                                  className="overflow-x-auto rounded-md border border-line bg-surface-inset p-2.5 font-mono text-[12px] leading-relaxed text-ink"
+                                  data-testid={`suggestion-diff-${f.id}-${si}`}
+                                  aria-label={`Suggestion diff for ${sug.path} line ${sug.startLine}`}
+                                ><code>{sug.diff}</code></pre>
+                                <p className="text-[11.5px] text-ink-subtle">
+                                  Copy this diff and apply it manually to {sug.path} (line {sug.startLine}). DiffOtter never applies it automatically.
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
                         {active ? dispositionEditor : null}
                       </li>
                     );
@@ -1452,23 +1554,29 @@ export function ReviewDeskPage({
             {focusMode ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
             {focusMode ? "Leave focus" : "Focus"}
           </Button>
-          <Button variant={canPreviewPublish || activeRun?.state === "pending" ? "outline" : "default"} size="sm" data-testid="rerun-btn" disabled={rerunning} onClick={() => void handleRerun()}>
-            <RotateCw className={cn("size-3.5", rerunning && "animate-spin")} />
-            {rerunning ? "Starting" : "Run again"}
-          </Button>
-          <Button
-            variant={canPreviewPublish && open.length === 0 ? "default" : "outline"}
-            size="sm"
-            data-testid="publish-preview-btn"
-            onClick={() => setPreviewOpen(true)}
-          >
-            Preview comment
-          </Button>
-          {open.length > 0 ? (
-            <Button size="sm" data-testid="desk-decide-btn" title="One finding at a time (t)" onClick={() => setDeckOpen(true)}>
-              Decide {plural(open.length, "finding")}
-            </Button>
-          ) : null}
+          {canReview ? (
+            <>
+              <Button variant={canPreviewPublish || activeRun?.state === "pending" ? "outline" : "default"} size="sm" data-testid="rerun-btn" disabled={rerunning} onClick={() => void handleRerun()}>
+                <RotateCw className={cn("size-3.5", rerunning && "animate-spin")} />
+                {rerunning ? "Starting" : "Run again"}
+              </Button>
+              <Button
+                variant={canPreviewPublish && open.length === 0 ? "default" : "outline"}
+                size="sm"
+                data-testid="publish-preview-btn"
+                onClick={() => setPreviewOpen(true)}
+              >
+                Preview comment
+              </Button>
+              {open.length > 0 ? (
+                <Button size="sm" data-testid="desk-decide-btn" title="One finding at a time (t)" onClick={() => setDeckOpen(true)}>
+                  Decide {plural(open.length, "finding")}
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <span className="text-[13px] text-ink-subtle" data-testid="read-only-badge">Read-only access</span>
+          )}
         </div>
       </div>
 
@@ -1667,25 +1775,27 @@ export function ReviewDeskPage({
                 selectedFindingId={selectedFindingId}
                 reviewed={Boolean(reviewedMap.get(currentFileObj.path))}
                 changedSince={changedSince.has(currentFileObj.path)}
-                onToggleReviewed={() => void readAndAdvance(currentFileObj.path)}
+                readOnly={!canReview}
+                onToggleReviewed={canReview ? () => void readAndAdvance(currentFileObj.path) : undefined}
                 onSelectFinding={(id) => {
                   setSelectedFindingId(id);
                   setInspectorTab("findings");
                 }}
-                onQuickDisposition={async (id, to) => void (await decideFinding(id, to))}
-                onCreateNote={handleCreateNote}
-                onToggleNoteResolved={handleToggleNoteResolved}
+                onQuickDisposition={canReview ? async (id, to) => void (await decideFinding(id, to)) : undefined}
+                onCreateNote={canReview ? handleCreateNote : undefined}
+                onToggleNoteResolved={canReview ? handleToggleNoteResolved : undefined}
+                editorUrl={editorUrl}
               />
               {nextUnread ? (
                 <button
                   type="button"
                   data-testid="desk-next-file"
-                  onClick={() => (isRead || currentFileObj.binary ? openFile(nextUnread.path) : void readAndAdvance(currentFileObj.path))}
+                  onClick={() => (canReview && !isRead && !currentFileObj.binary ? void readAndAdvance(currentFileObj.path) : openFile(nextUnread.path))}
                   className="mt-3 hidden w-full cursor-pointer items-center justify-between gap-4 rounded-[14px] border border-line px-4 py-3 text-left hover:border-line-strong hover:bg-surface lg:flex"
                 >
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-ink">
-                      {isRead || currentFileObj.binary ? "Next to read" : "Mark as read and go on"}
+                      {canReview && !isRead && !currentFileObj.binary ? "Mark as read and go on" : "Next to read"}
                     </span>
                     <span className="block truncate font-mono text-xs text-ink-subtle">{nextUnread.path}</span>
                   </span>
@@ -1746,8 +1856,8 @@ export function ReviewDeskPage({
               <button
                 type="button"
                 data-testid="dock-decide"
-                aria-label={open.length > 0 ? `Decide ${plural(open.length, "finding")}` : "Findings and run"}
-                onClick={() => (open.length > 0 ? setDeckOpen(true) : setSheet("evidence"))}
+                aria-label={open.length > 0 && canReview ? `Decide ${plural(open.length, "finding")}` : "Findings and run"}
+                onClick={() => (open.length > 0 && canReview ? setDeckOpen(true) : setSheet("evidence"))}
                 className="flex h-13 w-[68px] shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium text-ink-muted active:bg-surface-hover"
               >
                 <span className={cn("patch !h-4", open[0] ? `patch-${[...open].sort(bySeverity)[0]?.severity}` : "patch-settled")}>
@@ -1761,31 +1871,33 @@ export function ReviewDeskPage({
           )
         : null}
 
-      <Deck
-        open={deckOpen}
-        onOpenChange={setDeckOpen}
-        findings={findings}
-        files={diff.files}
-        onDecide={(id, to) => decideFinding(id, to, true)}
-        onShow={jumpToFinding}
-        next={
-          unread[0]
-            ? {
-                label: `Read ${unread[0].path.split("/").pop()}`,
-                action: () => {
-                  setDeckOpen(false);
-                  if (unread[0]) openFile(unread[0].path);
-                },
-              }
-            : {
-                label: "Preview comment",
-                action: () => {
-                  setDeckOpen(false);
-                  setPreviewOpen(true);
-                },
-              }
-        }
-      />
+      {canReview ? (
+        <Deck
+          open={deckOpen}
+          onOpenChange={setDeckOpen}
+          findings={findings}
+          files={diff.files}
+          onDecide={(id, to) => decideFinding(id, to, true)}
+          onShow={jumpToFinding}
+          next={
+            unread[0]
+              ? {
+                  label: `Read ${unread[0].path.split("/").pop()}`,
+                  action: () => {
+                    setDeckOpen(false);
+                    if (unread[0]) openFile(unread[0].path);
+                  },
+                }
+              : {
+                  label: "Preview comment",
+                  action: () => {
+                    setDeckOpen(false);
+                    setPreviewOpen(true);
+                  },
+                }
+          }
+        />
+      ) : null}
 
       <Dialog open={sheet !== null} onOpenChange={(o) => (o ? undefined : setSheet(null))}>
         <SheetContent side="right" className="gap-0 p-0" data-testid={sheet ? `desk-sheet-${sheet}` : undefined}>
@@ -1805,7 +1917,7 @@ export function ReviewDeskPage({
                 changedSince={changedSince}
                 selectedPath={currentFileObj?.path}
                 onSelectFile={selectFile}
-                onToggleRead={(path) => void toggleFileReviewed(path)}
+                onToggleRead={canReview ? (path) => void toggleFileReviewed(path) : undefined}
               />
             </>
           ) : sheet === "evidence" ? (
@@ -1828,20 +1940,24 @@ export function ReviewDeskPage({
               </DialogHeader>
               <div className="flex flex-col gap-5 overflow-y-auto p-4">
                 <div className="grid grid-cols-2 gap-2">
-                  <Button variant="outline" disabled={rerunning} onClick={() => void handleRerun()}>
-                    <RotateCw className={cn("size-4", rerunning && "animate-spin")} />
-                    {rerunning ? "Starting" : "Run again"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setSheet(null);
-                      setPreviewOpen(true);
-                    }}
-                  >
-                    Preview comment
-                  </Button>
-                  <Button variant="outline" className="col-span-2" data-testid="about-evidence" onClick={() => setSheet("evidence")}>
+                  {canReview ? (
+                    <>
+                      <Button variant="outline" disabled={rerunning} onClick={() => void handleRerun()}>
+                        <RotateCw className={cn("size-4", rerunning && "animate-spin")} />
+                        {rerunning ? "Starting" : "Run again"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setSheet(null);
+                          setPreviewOpen(true);
+                        }}
+                      >
+                        Preview comment
+                      </Button>
+                    </>
+                  ) : null}
+                  <Button variant="outline" className={canReview ? "col-span-2" : "col-span-2"} data-testid="about-evidence" onClick={() => setSheet("evidence")}>
                     All findings and run facts
                   </Button>
                 </div>
@@ -1907,7 +2023,7 @@ export function ReviewDeskPage({
           <div className="flex flex-wrap gap-2">
             <Button
               data-testid="generate-preview-btn"
-              disabled={!canPreviewPublish || previewLoading}
+              disabled={!canReview || !canPreviewPublish || previewLoading}
               onClick={() => void handleGeneratePublishPreview()}
             >
               {previewLoading ? "Writing" : publishIntents.length > 0 ? "Write a new preview" : "Write a preview"}
@@ -1915,7 +2031,7 @@ export function ReviewDeskPage({
             <Button
               variant="outline"
               data-testid="publish-check-btn"
-              disabled={!publishGloballyEnabled || !repoPublishEnabled || !canPreviewPublish || !canWriteChecks || Boolean(publishingMode)}
+              disabled={!canOperate || !publishGloballyEnabled || !repoPublishEnabled || !canPreviewPublish || !canWriteChecks || Boolean(publishingMode)}
               onClick={() => void handlePublishLive("advisory_check")}
             >
               {publishingMode === "advisory_check" ? "Publishing" : "Publish check"}
@@ -1923,7 +2039,7 @@ export function ReviewDeskPage({
             <Button
               variant="outline"
               data-testid="publish-review-btn"
-              disabled={!publishGloballyEnabled || !repoPublishEnabled || !canPreviewPublish || !canWritePRs || Boolean(publishingMode)}
+              disabled={!canOperate || !publishGloballyEnabled || !repoPublishEnabled || !canPreviewPublish || !canWritePRs || Boolean(publishingMode)}
               onClick={() => void handlePublishLive("review_comment")}
             >
               {publishingMode === "review_comment" ? "Publishing" : "Publish review"}
@@ -1934,10 +2050,10 @@ export function ReviewDeskPage({
             canPreviewPublish ? <p className="text-sm text-ink-muted">No previews for this run yet.</p> : null
           ) : (
             publishIntents.map((pi, i) => (
-              <article key={pi.id} data-testid={`publish-intent-${pi.id}`} className="flex flex-col gap-2">
+              <article key={pi.id} data-testid={`publish-intent-${pi.id}`} data-publish-state={pi.state} className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-ink">
-                    {pi.state === "published" ? "Published" : i === 0 ? "Latest preview" : "Earlier preview"}{" "}
+                    {publishIntentLabel(pi.state, i === 0)}{" "}
                     <span className="font-normal text-ink-subtle">
                       with {plural(pi.inlineCount, "line comment")}
                     </span>
@@ -1951,7 +2067,18 @@ export function ReviewDeskPage({
                     {copiedKey === `pi-${pi.id}` ? "Copied" : "Copy"}
                   </Button>
                 </div>
-                <pre className="m-0 whitespace-pre-wrap break-words rounded-[10px] border border-line bg-surface-inset p-3.5 font-mono text-xs leading-relaxed text-ink">
+                {pi.lastError ? (
+                  <p className="m-0 text-xs font-medium text-ink-muted" role="status">
+                    {pi.lastError}
+                  </p>
+                ) : null}
+                <p className="m-0 text-xs text-ink-muted" data-testid={`publish-intent-exact-label-${pi.id}`}>
+                  Exact markdown as it would be posted, shown unmodified:
+                </p>
+                <pre
+                  data-testid={`publish-intent-body-${pi.id}`}
+                  className="m-0 whitespace-pre-wrap break-words rounded-[10px] border border-line bg-surface-inset p-3.5 font-mono text-xs leading-relaxed text-ink"
+                >
                   {pi.summaryBody}
                 </pre>
                 {pi.externalUrl ? (

@@ -13,3 +13,13 @@ regexTarget = "secret"
 regexes = [
   '''^glpat-0123456789abcdefghij$''',
 ]
+
+[[allowlists]]
+description = "Synthetic bearer token used only inside local kind-cluster integration script"
+paths = [
+  '''scripts/k8s_kind_test\.sh''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^test-only-api-token$''',
+]

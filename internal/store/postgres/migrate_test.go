@@ -2,9 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
 func TestMigrateEmptyAndIdempotent(t *testing.T) {
@@ -15,11 +18,11 @@ func TestMigrateEmptyAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
-	if len(applied) < 10 {
-		t.Fatalf("applied = %d migrations, want >= 10: %v", len(applied), applied)
+	if len(applied) < 21 {
+		t.Fatalf("applied = %d migrations, want >= 21: %v", len(applied), applied)
 	}
-	if applied[len(applied)-1] != "0010_issue_context.sql" {
-		t.Fatalf("last applied = %q, want 0010_issue_context.sql", applied[len(applied)-1])
+	if applied[len(applied)-1] != "0021_command_replies.sql" {
+		t.Fatalf("last applied = %q, want 0021_command_replies.sql", applied[len(applied)-1])
 	}
 
 	// Second call is a no-op.
@@ -71,8 +74,8 @@ func TestMigrateConcurrentCallers(t *testing.T) {
 		}
 		total += appliedCounts[i]
 	}
-	if total < 9 {
-		t.Fatalf("total newly applied across callers = %d, want >= 9 (each migration exactly once): %v", total, appliedCounts)
+	if total < 20 {
+		t.Fatalf("total newly applied across callers = %d, want >= 20 (each migration exactly once): %v", total, appliedCounts)
 	}
 }
 
@@ -91,8 +94,8 @@ func TestMigrateBaselinesPreMigratedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate on pre-migrated DB: %v", err)
 	}
-	if len(applied) != 1 || applied[0] != "0010_issue_context.sql" {
-		t.Fatalf("applied = %v, want [0010_issue_context.sql]", applied)
+	if len(applied) != 12 || applied[0] != "0010_issue_context.sql" || applied[1] != "0011_delivery_retry.sql" || applied[2] != "0012_publish_claims.sql" || applied[3] != "0013_principals.sql" || applied[4] != "0014_actor_ids.sql" || applied[5] != "0015_forge_columns.sql" || applied[6] != "0016_oidc_principals.sql" || applied[7] != "0017_scim_provisioning.sql" || applied[8] != "0018_audit_events.sql" || applied[9] != "0019_workspace_retention.sql" || applied[10] != "0020_finding_suggestions.sql" || applied[11] != "0021_command_replies.sql" {
+		t.Fatalf("applied = %v, want [0010_issue_context.sql 0011_delivery_retry.sql 0012_publish_claims.sql 0013_principals.sql 0014_actor_ids.sql 0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
 	}
 
 	s, err := Open(dsn)
@@ -106,5 +109,191 @@ func TestMigrateBaselinesPreMigratedSchema(t *testing.T) {
 	}
 	if !strings.Contains(ws.Name, "pre-existing") {
 		t.Fatalf("unexpected name %q", ws.Name)
+	}
+}
+
+func TestMigrateOIDCPrincipalsPreserveRows(t *testing.T) {
+	dsn := createTestDatabase(t)
+	db := openRawDB(t, dsn)
+	applyMigrationUps(t, db, 0, 15)
+	if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-pre', 'pre-existing')`); err != nil {
+		_ = db.Close()
+		t.Fatalf("seed workspace: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO principals (id, name, token_hash) VALUES ('pr-pre', 'alice', 'hash-alice')`); err != nil {
+		_ = db.Close()
+		t.Fatalf("seed principal: %v", err)
+	}
+	_ = db.Close()
+
+	applied, err := Migrate(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("Migrate upgrade: %v", err)
+	}
+	if len(applied) != 6 || applied[0] != "0016_oidc_principals.sql" || applied[1] != "0017_scim_provisioning.sql" || applied[2] != "0018_audit_events.sql" || applied[3] != "0019_workspace_retention.sql" || applied[4] != "0020_finding_suggestions.sql" || applied[5] != "0021_command_replies.sql" {
+		t.Fatalf("upgrade applied = %v, want [0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
+	}
+
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+
+	// Existing principal is preserved with NULL OIDC fields.
+	p, err := s.GetPrincipal(ctx, "pr-pre")
+	if err != nil {
+		t.Fatalf("GetPrincipal: %v", err)
+	}
+	if p.Name != "alice" || p.OIDCIssuer != "" || p.OIDCSubject != "" {
+		t.Fatalf("preserved principal = %+v", p)
+	}
+
+	// Link an OIDC identity.
+	updated, err := s.SetPrincipalOIDC(ctx, "pr-pre", "https://idp.example.com", "user-123")
+	if err != nil {
+		t.Fatalf("SetPrincipalOIDC: %v", err)
+	}
+	if updated.OIDCIssuer != "https://idp.example.com" || updated.OIDCSubject != "user-123" {
+		t.Fatalf("updated principal = %+v", updated)
+	}
+
+	// Lookup by OIDC identity works.
+	found, err := s.GetPrincipalByOIDC(ctx, "https://idp.example.com", "user-123")
+	if err != nil || found.ID != "pr-pre" {
+		t.Fatalf("GetPrincipalByOIDC = %+v err=%v", found, err)
+	}
+
+	// Duplicate OIDC identity is rejected.
+	if err := s.CreatePrincipal(ctx, &store.Principal{
+		Name: "bob", TokenHash: "hash-bob",
+		OIDCIssuer: "https://idp.example.com", OIDCSubject: "user-123",
+	}); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("CreatePrincipal duplicate OIDC = %v, want ErrDuplicate", err)
+	}
+
+	// Unlink clears the identity.
+	cleared, err := s.SetPrincipalOIDC(ctx, "pr-pre", "", "")
+	if err != nil {
+		t.Fatalf("SetPrincipalOIDC unlink: %v", err)
+	}
+	if cleared.OIDCIssuer != "" || cleared.OIDCSubject != "" {
+		t.Fatalf("cleared principal = %+v", cleared)
+	}
+	if _, err := s.GetPrincipalByOIDC(ctx, "https://idp.example.com", "user-123"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetPrincipalByOIDC after unlink = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMigrateForgeColumnsPreserveRowsAndAllowCrossForgeIDs(t *testing.T) {
+	dsn := createTestDatabase(t)
+	db := openRawDB(t, dsn)
+	applyMigrationUps(t, db, 0, 14)
+	if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-pre', 'pre-existing')`); err != nil {
+		_ = db.Close()
+		t.Fatalf("seed workspace: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO installations (id, account_login, repository_selection, access_state)
+		VALUES (4242, 'octo-pre', 'selected', 'active')`); err != nil {
+		_ = db.Close()
+		t.Fatalf("seed installation: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO repositories
+		(id, workspace_id, installation_id, provider_repository_id, owner, name, full_name, repository_selection, access_state)
+		VALUES ('r-pre', 'w-pre', 4242, 'repo-pre', 'octo-pre', 'example', 'octo-pre/example', 'selected', 'active')`); err != nil {
+		_ = db.Close()
+		t.Fatalf("seed repository: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO deliveries (id, event, delivery_id, body)
+		VALUES ('d-pre', 'pull_request', 'delivery-pre', '{"action":"opened"}')`); err != nil {
+		_ = db.Close()
+		t.Fatalf("seed delivery: %v", err)
+	}
+	_ = db.Close()
+
+	applied, err := Migrate(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("Migrate upgrade: %v", err)
+	}
+	if len(applied) != 7 || applied[0] != "0015_forge_columns.sql" || applied[1] != "0016_oidc_principals.sql" || applied[2] != "0017_scim_provisioning.sql" || applied[3] != "0018_audit_events.sql" || applied[4] != "0019_workspace_retention.sql" || applied[5] != "0020_finding_suggestions.sql" || applied[6] != "0021_command_replies.sql" {
+		t.Fatalf("upgrade applied = %v, want [0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql]", applied)
+	}
+
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+
+	inst, err := s.GetInstallation(ctx, 4242)
+	if err != nil || inst.Forge != store.ForgeGitHub || inst.AccountLogin != "octo-pre" {
+		t.Fatalf("preserved installation = %+v, err=%v", inst, err)
+	}
+	repo, err := s.GetRepositoryByProvider(ctx, 4242, "repo-pre")
+	if err != nil || repo.Forge != store.ForgeGitHub || repo.FullName != "octo-pre/example" {
+		t.Fatalf("preserved repository = %+v, err=%v", repo, err)
+	}
+	deliveries, err := s.ListDeliveries(ctx)
+	if err != nil || len(deliveries) != 1 || deliveries[0].Forge != store.ForgeGitHub || deliveries[0].DeliveryID != "delivery-pre" {
+		t.Fatalf("preserved deliveries = %+v, err=%v", deliveries, err)
+	}
+
+	// Another forge may reuse the installation, provider repository and
+	// delivery IDs without colliding with the preserved GitHub rows.
+	if err := s.UpsertInstallation(ctx, &store.Installation{
+		ID: 4242, Forge: "gitlab", AccountLogin: "gitlab-org", RepositorySelection: "all", AccessState: store.InstallationActive,
+	}); err != nil {
+		t.Fatalf("UpsertInstallation gitlab: %v", err)
+	}
+	if err := s.CreateRepository(ctx, &store.Repository{
+		Forge: "gitlab", WorkspaceID: "w-pre", InstallationID: 4242, ProviderRepository: "repo-pre",
+		Owner: "gitlab-org", Name: "example", FullName: "gitlab-org/example", RepositorySelection: "all",
+		AccessState: store.RepositoryActive,
+	}); err != nil {
+		t.Fatalf("CreateRepository gitlab: %v", err)
+	}
+	dup, err := s.RecordDelivery(ctx, &store.Delivery{
+		Forge: "gitlab", Event: "push", DeliveryID: "delivery-pre", Body: []byte(`{"action":"opened"}`),
+	})
+	if err != nil || dup {
+		t.Fatalf("RecordDelivery gitlab = (%t, %v), want new row", dup, err)
+	}
+	dup, err = s.RecordDelivery(ctx, &store.Delivery{
+		Event: "push", DeliveryID: "delivery-pre", Body: []byte(`{"action":"opened"}`),
+	})
+	if err != nil || !dup {
+		t.Fatalf("RecordDelivery duplicate github = (%t, %v), want duplicate", dup, err)
+	}
+	if err := s.CreateRepository(ctx, &store.Repository{
+		WorkspaceID: "w-pre", InstallationID: 4242, ProviderRepository: "repo-pre",
+		Owner: "octo-pre", Name: "duplicate", FullName: "octo-pre/duplicate", RepositorySelection: "all",
+	}); err == nil {
+		t.Fatal("CreateRepository duplicate github key unexpectedly succeeded")
+	}
+
+	inst, err = s.GetInstallation(ctx, 4242)
+	if err != nil || inst.Forge != store.ForgeGitHub || inst.AccountLogin != "octo-pre" {
+		t.Fatalf("GitHub installation changed by gitlab upsert = %+v, err=%v", inst, err)
+	}
+	repo, err = s.GetRepositoryByProvider(ctx, 4242, "repo-pre")
+	if err != nil || repo.FullName != "octo-pre/example" || repo.Forge != store.ForgeGitHub {
+		t.Fatalf("GitHub repository changed by gitlab insert = %+v, err=%v", repo, err)
+	}
+	allRepos, err := s.ListRepositories(ctx, "w-pre")
+	if err != nil || len(allRepos) != 2 {
+		t.Fatalf("ListRepositories = %+v, err=%v", allRepos, err)
+	}
+	allDeliveries, err := s.ListDeliveries(ctx)
+	if err != nil || len(allDeliveries) != 2 {
+		t.Fatalf("ListDeliveries across forges = %+v, err=%v", allDeliveries, err)
+	}
+	forges := map[string]int{}
+	for _, d := range allDeliveries {
+		forges[d.Forge]++
+	}
+	if forges[store.ForgeGitHub] != 1 || forges["gitlab"] != 1 {
+		t.Fatalf("delivery forges = %v, want one github and one gitlab", forges)
 	}
 }

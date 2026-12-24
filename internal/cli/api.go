@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/api"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/oidc"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 	"github.com/Dvorinka/DiffOtter/internal/webui"
@@ -54,6 +56,11 @@ func printApiServeUsage(w io.Writer) {
 		"  --log-format <fmt>   Request log format: text, json, or off (default text)",
 		"",
 		"Set DIFFOTTER_API_TOKEN to require bearer auth on all non-health API routes.",
+		"DIFFOTTER_TEAM_MODE=true enables per-principal capabilities and requires Postgres.",
+		"DIFFOTTER_OIDC_ISSUER plus DIFFOTTER_OIDC_CLIENT_ID enable OpenID Connect",
+		"single sign-on (team mode only); see docs/OPERATIONS.md for setup.",
+		"DIFFOTTER_SCIM_TOKEN enables separate SCIM 2.0 provisioning credentials",
+		"(team mode and Postgres only); see docs/OPERATIONS.md for setup.",
 		"Exit codes: 0 server stopped, 1 serve failure, 2 invalid input or config.",
 	)
 }
@@ -202,10 +209,101 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 	}, 0
 }
 
+// localServeMeta builds the ServerMeta for --local mode. LocalRoot is the
+// absolute checkout root the Review Desk uses to build "Open in editor" links;
+// the API handler only returns it to loopback callers in local mode.
+func localServeMeta(version string, mode snapshot.Mode, baseRef, repoName string) (api.ServerMeta, error) {
+	root, err := snapshot.RepoRoot("")
+	if err != nil {
+		return api.ServerMeta{}, err
+	}
+	return api.ServerMeta{
+		Mode:         "local",
+		SampleData:   false,
+		ShadowOnly:   true,
+		Version:      version,
+		Workspace:    "local",
+		LocalMode:    string(mode),
+		LocalBaseRef: baseRef,
+		RepoName:     repoName,
+		LocalRoot:    root,
+	}, nil
+}
+
 func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int {
 	cfg, code := parseApiServeConfig(args, defaultLocal, stderr)
 	if cfg == nil {
 		return code
+	}
+	teamMode := false
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("DIFFOTTER_TEAM_MODE"))); raw != "" && raw != "false" && raw != "0" {
+		teamMode = raw == "true" || raw == "1"
+	}
+	if teamMode {
+		if cfg.DSN == "" || cfg.Demo || cfg.Local {
+			printf(stderr, "diffotter: DIFFOTTER_TEAM_MODE=true requires --dsn (Postgres)\n")
+			return 2
+		}
+		if strings.TrimSpace(cfg.OperatorConfig.APIToken) == "" {
+			printf(stderr, "diffotter: DIFFOTTER_TEAM_MODE=true requires an operator token (DIFFOTTER_API_TOKEN or apiToken)\n")
+			return 2
+		}
+	}
+	postgresMode := cfg.DSN != "" && !cfg.Demo && !cfg.Local
+	if err := configstore.ValidateSCIM(cfg.OperatorConfig, teamMode, postgresMode); err != nil {
+		printf(stderr, "diffotter: %v\n", err)
+		return 2
+	}
+
+	// OIDC single sign-on requires team mode (principals only exist there).
+	var (
+		oidcProvider *oidc.Provider
+		oidcSessions *oidc.SessionManager
+		oidcStates   *oidc.StateStore
+	)
+	oidcIssuer := strings.TrimSpace(cfg.OperatorConfig.OIDCIssuer)
+	oidcClientID := strings.TrimSpace(cfg.OperatorConfig.OIDCClientID)
+	if oidcIssuer != "" || oidcClientID != "" {
+		if !teamMode {
+			printf(stderr, "diffotter: OIDC single sign-on requires DIFFOTTER_TEAM_MODE=true\n")
+			return 2
+		}
+		if oidcIssuer == "" || oidcClientID == "" {
+			printf(stderr, "diffotter: DIFFOTTER_OIDC_ISSUER and DIFFOTTER_OIDC_CLIENT_ID must both be set\n")
+			return 2
+		}
+		sessionSecret := []byte(strings.TrimSpace(cfg.OperatorConfig.OIDCSessionSecret))
+		if len(sessionSecret) < 32 {
+			// Ephemeral random secret: sessions do not survive a restart.
+			sessionSecret = make([]byte, 32)
+			if _, err := rand.Read(sessionSecret); err != nil {
+				printf(stderr, "diffotter: generate session secret: %v\n", err)
+				return 2
+			}
+			printf(stderr, "diffotter: warning: no OIDC session secret configured; sessions will not survive restart\n")
+		}
+		sessionTTL := time.Duration(cfg.OperatorConfig.OIDCSessionTTLSecond) * time.Second
+		if sessionTTL <= 0 {
+			sessionTTL = oidc.DefaultSessionTTL
+		}
+		// Session and CSRF cookies are always Secure, including behind a TLS
+		// reverse proxy that forwards to a loopback listener.
+		secureCookie := true
+		provider, err := oidc.NewProvider(context.Background(), oidc.Config{
+			Issuer:        oidcIssuer,
+			ClientID:      oidcClientID,
+			ClientSecret:  strings.TrimSpace(cfg.OperatorConfig.OIDCClientSecret),
+			RedirectURL:   strings.TrimSpace(cfg.OperatorConfig.OIDCRedirectURL),
+			SessionTTL:    sessionTTL,
+			SessionSecret: sessionSecret,
+		})
+		if err != nil {
+			printf(stderr, "diffotter: OIDC discovery failed: %v\n", err)
+			return 2
+		}
+		oidcProvider = provider
+		oidcSessions = oidc.NewSessionManager(sessionSecret, sessionTTL, secureCookie)
+		oidcStates = oidc.NewStateStore(10 * time.Minute)
 	}
 
 	var (
@@ -243,15 +341,10 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 		if repos, rerr := localStore.ListRepositories(context.Background(), "local"); rerr == nil && len(repos) > 0 {
 			repoName = repos[0].FullName
 		}
-		meta = api.ServerMeta{
-			Mode:         "local",
-			SampleData:   false,
-			ShadowOnly:   true,
-			Version:      Version,
-			Workspace:    "local",
-			LocalMode:    string(mode),
-			LocalBaseRef: cfg.BaseRef,
-			RepoName:     repoName,
+		meta, err = localServeMeta(Version, mode, cfg.BaseRef, repoName)
+		if err != nil {
+			printf(stderr, "diffotter: resolve local checkout root: %v\n", err)
+			return 2
 		}
 	default:
 		if cfg.AutoMigrate {
@@ -299,8 +392,11 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 		store,
 		api.WithMeta(meta),
 		api.WithAPIToken(cfg.OperatorConfig.APIToken),
-		api.WithPublisher(ghClient, publishEnabled),
+		api.WithSCIMToken(cfg.OperatorConfig.SCIMToken),
+		api.WithPublisher(forgeIfConfigured(ghClient), publishEnabled),
+		api.WithTeamMode(teamMode),
 		api.WithConfigPath(cfg.ConfigPath),
+		api.WithOIDC(oidcProvider, oidcSessions, oidcStates, strings.TrimSpace(cfg.OperatorConfig.OIDCRedirectURL)),
 	)
 	mux := http.NewServeMux()
 	server.Mux(mux)

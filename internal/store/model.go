@@ -21,6 +21,18 @@ import (
 // ID is a stable opaque identifier for any stored record.
 type ID string
 
+// ForgeGitHub is the forge identifier used by existing GitHub records.
+const ForgeGitHub = "github"
+
+// ForgeGitLab is the forge identifier used by GitLab records.
+const ForgeGitLab = "gitlab"
+
+// ForgeForgejo is the forge identifier used by Forgejo records.
+const ForgeForgejo = "forgejo"
+
+// ForgeBitbucket is the forge identifier used by Bitbucket Cloud records.
+const ForgeBitbucket = "bitbucket"
+
 // NewID returns a new collision-resistant ID prefixed with prefix.
 func NewID(prefix string) ID {
 	var b [8]byte
@@ -30,16 +42,27 @@ func NewID(prefix string) ID {
 	return ID(prefix + time.Now().UTC().Format("20060102150405") + "_" + hex.EncodeToString(b[:]))
 }
 
+// Retention bounds for the per-workspace retention_days setting.
+const (
+	MinRetentionDays     = 1
+	MaxRetentionDays     = 3650
+	DefaultRetentionDays = 30
+)
+
 // Workspace is an operator-scoped container for repositories and runs.
 type Workspace struct {
 	ID        ID        `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"createdAt"`
+	// RetentionDays is the optional per-workspace retention window in days
+	// (1..3650). Nil means the workspace inherits the global prune default.
+	RetentionDays *int `json:"retentionDays,omitempty"`
 }
 
 // Repository is a forge repository tracked by DiffOtter, tied to a workspace.
 type Repository struct {
 	ID                  ID         `json:"id"`
+	Forge               string     `json:"forge,omitempty"`
 	WorkspaceID         ID         `json:"workspaceId"`
 	InstallationID      int64      `json:"installationId"`
 	ProviderRepository  ID         `json:"providerRepositoryId"` // immutable forge repository ID
@@ -76,6 +99,7 @@ const (
 // recorded from the last installation event; an empty map is unknown.
 type Installation struct {
 	ID                  int64             `json:"id"`
+	Forge               string            `json:"forge,omitempty"`
 	AccountLogin        string            `json:"accountLogin"`
 	AccountType         string            `json:"accountType"`
 	RepositorySelection string            `json:"repositorySelection"`
@@ -103,15 +127,17 @@ const (
 
 // Delivery is a persisted, verified GitHub webhook delivery awaiting processing.
 type Delivery struct {
-	ID         ID         `json:"id"`
-	Event      string     `json:"event"`
-	DeliveryID string     `json:"deliveryId"`
-	Body       []byte     `json:"body"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	WorkState  WorkState  `json:"workState"`
-	Attempts   int        `json:"attempts"`
-	ClaimedAt  *time.Time `json:"claimedAt,omitempty"`
-	LastError  string     `json:"lastError,omitempty"`
+	ID            ID         `json:"id"`
+	Forge         string     `json:"forge,omitempty"`
+	Event         string     `json:"event"`
+	DeliveryID    string     `json:"deliveryId"`
+	Body          []byte     `json:"body"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	WorkState     WorkState  `json:"workState"`
+	Attempts      int        `json:"attempts"`
+	ClaimedAt     *time.Time `json:"claimedAt,omitempty"`
+	NextAttemptAt *time.Time `json:"nextAttemptAt,omitempty"`
+	LastError     string     `json:"lastError,omitempty"`
 }
 
 // IssueRef holds authorized, bounded same-repo issue metadata linked from a
@@ -187,6 +213,36 @@ type PruneReport struct {
 	Cutoff          time.Time `json:"cutoff"`
 	DeliveriesCount int64     `json:"deliveriesCount"`
 	PatchesCleared  int64     `json:"patchesCleared"`
+	// RetentionMode is "explicit" when one caller-supplied window overrode every
+	// workspace setting, or "per-workspace" when each workspace's retention_days
+	// applied with DefaultRetentionDays as the fallback.
+	RetentionMode string `json:"retentionMode,omitempty"`
+	// DefaultRetentionDays is the global fallback window used in per-workspace
+	// mode for workspaces without their own setting.
+	DefaultRetentionDays int `json:"defaultRetentionDays,omitempty"`
+	// WorkspaceCutoffs lists the effective cutoff of each workspace that has
+	// its own retention_days configured (bounded to 100 entries).
+	WorkspaceCutoffs []WorkspacePruneCutoff `json:"workspaceCutoffs,omitempty"`
+}
+
+// WorkspacePruneCutoff records the effective prune cutoff of one workspace.
+type WorkspacePruneCutoff struct {
+	WorkspaceID   ID        `json:"workspaceId"`
+	RetentionDays int       `json:"retentionDays"`
+	Cutoff        time.Time `json:"cutoff"`
+}
+
+// PruneOptions configures one retention prune pass.
+type PruneOptions struct {
+	// DefaultRetentionDays is the global fallback window in days (for example
+	// 30). It applies to workspaces without their own retention_days and to
+	// instance-scoped deliveries in per-workspace mode.
+	DefaultRetentionDays int
+	// ExplicitOlderThan, when non-nil, overrides every workspace setting with
+	// one global window (the pre-0019 single-cutoff behavior). Any positive
+	// duration is accepted, including sub-day values.
+	ExplicitOlderThan *time.Duration
+	Apply             bool
 }
 
 // DBStats summarizes schema migration readiness and delivery queue depth.
@@ -249,20 +305,21 @@ func ValidDisposition(d string) bool {
 
 // Finding is one review result finding with validated evidence anchors.
 type Finding struct {
-	ID                ID                `json:"id"`
-	RunID             ID                `json:"runId"`
-	Severity          review.Severity   `json:"severity"`
-	Category          string            `json:"category"`
-	Message           string            `json:"message"`
-	Evidence          []review.Evidence `json:"evidence"`
-	Suppressed        bool              `json:"suppressed,omitempty"`
-	SuppressionReason string            `json:"suppressionReason,omitempty"`
-	Disposition       string            `json:"disposition,omitempty"`
-	DispositionNote   string            `json:"dispositionNote,omitempty"`
-	DispositionBy     string            `json:"dispositionBy,omitempty"`
-	DispositionAt     *time.Time        `json:"dispositionAt,omitempty"`
-	Version           int               `json:"version,omitempty"`
-	CreatedAt         time.Time         `json:"createdAt"`
+	ID                ID                  `json:"id"`
+	RunID             ID                  `json:"runId"`
+	Severity          review.Severity     `json:"severity"`
+	Category          string              `json:"category"`
+	Message           string              `json:"message"`
+	Evidence          []review.Evidence   `json:"evidence"`
+	Suggestions       []review.Suggestion `json:"suggestions,omitempty"`
+	Suppressed        bool                `json:"suppressed,omitempty"`
+	SuppressionReason string              `json:"suppressionReason,omitempty"`
+	Disposition       string              `json:"disposition,omitempty"`
+	DispositionNote   string              `json:"dispositionNote,omitempty"`
+	DispositionBy     string              `json:"dispositionBy,omitempty"`
+	DispositionAt     *time.Time          `json:"dispositionAt,omitempty"`
+	Version           int                 `json:"version,omitempty"`
+	CreatedAt         time.Time           `json:"createdAt"`
 }
 
 // FindingAudit records an immutable transition of a finding's human disposition.
@@ -270,6 +327,7 @@ type FindingAudit struct {
 	ID                  ID        `json:"id"`
 	FindingID           ID        `json:"findingId"`
 	Actor               string    `json:"actor"`
+	ActorID             ID        `json:"actorId,omitempty"`
 	PreviousDisposition string    `json:"previousDisposition"`
 	NewDisposition      string    `json:"newDisposition"`
 	Note                string    `json:"note,omitempty"`
@@ -284,6 +342,7 @@ type FileReview struct {
 	ContentDigest string    `json:"contentDigest,omitempty"`
 	Reviewed      bool      `json:"reviewed"`
 	Reviewer      string    `json:"reviewer"`
+	ActorID       ID        `json:"actorId,omitempty"`
 	ReviewedAt    time.Time `json:"reviewedAt"`
 }
 
@@ -297,29 +356,48 @@ type ReviewNote struct {
 	StartLine  int         `json:"startLine"`
 	EndLine    int         `json:"endLine"`
 	Author     string      `json:"author"`
+	ActorID    ID          `json:"actorId,omitempty"`
 	Body       string      `json:"body"`
 	Resolved   bool        `json:"resolved"`
 	CreatedAt  time.Time   `json:"createdAt"`
 	UpdatedAt  time.Time   `json:"updatedAt"`
 }
 
+// Publish states. Previews stay previewed; live publication claims a pending
+// intent before the GitHub write and finishes it as published, failed
+// (definite refusal, safe to retry), superseded (head moved, never retried) or
+// unknown (ambiguous outcome after a write attempt).
+const (
+	PublishStatePreviewed  = "previewed"
+	PublishStatePending    = "pending"
+	PublishStatePublished  = "published"
+	PublishStateFailed     = "failed"
+	PublishStateSuperseded = "superseded"
+	PublishStateUnknown    = "unknown"
+)
+
 // PublishIntent records a previewed or requested external GitHub publication
 // bound to a specific run and commit SHA.
 type PublishIntent struct {
-	ID          ID        `json:"id"`
-	RunID       ID        `json:"runId"`
-	SnapshotID  ID        `json:"snapshotId"`
-	HeadSHA     string    `json:"headSha"`
-	Mode        string    `json:"mode"`  // preview, advisory_check, review_comment
-	State       string    `json:"state"` // previewed, pending, published, failed, superseded
-	SummaryBody string    `json:"summaryBody"`
-	InlineCount int       `json:"inlineCount"`
-	Actor       string    `json:"actor"`
-	ExternalID  string    `json:"externalId,omitempty"`
-	ExternalURL string    `json:"externalUrl,omitempty"`
-	Reconciled  bool      `json:"reconciled,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID             ID         `json:"id"`
+	RunID          ID         `json:"runId"`
+	SnapshotID     ID         `json:"snapshotId"`
+	HeadSHA        string     `json:"headSha"`
+	Mode           string     `json:"mode"`  // preview, advisory_check, review_comment
+	State          string     `json:"state"` // previewed, pending, published, failed, superseded, unknown
+	SummaryBody    string     `json:"summaryBody"`
+	InlineCount    int        `json:"inlineCount"`
+	Actor          string     `json:"actor"`
+	ActorID        ID         `json:"actorId,omitempty"`
+	ExternalID     string     `json:"externalId,omitempty"`
+	ExternalURL    string     `json:"externalUrl,omitempty"`
+	Reconciled     bool       `json:"reconciled,omitempty"`
+	IdempotencyKey string     `json:"idempotencyKey,omitempty"`
+	Attempts       int        `json:"attempts,omitempty"`
+	ClaimExpiresAt *time.Time `json:"claimExpiresAt,omitempty"`
+	LastError      string     `json:"lastError,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
 }
 
 // Learned rule lifecycle states (always opt-in; never auto-applied).
@@ -352,8 +430,122 @@ type LearnedRule struct {
 	SourceFindingID ID        `json:"sourceFindingId,omitempty"`
 	ProposedBy      string    `json:"proposedBy"`
 	ReviewedBy      string    `json:"reviewedBy,omitempty"`
+	ActorID         ID        `json:"actorId,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+// Principal is a named person with an opaque bearer token. Only the SHA-256
+// hex digest of the token is stored. OIDCIssuer and OIDCSubject optionally link
+// the principal to an external identity provider subject; the pair is unique
+// and is never derived from an email address.
+type Principal struct {
+	ID          ID         `json:"id"`
+	Name        string     `json:"name"`
+	TokenHash   string     `json:"-"`
+	OIDCIssuer  string     `json:"oidcIssuer,omitempty"`
+	OIDCSubject string     `json:"oidcSubject,omitempty"`
+	ExternalID  string     `json:"externalId,omitempty"`
+	DisplayName string     `json:"displayName,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
+}
+
+// Membership grants one capability on a workspace, or on one repository in it
+// when RepositoryID is non-empty. operate includes review, which includes read.
+type Membership struct {
+	ID           ID        `json:"id"`
+	PrincipalID  ID        `json:"principalId"`
+	WorkspaceID  ID        `json:"workspaceId"`
+	RepositoryID ID        `json:"repositoryId,omitempty"`
+	Capability   string    `json:"capability"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+// SCIMGroup maps an identity-provider group to one workspace or repository
+// capability. Group members receive this access through effective memberships,
+// never through the instance operator credential.
+type SCIMGroup struct {
+	ID           ID        `json:"id"`
+	DisplayName  string    `json:"displayName"`
+	ExternalID   string    `json:"externalId,omitempty"`
+	WorkspaceID  ID        `json:"workspaceId"`
+	RepositoryID ID        `json:"repositoryId,omitempty"`
+	Capability   string    `json:"capability"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+// ValidMembershipCapability reports whether c is a supported capability.
+func ValidMembershipCapability(c string) bool {
+	switch c {
+	case "read", "review", "operate":
+		return true
+	default:
+		return false
+	}
+}
+
+type actorIDContextKey struct{}
+
+// WithActorID carries a verified principal ID on a store operation context.
+// Store implementations record it in actor_id columns only; unverified calls
+// leave the column NULL.
+func WithActorID(ctx context.Context, actorID ID) context.Context {
+	if actorID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, actorIDContextKey{}, actorID)
+}
+
+// ActorIDFromContext returns the verified principal ID carried by ctx.
+func ActorIDFromContext(ctx context.Context) ID {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(actorIDContextKey{}).(ID)
+	return id
+}
+
+type forgeContextKey struct{}
+
+// WithForge carries the forge identifier on a store operation context so
+// forge-scoped lookups (installations, repositories, deliveries) select the
+// correct rows. When absent, store implementations default to ForgeGitHub.
+func WithForge(ctx context.Context, forge string) context.Context {
+	if strings.TrimSpace(forge) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, forgeContextKey{}, forge)
+}
+
+// ForgeFromContext returns the forge identifier carried by ctx, defaulting to
+// ForgeGitHub when absent or blank.
+func ForgeFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ForgeGitHub
+	}
+	if f, ok := ctx.Value(forgeContextKey{}).(string); ok && strings.TrimSpace(f) != "" {
+		return f
+	}
+	return ForgeGitHub
+}
+
+// NullableActorID returns the context actor as a SQL nullable value.
+func NullableActorID(ctx context.Context) any {
+	if id := ActorIDFromContext(ctx); id != "" {
+		return string(id)
+	}
+	return nil
+}
+
+// ActorIDFromNull converts a scanned nullable actor ID.
+func ActorIDFromNull(valid bool, value string) ID {
+	if valid {
+		return ID(value)
+	}
+	return ""
 }
 
 var (
@@ -365,16 +557,23 @@ var (
 	ErrInvalidInput = errors.New("store: invalid input")
 	// ErrConflict means an optimistic concurrency version check failed.
 	ErrConflict = errors.New("store: version conflict")
+	// ErrClaimLost means a delivery claim no longer belongs to the caller.
+	ErrClaimLost = errors.New("store: delivery claim lost")
 )
 
 // Store is the persistence interface for the 0.2 GitHub shadow service. A
 // Postgres implementation satisfies this interface using pgx; no Postgres
 // dependency is imported here so the package compiles offline.
 type Store interface {
+	AuditStore
+
 	// Workspaces
 	CreateWorkspace(ctx Context, w *Workspace) error
 	GetWorkspace(ctx Context, id ID) (*Workspace, error)
 	ListWorkspaces(ctx Context) ([]*Workspace, error)
+	// SetWorkspaceRetention sets or clears (nil days) the per-workspace
+	// retention window and returns the updated workspace.
+	SetWorkspaceRetention(ctx Context, id ID, days *int) (*Workspace, error)
 
 	// Repositories
 	CreateRepository(ctx Context, r *Repository) error
@@ -410,13 +609,22 @@ type Store interface {
 	RecordDelivery(ctx Context, d *Delivery) (bool, error) // bool = already existed
 	ListDeliveries(ctx Context) ([]*Delivery, error)
 	GetDelivery(ctx Context, id ID) (*Delivery, error)
-	// ClaimDeliveries atomically moves up to limit pending deliveries (or
-	// claims expired after staleAfter) to claimed, incrementing attempts.
-	ClaimDeliveries(ctx Context, limit int, staleAfter time.Duration) ([]*Delivery, error)
-	MarkDeliveryDone(ctx Context, id ID) error
-	// MarkDeliveryFailed returns the delivery to pending for retry, or to
-	// dead once its attempts reach maxAttempts.
-	MarkDeliveryFailed(ctx Context, id ID, cause string, maxAttempts int) error
+	// ClaimDeliveries atomically marks expired claims with at least
+	// maxAttempts as dead, then moves up to limit pending deliveries that are
+	// due (or claims expired after staleAfter) to claimed, incrementing
+	// attempts.
+	ClaimDeliveries(ctx Context, limit, maxAttempts int, staleAfter time.Duration) ([]*Delivery, error)
+	// MarkDeliveryDone records the outcome only when attempt still matches
+	// the caller's claim, returning ErrClaimLost otherwise.
+	MarkDeliveryDone(ctx Context, id ID, attempt int) error
+	// MarkDeliveryFailed returns the delivery to pending for retry with a
+	// delay, or to dead once its attempt reaches maxAttempts. It returns
+	// ErrClaimLost when attempt no longer matches the caller's claim.
+	MarkDeliveryFailed(ctx Context, id ID, attempt int, cause string, maxAttempts int, retryDelay time.Duration) error
+	// RetryDelivery moves one dead delivery identified by its GitHub delivery
+	// ID back to pending with attempts reset. It returns ErrNotFound when the
+	// delivery is missing and ErrInvalidInput for any other state.
+	RetryDelivery(ctx Context, deliveryID string) error
 
 	// Snapshots
 	CreateSnapshot(ctx Context, s *Snapshot) error
@@ -450,10 +658,65 @@ type Store interface {
 	ListReviewNotes(ctx Context, snapshotID ID) ([]*ReviewNote, error)
 	CreatePublishIntent(ctx Context, intent *PublishIntent) (*PublishIntent, error)
 	ListPublishIntents(ctx Context, runID ID) ([]*PublishIntent, error)
+	// ClaimPublishIntent atomically inserts or reclaims the live publication
+	// keyed by IdempotencyKey. It returns claimed=true when the caller owns the
+	// fresh pending claim, and false for an active claim, published row, or
+	// superseded row. Expired pending, unknown and failed rows are reclaimed.
+	ClaimPublishIntent(ctx Context, candidate *PublishIntent, claimExpiry time.Duration) (*PublishIntent, bool, error)
+	// FinishPublishIntent fences on the claimed attempt, clears the claim
+	// lease and stores the terminal or retryable outcome.
+	FinishPublishIntent(ctx Context, id ID, attempt int, state, externalID, externalURL, lastError string, reconciled bool) (*PublishIntent, error)
 	CreateLearnedRule(ctx Context, rule *LearnedRule) (*LearnedRule, error)
 	GetLearnedRule(ctx Context, id ID) (*LearnedRule, error)
 	ListLearnedRules(ctx Context, workspaceID ID) ([]*LearnedRule, error)
 	UpdateLearnedRuleStatus(ctx Context, id ID, status, reviewedBy string) (*LearnedRule, error)
+
+	// Team principals and memberships.
+	CreatePrincipal(ctx Context, principal *Principal) error
+	GetPrincipal(ctx Context, id ID) (*Principal, error)
+	GetPrincipalByName(ctx Context, name string) (*Principal, error)
+	GetPrincipalByTokenHash(ctx Context, tokenHash string) (*Principal, error)
+	// GetPrincipalByOIDC resolves a principal by exact (issuer, subject) pair.
+	// It returns ErrNotFound when no principal is linked to that identity.
+	GetPrincipalByOIDC(ctx Context, issuer, subject string) (*Principal, error)
+	// SetPrincipalOIDC links or clears the OIDC identity on a principal. Both
+	// issuer and subject must be non-empty to link; both empty clears the link.
+	SetPrincipalOIDC(ctx Context, id ID, issuer, subject string) (*Principal, error)
+	ListPrincipals(ctx Context) ([]*Principal, error)
+	RevokePrincipal(ctx Context, id ID) (*Principal, error)
+	CreateMembership(ctx Context, membership *Membership) (*Membership, error)
+	ListMemberships(ctx Context, principalID ID) ([]*Membership, error)
+	DeleteMembership(ctx Context, id ID) error
+}
+
+// EffectiveMembershipStore resolves direct and SCIM group-derived memberships.
+// Authentication uses this on every request so provisioning changes apply
+// immediately without changing existing sessions or tokens.
+type EffectiveMembershipStore interface {
+	ListEffectiveMemberships(ctx Context, principalID ID) ([]*Membership, error)
+}
+
+// SCIMStore is the additive persistence surface used by SCIM provisioning.
+// It is separate from Store so existing store implementations and test fakes
+// do not need to support provisioning.
+type SCIMStore interface {
+	CreatePrincipal(ctx Context, principal *Principal) error
+	GetPrincipal(ctx Context, id ID) (*Principal, error)
+	GetPrincipalByName(ctx Context, name string) (*Principal, error)
+	GetPrincipalByExternalID(ctx Context, externalID string) (*Principal, error)
+	ListPrincipals(ctx Context) ([]*Principal, error)
+	UpdatePrincipalSCIM(ctx Context, id ID, name, displayName, externalID string, revoked *bool) (*Principal, error)
+	SetPrincipalRevoked(ctx Context, id ID, revoked bool) (*Principal, error)
+
+	CreateSCIMGroup(ctx Context, group *SCIMGroup, principalIDs []ID) error
+	GetSCIMGroup(ctx Context, id ID) (*SCIMGroup, error)
+	GetSCIMGroupByName(ctx Context, displayName string) (*SCIMGroup, error)
+	GetSCIMGroupByExternalID(ctx Context, externalID string) (*SCIMGroup, error)
+	ListSCIMGroups(ctx Context) ([]*SCIMGroup, error)
+	UpdateSCIMGroup(ctx Context, group *SCIMGroup, principalIDs []ID) error
+	DeleteSCIMGroup(ctx Context, id ID) error
+	SetSCIMGroupMembers(ctx Context, groupID ID, principalIDs []ID) error
+	ListSCIMGroupMembers(ctx Context, groupID ID) ([]*Principal, error)
 }
 
 // Context is the context carried through store operations. It is the standard
@@ -468,6 +731,9 @@ func (w *Workspace) Validate() error {
 		return ErrInvalidInput
 	}
 	if strings.TrimSpace(w.Name) == "" {
+		return ErrInvalidInput
+	}
+	if w.RetentionDays != nil && (*w.RetentionDays < MinRetentionDays || *w.RetentionDays > MaxRetentionDays) {
 		return ErrInvalidInput
 	}
 	return nil
@@ -636,4 +902,26 @@ func UnmarshalEvidence(data []byte) ([]review.Evidence, error) {
 		})
 	}
 	return result, nil
+}
+
+// MarshalSuggestions serializes review suggestions to JSON-compatible bytes.
+func MarshalSuggestions(s []review.Suggestion) ([]byte, error) {
+	if len(s) == 0 {
+		return []byte("[]"), nil
+	}
+	return json.Marshal(s)
+}
+
+// UnmarshalSuggestions deserializes suggestions from JSON bytes. An empty or
+// missing payload yields an empty slice, so rows written before the
+// suggestions column existed read as no suggestions.
+func UnmarshalSuggestions(data []byte) ([]review.Suggestion, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var raw []review.Suggestion
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }

@@ -5,7 +5,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,7 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
+	"github.com/Dvorinka/DiffOtter/internal/oidc"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -56,6 +56,8 @@ type WorkspaceStore interface {
 	ListReviewNotes(ctx context.Context, snapshotID store.ID) ([]*store.ReviewNote, error)
 	CreatePublishIntent(ctx context.Context, intent *store.PublishIntent) (*store.PublishIntent, error)
 	ListPublishIntents(ctx context.Context, runID store.ID) ([]*store.PublishIntent, error)
+	ClaimPublishIntent(ctx context.Context, candidate *store.PublishIntent, claimExpiry time.Duration) (*store.PublishIntent, bool, error)
+	FinishPublishIntent(ctx context.Context, id store.ID, attempt int, state, externalID, externalURL, lastError string, reconciled bool) (*store.PublishIntent, error)
 	UpdateRunUsage(ctx context.Context, runID store.ID, usage *store.RunUsage) error
 	CreateLearnedRule(ctx context.Context, rule *store.LearnedRule) (*store.LearnedRule, error)
 	GetLearnedRule(ctx context.Context, id store.ID) (*store.LearnedRule, error)
@@ -67,9 +69,15 @@ type WorkspaceStore interface {
 type Server struct {
 	store                  ReadStore
 	token                  string // bearer token; empty means auth is bypassed (local dev)
-	github                 *github.Client
+	scimToken              string // separate SCIM provisioning credential
+	forge                  forge.Forge
 	publishGloballyEnabled bool
+	teamMode               bool
 	configPath             string // operator config file path (.diffotter.config.json)
+	oidcProvider           *oidc.Provider
+	oidcSessions           *oidc.SessionManager
+	oidcStates             *oidc.StateStore
+	oidcRedirectURL        string
 	metaMu                 sync.RWMutex
 	meta                   ServerMeta
 	metrics                httpMetrics
@@ -85,13 +93,22 @@ func WithMeta(meta ServerMeta) ServerOption {
 	}
 }
 
-// WithPublisher configures the optional gated GitHub publisher client. When
+// WithPublisher configures the optional gated forge publisher client. When
 // globalEnabled is false (the default), publish endpoints always fail closed
 // with 409 Conflict to preserve shadow-mode safety.
-func WithPublisher(gh *github.Client, globalEnabled bool) ServerOption {
+func WithPublisher(client forge.Forge, globalEnabled bool) ServerOption {
 	return func(s *Server) {
-		s.github = gh
+		s.forge = client
 		s.publishGloballyEnabled = globalEnabled
+	}
+}
+
+// WithTeamMode enables opt-in team authorization: bearer principals from the
+// principals/memberships store are scoped by capability, while the configured
+// operator token remains a full-access principal named operator.
+func WithTeamMode(enabled bool) ServerOption {
+	return func(s *Server) {
+		s.teamMode = enabled
 	}
 }
 
@@ -103,11 +120,36 @@ func WithAPIToken(token string) ServerOption {
 	}
 }
 
+// WithSCIMToken configures the separate bearer credential for /scim/v2 routes.
+// It is never used as an operator or principal token on normal API routes.
+func WithSCIMToken(token string) ServerOption {
+	return func(s *Server) {
+		s.scimToken = strings.TrimSpace(token)
+	}
+}
+
 // WithConfigPath sets the operator config file path used by the setup
 // endpoints to read/write .diffotter.config.json.
 func WithConfigPath(path string) ServerOption {
 	return func(s *Server) {
 		s.configPath = strings.TrimSpace(path)
+	}
+}
+
+// WithOIDC configures OpenID Connect single sign-on. The provider must
+// already have been discovered via oidc.NewProvider. Session signing uses the
+// supplied secret; secure controls the Secure cookie attribute (false for
+// loopback HTTP deployments). OIDC sign-in is only active in team mode.
+func WithOIDC(provider *oidc.Provider, sessions *oidc.SessionManager, states *oidc.StateStore, redirectURL string) ServerOption {
+	return func(s *Server) {
+		s.oidcProvider = provider
+		s.oidcSessions = sessions
+		s.oidcStates = states
+		s.oidcRedirectURL = strings.TrimSpace(redirectURL)
+		if provider != nil {
+			s.meta.OIDCEnabled = true
+			s.meta.OIDCLoginURL = "/v1/auth/oidc/login"
+		}
 	}
 }
 
@@ -159,6 +201,10 @@ type workspaceLister interface {
 	ListWorkspaces(ctx context.Context) ([]*store.Workspace, error)
 }
 
+type workspaceRetentionSetter interface {
+	SetWorkspaceRetention(ctx context.Context, id store.ID, days *int) (*store.Workspace, error)
+}
+
 type snapshotMetaLister interface {
 	ListSnapshotsMeta(ctx context.Context, repositoryID store.ID) ([]*store.Snapshot, error)
 }
@@ -191,12 +237,18 @@ type workspaceDigestAggregator interface {
 	GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID) (*store.WorkspaceDigestStats, error)
 }
 
+// usageAggregator is implemented by stores that can aggregate recorded run
+// usage over an inclusive UTC window (Postgres and the API MemStore).
+type usageAggregator interface {
+	AggregateRunUsage(ctx context.Context, workspaceID store.ID, from, to time.Time) ([]*store.UsageRow, error)
+}
+
 type repoDataDeleter interface {
 	DeleteRepositoryData(ctx context.Context, repositoryID store.ID) (*store.RepoDeleteReport, error)
 }
 
 type retentionPruner interface {
-	PruneOldData(ctx context.Context, olderThan time.Time, apply bool) (*store.PruneReport, error)
+	PruneOldData(ctx context.Context, opts store.PruneOptions) (*store.PruneReport, error)
 }
 
 type dbStatsReader interface {
@@ -240,19 +292,14 @@ func (s *Server) resolveWorkspace(ctx context.Context, raw string) string {
 	return raw
 }
 
-// authRequired returns the caller's workspace scope (possibly empty) and a
-// Problem error when bearer authentication is configured and missing/invalid.
+// authRequired returns the caller's workspace scope (possibly empty) after the
+// route wrapper authenticated the request.
 func (s *Server) authRequired(r *http.Request) (workspace string, err *Problem) {
-	if s.token != "" {
-		auth := r.Header.Get("Authorization")
-		const bearer = "Bearer "
-		if !strings.HasPrefix(auth, bearer) {
+	if s.teamMode {
+		if callerFromContext(r.Context()) == nil {
 			return "", Unauthorized(r.URL.Path, "missing or invalid bearer token")
 		}
-		got := strings.TrimSpace(auth[len(bearer):])
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
-			return "", Unauthorized(r.URL.Path, "missing or invalid bearer token")
-		}
+		return workspaceFromContext(r.Context()), nil
 	}
 	return s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace")), nil
 }
@@ -344,58 +391,6 @@ func paginate[T any](items []*T, ext idExtractor[T], createdAt func(*T) time.Tim
 	return page, nextCursor
 }
 
-// Mux registers all API routes on the given mux and returns it.
-func (s *Server) Mux(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/health", s.handleHealth)
-	mux.HandleFunc("GET /v1/readyz", s.handleReady)
-	mux.HandleFunc("GET /v1/metrics", s.handleMetrics)
-	mux.HandleFunc("GET /v1/meta", s.handleMeta)
-	mux.HandleFunc("GET /v1/installations", s.handleListInstallations)
-	mux.HandleFunc("GET /v1/installations/{installationId}", s.handleGetInstallation)
-	mux.HandleFunc("GET /v1/installations/{installationId}/repositories", s.handleListInstallationRepositories)
-	mux.HandleFunc("GET /v1/repos", s.handleListRepositories)
-	mux.HandleFunc("GET /v1/repos/{owner}/{repo}", s.handleGetRepository)
-	mux.HandleFunc("PATCH /v1/repos/{owner}/{repo}", s.handleUpdateRepository)
-	mux.HandleFunc("GET /v1/repos/{owner}/{repo}/export", s.handleExportRepository)
-	mux.HandleFunc("DELETE /v1/repos/{owner}/{repo}/data", s.handleDeleteRepositoryData)
-	mux.HandleFunc("GET /v1/repos/{owner}/{repo}/pulls", s.handleListPullRevisions)
-	mux.HandleFunc("GET /v1/repos/{owner}/{repo}/pulls/{pullNumber}", s.handleGetPullRevision)
-	mux.HandleFunc("GET /v1/deliveries", s.handleListDeliveries)
-	mux.HandleFunc("GET /v1/snapshots/{snapshotId}", s.handleGetSnapshot)
-	mux.HandleFunc("GET /v1/snapshots/{snapshotId}/diff", s.handleGetSnapshotDiff)
-	mux.HandleFunc("GET /v1/snapshots/{snapshotId}/summary", s.handleGetSnapshotSummary)
-	mux.HandleFunc("GET /v1/snapshots/{snapshotId}/runs", s.handleListRuns)
-	mux.HandleFunc("POST /v1/snapshots/{snapshotId}/runs", s.handleCreateRun)
-	mux.HandleFunc("GET /v1/snapshots/{snapshotId}/file-reviews", s.handleListFileReviews)
-	mux.HandleFunc("PUT /v1/snapshots/{snapshotId}/file-reviews", s.handleUpsertFileReview)
-	mux.HandleFunc("GET /v1/snapshots/{snapshotId}/notes", s.handleListReviewNotes)
-	mux.HandleFunc("POST /v1/snapshots/{snapshotId}/notes", s.handleCreateReviewNote)
-	mux.HandleFunc("PATCH /v1/notes/{noteId}", s.handleUpdateReviewNote)
-	mux.HandleFunc("GET /v1/runs/{runId}", s.handleGetRun)
-	mux.HandleFunc("GET /v1/runs/{runId}/findings", s.handleListFindings)
-	mux.HandleFunc("GET /v1/runs/{runId}/export", s.handleExportRun)
-	mux.HandleFunc("POST /v1/runs/{runId}/publish-preview", s.handleCreatePublishPreview)
-	mux.HandleFunc("POST /v1/runs/{runId}/publish", s.handlePublishRun)
-	mux.HandleFunc("GET /v1/runs/{runId}/publish-intents", s.handleListPublishIntents)
-	mux.HandleFunc("GET /v1/findings/{findingId}", s.handleGetFinding)
-	mux.HandleFunc("PATCH /v1/findings/{findingId}", s.handleUpdateFindingDisposition)
-	mux.HandleFunc("GET /v1/findings/{findingId}/audits", s.handleListFindingAudits)
-	mux.HandleFunc("GET /v1/policy/analyzers", s.handleListAnalyzers)
-	mux.HandleFunc("POST /v1/policy/validate", s.handleValidatePolicy)
-	mux.HandleFunc("POST /v1/policy/explain", s.handleExplainPolicy)
-	mux.HandleFunc("GET /v1/policy/learnings", s.handleListLearnedRules)
-	mux.HandleFunc("POST /v1/policy/learnings", s.handleCreateLearnedRule)
-	mux.HandleFunc("PATCH /v1/policy/learnings/{ruleId}", s.handleUpdateLearnedRule)
-	mux.HandleFunc("GET /v1/workspace/digest", s.handleGetWorkspaceDigest)
-	mux.HandleFunc("POST /v1/pilot/compare", s.handlePilotCompare)
-	mux.HandleFunc("POST /v1/review/patch", s.handleReviewPatch)
-	mux.HandleFunc("POST /v1/local/refresh", s.handleLocalRefresh)
-	mux.HandleFunc("POST /v1/admin/retention/prune", s.handlePruneRetention)
-	mux.HandleFunc("GET /v1/setup", s.handleGetSetup)
-	mux.HandleFunc("POST /v1/setup", s.handlePutSetup)
-	mux.HandleFunc("POST /v1/setup/verify", s.handleVerifySetup)
-}
-
 // pathValue extracts a path variable from the request context (Go 1.22+ mux).
 func pathValue(r *http.Request, key string) string {
 	return r.PathValue(key)
@@ -428,6 +423,7 @@ func (s *Server) handleListRepositories(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list repositories: %v", err)))
 		return
 	}
+	stored = s.filterRepositoriesForCaller(r, stored)
 	items := make([]*Repository, 0, len(stored))
 	for _, repo := range stored {
 		items = append(items, toAPIRepository(repo))

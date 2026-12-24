@@ -775,6 +775,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/oidc/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start the OpenID Connect authorization code flow with PKCE
+         * @description Redirects to the configured identity provider. Only available when OIDC single sign-on is configured (team mode).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redirect to the identity provider authorization endpoint */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Single sign-on is not configured */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Complete the OpenID Connect authorization code flow
+         * @description Validates state, nonce, and PKCE verifier, exchanges the authorization code, verifies the ID token, maps the (issuer, subject) pair to an existing principal, and sets the session and CSRF cookies.
+         */
+        get: {
+            parameters: {
+                query: {
+                    state: string;
+                    code: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redirect to the application root with session cookie set */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid state, token validation failure, or replayed state */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No principal linked to this identity, or principal is revoked */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Single sign-on is not configured */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/oidc/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear the SSO session and CSRF cookies
+         * @description Clears the session cookie. Requires the double-submit CSRF token (X-CSRF-Token header matching the diffotter_csrf cookie) when a session cookie is present.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session cleared */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing or mismatched CSRF token */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the authenticated caller's verified name and highest capability */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Caller identity and capability */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MeResponse"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/repos": {
         parameters: {
             query?: never;
@@ -1386,6 +1573,174 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show one workspace's effective retention setting
+         * @description Operate-capability route scoped to workspace membership. Returns the
+         *     workspace's own retention_days when set, otherwise the inherited
+         *     30-day global default.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Workspace retention setting */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkspaceRetentionResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Set or clear one workspace's retention window
+         * @description Operate-capability route scoped to workspace membership. Sets
+         *     retention_days (1..3650) or clears it with null so the workspace
+         *     inherits the global default. Recorded in the audit log as
+         *     settings.workspace.retention.
+         */
+        put: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WorkspaceRetentionRequest"];
+                };
+            };
+            responses: {
+                /** @description Updated workspace retention setting */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkspaceRetentionResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export recorded run usage and cost grouped by repository, provider and UTC day
+         * @description Sums recorded run usage over an inclusive UTC window. Rows are grouped
+         *     by repository, provider and UTC day and sorted by day, repository,
+         *     provider. Unknown usage or cost is counted in its own
+         *     unknownUsageRuns/unknownCostRuns columns and is never added to the
+         *     known token or cost sums.
+         *
+         *     `from` and `to` each accept an RFC3339 timestamp or a YYYY-MM-DD date
+         *     and are inclusive. A date-only `from` means 00:00:00Z that day; a
+         *     date-only `to` means 23:59:59.999999999Z that day, so the whole UTC
+         *     day is included. When `to` is omitted it defaults to the end of the
+         *     current UTC day; when `from` is omitted it defaults to 00:00:00Z on
+         *     the UTC day 29 days before the `to` day (a 30-day window). Invalid or
+         *     reversed ranges are rejected with 400.
+         *
+         *     `format` defaults to `json`. The `csv` response uses CRLF line
+         *     endings, includes a header row and a final TOTAL row, and neutralises
+         *     formula injection in every text cell by prefixing a single quote when
+         *     the cell starts with `=`, `+`, `-`, `@`, a tab or a carriage return.
+         *
+         *     Requires a workspace-wide read membership in team mode;
+         *     repository-scoped memberships are denied.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Inclusive range start, RFC3339 timestamp or YYYY-MM-DD date (UTC). */
+                    from?: string;
+                    /** @description Inclusive range end, RFC3339 timestamp or YYYY-MM-DD date (UTC). */
+                    to?: string;
+                    /** @description Response format, json (default) or csv. */
+                    format?: "json" | "csv";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Usage export */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UsageExport"];
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policy/explain": {
         parameters: {
             query?: never;
@@ -1687,7 +2042,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export a stored review run as SARIF 2.1.0, Markdown, JSON, or Agent prompt */
+        /**
+         * Export a stored review run as SARIF 2.1.0, Markdown, JSON, Agent prompt, or supervised handoff bundle
+         * @description The `handoff` format bundles only human-accepted findings, the exact
+         *     base/head SHAs, repository identity, snapshot/run/policy identity,
+         *     evidence anchors, and the remediation brief into a deterministic JSON
+         *     document with a SHA-256 integrity digest over the payload. It refuses
+         *     runs that are not completed, snapshots that are incomplete or lack an
+         *     exact head, and runs with no accepted findings (400/409). The bundle is
+         *     bounded (256 KiB, 100 findings) and contains no raw unrelated source,
+         *     secrets, or tokens. DiffOtter never runs an agent or applies a patch.
+         */
         get: {
             parameters: {
                 query?: {
@@ -1697,7 +2062,7 @@ export interface paths {
                      *     caller's default workspace.
                      */
                     workspace?: components["parameters"]["WorkspaceID"];
-                    format?: "sarif" | "markdown" | "json" | "prompt";
+                    format?: "sarif" | "markdown" | "json" | "prompt" | "handoff";
                 };
                 header?: never;
                 path: {
@@ -1715,11 +2080,13 @@ export interface paths {
                     content: {
                         "application/sarif+json": Record<string, never>;
                         "text/markdown": string;
-                        "application/json": Record<string, never>;
+                        "application/json": Record<string, never> | components["schemas"]["HandoffBundle"];
                     };
                 };
+                400: components["responses"]["InvalidInput"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
             };
         };
         put?: never;
@@ -2186,8 +2553,17 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Published and recorded intent */
+                /** @description Published (or already published) and recorded intent */
                 201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublishIntent"];
+                    };
+                };
+                /** @description Publication ownership is held elsewhere or the write outcome is unknown; stored intent returned for recovery */
+                202: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2206,6 +2582,147 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List append-only operational audit events
+         * @description Returns one descending keyset page of sanitized audit history. Only the
+         *     instance operator can use this route in team mode; workspace-scoped
+         *     operate principals receive 403. Single-operator mode treats the shared
+         *     API token as the operator credential. Events never intentionally contain
+         *     secrets, tokens, cookies, source, patches, request bodies or DSNs.
+         *
+         *     Filters are exact except from/to, which are inclusive RFC3339 timestamps
+         *     or UTC dates. The default limit is 100 and the maximum is 100. When
+         *     truncated is true, pass nextBefore as before to retrieve the next page.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Exact workspace ID snapshot to filter. */
+                    workspace?: components["parameters"]["AuditWorkspace"];
+                    /** @description Exact principal ID snapshot to filter. */
+                    principal?: components["parameters"]["AuditPrincipal"];
+                    /** @description Exact action name, for example auth.oidc.login or export.run. */
+                    action?: components["parameters"]["AuditAction"];
+                    /** @description Exact authorization or operation outcome. */
+                    outcome?: components["parameters"]["AuditOutcome"];
+                    /** @description Exact target type, for example repository, run or session. */
+                    targetType?: components["parameters"]["AuditTargetType"];
+                    /** @description Exact target identifier snapshot. */
+                    targetId?: components["parameters"]["AuditTargetID"];
+                    /** @description Inclusive start as RFC3339 or YYYY-MM-DD (start of UTC day). */
+                    from?: components["parameters"]["AuditFrom"];
+                    /** @description Inclusive end as RFC3339 or YYYY-MM-DD (end of UTC day). */
+                    to?: components["parameters"]["AuditTo"];
+                    /** @description Keyset cursor returned as nextBefore by an earlier page. */
+                    before?: components["parameters"]["AuditBefore"];
+                    /** @description Maximum events in this list page. */
+                    limit?: components["parameters"]["AuditListLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Bounded audit event page */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuditEventPage"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export a bounded JSON page of append-only audit events
+         * @description Exports sanitized audit history as a JSON attachment. The maximum page
+         *     size is 5,000 events. This is a bounded export, not an unbounded dump:
+         *     truncated is explicit and nextBefore continues the export. Exporting is
+         *     itself recorded as an export.audit event after a successful response.
+         *     Only the instance operator can use this route in team mode.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Exact workspace ID snapshot to filter. */
+                    workspace?: components["parameters"]["AuditWorkspace"];
+                    /** @description Exact principal ID snapshot to filter. */
+                    principal?: components["parameters"]["AuditPrincipal"];
+                    /** @description Exact action name, for example auth.oidc.login or export.run. */
+                    action?: components["parameters"]["AuditAction"];
+                    /** @description Exact authorization or operation outcome. */
+                    outcome?: components["parameters"]["AuditOutcome"];
+                    /** @description Exact target type, for example repository, run or session. */
+                    targetType?: components["parameters"]["AuditTargetType"];
+                    /** @description Exact target identifier snapshot. */
+                    targetId?: components["parameters"]["AuditTargetID"];
+                    /** @description Inclusive start as RFC3339 or YYYY-MM-DD (start of UTC day). */
+                    from?: components["parameters"]["AuditFrom"];
+                    /** @description Inclusive end as RFC3339 or YYYY-MM-DD (end of UTC day). */
+                    to?: components["parameters"]["AuditTo"];
+                    /** @description Keyset cursor returned as nextBefore by an earlier page. */
+                    before?: components["parameters"]["AuditBefore"];
+                    /** @description Maximum events in this bounded export page. */
+                    limit?: components["parameters"]["AuditExportLimit"];
+                    /** @description Export format. Only JSON is supported. */
+                    format?: components["parameters"]["AuditFormat"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Bounded JSON audit export */
+                200: {
+                    headers: {
+                        "Content-Disposition"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuditEventPage"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2472,6 +2989,22 @@ export interface components {
             /** @example 1 */
             filesAnalyzed: number;
             skipped?: components["schemas"]["SkippedFile"][];
+            /** @description Cross-repository context files requested by policy: what was fetched (bytes, digest) or why it was skipped. Raw source is never persisted. */
+            relatedFiles?: components["schemas"]["RelatedFileRecord"][];
+        };
+        RelatedFileRecord: {
+            /** @example octo/shared-lib */
+            repository: string;
+            /** @example README.md */
+            path: string;
+            /** @enum {string} */
+            status: "fetched" | "skipped";
+            /** @example 1204 */
+            bytes?: number;
+            /** @example sha256:abc123... */
+            digest?: string;
+            /** @example repository_not_in_scope */
+            reason?: string;
         };
         SkippedFile: {
             /** @example assets/logo.png */
@@ -2491,6 +3024,7 @@ export interface components {
             /** @example An entry remains readable at its exact expiry time. */
             message: string;
             evidence: components["schemas"]["Evidence"][];
+            suggestions?: components["schemas"]["Suggestion"][];
             /** @example false */
             suppressed?: boolean;
             /**
@@ -2509,6 +3043,29 @@ export interface components {
              * @example 2026-12-21T14:00:00Z
              */
             createdAt?: string;
+        };
+        /** @description One deterministic, line-anchored fix suggestion. It is data for a human to copy and apply manually; DiffOtter never applies, commits, or pushes it. The diff is a single unified diff hunk with ---/+++ headers that transforms the captured head file inside the visible changed-line range of the reviewed patch. */
+        Suggestion: {
+            /** @example Remove debugger statement */
+            title: string;
+            /** @example Delete the leftover debugger breakpoint line. */
+            summary: string;
+            /** @example internal/cache/store.go */
+            path: string;
+            /** @enum {string} */
+            side: "new";
+            /** @example 14 */
+            startLine: number;
+            /** @example 14 */
+            endLine: number;
+            /**
+             * @description Single unified diff hunk with ---/+++ headers.
+             * @example --- a/internal/cache/store.go
+             *     +++ b/internal/cache/store.go
+             *     @@ -14,1 +14,1 @@
+             *     -\tdebugger;
+             */
+            diff: string;
         };
         Evidence: {
             /** @example internal/cache/store.go */
@@ -2547,6 +3104,12 @@ export interface components {
             /** @enum {string} */
             localMode?: "working_tree" | "staged" | "base";
             localBaseRef?: string;
+            /** @description Absolute checkout root for editor links. Present only in local mode and only on loopback requests; never returned in demo, postgres or team responses. */
+            localRoot?: string;
+            /** @description True when OpenID Connect single sign-on is configured for this instance. */
+            oidcEnabled?: boolean;
+            /** @description Relative URL to start the OIDC login flow. Present only when oidcEnabled is true. */
+            oidcLoginUrl?: string;
             repoName?: string;
         };
         DiffLine: {
@@ -2592,10 +3155,18 @@ export interface components {
             actor?: string;
             expectedVersion?: number;
         };
+        MeResponse: {
+            name: string;
+            /** @enum {string} */
+            capability: "read" | "review" | "operate";
+            operator: boolean;
+            teamMode: boolean;
+        };
         FindingAudit: {
             id: string;
             findingId: string;
             actor: string;
+            verified: boolean;
             previousDisposition: string;
             newDisposition: string;
             note?: string;
@@ -2613,6 +3184,7 @@ export interface components {
             contentDigest?: string;
             reviewed: boolean;
             reviewer: string;
+            verified: boolean;
             /** Format: date-time */
             reviewedAt: string;
         };
@@ -2635,6 +3207,7 @@ export interface components {
             startLine: number;
             endLine: number;
             author: string;
+            verified: boolean;
             body: string;
             resolved: boolean;
             /** Format: date-time */
@@ -2670,13 +3243,15 @@ export interface components {
             /** @enum {string} */
             mode: "preview" | "advisory_check" | "review_comment";
             /** @enum {string} */
-            state: "previewed" | "pending" | "published" | "failed" | "superseded";
+            state: "previewed" | "pending" | "published" | "failed" | "superseded" | "unknown";
             summaryBody: string;
             inlineCount: number;
             actor: string;
+            verified: boolean;
             externalId?: string;
             externalUrl?: string;
             reconciled?: boolean;
+            lastError?: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -2787,6 +3362,75 @@ export interface components {
             topCategories: components["schemas"]["NamedCount"][];
             markdownSummary: string;
         };
+        UsageExport: {
+            /** @description Workspace label as requested (id or name), or the server default workspace. */
+            workspace: string;
+            /**
+             * Format: date-time
+             * @description Inclusive range start, UTC.
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description Inclusive range end, UTC.
+             */
+            to: string;
+            rows: components["schemas"]["UsageExportRow"][];
+            totals: components["schemas"]["UsageExportTotals"];
+        };
+        UsageExportRow: {
+            /** @description Repository full name (owner/name). */
+            repository: string;
+            /** @description Provider label; the recorded basis (for example deterministic-local) when no provider is recorded, or (unknown) when usage is unattributable. */
+            provider: string;
+            /** @description UTC day bucket, YYYY-MM-DD. */
+            day: string;
+            /** Format: int64 */
+            runs: number;
+            /**
+             * Format: int64
+             * @description Sum over runs with known usage only.
+             */
+            inputTokens: number;
+            /**
+             * Format: int64
+             * @description Sum over runs with known usage only.
+             */
+            outputTokens: number;
+            /** @description Sum over runs with known cost only. */
+            costUsd: number;
+            /** Format: int64 */
+            usageKnownRuns: number;
+            /**
+             * Format: int64
+             * @description Runs whose usage is unknown; never counted as zero known usage.
+             */
+            unknownUsageRuns: number;
+            /** Format: int64 */
+            costKnownRuns: number;
+            /**
+             * Format: int64
+             * @description Runs whose cost is unknown; never counted as zero cost.
+             */
+            unknownCostRuns: number;
+        };
+        UsageExportTotals: {
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            inputTokens: number;
+            /** Format: int64 */
+            outputTokens: number;
+            costUsd: number;
+            /** Format: int64 */
+            usageKnownRuns: number;
+            /** Format: int64 */
+            unknownUsageRuns: number;
+            /** Format: int64 */
+            costKnownRuns: number;
+            /** Format: int64 */
+            unknownCostRuns: number;
+        };
         LearnedRule: {
             id: string;
             workspaceId: string;
@@ -2799,6 +3443,7 @@ export interface components {
             sourceFindingId?: string;
             proposedBy: string;
             reviewedBy?: string;
+            verified: boolean;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -3039,9 +3684,17 @@ export interface components {
             learnedRulesDeleted: number;
             deletedAt: string;
         };
+        /**
+         * @description `olderThan` is optional. When set it overrides every workspace
+         *     retention setting with one global window (any positive duration,
+         *     including sub-day values). When omitted, each workspace's
+         *     retention_days applies to its snapshots and the 30-day global default
+         *     is the fallback; instance-scoped deliveries always use the global
+         *     window.
+         */
         RetentionPruneRequest: {
             /** @example 30d */
-            olderThan: string;
+            olderThan?: string;
             apply?: boolean;
         };
         RetentionPruneResponse: {
@@ -3052,6 +3705,74 @@ export interface components {
             deliveriesCount: number;
             /** Format: int64 */
             patchesCleared: number;
+            /**
+             * @description `explicit` when one caller-supplied window overrode every
+             *     workspace setting; `per-workspace` when each workspace's
+             *     retention_days applied with the global default as fallback.
+             * @enum {string}
+             */
+            retentionMode?: "explicit" | "per-workspace";
+            /** @description Global fallback window in days used in per-workspace mode. */
+            defaultRetentionDays?: number;
+            /** @description Effective cutoff of each workspace with its own retention_days (max 100). */
+            workspaceCutoffs?: components["schemas"]["WorkspacePruneCutoff"][];
+        };
+        WorkspacePruneCutoff: {
+            workspaceId: string;
+            retentionDays: number;
+            /** Format: date-time */
+            cutoff: string;
+        };
+        /**
+         * @description Sets the per-workspace retention window in days (1..3650). `null`
+         *     clears the setting so the workspace inherits the global default.
+         */
+        WorkspaceRetentionRequest: {
+            retentionDays?: number | null;
+        };
+        WorkspaceRetentionResponse: {
+            workspaceId: string;
+            workspaceName: string;
+            /** @description The workspace's own setting, or null when inheriting. */
+            retentionDays?: number | null;
+            /** @description retentionDays when set, otherwise the 30-day global default. */
+            effectiveDays: number;
+            /** @enum {string} */
+            source: "workspace" | "global-default";
+        };
+        /**
+         * @description One append-only operational event. IDs are historical snapshots, not
+         *     foreign keys. Detail is an allowlist of bounded operational metadata;
+         *     credentials, source, patches, request bodies and raw errors are excluded.
+         */
+        AuditEvent: {
+            id: string;
+            /** Format: date-time */
+            occurredAt: string;
+            workspaceId?: string;
+            principalId?: string;
+            /** @description Verified actor name snapshot when one is available. */
+            principalName?: string;
+            action: string;
+            targetType: string;
+            targetId?: string;
+            /** @enum {string} */
+            outcome: "allow" | "deny" | "success" | "failure";
+            detail?: {
+                [key: string]: string;
+            };
+            /** @description Safe caller-supplied X-Request-ID value when present. */
+            requestId?: string;
+        };
+        AuditEventPage: {
+            events: components["schemas"]["AuditEvent"][];
+            /** @description Number of events in this page. */
+            count: number;
+            limit: number;
+            /** @description Cursor for the next descending page when truncated is true. */
+            nextBefore?: string;
+            /** @description True when more matching events exist beyond this bounded page. */
+            truncated: boolean;
         };
         ReadyResponse: {
             /** @enum {string} */
@@ -3061,6 +3782,73 @@ export interface components {
             reason?: string;
             appliedMigrations?: number;
             pendingMigrations?: number;
+        };
+        /**
+         * @description Supervised handoff bundle for a coding agent. Carries only accepted
+         *     findings, exact head/base SHAs, repository identity, snapshot/run/
+         *     policy identity, evidence anchors, and the remediation brief. The
+         *     integrityDigest is a SHA-256 over the canonical payload (all fields
+         *     except integrityDigest itself). DiffOtter never runs an agent or
+         *     applies a patch.
+         */
+        HandoffBundle: {
+            /** @example 1 */
+            schemaVersion: number;
+            /** Format: date-time */
+            generatedAt: string;
+            repository: {
+                /** @example github */
+                forge: string;
+                /** @example octo */
+                owner: string;
+                /** @example example */
+                name: string;
+                /** @example octo/example */
+                fullName: string;
+            };
+            snapshot: {
+                id: string;
+                /** Format: int64 */
+                pullRequestNumber?: number;
+                /** @description Exact base commit SHA */
+                base: string;
+                /** @description Exact head commit SHA the findings were reviewed against */
+                head: string;
+                /** @enum {string} */
+                mode: "working_tree" | "staged" | "base";
+                patchDigest: string;
+                complete: boolean;
+                incompleteReasons?: string[];
+            };
+            run: {
+                id: string;
+                policyRevision: string;
+                policySource?: string;
+                /** @enum {string} */
+                state: "pending" | "completed" | "incomplete" | "failed" | "superseded" | "canceled";
+                /** @enum {string} */
+                verdict: "unknown" | "clean" | "needs_attention";
+            };
+            /** @description Only human-accepted findings, sorted by severity then path then ID */
+            findings: {
+                id: string;
+                /** @enum {string} */
+                severity: "info" | "warning" | "error";
+                category: string;
+                message: string;
+                evidence: components["schemas"]["Evidence"][];
+                dispositionNote?: string;
+                dispositionBy?: string;
+                /** Format: date-time */
+                dispositionAt?: string;
+            }[];
+            /** @description Prompt-injection-safe remediation brief (Markdown) rendered from only the accepted findings */
+            remediationBrief: string;
+            /**
+             * @description SHA-256 hex digest over the canonical JSON payload, prefixed 'sha256:'
+             * @example sha256:abc123...
+             */
+            integrityDigest: string;
         };
     };
     responses: {
@@ -3125,6 +3913,30 @@ export interface components {
         PageAfter: string;
         /** @description Cursor: return items created strictly before this ID */
         PageBefore: string;
+        /** @description Exact workspace ID snapshot to filter. */
+        AuditWorkspace: string;
+        /** @description Exact principal ID snapshot to filter. */
+        AuditPrincipal: string;
+        /** @description Exact action name, for example auth.oidc.login or export.run. */
+        AuditAction: string;
+        /** @description Exact authorization or operation outcome. */
+        AuditOutcome: "allow" | "deny" | "success" | "failure";
+        /** @description Exact target type, for example repository, run or session. */
+        AuditTargetType: string;
+        /** @description Exact target identifier snapshot. */
+        AuditTargetID: string;
+        /** @description Inclusive start as RFC3339 or YYYY-MM-DD (start of UTC day). */
+        AuditFrom: string;
+        /** @description Inclusive end as RFC3339 or YYYY-MM-DD (end of UTC day). */
+        AuditTo: string;
+        /** @description Keyset cursor returned as nextBefore by an earlier page. */
+        AuditBefore: string;
+        /** @description Maximum events in this list page. */
+        AuditListLimit: number;
+        /** @description Maximum events in this bounded export page. */
+        AuditExportLimit: number;
+        /** @description Export format. Only JSON is supported. */
+        AuditFormat: "json";
     };
     requestBodies: never;
     headers: never;

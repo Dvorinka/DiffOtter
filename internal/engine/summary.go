@@ -103,19 +103,18 @@ func SummarizeSnapshot(snapshotID string, complete bool, parsed []patch.File, fi
 			binaryFiles++
 			continue
 		}
-		lower := strings.ToLower(p)
-		if isTestFile(lower) {
+		if IsTestPath(p) {
 			testFiles++
-		} else if isCodeFile(lower) {
+		} else if IsCodePath(p) {
 			codeFiles++
 		}
-		if strings.Contains(lower, "auth") || strings.Contains(lower, "webhook") || strings.Contains(lower, "security") || strings.Contains(lower, "secret") || strings.Contains(lower, "publish") {
+		if IsSensitivePath(p) {
 			securityPaths++
 		}
-		if strings.Contains(lower, "migrations/") || strings.HasSuffix(lower, ".sql") {
+		if IsMigrationPath(p) {
 			migrationPaths++
 		}
-		if strings.Contains(lower, ".github/workflows/") {
+		if strings.Contains(strings.ToLower(p), ".github/workflows/") {
 			workflowPaths++
 		}
 	}
@@ -270,6 +269,32 @@ func isTestFile(lower string) bool {
 		strings.Contains(lower, ".test.") ||
 		strings.Contains(lower, ".spec.") ||
 		strings.HasPrefix(lower, "tests/")
+}
+
+// IsTestPath reports whether a repository-relative path looks like a test file.
+func IsTestPath(p string) bool {
+	return isTestFile(strings.ToLower(p))
+}
+
+// IsCodePath reports whether a repository-relative path is a supported code file.
+func IsCodePath(p string) bool {
+	return isCodeFile(strings.ToLower(p))
+}
+
+// IsSensitivePath reports whether a repository-relative path touches auth,
+// webhook, security, secret or publish handling.
+func IsSensitivePath(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.Contains(lower, "auth") || strings.Contains(lower, "webhook") ||
+		strings.Contains(lower, "security") || strings.Contains(lower, "secret") ||
+		strings.Contains(lower, "publish")
+}
+
+// IsMigrationPath reports whether a repository-relative path is a database
+// migration or SQL file.
+func IsMigrationPath(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.Contains(lower, "migrations/") || strings.HasSuffix(lower, ".sql")
 }
 
 func isCodeFile(lower string) bool {

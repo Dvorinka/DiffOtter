@@ -547,3 +547,18 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Public landing/sign-in surface: quiet blueprint grid against the canvas. */
+.landing-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  background-position: center top;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-grid * {
+    scroll-behavior: auto !important;
+  }
+}

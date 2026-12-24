@@ -6,6 +6,7 @@ import {
   getStoredToken,
   setStoredToken,
   type Installation,
+  type MeResponse,
   type PullRequestRevision,
   type Repository,
   type ServerMeta,
@@ -14,9 +15,9 @@ import { AppShell, type RouteKey } from "@/components/AppShell";
 import { InboxPage } from "@/pages/InboxPage";
 import { ReviewDeskPage } from "@/pages/ReviewDeskPage";
 import { EmptyState } from "@/components/Page";
-import { BrandLogo } from "@/components/StatusBadges";
 import { Button } from "@/components/ui/button";
-import { Input, Skeleton } from "@/components/ui/primitives";
+import { Skeleton } from "@/components/ui/primitives";
+import { LandingPage } from "@/pages/LandingPage";
 import { cn } from "@/lib/utils";
 import { laneOf } from "@/lib/verdict";
 
@@ -80,6 +81,7 @@ export function App(): React.ReactElement {
   const [dark, setDark] = useState<boolean>(readInitialTheme);
   const [route, setRoute] = useState<RouteKey>(initialHash.route);
   const [meta, setMeta] = useState<ServerMeta | null>(null);
+  const [me, setMe] = useState<MeResponse | null>(null);
   const [workspace, setWorkspace] = useState<string>("");
   const [localMode, setLocalMode] = useState<"working_tree" | "staged" | "base">("working_tree");
   const [installations, setInstallations] = useState<Installation[]>([]);
@@ -95,6 +97,7 @@ export function App(): React.ReactElement {
   const [needsAuth, setNeedsAuth] = useState<boolean>(false);
   const [tokenInput, setTokenInput] = useState<string>("");
   const [authError, setAuthError] = useState<string>("");
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [hasToken, setHasToken] = useState<boolean>(() => Boolean(getStoredToken()));
 
   const navigate = useCallback((nextRoute: RouteKey, snapshotId?: string, target?: DeskTarget) => {
@@ -162,10 +165,11 @@ export function App(): React.ReactElement {
     };
   }, []);
 
-  const loadMetaLists = useCallback(async (ws: string) => {
+  const loadMetaLists = useCallback(async (ws: string, caller: MeResponse | null) => {
     try {
+      const includeInstallations = !caller || !caller.teamMode || caller.operator;
       const [instRes, repoRes] = await Promise.all([
-        api.listInstallations(ws),
+        includeInstallations ? api.listInstallations(ws) : Promise.resolve({ installations: [] as Installation[], count: 0 }),
         api.listRepositories(ws),
       ]);
       setNeedsAuth(false);
@@ -180,6 +184,7 @@ export function App(): React.ReactElement {
       });
     } catch (err) {
       if (err instanceof ApiProblemError && err.status === 401) {
+        setMe(null);
         setNeedsAuth(true);
         setLoadingRev(false);
       }
@@ -193,8 +198,44 @@ export function App(): React.ReactElement {
       setLoadingRev(false);
       return;
     }
-    void loadMetaLists(workspace);
+    let active = true;
+    void (async () => {
+      try {
+        const caller = await api.me();
+        if (!active) return;
+        setMe(caller);
+        await loadMetaLists(workspace, caller);
+      } catch (err) {
+        if (!active) return;
+        if (err instanceof ApiProblemError && err.status === 401) {
+          setNeedsAuth(true);
+          setLoadingRev(false);
+          return;
+        }
+        setRevError(err instanceof Error ? err : new Error("Failed to connect to DiffOtter API"));
+        setLoadingRev(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [meta, workspace, loadMetaLists]);
+
+  useEffect(() => {
+    function onUnauthorized() {
+      setStoredToken("");
+      setHasToken(false);
+      setMe(null);
+      setRepositories([]);
+      setInstallations([]);
+      setRevisions([]);
+      setNeedsAuth(true);
+      setLoadingRev(false);
+      setAuthError("Session expired or access revoked. Sign in again.");
+    }
+    window.addEventListener("diffotter:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("diffotter:unauthorized", onUnauthorized);
+  }, []);
 
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault();
@@ -203,28 +244,34 @@ export function App(): React.ReactElement {
       setAuthError("Enter the API bearer token.");
       return;
     }
+    setAuthBusy(true);
     setStoredToken(candidate);
     setHasToken(true);
     setAuthError("");
     try {
-      await api.listRepositories(workspace);
+      const caller = await api.me();
+      setMe(caller);
       setNeedsAuth(false);
       setTokenInput("");
-      await loadMetaLists(workspace);
+      await loadMetaLists(workspace, caller);
     } catch (err) {
       setStoredToken("");
       setHasToken(false);
+      setMe(null);
       if (err instanceof ApiProblemError && err.status === 401) {
-        setAuthError("Token rejected by server. Check DIFFOTTER_API_TOKEN.");
+        setAuthError("Token rejected by server. Check your bearer token.");
       } else {
         setAuthError(err instanceof Error ? err.message : "Could not connect.");
       }
+    } finally {
+      setAuthBusy(false);
     }
   }
 
   function handleSignOut() {
     setStoredToken("");
     setHasToken(false);
+    setMe(null);
     setRepositories([]);
     setInstallations([]);
     setRevisions([]);
@@ -313,42 +360,24 @@ export function App(): React.ReactElement {
   }
 
   const attentionCount = revisions.filter((rev) => laneOf(rev) === "you").length;
+  const capability = me?.capability ?? "operate";
+  const canReview = capability !== "read";
+  const canOperate = Boolean(me ? me.operator : true) && capability === "operate";
+  const routeDenied =
+    ((route === "installations" || route === "setup") && !canOperate) ||
+    (route === "workbench" && !canReview);
 
   if (needsAuth) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas px-4 text-ink" data-testid="signin-screen">
-        <form onSubmit={(e) => void handleSignIn(e)} className="panel flex w-full max-w-sm flex-col gap-5 p-6">
-          <div className="flex flex-col items-start gap-3">
-            <BrandLogo dark={dark} />
-            <div>
-              <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">Sign in to DiffOtter</h1>
-              <p className="mt-1 text-sm text-ink-muted">
-                This server requires an API bearer token (<span className="font-mono text-xs">DIFFOTTER_API_TOKEN</span>).
-                It stays in this tab&apos;s session storage only.
-              </p>
-            </div>
-          </div>
-          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
-            Bearer token
-            <Input
-              type="password"
-              data-testid="signin-token-input"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="Paste API token"
-              autoFocus
-            />
-          </label>
-          {authError ? (
-            <p className="text-[13px] font-medium text-danger" role="alert" data-testid="signin-error">
-              {authError}
-            </p>
-          ) : null}
-          <Button type="submit" data-testid="signin-submit-btn">
-            Connect
-          </Button>
-        </form>
-      </div>
+      <LandingPage
+        dark={dark}
+        onToggleTheme={() => setDark((d) => !d)}
+        tokenInput={tokenInput}
+        onTokenChange={setTokenInput}
+        authError={authError}
+        busy={authBusy}
+        onSubmit={(e) => void handleSignIn(e)}
+      />
     );
   }
 
@@ -357,6 +386,7 @@ export function App(): React.ReactElement {
       route={route}
       onNavigate={(next) => navigate(next)}
       meta={meta}
+      caller={me}
       repositories={repositories}
       revisions={revisions}
       onOpenRevision={(rev) => openRevision(rev, selectedRepo)}
@@ -417,11 +447,14 @@ export function App(): React.ReactElement {
           onNotify={notify}
           onOpenPolicy={() => navigate("policy")}
           localMode={meta?.mode === "local"}
+          localRoot={meta?.mode === "local" ? meta.localRoot : undefined}
           publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
           repoPublishEnabled={Boolean(repositories.find((r) => r.fullName === selectedRepo)?.publishEnabled)}
           autoPublishMode={meta?.autoPublishMode}
           installations={installations}
           repoObj={repositories.find((r) => r.fullName === selectedRepo)}
+          canReview={canReview}
+          canOperate={canOperate}
         />
       ) : null}
 
@@ -438,8 +471,19 @@ export function App(): React.ReactElement {
         </div>
       ) : null}
 
+      {routeDenied ? (
+        <div className="panel" data-testid="route-denied">
+          <EmptyState
+            title="This page needs more access"
+            action={<Button onClick={() => navigate("inbox")}>Go to inbox</Button>}
+          >
+            Your verified role does not include this page. Ask an operator for the required capability.
+          </EmptyState>
+        </div>
+      ) : null}
+
       <Suspense fallback={<PageFallback />}>
-        {route === "workbench" ? (
+        {route === "workbench" && canReview ? (
           <WorkbenchPage onNotify={notify} />
         ) : null}
 
@@ -447,7 +491,7 @@ export function App(): React.ReactElement {
           <DigestPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} onOpenInbox={() => navigate("inbox")} />
         ) : null}
 
-        {route === "installations" ? (
+        {route === "installations" && canOperate ? (
           <InstallationsPage
             installations={installations}
             repositories={repositories}
@@ -471,14 +515,14 @@ export function App(): React.ReactElement {
         ) : null}
 
         {route === "policy" ? (
-          <PolicyPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} />
+          <PolicyPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} canOperate={canOperate} />
         ) : null}
 
         {route === "pilot" ? (
           <PilotPage demo={meta?.mode === "demo"} onJumpToState={handleJumpToState} />
         ) : null}
 
-        {route === "setup" ? <SetupPage mode={meta?.mode} onNotify={notify} /> : null}
+        {route === "setup" && canOperate ? <SetupPage mode={meta?.mode} onNotify={notify} /> : null}
       </Suspense>
 
       {toast ? (

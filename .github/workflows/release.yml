@@ -3,13 +3,40 @@ name: Release
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: write
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      latest: ${{ steps.check.outputs.latest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Validate release tag
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          result="$(git tag --list | scripts/release_tag.sh "${TAG}")"
+          printf '%s\n' "${result}"
+          version="$(printf '%s\n' "${result}" | sed -n 's/^version=//p')"
+          latest="$(printf '%s\n' "${result}" | sed -n 's/^latest=//p')"
+          if [ -z "${version}" ] || { [ "${latest}" != "true" ] && [ "${latest}" != "false" ]; }; then
+            echo "release_tag.sh returned unexpected output" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "latest=${latest}" >> "${GITHUB_OUTPUT}"
+
   build-and-release:
+    needs: gate
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -39,11 +66,10 @@ jobs:
 
       - name: Build cross-platform archives and checksums
         env:
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.gate.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          VERSION="${TAG#v}"
           TARGETS=(
             "linux amd64"
             "linux arm64"
@@ -72,7 +98,7 @@ jobs:
           (cd dist && sha256sum diffotter_* > SHA256SUMS)
 
       - name: Generate CycloneDX SBOM
-        run: python3 scripts/generate_sbom.py dist/diffotter-sbom.cdx.json "${{ github.ref_name }}"
+        run: python3 scripts/generate_sbom.py dist/diffotter-sbom.cdx.json "${{ needs.gate.outputs.version }}"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -82,17 +108,33 @@ jobs:
             dist/diffotter-sbom.cdx.json
             dist/SHA256SUMS
 
+      - name: Verify release binary version
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          tar -C "${tmp}" -xzf "dist/diffotter_${VERSION}_linux_amd64.tar.gz"
+          actual="$("${tmp}/diffotter_${VERSION}_linux_amd64/diffotter" version --format json)"
+          actual_version="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("version", ""))' "${actual}")"
+          if [ "${actual_version}" != "${VERSION}" ]; then
+            echo "release binary reports version '${actual_version}', expected '${VERSION}'" >&2
+            exit 1
+          fi
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          LATEST: ${{ needs.gate.outputs.latest }}
         run: |
           gh release create "${TAG}" dist/diffotter_* dist/diffotter-sbom.cdx.json dist/SHA256SUMS \
             --title "DiffOtter ${TAG}" \
+            --latest="${LATEST}" \
             --generate-notes
 
   publish-container:
-    needs: build-and-release
+    needs: [gate, build-and-release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -104,13 +146,21 @@ jobs:
         id: meta
         env:
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          LATEST: ${{ needs.gate.outputs.latest }}
         run: |
+          set -euo pipefail
           IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          VERSION="${TAG#v}"
           {
             echo "image=${IMAGE}"
             echo "version=${VERSION}"
             echo "tag=${TAG}"
+            echo "tags<<EOF"
+            echo "${IMAGE}:${TAG}"
+            if [ "${LATEST}" = "true" ]; then
+              echo "${IMAGE}:latest"
+            fi
+            echo "EOF"
           } >> "${GITHUB_OUTPUT}"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -129,9 +179,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
             BUILD_SHA=${{ github.sha }}
-          tags: |
-            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
-            ${{ steps.meta.outputs.image }}:latest
+          tags: ${{ steps.meta.outputs.tags }}
           labels: |
             org.opencontainers.image.title=DiffOtter
             org.opencontainers.image.description=Open-source code review engine and Review Desk

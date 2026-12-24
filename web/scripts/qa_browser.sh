@@ -7,7 +7,8 @@ mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/denied-*.png "$OUT_DIR"/desk-*.png "$OUT_DIR"/digest-*.png \
   "$OUT_DIR"/empty-*.png "$OUT_DIR"/inbox-*.png "$OUT_DIR"/installations-*.png \
   "$OUT_DIR"/pilot-*.png "$OUT_DIR"/policy-*.png "$OUT_DIR"/publish-*.png \
-  "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png
+  "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png "$OUT_DIR"/team-*.png \
+  "$OUT_DIR"/landing-*.png
 
 QA_CFG_DIR="$(mktemp -d)"
 export DIFFOTTER_CONFIG="${QA_CFG_DIR}/.diffotter.config.json"
@@ -18,10 +19,20 @@ AB="agent-browser --session diffotter-qa"
 
 "$ROOT/bin/diffotter" api serve --demo --listen "127.0.0.1:${PORT}" > "$ROOT/.cache/qa-server.log" 2>&1 &
 SRV_PID=$!
+TEAM_SRV_PID=""
+QA_PG_DIR=""
+QA_PG_SOCK=""
+QA_PG_BIN=""
 cleanup() {
   kill "$SRV_PID" 2>/dev/null || true
+  if [[ -n "$TEAM_SRV_PID" ]]; then kill "$TEAM_SRV_PID" 2>/dev/null || true; fi
+  if [[ -n "$QA_PG_BIN" && -n "$QA_PG_DIR" ]]; then
+    "$QA_PG_BIN/pg_ctl" -D "$QA_PG_DIR/db" -m fast -w stop >/dev/null 2>&1 || true
+  fi
   $AB close 2>/dev/null || true
   rm -rf "$QA_CFG_DIR"
+  if [[ -n "$QA_PG_DIR" ]]; then rm -rf "$QA_PG_DIR"; fi
+  if [[ -n "$QA_PG_SOCK" ]]; then rm -rf "$QA_PG_SOCK"; fi
 }
 trap cleanup EXIT
 
@@ -46,6 +57,13 @@ if echo "$CSP_HEADER" | grep -qE "script-src[^;]*'unsafe-inline'"; then
   exit 1
 fi
 echo "readyz_metrics_csp: OK"
+
+# R11-06: demo mode must never expose a local checkout root.
+if curl -sf "${BASE_URL}/v1/meta" | grep -q 'localRoot'; then
+  echo "FAIL: demo /v1/meta leaked localRoot" >&2
+  exit 1
+fi
+echo "demo_meta_no_localroot: OK"
 
 # Verify run export endpoints directly against the live HTTP server
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=sarif&workspace=shadow" | grep '"version": "2.1.0"' >/dev/null
@@ -108,6 +126,70 @@ check_no_overflow() {
   fi
 }
 
+ensure_axe() {
+  local loaded
+  loaded="$($AB eval "typeof axe !== 'undefined'")"
+  if [[ "$loaded" != "true" ]]; then
+    cat "$ROOT/web/node_modules/axe-core/axe.min.js" | $AB eval --stdin >/dev/null
+  fi
+}
+
+check_axe() {
+  local label="$1"
+  ensure_axe
+  local out
+  out="$(cat <<'JS' | $AB eval --stdin
+(async () => {
+  const res = await axe.run(document, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+    resultTypes: ["violations"],
+  });
+  const bad = res.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  return bad.length === 0 ? "AXE_OK" : JSON.stringify(bad.map((v) => ({
+    id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help,
+    targets: v.nodes.slice(0, 3).map((n) => n.target),
+  })));
+})()
+JS
+)"
+  echo "axe[$label]: $out"
+  if [[ "$out" != *"AXE_OK"* ]]; then
+    echo "FAIL: serious/critical axe violations on $label" >&2
+    exit 1
+  fi
+}
+
+scan_axe_matrix() {
+  local label route sel theme geom w h
+  while IFS='|' read -r label route sel; do
+    [[ -z "$label" ]] && continue
+    for theme in light dark; do
+      $AB set viewport 1440 900 >/dev/null
+      $AB open "${BASE_URL}/#/${route}" >/dev/null
+      $AB wait "$sel" >/dev/null
+      ensure_theme "$theme"
+      $AB wait 250 >/dev/null
+      for geom in "1440 900" "390 844" "320 640"; do
+        w="${geom%% *}"
+        h="${geom##* }"
+        $AB set viewport "$w" "$h" >/dev/null
+        $AB wait 200 >/dev/null
+        check_axe "${label}-${theme}-${w}"
+      done
+    done
+  done <<'EOF'
+inbox|inbox|[data-testid="inbox-list"]
+desk|desk/snap_pr42_head|[data-testid="review-desk"]
+workbench|workbench|[data-testid="workbench-results"]
+digest|digest|[data-testid="digest-page"]
+policy|policy|[data-testid="policy-page"]
+installations|installations|[data-testid="installations-page"]
+pilot|pilot|[data-testid="pilot-page"]
+setup|setup|[data-testid="setup-page"]
+EOF
+  $AB set viewport 1440 900 >/dev/null
+}
+
 ensure_theme() {
   local want="$1"
   local is_dark
@@ -119,6 +201,21 @@ ensure_theme() {
     $AB click '[data-testid="theme-toggle"]' >/dev/null
     $AB wait 250 >/dev/null
   fi
+}
+
+tab_to_testid() {
+  local prefix="$1"
+  local max="${2:-220}"
+  local cur
+  for _ in $(seq 1 "$max"); do
+    cur="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+    case "$cur" in
+      *"$prefix"*) return 0 ;;
+    esac
+    $AB press Tab >/dev/null
+  done
+  echo "FAIL: keyboard Tab never reached testid prefix $prefix (active=${cur:-none}, matches=$($AB eval "document.querySelectorAll('[data-testid*=\"${prefix}\"]').length"))" >&2
+  exit 1
 }
 
 dismiss_toast() {
@@ -232,6 +329,14 @@ $AB click '[data-testid="revision-row-snap_pr42_head"]' >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
 $AB wait 400 >/dev/null
 
+# R11-06: editor links exist only in local mode, never in demo.
+HAS_EDITOR_LINK="$($AB eval "Boolean(document.querySelector('[data-testid=\"open-in-editor\"]'))")"
+echo "demo_desk_editor_link_absent: $([[ "$HAS_EDITOR_LINK" == "false" ]] && echo OK || echo FAIL)"
+if [[ "$HAS_EDITOR_LINK" != "false" ]]; then
+  echo "FAIL: demo Review Desk must not render an Open in editor link" >&2
+  exit 1
+fi
+
 # Verify PR metadata title and linked issues render on Review Desk
 DESK_HAS_TITLE="$($AB eval "document.body.innerText.includes('Add 30s webhook HTTP timeout')")"
 echo "desk_pr_title: $DESK_HAS_TITLE"
@@ -277,6 +382,9 @@ if [[ "$BEFORE" == "$AFTER" ]]; then
   echo "FAIL: file review progress did not update" >&2
   exit 1
 fi
+# Select the multi-hunk webhook client file explicitly for inline/collapse checks.
+$AB click '[data-testid="file-select-internal/webhook/client.go"]' >/dev/null
+$AB wait 250 >/dev/null
 
 $AB hover '#diff-new-24' >/dev/null
 $AB click '[data-testid="add-note-new-24"]' >/dev/null
@@ -324,15 +432,25 @@ $AB click '[data-testid="diff-search-next"]' >/dev/null
 $AB wait 120 >/dev/null
 echo "desk_diff_search_nav: OK"
 $AB click '[data-testid="diff-search-toggle"]' >/dev/null
-if [[ "$($AB eval "Boolean(document.querySelector('[data-testid=\"diff-collapse-all-hunks\"]'))")" == "true" ]]; then
-  $AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
-  $AB wait 120 >/dev/null
-  $AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
-  $AB wait 120 >/dev/null
-  echo "desk_collapse_all_hunks: OK"
-else
-  echo "desk_collapse_all_hunks: skipped (single-hunk file)"
+if [[ "$($AB eval "Boolean(document.querySelector('[data-testid=\"diff-collapse-all-hunks\"]'))")" != "true" ]]; then
+  echo "FAIL: expected multi-hunk file with collapse-all control" >&2
+  exit 1
 fi
+$AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
+$AB wait 150 >/dev/null
+COLLAPSED_VISIBLE="$($AB eval "document.querySelectorAll('[id^=\"diff-new-\"], [id^=\"diff-old-\"]').length")"
+if [[ "$COLLAPSED_VISIBLE" != "0" ]]; then
+  echo "FAIL: collapse-all did not hide diff lines: $COLLAPSED_VISIBLE remain" >&2
+  exit 1
+fi
+$AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
+$AB wait 150 >/dev/null
+RESTORED_VISIBLE="$($AB eval "document.querySelectorAll('[id^=\"diff-new-\"], [id^=\"diff-old-\"]').length")"
+if [[ "${RESTORED_VISIBLE:-0}" -lt 1 ]]; then
+  echo "FAIL: expand-all did not restore diff lines" >&2
+  exit 1
+fi
+echo "desk_collapse_all_hunks: OK (0 hidden -> $RESTORED_VISIBLE restored)"
 
 # Verify file filter + clear button, wrap toggle
 $AB fill '[data-testid="file-filter-input"]' 'client' >/dev/null
@@ -402,6 +520,12 @@ fi
 $AB click '[data-testid="generate-preview-btn"]' >/dev/null
 $AB wait '[data-testid^="publish-intent-"]' >/dev/null
 $AB wait 250 >/dev/null
+PREVIEW_BODY_OK="$($AB eval "(() => { const pre = document.querySelector('[data-testid^=\"publish-intent-body-\"]'); const label = document.querySelector('[data-testid^=\"publish-intent-exact-label-\"]'); if (!pre || !label) return false; const t = pre.textContent || ''; const sections = ['## Summary', '## Walkthrough', '## Test gaps', '## Findings'].every((s) => t.includes(s)); const markers = (t.match(/<!-- diffotter:run=/g) || []).length; return sections && markers === 1; })()")"
+echo "publish_preview_exact_body: $PREVIEW_BODY_OK"
+if [[ "$PREVIEW_BODY_OK" != "true" ]]; then
+  echo "FAIL: preview sheet does not show the exact review body (summary/walkthrough/test gaps/findings, one marker)" >&2
+  exit 1
+fi
 dismiss_toast
 $AB screenshot "$OUT_DIR/publish-preview-desktop-dark.png"
 $AB press Escape >/dev/null
@@ -722,6 +846,275 @@ $AB open "${BASE_URL}/#/setup" >/dev/null
 $AB wait '[data-testid="setup-page"]' >/dev/null
 $AB wait 250 >/dev/null
 check_no_overflow setup-reflow-320
+
+# 200% zoom equivalent (1440x900 viewport at 720x450 CSS pixels)
+$AB set media light no-preference >/dev/null
+$AB set viewport 720 450 >/dev/null
+for zroute in inbox desk/snap_pr42_head setup; do
+  $AB open "${BASE_URL}/#/${zroute}" >/dev/null
+  $AB wait 300 >/dev/null
+  check_no_overflow "zoom200-${zroute//\//-}"
+done
+
+# Automated WCAG 2.2 AA axe-core scan: 8 views x 2 themes x 3 widths,
+# failing on serious and critical results. axe-core is a devDependency only.
+scan_axe_matrix
+
+# Keyboard-only walk on the demo: open a PR, move findings, set a disposition,
+# add a note, trap/restore focus in a sheet, and export.
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB open "${BASE_URL}/#/inbox" >/dev/null
+$AB wait '[data-testid="inbox-list"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB press Enter >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait 350 >/dev/null
+$AB press u >/dev/null
+$AB wait 200 >/dev/null
+DESK_VIA_KEYBOARD="$($AB eval "Boolean(document.querySelector('[data-testid=\"review-desk\"]'))")"
+if [[ "$DESK_VIA_KEYBOARD" != "true" ]]; then
+  echo "FAIL: keyboard Enter did not open a pull request" >&2
+  exit 1
+fi
+$AB press n >/dev/null
+$AB wait 250 >/dev/null
+K_FINDING_1="$($AB eval "document.querySelector('[data-testid^=\"finding-card-\"][aria-expanded=\"true\"]')?.getAttribute('data-testid') || ''")"
+$AB press n >/dev/null
+$AB wait 250 >/dev/null
+K_FINDING_2="$($AB eval "document.querySelector('[data-testid^=\"finding-card-\"][aria-expanded=\"true\"]')?.getAttribute('data-testid') || ''")"
+echo "keyboard_findings: $K_FINDING_1 -> $K_FINDING_2"
+if [[ -z "$K_FINDING_1" || -z "$K_FINDING_2" || "$K_FINDING_1" == "$K_FINDING_2" ]]; then
+  echo "FAIL: keyboard n did not move between findings" >&2
+  exit 1
+fi
+EVIDENCE_OK="$($AB eval "(() => { const card = document.querySelector('[data-testid^=\"finding-card-\"][aria-expanded=\"true\"]'); const inline = document.querySelector('[data-testid^=\"inline-finding-\"][data-selected=\"true\"]'); return Boolean(card && card.innerText.trim().length > 20 && inline); })()")"
+if [[ "$EVIDENCE_OK" != "true" ]]; then
+  echo "FAIL: keyboard-selected finding evidence not shown" >&2
+  exit 1
+fi
+$AB press a >/dev/null
+$AB wait 150 >/dev/null
+tab_to_testid disposition-select 260
+K_DISP="$($AB eval "document.querySelector('[data-testid=\"disposition-select\"]')?.value === 'accepted'")"
+if [[ "$K_DISP" != "true" ]]; then
+  echo "FAIL: keyboard disposition shortcut did not set accepted: $K_DISP" >&2
+  exit 1
+fi
+tab_to_testid disposition-save-btn 80
+$AB press Enter >/dev/null
+$AB wait 350 >/dev/null
+K_SAVED="$($AB eval "document.body.innerText.includes('Saved as accepted')")"
+if [[ "$K_SAVED" != "true" ]]; then
+  echo "FAIL: keyboard disposition save did not confirm" >&2
+  exit 1
+fi
+dismiss_toast
+$AB click '[data-testid="file-select-internal/webhook/client.go"]' >/dev/null
+$AB wait 250 >/dev/null
+BEFORE_NOTES="$($AB eval "document.querySelectorAll('[data-testid^=\"inline-note-\"]').length")"
+tab_to_testid add-note-new-24 320
+$AB press Enter >/dev/null
+$AB wait '[data-testid="note-body-input"]' >/dev/null
+$AB keyboard type 'Keyboard-only note.' >/dev/null
+tab_to_testid note-submit-btn 20
+$AB press Enter >/dev/null
+$AB wait 350 >/dev/null
+AFTER_NOTES="$($AB eval "document.querySelectorAll('[data-testid^=\"inline-note-\"]').length")"
+echo "keyboard_note: $BEFORE_NOTES -> $AFTER_NOTES"
+if [[ "${AFTER_NOTES:-0}" -le "${BEFORE_NOTES:-0}" ]]; then
+  echo "FAIL: keyboard note was not saved" >&2
+  exit 1
+fi
+dismiss_toast
+tab_to_testid publish-preview-btn 420
+$AB press Enter >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+TRAPPED="true"
+for _ in $(seq 1 8); do
+  $AB press Tab >/dev/null
+  INSIDE="$($AB eval "Boolean(document.activeElement?.closest('[role=\"dialog\"]'))")"
+  if [[ "$INSIDE" != "true" ]]; then TRAPPED="false"; break; fi
+done
+if [[ "$TRAPPED" != "true" ]]; then
+  echo "FAIL: focus escaped open sheet" >&2
+  exit 1
+fi
+$AB press Escape >/dev/null
+$AB wait 250 >/dev/null
+FOCUS_RETURNED="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+echo "keyboard_sheet_focus_return: $FOCUS_RETURNED"
+case "$FOCUS_RETURNED" in
+  *publish-preview-btn*) ;;
+  *) echo "FAIL: closing sheet did not restore focus to trigger: $FOCUS_RETURNED" >&2; exit 1 ;;
+esac
+tab_to_testid desk-details-toggle 420
+$AB press Enter >/dev/null
+$AB wait '[data-testid="desk-details-panel"]' >/dev/null
+tab_to_testid export-sarif-btn 120
+$AB press Enter >/dev/null
+$AB wait 350 >/dev/null
+K_EXPORT_FOCUS="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+case "$K_EXPORT_FOCUS" in
+  *export-sarif-btn*) ;;
+  *) echo "FAIL: keyboard export lost focus: $K_EXPORT_FOCUS" >&2; exit 1 ;;
+esac
+echo "keyboard_walk: OK"
+
+# Team mode: signed-in principal, read-only UI, and revocation returning to sign-in.
+QA_PG_BIN="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | tail -1 || true)"
+if [[ -n "$QA_PG_BIN" && -x "$QA_PG_BIN/initdb" && -x "$QA_PG_BIN/pg_ctl" ]]; then
+  TEAM_PORT="${DIFFOTTER_QA_TEAM_PORT:-18892}"
+  PG_PORT="${DIFFOTTER_QA_PG_PORT:-15459}"
+  QA_PG_DIR="$(mktemp -d "$ROOT/.cache/qa-pg.XXXXXX")"
+  QA_PG_SOCK="$(mktemp -d /tmp/qa-pg.XXXXXX)"
+  "$QA_PG_BIN/initdb" -A trust -U diffotter --no-locale -D "$QA_PG_DIR/db" >/dev/null
+  "$QA_PG_BIN/pg_ctl" -D "$QA_PG_DIR/db" -l "$QA_PG_DIR/log" \
+    -o "-k $QA_PG_SOCK -p $PG_PORT -c listen_addresses='' -c fsync=off" -w start >/dev/null
+  PG_ADMIN="host=$QA_PG_SOCK port=$PG_PORT user=diffotter dbname=postgres sslmode=disable"
+  QA_DB="diffotter_qa_team_$$"
+  psql -X -q -v ON_ERROR_STOP=1 "$PG_ADMIN" -c "CREATE DATABASE $QA_DB;"
+  TEAM_DSN="host=$QA_PG_SOCK port=$PG_PORT user=diffotter dbname=$QA_DB sslmode=disable"
+  "$ROOT/bin/diffotter" migrate --dsn "$TEAM_DSN" >/dev/null
+  psql -X -q -v ON_ERROR_STOP=1 "$TEAM_DSN" <<'SQL'
+INSERT INTO workspaces (id, name) VALUES ('shadow', 'team');
+INSERT INTO installations (id, account_login, account_type, repository_selection, permissions, access_state)
+VALUES (99, 'octo', 'Organization', 'selected', '{"metadata":"read","contents":"read","pull_requests":"read"}'::jsonb, 'active');
+INSERT INTO repositories (id, workspace_id, installation_id, provider_repository_id, owner, name, full_name, repository_selection, access_state)
+VALUES ('r_team', 'shadow', 99, '999001', 'octo', 'team-app', 'octo/team-app', 'selected', 'active');
+INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_author, base_ref, head_ref, mode, base, head, patch_digest, complete)
+VALUES ('s_team', 'r_team', 7, 'Team mode fixture PR', 'alice', 'main', 'feature', 'base', repeat('1', 40), repeat('2', 40), 'sha256:team', true);
+INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict)
+VALUES ('run_team', 's_team', 'local-review-v1', 'built-in', 'completed', 'clean');
+SQL
+  CREATE_OUT="$("$ROOT/bin/diffotter" principal create qa-reader --dsn "$TEAM_DSN" 2>/dev/null)"
+  TEAM_TOKEN="$(printf '%s\n' "$CREATE_OUT" | sed -n 's/^token=//p')"
+  "$ROOT/bin/diffotter" principal grant qa-reader --workspace shadow --capability read --dsn "$TEAM_DSN" >/dev/null
+  TEAM_BASE="http://127.0.0.1:${TEAM_PORT}"
+  DIFFOTTER_TEAM_MODE=true DIFFOTTER_API_TOKEN="qa-operator-token" \
+    "$ROOT/bin/diffotter" api serve --dsn "$TEAM_DSN" --listen "127.0.0.1:${TEAM_PORT}" \
+    >"$ROOT/.cache/qa-team-server.log" 2>&1 &
+  TEAM_SRV_PID=$!
+  for _ in $(seq 1 50); do
+    if curl -sf "${TEAM_BASE}/v1/health" >/dev/null; then break; fi
+    sleep 0.1
+  done
+  $AB set viewport 1440 900 >/dev/null
+  $AB set media light no-preference >/dev/null
+  $AB open "${TEAM_BASE}/#/inbox" >/dev/null
+  $AB wait '[data-testid="signin-screen"]' >/dev/null
+  $AB wait '[data-testid="landing-preview"]' >/dev/null
+  $AB click '[data-testid="landing-step-desk"]' >/dev/null
+  $AB wait 120 >/dev/null
+  LANDING_DESK="$($AB eval "document.querySelector('[data-testid=\"landing-preview\"]')?.textContent?.includes('internal/webhook/client.go') || false")"
+  if [[ "$LANDING_DESK" != "true" ]]; then
+    echo "FAIL: landing preview desk tab did not render: $LANDING_DESK" >&2
+    exit 1
+  fi
+  $AB click '[data-testid="landing-step-proof"]' >/dev/null
+  $AB wait 100 >/dev/null
+  LANDING_PROOF="$($AB eval "document.querySelector('[data-testid=\"landing-preview\"]')?.textContent?.includes('Base commit') || false")"
+  if [[ "$LANDING_PROOF" != "true" ]]; then
+    echo "FAIL: landing preview proof tab did not render: $LANDING_PROOF" >&2
+    exit 1
+  fi
+  $AB click '[data-testid="landing-step-inbox"]' >/dev/null
+  $AB click '[data-testid="landing-theme-toggle"]' >/dev/null
+  $AB wait 100 >/dev/null
+  LANDING_DARK="$($AB eval "document.documentElement.classList.contains('dark')")"
+  if [[ "$LANDING_DARK" != "true" ]]; then
+    echo "FAIL: landing theme toggle did not switch to dark: $LANDING_DARK" >&2
+    exit 1
+  fi
+  $AB screenshot --full "$OUT_DIR/landing-dark.png"
+  check_axe landing-dark
+  $AB click '[data-testid="landing-theme-toggle"]' >/dev/null
+  $AB wait 100 >/dev/null
+  $AB click '[data-testid="signin-token-visibility"]' >/dev/null
+  LANDING_TOKEN_VISIBLE="$($AB eval "document.querySelector('[data-testid=\"signin-token-input\"]')?.type === 'text'")"
+  if [[ "$LANDING_TOKEN_VISIBLE" != "true" ]]; then
+    echo "FAIL: sign-in token visibility toggle did not reveal input: $LANDING_TOKEN_VISIBLE" >&2
+    exit 1
+  fi
+  $AB click '[data-testid="signin-token-visibility"]' >/dev/null
+  $AB screenshot --full "$OUT_DIR/landing-light.png"
+  check_axe landing-light
+  $AB set viewport 390 844 >/dev/null
+  $AB wait 140 >/dev/null
+  LANDING_OVERFLOW="$($AB eval "document.documentElement.scrollWidth <= window.innerWidth + 1")"
+  if [[ "$LANDING_OVERFLOW" != "true" ]]; then
+    echo "FAIL: landing page overflows at 390px: $LANDING_OVERFLOW" >&2
+    exit 1
+  fi
+  $AB screenshot --full "$OUT_DIR/landing-mobile.png"
+  $AB set viewport 1440 900 >/dev/null
+  $AB wait 100 >/dev/null
+  $AB focus '[data-testid="signin-token-input"]' >/dev/null
+  SIGNIN_FOCUS="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+  if [[ "$SIGNIN_FOCUS" != *"signin-token-input"* ]]; then
+    echo "FAIL: sign-in token input is not keyboard focused: $SIGNIN_FOCUS" >&2
+    exit 1
+  fi
+  $AB keyboard type "$TEAM_TOKEN" >/dev/null
+  $AB press Enter >/dev/null
+  $AB wait '[data-testid="caller-name"]' >/dev/null
+  CALLER_TEXT="$($AB eval "document.querySelector('[data-testid=\"caller-name\"]')?.textContent || ''")"
+  echo "team_caller_name: $CALLER_TEXT"
+  case "$CALLER_TEXT" in
+    *qa-reader*) ;;
+    *) echo "FAIL: signed-in caller name did not show qa-reader: $CALLER_TEXT" >&2; exit 1 ;;
+  esac
+  READER_NAV="$($AB eval "document.querySelectorAll('[data-testid=\"nav-installations\"], [data-testid=\"nav-setup\"], [data-testid=\"nav-workbench\"]').length")"
+  echo "team_read_only_nav_count: $READER_NAV"
+  if [[ "$READER_NAV" != "0" ]]; then
+    echo "FAIL: read-only principal saw restricted nav elements: $READER_NAV" >&2
+    exit 1
+  fi
+  $AB open "${TEAM_BASE}/#/desk/s_team" >/dev/null
+  $AB wait '[data-testid="review-desk"]' >/dev/null
+  $AB wait '[data-testid="read-only-badge"]' >/dev/null
+  READ_ONLY_BADGE="$($AB eval "document.querySelector('[data-testid=\"read-only-badge\"]')?.textContent || ''")"
+  READ_ONLY_ACTION_COUNT="$($AB eval "document.querySelectorAll('[data-testid=\"rerun-btn\"], [data-testid=\"publish-preview-btn\"]').length")"
+  echo "team_read_only_desk: $READ_ONLY_BADGE actions=$READ_ONLY_ACTION_COUNT"
+  case "$READ_ONLY_BADGE" in
+    *"Read-only access"*) ;;
+    *) echo "FAIL: read-only badge missing: $READ_ONLY_BADGE" >&2; exit 1 ;;
+  esac
+  if [[ "$READ_ONLY_ACTION_COUNT" != "0" ]]; then
+    echo "FAIL: read-only desk actions not hidden: $READ_ONLY_ACTION_COUNT" >&2
+    exit 1
+  fi
+  $AB screenshot --full "$OUT_DIR/team-read-only-desk.png"
+  "$ROOT/bin/diffotter" principal revoke qa-reader --dsn "$TEAM_DSN" >/dev/null
+  $AB open "${TEAM_BASE}/?revoked=1#/inbox" >/dev/null
+  $AB wait '[data-testid="signin-screen"]' >/dev/null
+  REVOKED_ERROR="$($AB eval "document.querySelector('[data-testid=\"signin-error\"]')?.textContent || ''")"
+  echo "team_revoked_error: $REVOKED_ERROR"
+  case "$REVOKED_ERROR" in
+    *revoked*) ;;
+    *) echo "FAIL: revoked session did not return to sign-in with a revoked message: $REVOKED_ERROR" >&2; exit 1 ;;
+  esac
+  # Operator sign-in still exposes the operator pages.
+  $AB focus '[data-testid="signin-token-input"]' >/dev/null
+  $AB keyboard type "qa-operator-token" >/dev/null
+  $AB press Enter >/dev/null
+  $AB wait '[data-testid="caller-name"]' >/dev/null
+  OP_CALLER="$($AB eval "document.querySelector('[data-testid=\"caller-name\"]')?.textContent || ''")"
+  OP_NAV="$($AB eval "document.querySelectorAll('[data-testid=\"nav-installations\"], [data-testid=\"nav-setup\"]').length")"
+  echo "team_operator_signed_in: $OP_CALLER nav=$OP_NAV"
+  case "$OP_CALLER" in
+    *operator*) ;;
+    *) echo "FAIL: operator sign-in name missing: $OP_CALLER" >&2; exit 1 ;;
+  esac
+  if [[ "$OP_NAV" != "2" ]]; then
+    echo "FAIL: operator pages hidden for operator: $OP_NAV" >&2
+    exit 1
+  fi
+  kill "$TEAM_SRV_PID" 2>/dev/null || true
+  TEAM_SRV_PID=""
+else
+  echo "team_mode_browser_flow: skipped (no local PostgreSQL binaries)"
+fi
 
 echo "=== CONSOLE ERRORS ==="
 $AB errors

@@ -17,6 +17,7 @@ import { plural } from "@/lib/verdict";
 interface PolicyPageProps {
   workspace: string;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
+  canOperate?: boolean;
 }
 
 const DEFAULT_POLICY_SAMPLE = JSON.stringify(
@@ -61,7 +62,7 @@ function threshold(failOn: string | undefined): string {
   return `Threshold: ${failOn ?? "not set"}.`;
 }
 
-export function PolicyPage({ workspace, onNotify }: PolicyPageProps): React.ReactElement {
+export function PolicyPage({ workspace, onNotify, canOperate = true }: PolicyPageProps): React.ReactElement {
   const [analyzers, setAnalyzers] = useState<AnalyzerInfo[]>([]);
   const [scopeFilter, setScopeFilter] = useState<string>("all");
   const [analyzerQuery, setAnalyzerQuery] = useState<string>("");
@@ -124,6 +125,7 @@ export function PolicyPage({ workspace, onNotify }: PolicyPageProps): React.Reac
   }
 
   async function setRuleStatus(ruleId: string, status: "approved" | "revoked") {
+    if (!canOperate) return;
     setUpdatingRule(ruleId);
     try {
       const updated = await api.updateLearnedRule(ruleId, { status, reviewedBy: "lead-reviewer" }, workspace);
@@ -336,11 +338,12 @@ export function PolicyPage({ workspace, onNotify }: PolicyPageProps): React.Reac
                         </p>
                         <p className="text-[13px] text-ink-subtle">
                           Suggested by {rule.proposedBy}
-                          {rule.reviewedBy ? `, ${rule.status} by ${rule.reviewedBy}` : ", waiting for approval"}
+                          {!rule.verified ? " (unverified)" : ""}
+                          {rule.reviewedBy ? `, ${rule.status} by ${rule.reviewedBy}${!rule.verified ? " (unverified)" : ""}` : ", waiting for approval"}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        {rule.status !== "approved" ? (
+                        {canOperate && rule.status !== "approved" ? (
                           <Button
                             size="sm"
                             disabled={updatingRule === rule.id}
@@ -350,7 +353,7 @@ export function PolicyPage({ workspace, onNotify }: PolicyPageProps): React.Reac
                             Approve
                           </Button>
                         ) : null}
-                        {rule.status !== "revoked" ? (
+                        {canOperate && rule.status !== "revoked" ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -360,6 +363,7 @@ export function PolicyPage({ workspace, onNotify }: PolicyPageProps): React.Reac
                             Revoke
                           </Button>
                         ) : null}
+                        {!canOperate ? <span className="text-xs text-ink-subtle">Read-only</span> : null}
                       </div>
                     </li>
                   ))}
@@ -395,7 +399,11 @@ export function PolicyPage({ workspace, onNotify }: PolicyPageProps): React.Reac
               ]}
             />
           </div>
-          <ul className="max-h-[calc(100dvh-280px)] min-h-64 divide-y divide-line overflow-y-auto">
+          <ul
+            tabIndex={0}
+            aria-label="Built-in checks"
+            className="max-h-[calc(100dvh-280px)] min-h-64 divide-y divide-line overflow-y-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
+          >
             {visibleAnalyzers.length === 0 ? (
               <li className="px-4 py-8 text-center text-sm text-ink-muted">No check matches.</li>
             ) : null}

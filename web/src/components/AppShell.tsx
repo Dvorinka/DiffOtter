@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Code2,
@@ -17,7 +17,7 @@ import {
   SlidersHorizontal,
   Sun,
 } from "lucide-react";
-import type { PullRequestRevision, Repository, ServerMeta } from "@/api/client";
+import type { MeResponse, PullRequestRevision, Repository, ServerMeta } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,9 +27,10 @@ import {
   DialogTitle,
   SheetContent,
 } from "@/components/ui/dialog";
-import { SelectField } from "@/components/ui/primitives";
+import { Input, SelectField } from "@/components/ui/primitives";
 import { Segmented } from "@/components/Page";
 import { BrandLogo } from "@/components/StatusBadges";
+import { validateEditorTemplate, type EditorPreset } from "@/lib/editorLinks";
 import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
@@ -39,6 +40,7 @@ interface AppShellProps {
   route: RouteKey;
   onNavigate: (route: RouteKey) => void;
   meta: ServerMeta | null;
+  caller?: MeResponse | null;
   repositories: Repository[];
   revisions?: PullRequestRevision[];
   onOpenRevision?: (rev: PullRequestRevision) => void;
@@ -68,7 +70,6 @@ const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ cla
 ];
 
 /** Four pages fit a phone's tab bar. The rest sit behind More. */
-const TABS = NAV.slice(0, 4);
 const MORE = [
   { key: "installations", label: "Installations", icon: Server, about: "What DiffOtter may read, and whether it still can" },
   { key: "pilot", label: "Pilot lab", icon: FlaskConical, about: "Compare two review engines on the same patches" },
@@ -103,6 +104,7 @@ export function AppShell({
   route,
   onNavigate,
   meta,
+  caller,
   repositories,
   revisions = [],
   onOpenRevision,
@@ -123,12 +125,28 @@ export function AppShell({
   const [moreOpen, setMoreOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefs, updatePrefs, resetPrefs] = useDisplayPrefs();
+  const editorTemplateError =
+    prefs.editor.preset === "custom" && prefs.editor.customTemplate.trim() !== ""
+      ? (validateEditorTemplate(prefs.editor.customTemplate).error ?? null)
+      : null;
   const prefsRef = React.useRef<HTMLDivElement>(null);
   const [railOpen, setRailOpen] = useState(readRailOpen);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
   const [cmdIdx, setCmdIdx] = useState(0);
+  const canSee = useCallback(
+    (key: RouteKey): boolean => {
+      if (!caller) return true;
+      if (key === "installations" || key === "setup") return caller.operator && caller.capability === "operate";
+      if (key === "workbench") return caller.capability !== "read";
+      return true;
+    },
+    [caller],
+  );
+  const visibleNav = useMemo(() => NAV.filter((item) => canSee(item.key)), [canSee]);
+  const visibleTabs = useMemo(() => visibleNav.slice(0, 4), [visibleNav]);
+  const visibleMore = useMemo(() => MORE.filter((item) => canSee(item.key)), [canSee]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -193,7 +211,7 @@ export function AppShell({
         </button>
 
         <nav className="flex w-full flex-col gap-1" aria-label="Primary">
-          {NAV.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = route === item.key || (route === "desk" && item.key === "inbox");
             const count = item.key === "inbox" ? attentionCount : 0;
@@ -278,7 +296,7 @@ export function AppShell({
 
   const cmdActions = useMemo(() => {
     const list = [
-      ...NAV.map((i) => ({
+      ...visibleNav.map((i) => ({
         label: `Go to ${i.label}`,
         hint: "Page",
         action: () => onNavigate(i.key),
@@ -308,7 +326,7 @@ export function AppShell({
     ];
     const q = cmdQuery.trim().toLowerCase();
     return q ? list.filter((a) => a.label.toLowerCase().includes(q) || a.hint.toLowerCase().includes(q)) : list;
-  }, [cmdQuery, dark, onNavigate, onOpenRevision, onSelectRepo, onToggleTheme, repositories, revisions]);
+  }, [cmdQuery, dark, onNavigate, onOpenRevision, onSelectRepo, onToggleTheme, repositories, revisions, visibleNav]);
 
   const safeCmdIdx = Math.min(cmdIdx, Math.max(0, cmdActions.length - 1));
 
@@ -536,6 +554,48 @@ export function AppShell({
                         ]}
                       />
                     </div>
+                    <div className="flex flex-col gap-2 border-t border-line pt-3">
+                      <span className="text-ink-muted">Open in editor</span>
+                      <Segmented
+                        className="w-full"
+                        label="Editor link preset"
+                        value={prefs.editor.preset}
+                        onChange={(v) => updatePrefs({ editor: { ...prefs.editor, preset: v as EditorPreset } })}
+                        options={[
+                          { value: "vscode", label: "VS Code", testId: "prefs-editor-vscode" },
+                          { value: "jetbrains", label: "JetBrains", testId: "prefs-editor-jetbrains" },
+                          { value: "custom", label: "Custom", testId: "prefs-editor-custom" },
+                        ]}
+                      />
+                      {prefs.editor.preset === "custom" ? (
+                        <div className="flex flex-col gap-1">
+                          <Input
+                            data-testid="prefs-editor-template-input"
+                            aria-label="Custom editor URL template"
+                            value={prefs.editor.customTemplate}
+                            onChange={(e) =>
+                              updatePrefs({ editor: { ...prefs.editor, customTemplate: e.target.value } })
+                            }
+                            placeholder="vscode://file{path}:{line}:{column}"
+                            className="h-8 w-full rounded-md border border-line-strong bg-surface px-2 font-mono text-[12px] text-ink"
+                          />
+                          <p className="text-[11px] leading-snug text-ink-subtle">
+                            Placeholders: {"{path}"} absolute file path, {"{relPath}"} repository-relative path,{" "}
+                            {"{root}"} checkout root, {"{line}"} and {"{column}"}. Schemes: vscode, jetbrains, http,
+                            https. Invalid templates fall back to VS Code links.
+                          </p>
+                          {editorTemplateError ? (
+                            <p
+                              role="alert"
+                              data-testid="prefs-editor-template-error"
+                              className="text-[11px] leading-snug text-danger"
+                            >
+                              {editorTemplateError}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               ) : null}
@@ -552,6 +612,16 @@ export function AppShell({
             >
               {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
+            {caller ? (
+              <span
+                data-testid="caller-name"
+                title={caller.teamMode ? `Verified ${caller.capability} principal` : "Operator"}
+                className="hidden max-w-[140px] truncate text-[13px] font-medium text-ink-muted sm:inline"
+              >
+                {caller.name}
+                {caller.teamMode ? <span className="ml-1 font-normal text-ink-subtle">({caller.capability})</span> : null}
+              </span>
+            ) : null}
             {onSignOut ? (
               <Button variant="ghost" size="sm" data-testid="signout-btn" onClick={onSignOut}>
                 Sign out
@@ -573,7 +643,7 @@ export function AppShell({
             aria-label="Primary"
             className="grid shrink-0 grid-cols-5 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 md:hidden"
           >
-            {TABS.map((item) => {
+            {visibleTabs.map((item) => {
               const Icon = item.icon;
               const active = route === item.key;
               const count = item.key === "inbox" ? attentionCount : 0;
@@ -603,9 +673,9 @@ export function AppShell({
               type="button"
               data-testid="tab-more"
               onClick={() => setMoreOpen(true)}
-              className={cn(TAB, MORE.some((m) => m.key === route) ? "text-ink" : "text-ink-subtle")}
+              className={cn(TAB, visibleMore.some((m) => m.key === route) ? "text-ink" : "text-ink-subtle")}
             >
-              <span className={cn("rounded-full px-3.5 py-1", MORE.some((m) => m.key === route) && "bg-surface-hover")}>
+              <span className={cn("rounded-full px-3.5 py-1", visibleMore.some((m) => m.key === route) && "bg-surface-hover")}>
                 <Ellipsis className="size-5" />
               </span>
               More
@@ -621,7 +691,7 @@ export function AppShell({
             <DialogDescription className="sr-only">Other pages and settings</DialogDescription>
           </DialogHeader>
           <ul className="flex flex-col">
-            {MORE.map((item) => {
+            {visibleMore.map((item) => {
               const Icon = item.icon;
               return (
                 <li key={item.key}>

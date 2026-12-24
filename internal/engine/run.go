@@ -17,6 +17,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+	"github.com/Dvorinka/DiffOtter/internal/suggest"
 )
 
 const (
@@ -39,11 +40,23 @@ type IssueContextItem struct {
 	BodyExcerpt string
 }
 
+// RelatedContextItem is one bounded file fetched from a related repository
+// in the same workspace and installation under an opt-in policy. It is
+// untrusted data: the provider prompt wraps it in explicit delimiters and it
+// is never persisted as raw source.
+type RelatedContextItem struct {
+	Repository string
+	Path       string
+	Content    []byte
+	Digest     string
+}
+
 // Request is the bounded input passed to an explicit review provider.
 type Request struct {
-	Snapshot     snapshot.Ref
-	Patch        []byte
-	IssueContext []IssueContextItem
+	Snapshot       snapshot.Ref
+	Patch          []byte
+	IssueContext   []IssueContextItem
+	RelatedContext []RelatedContextItem
 }
 
 // Candidate is one provider finding before DiffOtter validates and anchors it.
@@ -81,6 +94,11 @@ type Options struct {
 	// IssueContext optionally attaches bounded same-repo issue metadata for
 	// provider runs. It is excluded from RunID derivation when empty.
 	IssueContext []IssueContextItem
+	// RelatedContext optionally attaches bounded files fetched from related
+	// repositories under an opt-in policy. Like IssueContext it is excluded
+	// from RunID derivation and only reaches a provider prompt under
+	// explicit untrusted delimiters.
+	RelatedContext []RelatedContextItem
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -192,9 +210,10 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 			reasons = appendReason(reasons, issue)
 		} else {
 			response, err := opts.Provider.Review(ctx, Request{
-				Snapshot:     snap.Ref(),
-				Patch:        snap.Patch,
-				IssueContext: opts.IssueContext,
+				Snapshot:       snap.Ref(),
+				Patch:          snap.Patch,
+				IssueContext:   opts.IssueContext,
+				RelatedContext: opts.RelatedContext,
 			})
 			if err != nil {
 				return failedResult(r, fmt.Sprintf("provider review failed: %s", err))
@@ -262,6 +281,9 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	}
 
 	sortFindings(r.Findings)
+	if opts.Policy != nil && opts.Policy.Suggestions != nil && opts.Policy.Suggestions.Enabled {
+		r.Findings = suggest.Generate(r.Findings, parsed)
+	}
 	r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
 	if len(reasons) > 0 {
 		r.State = review.StateIncomplete

@@ -322,8 +322,8 @@ func (s *Server) handleGetRepository(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("repository %s/%s not found", owner, name), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	writeJSON(w, http.StatusOK, toAPIRepository(repo))
@@ -346,8 +346,8 @@ func (s *Server) handleListPullRevisions(w http.ResponseWriter, r *http.Request)
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("repository %s/%s not found", owner, name), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	stateFilter := r.URL.Query().Get("state")
@@ -483,8 +483,8 @@ func (s *Server) handleGetPullRevision(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("repository %s/%s not found", owner, name), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	snaps, err := s.listSnapshotsMeta(r.Context(), repo.ID)
@@ -538,8 +538,8 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to snapshot %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("snapshot %q not found", idStr), fmt.Sprintf("caller lacks access to snapshot %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	out, err := snapshotToOutput(r.Context(), s.store, snap)
@@ -575,8 +575,8 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to snapshot %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("snapshot %q not found", idStr), fmt.Sprintf("caller lacks access to snapshot %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	runs, err := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
@@ -633,8 +633,8 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to run %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("run %q not found", idStr), fmt.Sprintf("caller lacks access to run %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	runOut, err := runToOutput(r.Context(), s.store, run)
@@ -679,8 +679,8 @@ func (s *Server) handleListFindings(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to run %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("run %q not found", idStr), fmt.Sprintf("caller lacks access to run %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	severityFilter := r.URL.Query().Get("severity")
@@ -767,8 +767,8 @@ func (s *Server) handleGetFinding(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to finding %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("finding %q not found", idStr), fmt.Sprintf("caller lacks access to finding %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	writeJSON(w, http.StatusOK, toAPIFinding(f))
@@ -1001,6 +1001,17 @@ func toAPIFinding(f *store.Finding) *Finding {
 			EndLine:   e.EndLine,
 		})
 	}
+	for _, s := range f.Suggestions {
+		out.Suggestions = append(out.Suggestions, Suggestion{
+			Title:     s.Title,
+			Summary:   s.Summary,
+			Path:      s.Path,
+			Side:      Side(s.Side),
+			StartLine: s.StartLine,
+			EndLine:   s.EndLine,
+			Diff:      s.Diff,
+		})
+	}
 	return out
 }
 
@@ -1129,6 +1140,9 @@ func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, prob)
 		return
 	}
+	event := s.newAuditEvent(r, "settings.setup.update", "settings", "operator-config", store.AuditOutcomeFailure)
+	event.Detail["interface"] = "http"
+	defer func() { s.recordAudit(r, event) }()
 	defer func() { _ = r.Body.Close() }()
 	var payload SetupConfigUpdateRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
@@ -1199,11 +1213,14 @@ func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
 	s.meta.ShadowOnly = !eff.PublishEnabled
 	s.meta.AutoPublishMode = eff.AutoPublishMode
 	s.meta.FallbackModels = append([]string(nil), eff.FallbackModels...)
-	if nextGH != nil {
-		s.github = nextGH
+	if nextGH == nil {
+		s.forge = nil
+	} else {
+		s.forge = nextGH
 	}
 	s.metaMu.Unlock()
 
+	event.Outcome = store.AuditOutcomeSuccess
 	writeJSON(w, http.StatusOK, setupVerifyResponse{
 		Healthy: true,
 		Checks:  []setupCheck{{Name: "config", Status: "ok", Detail: fmt.Sprintf("saved to %s (0600)", filepath.Base(path))}},
@@ -1292,6 +1309,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 				} else {
 					req.Header.Set("Authorization", "Bearer "+jwt)
 					req.Header.Set("Accept", "application/vnd.github+json")
+					req.Header.Set("X-GitHub-Api-Version", github.APIVersion)
 					resp, err := client.Do(req)
 					if err != nil {
 						add("github-app", "fail", fmt.Sprintf("GET /app: %v", err))
@@ -1312,6 +1330,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 									} else {
 										req2.Header.Set("Authorization", "Bearer "+tok)
 										req2.Header.Set("Accept", "application/vnd.github+json")
+										req2.Header.Set("X-GitHub-Api-Version", github.APIVersion)
 										resp2, err := client.Do(req2)
 										if err != nil {
 											add("github-installation", "fail", fmt.Sprintf("GET /installation/repositories: %v", err))

@@ -1,0 +1,92 @@
+# Migration Job: applies embedded Postgres migrations before the API,
+# webhook and worker deployments start. Run this Job first (or as an init
+# container / ArgoCD PreSync hook). It is idempotent: re-running applies
+# zero pending migrations on an up-to-date database.
+#
+#   kubectl -n diffotter apply -f migrate-job.yaml
+#   kubectl -n diffotter wait --for=condition=complete job/diffotter-migrate --timeout=120s
+#
+# For upgrades, delete and re-create the Job:
+#   kubectl -n diffotter delete job diffotter-migrate --ignore-not-found
+#   kubectl -n diffotter apply -f migrate-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: diffotter-migrate
+  namespace: diffotter
+  labels:
+    app.kubernetes.io/name: diffotter
+    app.kubernetes.io/component: migrate
+    app.kubernetes.io/part-of: diffotter
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: diffotter
+        app.kubernetes.io/component: migrate
+        app.kubernetes.io/part-of: diffotter
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/dvorinka/diffotter:v1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["diffotter", "migrate"]
+          env:
+            - name: POSTGRES_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: diffotter-config
+                  key: POSTGRES_HOST
+            - name: POSTGRES_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: diffotter-config
+                  key: POSTGRES_PORT
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: diffotter-config
+                  key: POSTGRES_USER
+            - name: POSTGRES_DBNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: diffotter-config
+                  key: POSTGRES_DBNAME
+            - name: POSTGRES_SSLMODE
+              valueFrom:
+                configMapKeyRef:
+                  name: diffotter-config
+                  key: POSTGRES_SSLMODE
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: diffotter-secrets
+                  key: postgres-password
+            - name: DIFFOTTER_DSN
+              value: "host=$(POSTGRES_HOST) port=$(POSTGRES_PORT) user=$(POSTGRES_USER) password=$(POSTGRES_PASSWORD) dbname=$(POSTGRES_DBNAME) sslmode=$(POSTGRES_SSLMODE)"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

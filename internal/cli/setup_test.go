@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
+	"github.com/Dvorinka/DiffOtter/internal/github"
 )
 
 func isolateConfigFile(t *testing.T) string {
@@ -161,5 +162,123 @@ func TestSetupFailsProviderKeyRule(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"name":"provider","status":"fail"`) {
 		t.Fatalf("provider check not failed: %s", out.String())
+	}
+}
+
+// setup with a GHES-style base URL containing /api/v3 must keep the API path
+// for GET /app, installation token exchange and repository read.
+func TestSetupVerifiesGHESBasePath(t *testing.T) {
+	isolateConfigFile(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(t.TempDir(), "app.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	if err := os.WriteFile(keyFile, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var appCalls, tokenCalls, repoCalls int
+	mux := http.NewServeMux()
+	check := func(w http.ResponseWriter, r *http.Request, wantAuthPrefix string) bool {
+		if !strings.HasPrefix(r.URL.Path, "/api/v3/") {
+			t.Errorf("request escaped GHES base path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return false
+		}
+		if r.Header.Get("X-GitHub-Api-Version") != github.APIVersion {
+			t.Errorf("%s API version = %q, want %q", r.URL.Path, r.Header.Get("X-GitHub-Api-Version"), github.APIVersion)
+			w.WriteHeader(http.StatusBadRequest)
+			return false
+		}
+		if !strings.HasPrefix(r.Header.Get("Authorization"), wantAuthPrefix) {
+			t.Errorf("%s Authorization = %q", r.URL.Path, r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusUnauthorized)
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("GET /api/v3/app", func(w http.ResponseWriter, r *http.Request) {
+		appCalls++
+		if !check(w, r, "Bearer ") {
+			return
+		}
+		_, _ = w.Write([]byte(`{"name":"GHES Shadow Reviewer","slug":"ghes-shadow"}`))
+	})
+	mux.HandleFunc("POST /api/v3/app/installations/123/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		tokenCalls++
+		if !check(w, r, "Bearer ") {
+			return
+		}
+		_, _ = w.Write([]byte(`{"token":"ghes-installation-token","expires_at":"2099-01-01T00:00:00Z"}`))
+	})
+	mux.HandleFunc("GET /api/v3/installation/repositories", func(w http.ResponseWriter, r *http.Request) {
+		repoCalls++
+		if !check(w, r, "Bearer ghes-installation-token") {
+			return
+		}
+		if r.URL.Query().Get("per_page") != "1" {
+			t.Errorf("per_page = %q, want 1", r.URL.Query().Get("per_page"))
+		}
+		_, _ = w.Write([]byte(`{"total_count":1,"repositories":[{"id":7}]}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected GHES setup request: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL+"/api/v3")
+	t.Setenv("DIFFOTTER_GITHUB_APP_ID", "123456")
+	t.Setenv("DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE", keyFile)
+	t.Setenv("DIFFOTTER_GITHUB_WEBHOOK_SECRET", "wh-secret-never-print")
+	t.Setenv("DIFFOTTER_API_TOKEN", "api-token-never-print")
+	t.Setenv("DIFFOTTER_PROVIDER_URL", "http://127.0.0.1:11434/v1/chat/completions")
+	t.Setenv("DIFFOTTER_PROVIDER_MODEL", "qwen2.5-coder:32b")
+	t.Setenv("DIFFOTTER_PROVIDER_FALLBACK_MODELS", "")
+	t.Setenv("DIFFOTTER_PROVIDER_DSN", "")
+	t.Setenv("DIFFOTTER_DSN", "")
+
+	var out, errOut strings.Builder
+	code := runSetup([]string{"--format", "json", "--github-installation-id", "123"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("setup code=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	body := out.String()
+	for _, want := range []string{
+		`"name":"github-app","status":"ok"`,
+		`"name":"github-installation","status":"ok"`,
+		"GHES Shadow Reviewer",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("setup output missing %q: %s", want, body)
+		}
+	}
+	if appCalls != 1 || tokenCalls != 1 || repoCalls != 1 {
+		t.Fatalf("GHES setup calls app=%d token=%d repos=%d, want 1 each", appCalls, tokenCalls, repoCalls)
+	}
+}
+
+func TestGitHubClientFromConfigValidatesAPIBaseURL(t *testing.T) {
+	for _, bad := range []string{
+		"https://169.254.169.254/api/v3",
+		"https://metadata.google.internal/api/v3",
+		"http://ghes.example.test/api/v3",
+	} {
+		t.Run(bad, func(t *testing.T) {
+			if _, err := githubClientFromConfig(configstore.Config{GitHubAPIBaseURL: bad}, 1024); err == nil {
+				t.Fatalf("githubClientFromConfig(%q) unexpectedly succeeded", bad)
+			}
+		})
+	}
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "tok")
+	client, err := githubClientFromConfig(configstore.Config{GitHubAPIBaseURL: "https://ghes.example.test/api/v3/"}, 2048)
+	if err != nil || client == nil {
+		t.Fatalf("githubClientFromConfig(valid GHES) = (%v, %v)", client, err)
+	}
+	if client.BaseURL != "https://ghes.example.test/api/v3/" || client.MaxPatchBytes != 2048 {
+		t.Fatalf("unexpected client: %+v", client)
 	}
 }

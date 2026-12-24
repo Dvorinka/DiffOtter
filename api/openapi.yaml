@@ -534,6 +534,75 @@ paths:
               schema:
                 $ref: '#/components/schemas/ServerMeta'
 
+  /v1/auth/oidc/login:
+    get:
+      summary: Start the OpenID Connect authorization code flow with PKCE
+      tags: [auth]
+      security: []
+      description: Redirects to the configured identity provider. Only available when OIDC single sign-on is configured (team mode).
+      responses:
+        '302':
+          description: Redirect to the identity provider authorization endpoint
+        '404':
+          description: Single sign-on is not configured
+
+  /v1/auth/oidc/callback:
+    get:
+      summary: Complete the OpenID Connect authorization code flow
+      tags: [auth]
+      security: []
+      description: Validates state, nonce, and PKCE verifier, exchanges the authorization code, verifies the ID token, maps the (issuer, subject) pair to an existing principal, and sets the session and CSRF cookies.
+      parameters:
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the application root with session cookie set
+        '401':
+          description: Invalid state, token validation failure, or replayed state
+        '403':
+          description: No principal linked to this identity, or principal is revoked
+        '404':
+          description: Single sign-on is not configured
+
+  /v1/auth/oidc/logout:
+    post:
+      summary: Clear the SSO session and CSRF cookies
+      tags: [auth]
+      security: []
+      description: Clears the session cookie. Requires the double-submit CSRF token (X-CSRF-Token header matching the diffotter_csrf cookie) when a session cookie is present.
+      responses:
+        '204':
+          description: Session cleared
+        '403':
+          description: Missing or mismatched CSRF token
+
+  /v1/me:
+    get:
+      summary: Get the authenticated caller's verified name and highest capability
+      tags: [workspace]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Caller identity and capability
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /v1/repos:
     get:
       summary: List repositories in a workspace
@@ -820,6 +889,123 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkspaceDigest'
 
+  /v1/workspace/retention:
+    get:
+      summary: Show one workspace's effective retention setting
+      tags: [workspace]
+      description: |
+        Operate-capability route scoped to workspace membership. Returns the
+        workspace's own retention_days when set, otherwise the inherited
+        30-day global default.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: Workspace retention setting
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceRetentionResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Set or clear one workspace's retention window
+      tags: [workspace]
+      description: |
+        Operate-capability route scoped to workspace membership. Sets
+        retention_days (1..3650) or clears it with null so the workspace
+        inherits the global default. Recorded in the audit log as
+        settings.workspace.retention.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceRetentionRequest'
+      responses:
+        '200':
+          description: Updated workspace retention setting
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceRetentionResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/usage:
+    get:
+      summary: Export recorded run usage and cost grouped by repository, provider and UTC day
+      tags: [workspace]
+      description: |
+        Sums recorded run usage over an inclusive UTC window. Rows are grouped
+        by repository, provider and UTC day and sorted by day, repository,
+        provider. Unknown usage or cost is counted in its own
+        unknownUsageRuns/unknownCostRuns columns and is never added to the
+        known token or cost sums.
+
+        `from` and `to` each accept an RFC3339 timestamp or a YYYY-MM-DD date
+        and are inclusive. A date-only `from` means 00:00:00Z that day; a
+        date-only `to` means 23:59:59.999999999Z that day, so the whole UTC
+        day is included. When `to` is omitted it defaults to the end of the
+        current UTC day; when `from` is omitted it defaults to 00:00:00Z on
+        the UTC day 29 days before the `to` day (a 30-day window). Invalid or
+        reversed ranges are rejected with 400.
+
+        `format` defaults to `json`. The `csv` response uses CRLF line
+        endings, includes a header row and a final TOTAL row, and neutralises
+        formula injection in every text cell by prefixing a single quote when
+        the cell starts with `=`, `+`, `-`, `@`, a tab or a carriage return.
+
+        Requires a workspace-wide read membership in team mode;
+        repository-scoped memberships are denied.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive range start, RFC3339 timestamp or YYYY-MM-DD date (UTC).
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive range end, RFC3339 timestamp or YYYY-MM-DD date (UTC).
+        - in: query
+          name: format
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+          description: Response format, json (default) or csv.
+      responses:
+        '200':
+          description: Usage export
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageExport'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /v1/policy/explain:
     post:
       summary: Explain merged policy precedence across operator/workspace/repo/CLI layers
@@ -961,8 +1147,17 @@ paths:
 
   /v1/runs/{runId}/export:
     get:
-      summary: Export a stored review run as SARIF 2.1.0, Markdown, JSON, or Agent prompt
+      summary: Export a stored review run as SARIF 2.1.0, Markdown, JSON, Agent prompt, or supervised handoff bundle
       tags: [runs]
+      description: |
+        The `handoff` format bundles only human-accepted findings, the exact
+        base/head SHAs, repository identity, snapshot/run/policy identity,
+        evidence anchors, and the remediation brief into a deterministic JSON
+        document with a SHA-256 integrity digest over the payload. It refuses
+        runs that are not completed, snapshots that are incomplete or lack an
+        exact head, and runs with no accepted findings (400/409). The bundle is
+        bounded (256 KiB, 100 findings) and contains no raw unrelated source,
+        secrets, or tokens. DiffOtter never runs an agent or applies a patch.
       parameters:
         - $ref: '#/components/parameters/WorkspaceID'
         - in: path
@@ -974,7 +1169,7 @@ paths:
           name: format
           schema:
             type: string
-            enum: [sarif, markdown, json, prompt]
+            enum: [sarif, markdown, json, prompt, handoff]
             default: sarif
       responses:
         '200':
@@ -988,11 +1183,17 @@ paths:
                 type: string
             application/json:
               schema:
-                type: object
+                oneOf:
+                  - type: object
+                  - $ref: '#/components/schemas/HandoffBundle'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /v1/health:
     get:
@@ -1233,7 +1434,13 @@ paths:
               $ref: '#/components/schemas/PublishRunRequest'
       responses:
         '201':
-          description: Published and recorded intent
+          description: Published (or already published) and recorded intent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishIntent'
+        '202':
+          description: Publication ownership is held elsewhere or the write outcome is unknown; stored intent returned for recovery
           content:
             application/json:
               schema:
@@ -1244,6 +1451,85 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+
+  /v1/audit-events:
+    get:
+      summary: List append-only operational audit events
+      tags: [workspace]
+      description: |
+        Returns one descending keyset page of sanitized audit history. Only the
+        instance operator can use this route in team mode; workspace-scoped
+        operate principals receive 403. Single-operator mode treats the shared
+        API token as the operator credential. Events never intentionally contain
+        secrets, tokens, cookies, source, patches, request bodies or DSNs.
+
+        Filters are exact except from/to, which are inclusive RFC3339 timestamps
+        or UTC dates. The default limit is 100 and the maximum is 100. When
+        truncated is true, pass nextBefore as before to retrieve the next page.
+      parameters:
+        - $ref: '#/components/parameters/AuditWorkspace'
+        - $ref: '#/components/parameters/AuditPrincipal'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditOutcome'
+        - $ref: '#/components/parameters/AuditTargetType'
+        - $ref: '#/components/parameters/AuditTargetID'
+        - $ref: '#/components/parameters/AuditFrom'
+        - $ref: '#/components/parameters/AuditTo'
+        - $ref: '#/components/parameters/AuditBefore'
+        - $ref: '#/components/parameters/AuditListLimit'
+      responses:
+        '200':
+          description: Bounded audit event page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/audit-events/export:
+    get:
+      summary: Export a bounded JSON page of append-only audit events
+      tags: [workspace]
+      description: |
+        Exports sanitized audit history as a JSON attachment. The maximum page
+        size is 5,000 events. This is a bounded export, not an unbounded dump:
+        truncated is explicit and nextBefore continues the export. Exporting is
+        itself recorded as an export.audit event after a successful response.
+        Only the instance operator can use this route in team mode.
+      parameters:
+        - $ref: '#/components/parameters/AuditWorkspace'
+        - $ref: '#/components/parameters/AuditPrincipal'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditOutcome'
+        - $ref: '#/components/parameters/AuditTargetType'
+        - $ref: '#/components/parameters/AuditTargetID'
+        - $ref: '#/components/parameters/AuditFrom'
+        - $ref: '#/components/parameters/AuditTo'
+        - $ref: '#/components/parameters/AuditBefore'
+        - $ref: '#/components/parameters/AuditExportLimit'
+        - $ref: '#/components/parameters/AuditFormat'
+      responses:
+        '200':
+          description: Bounded JSON audit export
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
 components:
   securitySchemes:
@@ -1294,6 +1580,96 @@ components:
       schema:
         type: string
       description: 'Cursor: return items created strictly before this ID'
+
+    AuditWorkspace:
+      in: query
+      name: workspace
+      schema:
+        type: string
+        maxLength: 128
+      description: Exact workspace ID snapshot to filter.
+    AuditPrincipal:
+      in: query
+      name: principal
+      schema:
+        type: string
+        maxLength: 128
+      description: Exact principal ID snapshot to filter.
+    AuditAction:
+      in: query
+      name: action
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^[a-z][a-z0-9_.-]{0,63}$'
+      description: Exact action name, for example auth.oidc.login or export.run.
+    AuditOutcome:
+      in: query
+      name: outcome
+      schema:
+        type: string
+        enum: [allow, deny, success, failure]
+      description: Exact authorization or operation outcome.
+    AuditTargetType:
+      in: query
+      name: targetType
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^[a-z][a-z0-9_.-]{0,63}$'
+      description: Exact target type, for example repository, run or session.
+    AuditTargetID:
+      in: query
+      name: targetId
+      schema:
+        type: string
+        maxLength: 256
+      description: Exact target identifier snapshot.
+    AuditFrom:
+      in: query
+      name: from
+      schema:
+        type: string
+      description: Inclusive start as RFC3339 or YYYY-MM-DD (start of UTC day).
+    AuditTo:
+      in: query
+      name: to
+      schema:
+        type: string
+      description: Inclusive end as RFC3339 or YYYY-MM-DD (end of UTC day).
+    AuditBefore:
+      in: query
+      name: before
+      schema:
+        type: string
+        maxLength: 128
+      description: Keyset cursor returned as nextBefore by an earlier page.
+    AuditListLimit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 100
+      description: Maximum events in this list page.
+    AuditExportLimit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 5000
+        default: 5000
+      description: Maximum events in this bounded export page.
+    AuditFormat:
+      in: query
+      name: format
+      schema:
+        type: string
+        enum: [json]
+        default: json
+      description: Export format. Only JSON is supported.
 
   responses:
     Unauthorized:
@@ -1733,6 +2109,34 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SkippedFile'
+        relatedFiles:
+          type: array
+          description: "Cross-repository context files requested by policy: what was fetched (bytes, digest) or why it was skipped. Raw source is never persisted."
+          items:
+            $ref: '#/components/schemas/RelatedFileRecord'
+
+    RelatedFileRecord:
+      type: object
+      required: [repository, path, status]
+      properties:
+        repository:
+          type: string
+          example: octo/shared-lib
+        path:
+          type: string
+          example: README.md
+        status:
+          type: string
+          enum: [fetched, skipped]
+        bytes:
+          type: integer
+          example: 1204
+        digest:
+          type: string
+          example: "sha256:abc123..."
+        reason:
+          type: string
+          example: repository_not_in_scope
 
     SkippedFile:
       type: object
@@ -1768,6 +2172,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Evidence'
+        suggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Suggestion'
         suppressed:
           type: boolean
           example: false
@@ -1789,6 +2197,46 @@ components:
           type: string
           format: date-time
           example: '2026-12-21T14:00:00Z'
+
+    Suggestion:
+      type: object
+      required: [title, summary, path, side, startLine, endLine, diff]
+      description: >-
+        One deterministic, line-anchored fix suggestion. It is data for a human
+        to copy and apply manually; DiffOtter never applies, commits, or pushes
+        it. The diff is a single unified diff hunk with ---/+++ headers that
+        transforms the captured head file inside the visible changed-line range
+        of the reviewed patch.
+      properties:
+        title:
+          type: string
+          example: Remove debugger statement
+        summary:
+          type: string
+          example: Delete the leftover debugger breakpoint line.
+        path:
+          type: string
+          example: internal/cache/store.go
+        side:
+          type: string
+          enum: [new]
+        startLine:
+          type: integer
+          minimum: 1
+          example: 14
+        endLine:
+          type: integer
+          minimum: 1
+          example: 14
+        diff:
+          type: string
+          description: Single unified diff hunk with ---/+++ headers.
+          example: |
+            --- a/internal/cache/store.go
+            +++ b/internal/cache/store.go
+            @@ -14,1 +14,1 @@
+            -\tdebugger;
+
 
     Evidence:
       type: object
@@ -1868,6 +2316,15 @@ components:
           enum: [working_tree, staged, base]
         localBaseRef:
           type: string
+        localRoot:
+          type: string
+          description: Absolute checkout root for editor links. Present only in local mode and only on loopback requests; never returned in demo, postgres or team responses.
+        oidcEnabled:
+          type: boolean
+          description: True when OpenID Connect single sign-on is configured for this instance.
+        oidcLoginUrl:
+          type: string
+          description: Relative URL to start the OIDC login flow. Present only when oidcEnabled is true.
         repoName:
           type: string
 
@@ -1967,9 +2424,23 @@ components:
         expectedVersion:
           type: integer
 
+    MeResponse:
+      type: object
+      required: [name, capability, operator, teamMode]
+      properties:
+        name:
+          type: string
+        capability:
+          type: string
+          enum: [read, review, operate]
+        operator:
+          type: boolean
+        teamMode:
+          type: boolean
+
     FindingAudit:
       type: object
-      required: [id, findingId, actor, previousDisposition, newDisposition, createdAt]
+      required: [id, findingId, actor, verified, previousDisposition, newDisposition, createdAt]
       properties:
         id:
           type: string
@@ -1977,6 +2448,8 @@ components:
           type: string
         actor:
           type: string
+        verified:
+          type: boolean
         previousDisposition:
           type: string
         newDisposition:
@@ -2000,7 +2473,7 @@ components:
 
     FileReview:
       type: object
-      required: [id, snapshotId, path, reviewed, reviewer, reviewedAt]
+      required: [id, snapshotId, path, reviewed, reviewer, verified, reviewedAt]
       properties:
         id:
           type: string
@@ -2014,6 +2487,8 @@ components:
           type: boolean
         reviewer:
           type: string
+        verified:
+          type: boolean
         reviewedAt:
           type: string
           format: date-time
@@ -2044,7 +2519,7 @@ components:
 
     ReviewNote:
       type: object
-      required: [id, snapshotId, path, side, startLine, endLine, author, body, resolved, createdAt, updatedAt]
+      required: [id, snapshotId, path, side, startLine, endLine, author, verified, body, resolved, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -2061,6 +2536,8 @@ components:
           type: integer
         author:
           type: string
+        verified:
+          type: boolean
         body:
           type: string
         resolved:
@@ -2117,7 +2594,7 @@ components:
 
     PublishIntent:
       type: object
-      required: [id, runId, snapshotId, headSha, mode, state, summaryBody, inlineCount, actor, createdAt, updatedAt]
+      required: [id, runId, snapshotId, headSha, mode, state, summaryBody, inlineCount, actor, verified, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -2132,19 +2609,23 @@ components:
           enum: [preview, advisory_check, review_comment]
         state:
           type: string
-          enum: [previewed, pending, published, failed, superseded]
+          enum: [previewed, pending, published, failed, superseded, unknown]
         summaryBody:
           type: string
         inlineCount:
           type: integer
         actor:
           type: string
+        verified:
+          type: boolean
         externalId:
           type: string
         externalUrl:
           type: string
         reconciled:
           type: boolean
+        lastError:
+          type: string
         createdAt:
           type: string
           format: date-time
@@ -2394,9 +2875,101 @@ components:
         markdownSummary:
           type: string
 
+    UsageExport:
+      type: object
+      required: [workspace, from, to, rows, totals]
+      properties:
+        workspace:
+          type: string
+          description: Workspace label as requested (id or name), or the server default workspace.
+        from:
+          type: string
+          format: date-time
+          description: Inclusive range start, UTC.
+        to:
+          type: string
+          format: date-time
+          description: Inclusive range end, UTC.
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageExportRow'
+        totals:
+          $ref: '#/components/schemas/UsageExportTotals'
+
+    UsageExportRow:
+      type: object
+      required: [repository, provider, day, runs, inputTokens, outputTokens, costUsd, usageKnownRuns, unknownUsageRuns, costKnownRuns, unknownCostRuns]
+      properties:
+        repository:
+          type: string
+          description: Repository full name (owner/name).
+        provider:
+          type: string
+          description: Provider label; the recorded basis (for example deterministic-local) when no provider is recorded, or (unknown) when usage is unattributable.
+        day:
+          type: string
+          description: UTC day bucket, YYYY-MM-DD.
+        runs:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+          description: Sum over runs with known usage only.
+        outputTokens:
+          type: integer
+          format: int64
+          description: Sum over runs with known usage only.
+        costUsd:
+          type: number
+          description: Sum over runs with known cost only.
+        usageKnownRuns:
+          type: integer
+          format: int64
+        unknownUsageRuns:
+          type: integer
+          format: int64
+          description: Runs whose usage is unknown; never counted as zero known usage.
+        costKnownRuns:
+          type: integer
+          format: int64
+        unknownCostRuns:
+          type: integer
+          format: int64
+          description: Runs whose cost is unknown; never counted as zero cost.
+
+    UsageExportTotals:
+      type: object
+      required: [runs, inputTokens, outputTokens, costUsd, usageKnownRuns, unknownUsageRuns, costKnownRuns, unknownCostRuns]
+      properties:
+        runs:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        costUsd:
+          type: number
+        usageKnownRuns:
+          type: integer
+          format: int64
+        unknownUsageRuns:
+          type: integer
+          format: int64
+        costKnownRuns:
+          type: integer
+          format: int64
+        unknownCostRuns:
+          type: integer
+          format: int64
+
     LearnedRule:
       type: object
-      required: [id, workspaceId, category, reason, status, proposedBy, createdAt, updatedAt]
+      required: [id, workspaceId, category, reason, status, proposedBy, verified, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -2419,6 +2992,8 @@ components:
           type: string
         reviewedBy:
           type: string
+        verified:
+          type: boolean
         createdAt:
           type: string
           format: date-time
@@ -2987,7 +3562,13 @@ components:
 
     RetentionPruneRequest:
       type: object
-      required: [olderThan]
+      description: |
+        `olderThan` is optional. When set it overrides every workspace
+        retention setting with one global window (any positive duration,
+        including sub-day values). When omitted, each workspace's
+        retention_days applies to its snapshots and the 30-day global default
+        is the fallback; instance-scoped deliveries always use the global
+        window.
       properties:
         olderThan:
           type: string
@@ -3010,6 +3591,135 @@ components:
         patchesCleared:
           type: integer
           format: int64
+        retentionMode:
+          type: string
+          enum: [explicit, per-workspace]
+          description: |
+            `explicit` when one caller-supplied window overrode every
+            workspace setting; `per-workspace` when each workspace's
+            retention_days applied with the global default as fallback.
+        defaultRetentionDays:
+          type: integer
+          description: Global fallback window in days used in per-workspace mode.
+        workspaceCutoffs:
+          type: array
+          description: Effective cutoff of each workspace with its own retention_days (max 100).
+          items:
+            $ref: '#/components/schemas/WorkspacePruneCutoff'
+
+    WorkspacePruneCutoff:
+      type: object
+      required: [workspaceId, retentionDays, cutoff]
+      properties:
+        workspaceId:
+          type: string
+        retentionDays:
+          type: integer
+        cutoff:
+          type: string
+          format: date-time
+
+    WorkspaceRetentionRequest:
+      type: object
+      description: |
+        Sets the per-workspace retention window in days (1..3650). `null`
+        clears the setting so the workspace inherits the global default.
+      properties:
+        retentionDays:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 3650
+
+    WorkspaceRetentionResponse:
+      type: object
+      required: [workspaceId, workspaceName, effectiveDays, source]
+      properties:
+        workspaceId:
+          type: string
+        workspaceName:
+          type: string
+        retentionDays:
+          type: integer
+          nullable: true
+          description: The workspace's own setting, or null when inheriting.
+        effectiveDays:
+          type: integer
+          description: retentionDays when set, otherwise the 30-day global default.
+        source:
+          type: string
+          enum: [workspace, global-default]
+
+    AuditEvent:
+      type: object
+      description: |
+        One append-only operational event. IDs are historical snapshots, not
+        foreign keys. Detail is an allowlist of bounded operational metadata;
+        credentials, source, patches, request bodies and raw errors are excluded.
+      required: [id, occurredAt, action, targetType, outcome]
+      properties:
+        id:
+          type: string
+          maxLength: 128
+        occurredAt:
+          type: string
+          format: date-time
+        workspaceId:
+          type: string
+          maxLength: 128
+        principalId:
+          type: string
+          maxLength: 128
+        principalName:
+          type: string
+          maxLength: 256
+          description: Verified actor name snapshot when one is available.
+        action:
+          type: string
+          maxLength: 64
+          pattern: '^[a-z][a-z0-9_.-]{0,63}$'
+        targetType:
+          type: string
+          maxLength: 64
+        targetId:
+          type: string
+          maxLength: 256
+        outcome:
+          type: string
+          enum: [allow, deny, success, failure]
+        detail:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 256
+          maxProperties: 18
+        requestId:
+          type: string
+          maxLength: 128
+          description: Safe caller-supplied X-Request-ID value when present.
+
+    AuditEventPage:
+      type: object
+      required: [events, count, limit, truncated]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        count:
+          type: integer
+          minimum: 0
+          description: Number of events in this page.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 5000
+        nextBefore:
+          type: string
+          description: Cursor for the next descending page when truncated is true.
+        truncated:
+          type: boolean
+          description: True when more matching events exist beyond this bounded page.
 
     ReadyResponse:
       type: object
@@ -3027,3 +3737,113 @@ components:
           type: integer
         pendingMigrations:
           type: integer
+
+    HandoffBundle:
+      type: object
+      description: |
+        Supervised handoff bundle for a coding agent. Carries only accepted
+        findings, exact head/base SHAs, repository identity, snapshot/run/
+        policy identity, evidence anchors, and the remediation brief. The
+        integrityDigest is a SHA-256 over the canonical payload (all fields
+        except integrityDigest itself). DiffOtter never runs an agent or
+        applies a patch.
+      required: [schemaVersion, generatedAt, repository, snapshot, run, findings, remediationBrief, integrityDigest]
+      properties:
+        schemaVersion:
+          type: integer
+          example: 1
+        generatedAt:
+          type: string
+          format: date-time
+        repository:
+          type: object
+          required: [forge, owner, name, fullName]
+          properties:
+            forge:
+              type: string
+              example: github
+            owner:
+              type: string
+              example: octo
+            name:
+              type: string
+              example: example
+            fullName:
+              type: string
+              example: octo/example
+        snapshot:
+          type: object
+          required: [id, base, head, mode, patchDigest, complete]
+          properties:
+            id:
+              type: string
+            pullRequestNumber:
+              type: integer
+              format: int64
+            base:
+              type: string
+              description: Exact base commit SHA
+            head:
+              type: string
+              description: Exact head commit SHA the findings were reviewed against
+            mode:
+              type: string
+              enum: [working_tree, staged, base]
+            patchDigest:
+              type: string
+            complete:
+              type: boolean
+            incompleteReasons:
+              type: array
+              items:
+                type: string
+        run:
+          type: object
+          required: [id, policyRevision, state, verdict]
+          properties:
+            id:
+              type: string
+            policyRevision:
+              type: string
+            policySource:
+              type: string
+            state:
+              type: string
+              enum: [pending, completed, incomplete, failed, superseded, canceled]
+            verdict:
+              type: string
+              enum: [unknown, clean, needs_attention]
+        findings:
+          type: array
+          description: Only human-accepted findings, sorted by severity then path then ID
+          items:
+            type: object
+            required: [id, severity, category, message, evidence]
+            properties:
+              id:
+                type: string
+              severity:
+                type: string
+                enum: [info, warning, error]
+              category:
+                type: string
+              message:
+                type: string
+              evidence:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Evidence'
+              dispositionNote:
+                type: string
+              dispositionBy:
+                type: string
+              dispositionAt:
+                type: string
+                format: date-time
+        remediationBrief:
+          type: string
+          description: Prompt-injection-safe remediation brief (Markdown) rendered from only the accepted findings
+        integrityDigest:
+          type: string
+          description: "SHA-256 hex digest over the canonical JSON payload, prefixed 'sha256:'"
+          example: "sha256:abc123..."

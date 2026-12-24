@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/bitbucket"
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/gitlab"
 )
 
 func TestWebhookCommandInputAndHelp(t *testing.T) {
@@ -218,4 +220,133 @@ func TestServeWebhookLifecycle(t *testing.T) {
 type handlerResponseForTest struct {
 	Status     string `json:"status"`
 	DeliveryID string `json:"deliveryId"`
+}
+
+func TestWebhookServeConfigAcceptsGitLabSecretOnly(t *testing.T) {
+	t.Setenv("DIFFOTTER_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv(webhookWebhookSecretEnv, "")
+	t.Setenv("DIFFOTTER_GITLAB_WEBHOOK_SECRET", "gitlab-secret")
+	var stderr bytes.Buffer
+	cfg, code := parseWebhookServeConfig([]string{"--store", t.TempDir()}, &stderr)
+	if code != 0 || cfg == nil {
+		t.Fatalf("parseWebhookServeConfig code=%d stderr=%q cfg=%+v", code, stderr.String(), cfg)
+	}
+	if string(cfg.GitLabSecret) != "gitlab-secret" || len(cfg.Secret) != 0 {
+		t.Fatalf("secrets = github=%q gitlab=%q", cfg.Secret, cfg.GitLabSecret)
+	}
+	t.Setenv("DIFFOTTER_GITLAB_WEBHOOK_SECRET", "")
+	stderr.Reset()
+	cfg, code = parseWebhookServeConfig([]string{"--store", t.TempDir()}, &stderr)
+	if code != 2 || cfg != nil || !strings.Contains(stderr.String(), webhookWebhookSecretEnv) {
+		t.Fatalf("missing both secrets: code=%d cfg=%+v stderr=%q", code, cfg, stderr.String())
+	}
+}
+
+func TestServeWebhookMountsGitLabEndpoint(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "deliveries")
+	fileStore, err := github.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghHandler := &github.Handler{Secret: []byte("github-secret"), Store: fileStore}
+	glHandler := &gitlab.Handler{Secret: []byte("gitlab-secret"), Store: fileStore}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- serveWebhookWithReady(ctx, ln, ghHandler, glHandler, nil, nil, nil, &stderr) }()
+	body := []byte(`{"object_kind":"merge_request","project":{"id":7,"path_with_namespace":"group/project"},"object_attributes":{"iid":1,"state":"opened","action":"open","source_branch":"f","target_branch":"m","last_commit":{"id":"2222222222222222222222222222222222222222"}}}`)
+	req, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/v1/hooks/gitlab", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(gitlab.EventHeader, "Merge Request Hook")
+	req.Header.Set(gitlab.DeliveryHeader, "gitlab-mount-1")
+	req.Header.Set(gitlab.TokenHeader, "gitlab-secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("GitLab endpoint status = %d, want 202", resp.StatusCode)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serveWebhookWithReady code = %d stderr=%q", code, stderr.String())
+	}
+	list, err := fileStore.List(context.Background())
+	if err != nil || len(list) != 1 || list[0].Forge != "gitlab" {
+		t.Fatalf("stored GitLab delivery = %+v, err=%v", list, err)
+	}
+}
+
+func TestWebhookServeConfigAcceptsBitbucketSecretOnly(t *testing.T) {
+	t.Setenv("DIFFOTTER_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv(webhookWebhookSecretEnv, "")
+	t.Setenv("DIFFOTTER_GITLAB_WEBHOOK_SECRET", "")
+	t.Setenv("DIFFOTTER_FORGEJO_WEBHOOK_SECRET", "")
+	t.Setenv("DIFFOTTER_BITBUCKET_WEBHOOK_SECRET", "bitbucket-secret")
+	var stderr bytes.Buffer
+	cfg, code := parseWebhookServeConfig([]string{"--store", t.TempDir()}, &stderr)
+	if code != 0 || cfg == nil {
+		t.Fatalf("parseWebhookServeConfig code=%d stderr=%q cfg=%+v", code, stderr.String(), cfg)
+	}
+	if string(cfg.BitbucketSecret) != "bitbucket-secret" || len(cfg.Secret) != 0 {
+		t.Fatalf("secrets = github=%q bitbucket=%q", cfg.Secret, cfg.BitbucketSecret)
+	}
+}
+
+func TestServeWebhookMountsBitbucketEndpoint(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "deliveries")
+	fileStore, err := github.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghHandler := &github.Handler{Secret: []byte("github-secret"), Store: fileStore}
+	bbHandler := &bitbucket.Handler{Secret: []byte("bitbucket-secret"), Store: fileStore}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- serveWebhookWithReady(ctx, ln, ghHandler, nil, nil, bbHandler, nil, &stderr) }()
+	body := []byte(`{"repository":{"uuid":"{12345678-1234-1234-1234-123456789abc}","full_name":"workspace/repo"},"pullrequest":{"id":1,"title":"T","state":"OPEN","source":{"branch":{"name":"f"},"commit":{"hash":"2222222222222222222222222222222222222222"}},"destination":{"branch":{"name":"m"},"commit":{"hash":"1111111111111111111111111111111111111111"}}}}`)
+	mac := hmac.New(sha256.New, []byte("bitbucket-secret"))
+	_, _ = mac.Write(body)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	req, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/v1/hooks/bitbucket", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(bitbucket.EventHeader, "pullrequest:created")
+	req.Header.Set(bitbucket.DeliveryHeader, "bitbucket-mount-1")
+	req.Header.Set(bitbucket.SignatureHeader, sig)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("Bitbucket endpoint status = %d, want 202", resp.StatusCode)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serveWebhookWithReady code = %d stderr=%q", code, stderr.String())
+	}
+	list, err := fileStore.List(context.Background())
+	if err != nil || len(list) != 1 || list[0].Forge != "bitbucket" {
+		t.Fatalf("stored Bitbucket delivery = %+v, err=%v", list, err)
+	}
 }

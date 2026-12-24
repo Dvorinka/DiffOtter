@@ -18,6 +18,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/publish"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store"
@@ -304,6 +305,65 @@ func TestPublishRunFailClosedAndDualOptInLoopback(t *testing.T) {
 	}
 	if intent.State != "published" || intent.ExternalID != "9001" {
 		t.Fatalf("unexpected intent = %+v", intent)
+	}
+}
+
+func TestPublishRunReturns202ForActivePendingClaim(t *testing.T) {
+	headSHA := "cccccccccccccccccccccccccccccccccccccccc"
+	var requests int
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer fakeGH.Close()
+	ms := NewMemStore()
+	now := time.Now().UTC()
+	ms.installations[1] = &store.Installation{
+		ID: 1, AccountLogin: "org", AccountType: "Organization", RepositorySelection: "selected",
+		Permissions: map[string]string{"metadata": "read", "contents": "read", "pull_requests": "write", "checks": "write"},
+		AccessState: store.InstallationActive,
+	}
+	ms.repositories["r1"] = &store.Repository{
+		ID: "r1", WorkspaceID: "ws1", InstallationID: 1, ProviderRepository: "101",
+		Owner: "org", Name: "app", FullName: "org/app", RepositorySelection: "selected",
+		AccessState: store.RepositoryActive, PublishEnabled: true, CreatedAt: now,
+	}
+	ms.snapshots["s1"] = &store.Snapshot{
+		ID: "s1", RepositoryID: "r1", PullRequestNumber: 5, Mode: snapshot.ModeBase,
+		Base: "1111111111111111111111111111111111111111", Head: headSHA,
+		PatchDigest: "sha256:abc", Complete: true, CreatedAt: now,
+	}
+	ms.runs["run1"] = &store.Run{
+		ID: "run1", SnapshotID: "s1", PolicyRevision: "local-review-v1",
+		State: review.StateCompleted, Verdict: review.VerdictClean, CreatedAt: now,
+	}
+	claimed, ok, err := ms.ClaimPublishIntent(context.Background(), &store.PublishIntent{
+		RunID: "run1", SnapshotID: "s1", HeadSHA: headSHA, Mode: "advisory_check",
+		State: store.PublishStatePending, SummaryBody: "existing body", InlineCount: 0,
+		Actor: "alice", IdempotencyKey: publish.IdempotencyKey("run1", headSHA, "advisory_check"),
+	}, time.Minute)
+	if err != nil || !ok || claimed.State != store.PublishStatePending {
+		t.Fatalf("seed pending claim = (%+v, %v, %v)", claimed, ok, err)
+	}
+	ghClient := &github.Client{
+		BaseURL: fakeGH.URL,
+		Token:   func(context.Context, int64) (string, error) { return "tok", nil },
+	}
+	srv := New(ms, WithPublisher(ghClient, true))
+	mux := http.NewServeMux()
+	srv.Mux(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	resp, body := doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run1/publish?workspace=ws1", map[string]any{
+		"mode": "advisory_check", "confirmHeadSha": headSHA, "actor": "alice",
+	})
+	requireStatus(t, resp, http.StatusAccepted)
+	var intent PublishIntent
+	if err := json.Unmarshal(body, &intent); err != nil {
+		t.Fatal(err)
+	}
+	if intent.ID != string(claimed.ID) || intent.State != "pending" || requests != 0 {
+		t.Fatalf("pending response = %+v requests=%d, want stored pending intent and 0 requests", intent, requests)
 	}
 }
 

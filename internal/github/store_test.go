@@ -349,3 +349,22 @@ func TestFileStoreConcurrentRecordIsUnique(t *testing.T) {
 		t.Fatalf("entries = %v, want one delivery file", entries)
 	}
 }
+
+func TestFileStorePreservesForge(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "deliveries")
+	store, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Delivery{Forge: "gitlab", Event: "Merge Request Hook", DeliveryID: "gitlab-delivery-1", Body: []byte(`{"object_kind":"merge_request"}`)}
+	if dup, err := store.Record(context.Background(), d); err != nil || dup {
+		t.Fatalf("Record() = (%v, %v)", dup, err)
+	}
+	list, err := store.List(context.Background())
+	if err != nil || len(list) != 1 || list[0].Forge != "gitlab" || list[0].Event != d.Event {
+		t.Fatalf("List() = %+v, err=%v", list, err)
+	}
+	if err := validateDelivery(list[0]); err != nil {
+		t.Fatalf("validateDelivery(): %v", err)
+	}
+}

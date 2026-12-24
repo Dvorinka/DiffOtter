@@ -33,8 +33,10 @@ func printSetupUsage(w io.Writer) {
 		"With --interactive, prompts for any missing values and writes them to the",
 		"config file (.diffotter.config.json by default, or DIFFOTTER_CONFIG / --config),",
 		"so no env vars are required. Without --interactive it verifies config file +",
-		"env vars (flags > env > file) and reports status. Exit codes: 0 no failed",
-		"checks, 1 a check failed, 2 invalid input.",
+		"env vars (flags > env > file) and reports status. Team mode is opt-in",
+		"with DIFFOTTER_TEAM_MODE=true plus Postgres and DIFFOTTER_API_TOKEN;",
+		"manage scoped principals with `diffotter principal create|grant|list|revoke`.",
+		"Exit codes: 0 no failed checks, 1 a check failed, 2 invalid input.",
 	)
 }
 
@@ -440,6 +442,7 @@ func setupGitHubGet(ctx context.Context, client *http.Client, url, bearer string
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", github.APIVersion)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", 0, err

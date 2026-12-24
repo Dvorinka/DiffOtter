@@ -115,7 +115,7 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 }
 
 func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, applied map[string]bool) error {
-	// Checks ordered from 0001..0010; stop once a migration is not yet present.
+	// Checks ordered from 0001..0021; stop once a migration is not yet present.
 	present := map[string]bool{
 		"0001_initial.sql":                     tableExists(ctx, db, "workspaces"),
 		"0002_run_states_and_pr.sql":           columnExists(ctx, db, "snapshots", "pull_request_number"),
@@ -127,6 +127,17 @@ func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, 
 		"0008_team_workflows.sql":              columnExists(ctx, db, "repositories", "publish_enabled") && tableExists(ctx, db, "learned_rules"),
 		"0009_pr_metadata_and_indexes.sql":     columnExists(ctx, db, "snapshots", "pr_title"),
 		"0010_issue_context.sql":               columnExists(ctx, db, "snapshots", "issue_context"),
+		"0011_delivery_retry.sql":              columnExists(ctx, db, "deliveries", "next_attempt_at"),
+		"0012_publish_claims.sql":              columnExists(ctx, db, "publish_intents", "idempotency_key"),
+		"0013_principals.sql":                  tableExists(ctx, db, "principals"),
+		"0014_actor_ids.sql":                   columnExists(ctx, db, "finding_audits", "actor_id"),
+		"0015_forge_columns.sql":               columnExists(ctx, db, "deliveries", "forge"),
+		"0016_oidc_principals.sql":             columnExists(ctx, db, "principals", "oidc_issuer"),
+		"0017_scim_provisioning.sql":           columnExists(ctx, db, "principals", "external_id"),
+		"0018_audit_events.sql":                tableExists(ctx, db, "audit_events"),
+		"0019_workspace_retention.sql":         columnExists(ctx, db, "workspaces", "retention_days"),
+		"0020_finding_suggestions.sql":         columnExists(ctx, db, "findings", "suggestions"),
+		"0021_command_replies.sql":             tableExists(ctx, db, "command_replies"),
 	}
 	for _, file := range files {
 		if !present[file] {

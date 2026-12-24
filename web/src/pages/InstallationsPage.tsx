@@ -321,6 +321,7 @@ export function InstallationsPage({
                   <Button
                     variant="outline"
                     size="sm"
+                    aria-label={`Export JSON for ${repo.fullName}`}
                     disabled={exportingRepo === repo.id}
                     data-testid={`repo-export-${repo.id}`}
                     onClick={() => void exportRepo(repo)}

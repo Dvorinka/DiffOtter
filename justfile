@@ -65,8 +65,23 @@ qa-local:
 backup-drill:
     bash scripts/backup_restore_drill.sh
 
+offline-install-test:
+    bash scripts/offline_install_test.sh
+
+test-airgap:
+    GOTMPDIR="$HOME/.cache/gotmp" go test ./internal/cli -run 'TestAirgap' -count=1 -v
+
+release-check:
+    bash scripts/release_tag_test.sh
+
 bench:
     GOTMPDIR="$HOME/.cache/gotmp" go test -bench=. -benchtime=200ms ./internal/patch ./internal/engine
+
+scale-bench:
+    bash scripts/scale_bench.sh --keep --output-dir docs/bench/run
+
+k8s-test:
+    bash scripts/k8s_kind_test.sh
 
 sbom:
     python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 1.0.0

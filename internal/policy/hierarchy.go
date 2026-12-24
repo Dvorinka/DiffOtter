@@ -73,6 +73,11 @@ func ResolveHierarchy(layers ...PolicyLayer) PolicyExplanation {
 			effective.FailOn = layer.Policy.FailOn
 			failOnSource = scope + ":" + src
 		}
+		if layer.Policy.Context != nil {
+			// The highest-precedence layer that names context wins, matching
+			// failOn semantics; lower layers never merge repository lists.
+			effective.Context = layer.Policy.Context
+		}
 		for _, s := range layer.Policy.Suppressions {
 			k := key{cat: s.Category, path: s.Path}
 			if _, exists := suppMap[k]; !exists {

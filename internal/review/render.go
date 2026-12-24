@@ -256,6 +256,9 @@ func RenderText(r Result) string {
 		for _, anchor := range finding.Evidence {
 			writeTextEvidence(&b, "   ", anchor)
 		}
+		for _, suggestion := range finding.Suggestions {
+			writeTextSuggestion(&b, "   ", suggestion)
+		}
 	}
 	if len(r.Suppressed) > 0 {
 		fmt.Fprintf(&b, "suppressed: %d\n", len(r.Suppressed))
@@ -295,6 +298,15 @@ func writeTextEvidence(b *strings.Builder, indent string, anchor Evidence) {
 	}
 }
 
+func writeTextSuggestion(b *strings.Builder, indent string, s Suggestion) {
+	fmt.Fprintf(b, "%ssuggestion: %s\n", indent, cleanText(s.Title))
+	fmt.Fprintf(b, "%s  %s\n", indent, cleanText(s.Summary))
+	fmt.Fprintf(b, "%s  apply manually to %s line %d (new side):\n", indent, cleanText(s.Path), s.StartLine)
+	for _, line := range strings.Split(strings.TrimRight(s.Diff, "\n"), "\n") {
+		fmt.Fprintf(b, "%s  %s\n", indent, line)
+	}
+}
+
 func writeMarkdownEvidence(b *strings.Builder, anchor Evidence) {
 	if anchor.StartLine == anchor.EndLine {
 		fmt.Fprintf(
@@ -307,6 +319,15 @@ func writeMarkdownEvidence(b *strings.Builder, anchor Evidence) {
 			mdCode(anchor.Path), mdCode(string(anchor.Side)), anchor.StartLine, anchor.EndLine,
 		)
 	}
+}
+
+func writeMarkdownSuggestion(b *strings.Builder, s Suggestion) {
+	fmt.Fprintf(b, "**Suggestion: %s**\n\n", mdEscape(s.Title))
+	fmt.Fprintf(b, "%s\n\n", mdEscape(s.Summary))
+	fmt.Fprintf(b, "Copy this diff and apply it manually to %s (new side, line %d). DiffOtter never applies it automatically.\n\n", mdCode(s.Path), s.StartLine)
+	b.WriteString("```diff\n")
+	b.WriteString(s.Diff)
+	b.WriteString("```\n\n")
 }
 
 // RenderMarkdown formats a review Result as escaped Markdown.
@@ -369,6 +390,9 @@ func RenderMarkdown(r Result) string {
 			writeMarkdownEvidence(&b, anchor)
 		}
 		b.WriteByte('\n')
+		for _, suggestion := range finding.Suggestions {
+			writeMarkdownSuggestion(&b, suggestion)
+		}
 	}
 
 	if len(r.Suppressed) > 0 {
@@ -472,6 +496,15 @@ func RenderAgentPrompt(r Result, patchBytes []byte) string {
 				}
 				b.WriteString("  ```\n")
 			}
+			for _, suggestion := range f.Suggestions {
+				fmt.Fprintf(&b, "  Suggestion (untrusted code snippet, review before applying manually): %s\n", cleanText(suggestion.Title))
+				fmt.Fprintf(&b, "  %s\n", cleanText(suggestion.Summary))
+				b.WriteString("  ```diff\n")
+				for _, line := range strings.Split(strings.TrimRight(suggestion.Diff, "\n"), "\n") {
+					fmt.Fprintf(&b, "  %s\n", line)
+				}
+				b.WriteString("  ```\n")
+			}
 		}
 	}
 	return b.String()
@@ -538,6 +571,16 @@ func CleanText(s string) string {
 
 func cleanText(s string) string {
 	return CleanText(s)
+}
+
+// MDEscape escapes untrusted text for safe embedding in Markdown output.
+func MDEscape(s string) string {
+	return mdEscape(s)
+}
+
+// MDCode wraps untrusted text in a backtick code span sized to its content.
+func MDCode(s string) string {
+	return mdCode(s)
 }
 
 func mdEscape(s string) string {

@@ -2,10 +2,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/Dvorinka/DiffOtter/internal/publish"
 )
 
 func doJSON(t *testing.T, method, url string, payload any) (*http.Response, []byte) {
@@ -69,6 +73,15 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	}
 	if len(diff.Files) < 4 || !diff.Complete {
 		t.Fatalf("unexpected diff files=%d complete=%t", len(diff.Files), diff.Complete)
+	}
+	multiHunkFile := false
+	for _, f := range diff.Files {
+		if f.Path == "internal/webhook/client.go" && len(f.Hunks) == 2 {
+			multiHunkFile = true
+		}
+	}
+	if !multiHunkFile {
+		t.Fatalf("expected internal/webhook/client.go to have 2 hunks in demo diff: %+v", diff.Files)
 	}
 
 	// Suppressed finding carries its real suppression reason.
@@ -148,6 +161,49 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	}
 	if intent.Mode != "preview" || intent.State != "previewed" {
 		t.Fatalf("unexpected publish intent: %+v", intent)
+	}
+	// The preview body is the exact deterministic review body: summary,
+	// walkthrough, coverage, test gaps, findings and exactly one marker.
+	for _, want := range []string{
+		"## Summary",
+		"## Walkthrough",
+		"## Test gaps",
+		"## Findings",
+		"- Coverage:",
+		"- Risk:",
+		"internal/webhook/client.go",
+	} {
+		if !strings.Contains(intent.SummaryBody, want) {
+			t.Errorf("preview body missing %q\n--- body ---\n%s", want, intent.SummaryBody)
+		}
+	}
+	if n := strings.Count(intent.SummaryBody, "<!-- diffotter:run="); n != 1 {
+		t.Errorf("preview marker count = %d, want exactly 1", n)
+	}
+	// The preview body is byte-for-byte identical to what the shared renderer
+	// (and therefore a live publication) would produce for the same facts.
+	pr42Run, err := ms.GetRun(context.Background(), "run_pr42_latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr42Snap, err := ms.GetSnapshot(context.Background(), pr42Run.SnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr42Repo, err := ms.GetRepository(context.Background(), pr42Snap.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr42Findings, err := ms.ListFindings(context.Background(), pr42Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, renderedComments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: pr42Run, Snapshot: pr42Snap, Repo: pr42Repo, Findings: pr42Findings})
+	if intent.SummaryBody != rendered {
+		t.Errorf("preview body differs from shared renderer output\n--- preview ---\n%s\n--- rendered ---\n%s", intent.SummaryBody, rendered)
+	}
+	if intent.InlineCount != len(renderedComments) {
+		t.Errorf("preview inline count = %d, want %d", intent.InlineCount, len(renderedComments))
 	}
 	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr45_incomplete/publish-preview", map[string]any{"actor": "alice"})
 	requireStatus(t, resp, 409)

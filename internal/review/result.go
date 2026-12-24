@@ -107,9 +107,32 @@ type Result struct {
 
 // Coverage accounts for every file seen in the snapshot.
 type Coverage struct {
-	FilesSeen     int           `json:"filesSeen"`
-	FilesAnalyzed int           `json:"filesAnalyzed"`
-	Skipped       []SkippedFile `json:"skipped"`
+	FilesSeen     int                 `json:"filesSeen"`
+	FilesAnalyzed int                 `json:"filesAnalyzed"`
+	Skipped       []SkippedFile       `json:"skipped"`
+	RelatedFiles  []RelatedFileRecord `json:"relatedFiles,omitempty"`
+}
+
+// Related file statuses recorded in run coverage.
+const (
+	// RelatedFileFetched marks a related-context file that was fetched and
+	// passed to the review engine under untrusted delimiters.
+	RelatedFileFetched = "fetched"
+	// RelatedFileSkipped marks a related-context file that was not fetched;
+	// Reason records why.
+	RelatedFileSkipped = "skipped"
+)
+
+// RelatedFileRecord records one cross-repository context file requested by
+// policy: what was fetched (byte count and digest) or why it was skipped.
+// Raw source is never persisted, only this bounded evidence.
+type RelatedFileRecord struct {
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Status     string `json:"status"`
+	Bytes      int    `json:"bytes,omitempty"`
+	Digest     string `json:"digest,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // SkippedFile names a file that was seen but not analyzed.
@@ -120,11 +143,12 @@ type SkippedFile struct {
 
 // Finding is one anchored review observation.
 type Finding struct {
-	ID       string     `json:"id"`
-	Severity Severity   `json:"severity"`
-	Category string     `json:"category"`
-	Message  string     `json:"message"`
-	Evidence []Evidence `json:"evidence"`
+	ID          string       `json:"id"`
+	Severity    Severity     `json:"severity"`
+	Category    string       `json:"category"`
+	Message     string       `json:"message"`
+	Evidence    []Evidence   `json:"evidence"`
+	Suggestions []Suggestion `json:"suggestions,omitempty"`
 }
 
 // SuppressedFinding is a finding withheld by policy with the matching reason.
@@ -253,6 +277,29 @@ func Validate(r Result) error {
 			)
 		}
 	}
+	for i, rf := range r.Coverage.RelatedFiles {
+		if strings.TrimSpace(rf.Repository) == "" {
+			add("coverage.relatedFiles[%d].repository is required", i)
+		}
+		if strings.TrimSpace(rf.Path) == "" {
+			add("coverage.relatedFiles[%d].path is required", i)
+		}
+		switch rf.Status {
+		case RelatedFileFetched:
+			if strings.TrimSpace(rf.Digest) == "" {
+				add("coverage.relatedFiles[%d].digest is required for a fetched file", i)
+			}
+			if rf.Bytes < 0 {
+				add("coverage.relatedFiles[%d].bytes must not be negative", i)
+			}
+		case RelatedFileSkipped:
+			if strings.TrimSpace(rf.Reason) == "" {
+				add("coverage.relatedFiles[%d].reason is required for a skipped file", i)
+			}
+		default:
+			add("coverage.relatedFiles[%d].status %q is not supported (want %q or %q)", i, rf.Status, RelatedFileFetched, RelatedFileSkipped)
+		}
+	}
 
 	seenFindingIDs := make(map[string]struct{}, len(r.Findings)+len(r.Suppressed))
 	hasAttentionSeverity := false
@@ -294,6 +341,17 @@ func Validate(r Result) error {
 					"%s.evidence[%d].endLine %d is before startLine %d",
 					prefix, j, anchor.EndLine, anchor.StartLine,
 				)
+			}
+		}
+		if len(finding.Suggestions) > MaxSuggestionsPerFinding {
+			add("%s.suggestions has %d entries (limit %d)", prefix, len(finding.Suggestions), MaxSuggestionsPerFinding)
+		}
+		for j, suggestion := range finding.Suggestions {
+			if err := suggestion.Validate(); err != nil {
+				add("%s.suggestions[%d]: %v", prefix, j, err)
+			}
+			if len(finding.Evidence) > 0 && suggestion.Path != finding.Evidence[0].Path {
+				add("%s.suggestions[%d].path %q does not match the finding evidence path %q", prefix, j, suggestion.Path, finding.Evidence[0].Path)
 			}
 		}
 	}

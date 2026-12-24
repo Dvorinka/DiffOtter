@@ -102,6 +102,80 @@ func TestPublishRefusesSupersededHeadClosedAndDraft(t *testing.T) {
 	}
 }
 
+func TestPublishReviewMarkerBeyondFirstPage(t *testing.T) {
+	var creates atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/octo/example/pulls/42", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"` + testHeadSHA + `"},"base":{"sha":"` + testBaseSHA + `"}}`))
+	})
+	mux.HandleFunc("GET /repos/octo/example/pulls/42/reviews", func(w http.ResponseWriter, r *http.Request) {
+		page := make([]PullReview, 0, 100)
+		if r.URL.Query().Get("page") == "2" {
+			page = append(page, PullReview{ID: 901, CommitID: testHeadSHA, Body: PublishMarker("run_abc", testHeadSHA)})
+		} else {
+			w.Header().Set("Link", `<http://`+r.Host+`/repos/octo/example/pulls/42/reviews?per_page=100&page=2>; rel="next"`)
+			for i := range 100 {
+				page = append(page, PullReview{ID: int64(i + 1), CommitID: testHeadSHA, Body: "human review"})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	})
+	mux.HandleFunc("POST /repos/octo/example/pulls/42/reviews", func(w http.ResponseWriter, _ *http.Request) {
+		creates.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(PullReview{ID: 902})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	gate := PublishGate{GlobalEnabled: true, RepoEnabled: true, Permissions: map[string]string{"pull_requests": "write"}}
+	out, err := testClient(srv.URL).ReconcilePullReview(context.Background(), gate, 99, "octo", "example", 42, "run_abc", testHeadSHA, "body", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creates.Load() != 0 || !out.Reconciled || out.ExternalID != "901" {
+		t.Fatalf("creates=%d outcome=%+v, want the existing review 901 reused", creates.Load(), out)
+	}
+}
+
+func TestPublishCheckMarkerBeyondFirstPage(t *testing.T) {
+	var creates atomic.Int32
+	var updates atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/octo/example/pulls/42", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"` + testHeadSHA + `"},"base":{"sha":"` + testBaseSHA + `"}}`))
+	})
+	mux.HandleFunc("GET /repos/octo/example/commits/"+testHeadSHA+"/check-runs", func(w http.ResponseWriter, r *http.Request) {
+		page := make([]CheckRun, 0, 100)
+		if r.URL.Query().Get("page") == "2" {
+			page = append(page, CheckRun{ID: 701, ExternalID: "run_abc", Output: CheckRunOutput{Summary: PublishMarker("run_abc", testHeadSHA)}})
+		} else {
+			for i := range 100 {
+				page = append(page, CheckRun{ID: int64(i + 1), ExternalID: "other", Output: CheckRunOutput{Summary: "other"}})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"check_runs": page})
+	})
+	mux.HandleFunc("POST /repos/octo/example/check-runs", func(w http.ResponseWriter, _ *http.Request) {
+		creates.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(CheckRun{ID: 702})
+	})
+	mux.HandleFunc("PATCH /repos/octo/example/check-runs/701", func(w http.ResponseWriter, _ *http.Request) {
+		updates.Add(1)
+		_ = json.NewEncoder(w).Encode(CheckRun{ID: 701, HTMLURL: "https://github.com/octo/example/runs/701"})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	gate := PublishGate{GlobalEnabled: true, RepoEnabled: true, Permissions: map[string]string{"checks": "write"}}
+	out, err := testClient(srv.URL).ReconcileCheckRun(context.Background(), gate, 99, "octo", "example", 42, "run_abc", testHeadSHA, "DiffOtter", "Review", "summary", "neutral")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creates.Load() != 0 || updates.Load() != 1 || !out.Reconciled || out.ExternalID != "701" {
+		t.Fatalf("creates=%d updates=%d outcome=%+v, want existing check 701 updated", creates.Load(), updates.Load(), out)
+	}
+}
+
 func TestReconcileCheckRunAndReviewIdempotent(t *testing.T) {
 	var checkCreates, checkUpdates, reviewCreates atomic.Int32
 	var storedChecks []CheckRun
@@ -181,5 +255,71 @@ func TestReconcileCheckRunAndReviewIdempotent(t *testing.T) {
 	}
 	if reviewCreates.Load() != 1 {
 		t.Fatalf("reviewCreates=%d, want 1", reviewCreates.Load())
+	}
+}
+
+func TestPublishGHESBasePathAndServerHostLinks(t *testing.T) {
+	var srvURL string
+	checkHeaders := func(r *http.Request) bool {
+		if !strings.HasPrefix(r.URL.Path, "/api/v3/") {
+			t.Errorf("request escaped GHES base path: %s", r.URL.Path)
+			return false
+		}
+		if r.Header.Get("X-GitHub-Api-Version") != APIVersion {
+			t.Errorf("%s API version = %q, want %q", r.URL.Path, r.Header.Get("X-GitHub-Api-Version"), APIVersion)
+			return false
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("%s missing auth header", r.URL.Path)
+			return false
+		}
+		return true
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v3/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		if !checkHeaders(r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"number":42,"state":"open","draft":false,"head":{"sha":"` + testHeadSHA + `"},"base":{"sha":"` + testBaseSHA + `"}}`))
+	})
+	mux.HandleFunc("GET /api/v3/repos/octo/example/commits/"+testHeadSHA+"/check-runs", func(w http.ResponseWriter, r *http.Request) {
+		if !checkHeaders(r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"check_runs": []CheckRun{}})
+	})
+	mux.HandleFunc("POST /api/v3/repos/octo/example/check-runs", func(w http.ResponseWriter, r *http.Request) {
+		if !checkHeaders(r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var req CheckRunRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode check run: %v", err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(CheckRun{
+			ID: 700, Name: req.Name, HeadSHA: req.HeadSHA, Status: req.Status,
+			Conclusion: req.Conclusion, ExternalID: req.ExternalID,
+			HTMLURL: srvURL + "/octo/example/runs/700", Output: req.Output,
+		})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected GHES publish request: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	srvURL = srv.URL
+
+	gate := PublishGate{GlobalEnabled: true, RepoEnabled: true, Permissions: map[string]string{"checks": "write"}}
+	out, err := testClient(srv.URL+"/api/v3").ReconcileCheckRun(context.Background(), gate, 99, "octo", "example", 42, "run_ghes", testHeadSHA, "DiffOtter", "GHES", "summary", "neutral")
+	if err != nil {
+		t.Fatalf("ReconcileCheckRun: %v", err)
+	}
+	if out.ExternalID != "700" || out.URL != srvURL+"/octo/example/runs/700" {
+		t.Fatalf("outcome = %+v, want server-host link", out)
 	}
 }

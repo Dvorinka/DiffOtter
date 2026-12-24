@@ -22,7 +22,7 @@ Repeat this loop for every slice.
 1. Create the next free number in `internal/store/migrations/` with `-- +goose Up` and `-- +goose Down`. Files are embedded automatically.
 2. Keep it additive. The migrator splits statements on `;`, so do not put a semicolon inside a string, comment or function body.
 3. Add the file to the `present` map in `baselineExistingSchema` in `internal/store/postgres/migrate.go`.
-4. Update the two places in `internal/store/postgres/migrate_test.go` that name `internal/store/migrations/0010_issue_context.sql` as the last migration.
+4. Add the migration's presence check to the `present` map in `baselineExistingSchema` and update the two places in `internal/store/postgres/migrate_test.go` that name the previous migration as the last one.
 5. Update the column list, scan function and insert in `internal/store/postgres/postgres.go`, and the struct in `internal/store/model.go`.
 6. Update migration and table counts in [Operations](OPERATIONS.md). Run `just test-db` and `just backup-drill`.
 
@@ -65,7 +65,7 @@ Only for an authorized release. Update all of `internal/cli/version.go`, the def
 
 - `attempts` is the fencing token. Every claim increments it, so `(id, attempts)` identifies one claim. No token column is needed.
 - Claim one delivery at a time. Bound each with a 4-minute context, below the 5-minute lease. Do not build lease renewal.
-- Back off with a nullable `next_attempt_at TIMESTAMPTZ` column in the next migration (expected `0011_delivery_retry.sql`): 1 minute after the first failure, 5 minutes after the second.
+- Back off with a nullable `next_attempt_at TIMESTAMPTZ` column in the next migration (expected [0011_delivery_retry.sql](../internal/store/migrations/0011_delivery_retry.sql)): 1 minute after the first failure, 5 minutes after the second.
 
 1. Copy the two store tests from [Reproductions](REPRODUCTIONS.md#store-claims) and confirm both fail.
 2. Add the migration and `NextAttemptAt` on `store.Delivery`.
@@ -120,7 +120,7 @@ Only for an authorized release. Update all of `internal/cli/version.go`, the def
 - A `pending` row has a 2-minute claim expiry. Expired `pending` and `unknown` rows recover only by looking for the marker on GitHub before any write.
 
 1. Copy the pagination test and confirm it fails. Make both list calls page until a page has fewer than 100 items, as `FetchPullPatch` does.
-2. Add the migration (expected `0012_publish_claims.sql`): `idempotency_key`, `attempts`, `claim_expires_at`, `last_error` and the new state.
+2. Add the migration (expected [0012_publish_claims.sql](../internal/store/migrations/0012_publish_claims.sql)): `idempotency_key`, `attempts`, `claim_expires_at`, `last_error` and the new state.
 3. Add `ClaimPublishIntent` and `FinishPublishIntent` to the store interface, Postgres and `MemStore`. Fence `Finish` on the attempt number as in R02-04c.
 4. Write the coordinator: check gates, claim, re-check head and permission, reconcile, finish. If another caller holds the claim, return its intent instead of writing. If it is already published, return the stored result.
 5. Replace both call sites. Keep `409` for closed gates. Return `202` with the intent for `pending` or `unknown`, and show both states on the Review Desk with text, not colour alone.
@@ -155,7 +155,7 @@ Instance-wide operate routes (metrics, deliveries, installations, retention, set
 Deliver four slices in order. Each leaves the product working.
 
 - **R05-06a Route policy.** Replace the 48 `HandleFunc` lines with a table of pattern, capability and handler, and enforce it in one wrapper. Test every entry: no token gives `401`, each capability gets exactly its routes. A route without a capability must fail the test. No visible behaviour change yet.
-- **R05-06b Principals.** Add the migration (expected `0013_principals.sql`: `principals`, `memberships`), store methods and `diffotter principal create|grant|list|revoke --dsn`. Resolve the token to a principal in the wrapper and carry it in the request context. Apply scope in `authorizeSnapshot`, `authorizeRun`, `authorizeFinding`, the repository handlers and every list. Test two workspaces, two repositories in one workspace, each capability, and revocation on the next request.
+- **R05-06b Principals.** Add the migration (expected [0013_principals.sql](../internal/store/migrations/0013_principals.sql): `principals`, `memberships`), store methods and `diffotter principal create|grant|list|revoke --dsn`. Resolve the token to a principal in the wrapper and carry it in the request context. Apply scope in `authorizeSnapshot`, `authorizeRun`, `authorizeFinding`, the repository handlers and every list. Test two workspaces, two repositories in one workspace, each capability, and revocation on the next request.
 - **R05-06c Verified actors.** Add nullable `actor_id` columns to `finding_audits`, `file_reviews`, `review_notes`, `publish_intents` and `learned_rules`. Set them from the context only. Expose a `verified` flag in the API. File-review progress stays shared per snapshot; the reviewer is whoever set it last.
 - **R05-06d Interface.** Return the caller's name and capability from a new `GET /v1/me`. Show the name in the shell, hide pages and actions the caller cannot use, stop calling `listInstallations` in `web/src/App.tsx` for non-operators, label unverified history, and handle `401` after revocation by returning to sign-in. Add signed-in, read-only and revoked flows to `web/scripts/qa_browser.sh`.
 
@@ -266,6 +266,94 @@ Needs R02-04c. Measure before changing: 1, 2 and 4 workers over 1,000 synthetic 
 ### R20-06 Change impact and release intelligence
 
 Add `diffotter impact --base <ref>`, listing changed Go packages, their dependents from `go list`, changed API operations and migrations. Add `diffotter release-notes --from <tag> --to <tag>`, grouping merged changes, open findings and migrations, each linked to its commit. Deterministic output only; unsupported languages are reported as not analysed. No ranking of individual developers.
+
+## 3.x CodeRabbit parity track
+
+Post-2.x slices toward the open-source, self-hosted CodeRabbit alternative. Keep every slice local/free: no paid services, no hosted lock-in, no auto-merge or auto-push without explicit human action.
+
+### R30-01 Committable fix suggestions
+
+Add opt-in, deterministic, line-anchored fix suggestions for supported findings. A suggestion is a unified diff hunk that applies only inside the visible changed-line range of the captured base/head pair, presented for a human to copy or apply manually. No runtime agent execution and no automatic commit or push. Expose suggestions in text/JSON/Markdown/prompt outputs, API result/export, and Review Desk finding details with copy action. Verify sample suggestions with `git apply --check` on a fixture base and reject any suggestion whose path/range leaves the visible hunk. Tests cover deterministic output, hidden/out-of-range rejection and absence of any apply-to-repo path.
+
+### R30-02 Published PR summary and walkthrough
+
+Include the existing deterministic change-flow summary, per-file walkthrough, coverage, risk summary and test gaps in the published review body before findings. Preview sheet shows the exact markdown. Keep all publication gates and the R04-02a coordinator unchanged, publishing off by default. Loopback publisher tests assert one marker and one comment with summary/walkthrough plus inline findings; incomplete runs never publish a clean-looking summary.
+
+### R30-03 PR comment command surface
+
+Extend authorized PR comment commands with `/diffotter explain <finding-id>`, `/diffotter summarize` and `/diffotter why <finding-id>` answering strictly from the stored run, snapshot, policy and finding evidence for the exact reviewed head SHA. Comment bodies are untrusted input: validation, bounded IDs, fuzz tests, no prompt/tool execution from comment text, and no mutation beyond an idempotent reply. Keep `review` and `rerun` working; document examples; loopback tests include unknown IDs, stale SHA and unauthorized senders. Publishing stays off.
+
+### R30-04 External SARIF ingestion
+
+Add opt-in `--sarif-in <path>` (CLI and worker/review integration) to ingest external SARIF 2.1.0 results, merge them with built-in findings under a deterministic dedup/normalization rule, anchor matching locations to visible diff lines, and report unmatched locations as explicitly unanchored with a reason. Cap input size/result count, fuzz parser input, keep tool identifiers in categories/sources, and document that DiffOtter never executes tools from SARIF. Tests cover common SARIF producers, malformed input, duplicate collapse and unanchored reporting.
+
+### R30-05 Review profiles
+
+Add named opt-in review profiles Quiet, Chill and Assertive (CodeRabbit-compatible names and semantics mapped to DiffOtter severity/comment thresholds) layered on top of the existing policy hierarchy. `diffotter init --profile`, `config validate`, `policy explain` and API/UI policy surfaces show the effective profile and per-setting source. Existing `.diffotter.json`, built-in, repository and workspace policy precedence remain unchanged when no profile is selected. Tests cover profile inheritance, explicit overrides, unknown profile rejection, threshold behavior and explain output.
+
+### R30-06 Digest analytics trends
+
+Extend workspace digest with a bounded time-range filter (`from`/`to`) and trend aggregates over runs, findings, dispositions, coverage and skipped files, rendered in the Digest UI with accessible charts/tables and empty states. Never expose individual developer rankings. Add Postgres aggregate queries/indexes only if measured necessary, DB tests for filtering and equality, API schema updates and browser QA for desktop/mobile light/dark.
+
+### R30-07 Docstring generation
+
+Add opt-in, reviewable docstring suggestions for changed functions in supported languages, defaulting to deterministic templates/evidence and exposing them through export/prompt output for human approval only. No automatic file edits or commits. Tests cover Go AST fixtures, opt-in boundaries and unchanged default behavior when disabled.
+
+### R30-08 Azure DevOps shadow adapter
+
+Repeat the forge adapter pattern for Azure DevOps Repositories pull requests: HMAC/basic webhook verification, `POST /v1/hooks/azuredevops`, pull request state/diff fetch with exact base/head verification, auto-registration, store `forge='azuredevops'`, publishing disabled, fixture-only tests ported from earlier adapters, and documentation recording tested API version and external live verification gate. Reuse shared forge types and keep existing forges unchanged.
+
+### R30-09 Review output customization
+
+Add opt-in customizable PR review output: section toggles (summary, walkthrough, merge risk, pre-merge checks, coverage, findings, suggestions, finishing touches), tone instructions, optional deterministic language/formatting notes, custom PR message/comment templates, and path instructions/guidelines read from `.diffotter.json` or existing policy hierarchy. Defaults are unchanged when unconfigured. Validate templates (bounded length, known placeholders only, no script execution), show an exact preview API/UI, and keep secrets/source bounds. Tests cover every section toggle, template rendering with stored facts, invalid/unknown placeholder rejection, path glob instructions and unchanged default output.
+
+### R30-10 Auto-customization and effective config
+
+Add deterministic repository inspection that suggests a Quiet/Chill/Assertive profile, path instructions, guideline files (for example AGENTS.md, CLAUDE.md, docs), language/test/CI conventions and selected checks from observed repository layout; never silently modify config or enable provider egress. Provide CLI/API/UI suggestion preview with per-setting source/explanation and explicit apply confirmation, plus effective-config explain showing policy layer and profile precedence. Tests cover fixture repositories, no-op defaults, merge/override behavior and refusal of malformed or oversized guideline files.
+
+### R30-11 Merge risk and pre-merge checks
+
+Add deterministic merge-risk rating (Level 1 Minimal to Level 5 Critical) with reasons derived from changed paths, size, tests, migrations, security-sensitive files and run coverage, plus configurable pre-merge checks (PR title/description template, linked issue, tests updated, changelog/docs, migration/security checks and bounded custom checks) with off/warning/error modes. Persist results in run/snapshot output, expose through API/CLI/exports, show in PR summary and Review Desk, and support safe rerun/ignore-check commands with verified actor audit. Incomplete runs never report low risk or clean checks. Tests cover scoring boundaries, each check/mode, ignore authorization/audit and incomplete-run behavior.
+
+### R30-12 Change stack and impact view
+
+Group changed files into deterministic review layers (for example data/model, API/interface, UI, tests/docs/config) with per-layer walkthrough and a change-stack navigator in Review Desk, plus an "Explain Change" action grounded in stored snapshot facts. Add bounded impact analysis from the captured diff: changed Go/API symbols and direct dependents where local analysis is available, migrations, config/security-relevant paths and dependency/security blast-radius summary. Unsupported languages are reported as not analysed. No fixtures or fake diagrams. Tests cover grouping, deterministic ordering, API/export schema and browser accessibility.
+
+### R30-13 Codebase security posture dashboard
+
+Add workspace/repository security posture aggregates from deterministic checks, SARIF ingestion (R30-04), and dependency/SBOM inputs (Parcelot bridge when configured): severity distribution, scan coverage/unscanned state, top rules/files, aging findings and clean/failed/incomplete distinction, with a dashboard view and accessible table fallback. Never fabricate severity counts or present unscanned as healthy; never rank individual developers. Tests cover aggregation equality across API/store/UI, empty/partial states, time-range filters (coordinate with R30-06) and browser accessibility.
+
+### R30-14 Local verification scenarios
+
+Add opt-in verification scenarios derived from stored diff/run facts (for example configured commands or existing local QA scripts) and a `diffotter verify` command that runs only explicitly configured, bounded local commands with timeouts, size caps, redaction and pass/fail evidence tied to exact base/head. No generic agent runtime, no automatic edits/commits/pushes, no network by default. Generate scenarios/scaffolds for human approval; incomplete or failed setup is reported, never clean. Tests cover command allowlisting, timeout/output caps, secret redaction, stale-head refusal and deterministic evidence export.
+
+### R30-15 Finishing-touch recipes
+
+Add named, opt-in finishing-touch recipes layered on R30-01 suggestions/docstrings/handoff: deterministic reviewable patches or supervised agent prompts for tasks such as import/format cleanup, docstring/test scaffolding and changelog entries, configured with bounded instructions and run only on explicit human request. There is no apply-to-repo, commit, push or agent execution path in DiffOtter. Recipes appear in exports/prompt and Review Desk with copy/download; tests cover determinism, path/range guards, disabled defaults and absence of write/apply operations.
+
+### R30-16 Grounded review Q&A and explain UI
+
+Add a Review Desk Explain Change drawer/ask panel answering strictly from stored run, snapshot, policy, findings and evidence for the exact reviewed SHA, with citations to files/lines and "not enough evidence" refusal. Provider use is optional and explicitly configured; local deterministic answers work offline. No prompt/tool execution from stored comment text, bounded question size/history, no mutations. Tests cover grounded answers, unknown IDs, stale SHA, refusals and browser accessibility.
+
+### R30-17 Parcelot and signed tool bridge
+
+Add opt-in tool integrations: (1) Parcelot/HEXU adapter to import configured project scan findings/SARIF and dependency context from a pinned local/self-hosted Parcelot HTTPS API or exported file into R30-04 ingestion and R30-13 posture, with token/URL validation, pagination/caps, no default egress; (2) signed outbound webhook outbox for review summaries/findings/SARIF/handoff to configured destinations with HMAC signature, retries/dead-letter, bounded payloads, redaction and SSRF-safe URL policy. No paid services, no runtime dependency, publishing gates unchanged. Fixture/loopback tests cover auth/signature verification, retries, malformed/oversized payloads, unreachable/disabled state and no-secret logging.
+
+### R30-18 Review settings studio
+
+Add an operator UI for managing review behavior and messages: profile selection, tone/sections/templates, path instructions, pre-merge checks, repository policy overrides, retention and connected-tool settings, with effective-value/source explanation, validation, exact preview and audit events. Team mode enforces existing capability/scope rules; no secrets are rendered back. Existing setup/policy pages remain usable. API/OpenAPI first, generated client, browser QA desktop/mobile light/dark and axe checks; tests cover authorization, validation, preview and audit.
+
+### R30-19 Triage and risk queue
+
+Add a bounded workspace PR/review queue ranked by deterministic risk and review readiness (merge risk, failing/unknown pre-merge checks, incomplete coverage, age, stale head), with filters/saved views (risk/state/repository/author-association), explicit "why this rank" explanations, and keyboard-accessible Review Desk/Inbox navigation. Never auto-merge, auto-approve, auto-assign or rank individual developers. API/store/UI tests cover ordering, ties, filtering, empty/error states and no per-person ranking.
+
+### R30-20 Local MCP review server
+
+Add an opt-in local stdio MCP server exposing bounded read-only tools for listing reviews/findings, fetching a finding with evidence, effective policy/configuration, handoff bundles and review summaries for an exact reviewed SHA, plus an opt-in write-proposal tool only if explicitly approved (default off). Use JSON-RPC stdio, strict schemas/limits, no secrets or raw source beyond existing scoped APIs, no network by default and redacted errors. Provide configuration docs for MCP clients (T3 Code/Claude/Codex) and loopback unit tests; no paid services or auto-apply/agent execution.
+
+### R30-21 Review quality corpus and calibration
+
+Build an offline, synthetic, sanitized evaluation corpus and calibration gate for review quality. Use public CodeRabbit/T3 Code observed patterns only as research motivation (severity categories such as functional correctness, data integrity, stability/availability, security and performance; labels such as Quick win/Low value; effort/summary sections), never copy proprietary prompts, private code or raw user data. Add fixtures covering clean diffs, typical bugs, large/noisy diffs, generated/test/docs files and duplicate/regression cases; measure precision/false positives, duplicate suppression, severity/category labeling, citation accuracy, no-actionable rate, latency, token cost where known, and incomplete/uncertain reporting. Provide a deterministic CLI/eval profile or JSON report and regression gates for low-noise behavior and evidence accuracy. Improve deterministic checks and provider prompt/evidence formatting only where measured gaps exist; unsupported languages are reported as not analysed. Tests cover corpus loading/validation, deterministic outputs, calibration report and refusal to turn missing evidence into clean results.
 
 ## Definition of finished
 

@@ -26,13 +26,14 @@ func printConfigUsage(w io.Writer) {
 }
 
 type policyReport struct {
-	Valid          bool                 `json:"valid"`
-	Source         string               `json:"source,omitempty"`
-	PolicyRevision string               `json:"policyRevision"`
-	FailOn         string               `json:"failOn"`
-	FailOnSource   string               `json:"failOnSource"`
-	Suppressions   []policy.Suppression `json:"suppressions"`
-	Errors         []string             `json:"errors"`
+	Valid          bool                  `json:"valid"`
+	Source         string                `json:"source,omitempty"`
+	PolicyRevision string                `json:"policyRevision"`
+	FailOn         string                `json:"failOn"`
+	FailOnSource   string                `json:"failOnSource"`
+	Suppressions   []policy.Suppression  `json:"suppressions"`
+	Context        *policy.ContextPolicy `json:"context,omitempty"`
+	Errors         []string              `json:"errors"`
 }
 
 func runConfig(args []string, stdout, stderr io.Writer) int {
@@ -125,6 +126,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 			report.FailOnSource = "policy"
 		}
 		report.Suppressions = p.Suppressions
+		report.Context = p.Context
 	}
 	report.Source = path
 	report.PolicyRevision = engine.PolicyRevisionFor(p)
@@ -182,6 +184,15 @@ func renderPolicyReportText(r policyReport) string {
 				&b, "  %d. category=%s path=%s reason=%s\n",
 				i+1, cleanText(s.Category), cleanText(path), cleanText(s.Reason),
 			)
+		}
+		if r.Context != nil && len(r.Context.Repositories) > 0 {
+			fmt.Fprintf(&b, "context repositories: %d (related files are fetched read-only for provider runs, labeled untrusted, and recorded in run coverage)\n", len(r.Context.Repositories))
+			for i, repo := range r.Context.Repositories {
+				fmt.Fprintf(&b, "  %d. repository=%s files=%d\n", i+1, cleanText(repo.Repository), len(repo.Files))
+				for _, file := range repo.Files {
+					fmt.Fprintf(&b, "     - %s\n", cleanText(file))
+				}
+			}
 		}
 	}
 	if len(r.Errors) > 0 {

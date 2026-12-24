@@ -35,8 +35,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runWorker(args[1:], stdout, stderr)
 	case "snapshots":
 		return runSnapshots(args[1:], stdout, stderr)
+	case "usage":
+		return runUsageExport(args[1:], stdout, stderr)
+	case "audit":
+		return runAudit(args[1:], stdout, stderr)
 	case "installations":
 		return runInstallations(args[1:], stdout, stderr)
+	case "deliveries":
+		return runDeliveries(args[1:], stdout, stderr)
+	case "principal":
+		return runPrincipal(args[1:], stdout, stderr)
 	case "migrate":
 		return runMigrate(args[1:], stdout, stderr)
 	case "retention":
@@ -47,6 +55,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runUI(args[1:], stdout, stderr)
 	case "status":
 		return runStatus(args[1:], stdout, stderr)
+	case "handoff":
+		return runHandoff(args[1:], stdout, stderr)
+	case "impact":
+		return runImpact(args[1:], stdout, stderr)
+	case "release-notes":
+		return runReleaseNotes(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "completion":
@@ -88,12 +102,19 @@ func printUsage(w io.Writer) {
 		"  webhook  Run the GitHub webhook ingress endpoint",
 		"  worker   Classify stored GitHub deliveries",
 		"  snapshots List stored snapshots with latest run state",
+		"  usage     Export recorded run usage and cost by repository, provider and day",
+		"  audit     List or export append-only operational audit events",
 		"  installations List registered GitHub App installations",
+		"  deliveries Retry a dead stored delivery",
+		"  principal Manage named team principals and memberships",
 		"  migrate  Apply pending embedded Postgres schema migrations",
 		"  retention Prune old terminal deliveries and superseded patches",
 		"  api       Serve the authenticated read API (api serve --dsn|--demo|--local)",
 		"  ui        Launch the embedded DiffOtter Review Desk web UI",
 		"  status    Inspect a review run via --dsn or --api-url",
+		"  handoff   Export or verify a supervised handoff bundle for coding agents",
+		"  impact    Report change impact between two local Git refs",
+		"  release-notes Write deterministic release notes between two tags",
 		"  version  Print the version and supported result schema versions",
 		"  completion Generate shell completion script (bash, zsh, fish)",
 		"",
@@ -144,8 +165,20 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 	case "snapshots":
 		printSnapshotsUsage(stdout)
 		return 0
+	case "usage":
+		printUsageExportUsage(stdout)
+		return 0
+	case "audit":
+		printAuditUsage(stdout)
+		return 0
 	case "installations":
 		printInstallationsUsage(stdout)
+		return 0
+	case "deliveries":
+		printDeliveriesUsage(stdout)
+		return 0
+	case "principal":
+		printPrincipalUsage(stdout)
 		return 0
 	case "migrate":
 		printMigrateUsage(stdout)
@@ -165,6 +198,23 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "status":
 		printStatusUsage(stdout)
+		return 0
+	case "handoff":
+		if len(args) > 1 && args[1] == "export" {
+			printHandoffExportUsage(stdout)
+			return 0
+		}
+		if len(args) > 1 && args[1] == "verify" {
+			printHandoffVerifyUsage(stdout)
+			return 0
+		}
+		printHandoffUsage(stdout)
+		return 0
+	case "impact":
+		printImpactUsage(stdout)
+		return 0
+	case "release-notes":
+		printReleaseNotesUsage(stdout)
 		return 0
 	case "version":
 		printVersionUsage(stdout)

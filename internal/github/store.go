@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 )
 
 // FileStore is a durable DeliveryStore that keeps one JSON file per delivery
@@ -23,6 +25,7 @@ type FileStore struct {
 }
 
 type storedDelivery struct {
+	Forge      string `json:"forge,omitempty"`
 	Event      string `json:"event"`
 	DeliveryID string `json:"deliveryId"`
 	Body       []byte `json:"body"`
@@ -60,6 +63,7 @@ func (s *FileStore) Record(ctx context.Context, delivery *Delivery) (bool, error
 		return false, err
 	}
 	data, err := json.Marshal(storedDelivery{
+		Forge:      delivery.Forge,
 		Event:      delivery.Event,
 		DeliveryID: delivery.DeliveryID,
 		Body:       delivery.Body,
@@ -134,7 +138,7 @@ func (s *FileStore) List(ctx context.Context) ([]*Delivery, error) {
 		if err := json.Unmarshal(raw, &stored); err != nil {
 			return nil, fmt.Errorf("delivery %s is not valid JSON: %w", name, err)
 		}
-		delivery := &Delivery{Event: stored.Event, DeliveryID: stored.DeliveryID, Body: stored.Body}
+		delivery := &Delivery{Forge: stored.Forge, Event: stored.Event, DeliveryID: stored.DeliveryID, Body: stored.Body}
 		if err := validateDelivery(delivery); err != nil {
 			return nil, fmt.Errorf("delivery %s: %w", name, err)
 		}
@@ -154,7 +158,15 @@ func validateDelivery(delivery *Delivery) error {
 	if delivery == nil {
 		return errors.New("delivery is nil")
 	}
-	if !validToken(delivery.Event, maxEventLength) {
+	if delivery.Forge == forge.GitLab {
+		if !validGitLabEventToken(delivery.Event, maxEventLength) {
+			return ErrMissingEvent
+		}
+	} else if delivery.Forge == forge.Bitbucket {
+		if !validBitbucketEventToken(delivery.Event, maxEventLength) {
+			return ErrMissingEvent
+		}
+	} else if !validToken(delivery.Event, maxEventLength) {
 		return ErrMissingEvent
 	}
 	if !validToken(delivery.DeliveryID, maxDeliveryLength) {
@@ -174,4 +186,42 @@ func syncDir(dir string) error {
 	}
 	defer func() { _ = f.Close() }()
 	return f.Sync()
+}
+
+func validGitLabEventToken(value string, maxLength int) bool {
+	if value == "" || len(value) > maxLength {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= 'A' && c <= 'Z':
+		case c >= '0' && c <= '9':
+		case c == '-' || c == '_' || c == '.' || c == ' ':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validBitbucketEventToken accepts Bitbucket Cloud event keys such as
+// "pullrequest:created" which contain a colon separator.
+func validBitbucketEventToken(value string, maxLength int) bool {
+	if value == "" || len(value) > maxLength {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= 'A' && c <= 'Z':
+		case c >= '0' && c <= '9':
+		case c == '-' || c == '_' || c == '.' || c == ':' || c == ' ':
+		default:
+			return false
+		}
+	}
+	return true
 }

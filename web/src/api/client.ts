@@ -1,6 +1,7 @@
 import type { components } from "./schema";
 
 export type ServerMeta = components["schemas"]["ServerMeta"];
+export type MeResponse = components["schemas"]["MeResponse"];
 export type Installation = components["schemas"]["Installation"];
 export type InstallationList = components["schemas"]["InstallationList"];
 export type Repository = components["schemas"]["Repository"];
@@ -19,6 +20,7 @@ export type DeliveryList = components["schemas"]["DeliveryList"];
 export type Run = components["schemas"]["Run"];
 export type RunPage = components["schemas"]["RunPage"];
 export type Finding = components["schemas"]["Finding"];
+export type Suggestion = components["schemas"]["Suggestion"];
 export type SuppressedFinding = components["schemas"]["SuppressedFinding"];
 export type FindingPage = components["schemas"]["FindingPage"];
 export type FindingAudit = components["schemas"]["FindingAudit"];
@@ -179,13 +181,36 @@ function authHeaders(init?: HeadersInit): Headers {
   return headers;
 }
 
+// readCSRFCookie reads the double-submit CSRF cookie set at OIDC login.
+// The cookie is intentionally not HttpOnly so the SPA can echo it back in
+// the X-CSRF-Token header for cookie-authenticated unsafe requests.
+function readCSRFCookie(): string {
+  if (typeof document === "undefined") return "";
+  const match = document.cookie.match(/(?:^|;\s*)diffotter_csrf=([^;]*)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : "";
+}
+
+const CSRF_SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = authHeaders(init?.headers);
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  // When authenticating via session cookie (no bearer token stored), unsafe
+  // methods need the double-submit CSRF token.
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (!getStoredToken() && !CSRF_SAFE_METHODS.has(method) && !headers.has("X-CSRF-Token")) {
+    const csrf = readCSRFCookie();
+    if (csrf) {
+      headers.set("X-CSRF-Token", csrf);
+    }
+  }
   const resp = await fetch(path, { ...init, headers });
   if (!resp.ok) {
+    if (resp.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("diffotter:unauthorized"));
+    }
     const contentType = resp.headers.get("Content-Type") ?? "";
     if (contentType.includes("json")) {
       const payload = (await resp.json()) as Partial<Problem>;
@@ -223,6 +248,7 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 
 export const api = {
   meta: () => request<ServerMeta>("/v1/meta"),
+  me: () => request<MeResponse>("/v1/me"),
   listInstallations: (workspace?: string) =>
     request<InstallationList>(withQuery("/v1/installations", { workspace })),
   listRepositories: (workspace?: string) =>

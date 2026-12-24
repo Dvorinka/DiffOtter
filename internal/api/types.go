@@ -307,15 +307,28 @@ type RunPage struct {
 
 // Coverage accounts for every file seen in a snapshot.
 type Coverage struct {
-	FilesSeen     int           `json:"filesSeen"`
-	FilesAnalyzed int           `json:"filesAnalyzed"`
-	Skipped       []SkippedFile `json:"skipped,omitempty"`
+	FilesSeen     int                 `json:"filesSeen"`
+	FilesAnalyzed int                 `json:"filesAnalyzed"`
+	Skipped       []SkippedFile       `json:"skipped,omitempty"`
+	RelatedFiles  []RelatedFileRecord `json:"relatedFiles,omitempty"`
 }
 
 // SkippedFile names a file that was seen but not analyzed.
 type SkippedFile struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+}
+
+// RelatedFileRecord records one cross-repository context file requested by
+// policy: what was fetched (byte count and digest) or why it was skipped.
+// Raw source is never persisted, only this bounded evidence.
+type RelatedFileRecord struct {
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Status     string `json:"status"`
+	Bytes      int    `json:"bytes,omitempty"`
+	Digest     string `json:"digest,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // Evidence anchors a finding to an inclusive 1-based line range on one side.
@@ -326,21 +339,37 @@ type Evidence struct {
 	EndLine   int    `json:"endLine"`
 }
 
+// Suggestion is one deterministic, line-anchored fix suggestion attached to a
+// finding. It is data for a human to copy and apply manually; the API never
+// applies, commits, or pushes it. Diff is a single unified diff hunk with
+// ---/+++ headers that transforms the captured head file inside the visible
+// changed-line range of the reviewed patch.
+type Suggestion struct {
+	Title     string `json:"title"`
+	Summary   string `json:"summary"`
+	Path      string `json:"path"`
+	Side      Side   `json:"side"`
+	StartLine int    `json:"startLine"`
+	EndLine   int    `json:"endLine"`
+	Diff      string `json:"diff"`
+}
+
 // Finding is one annotated review observation.
 type Finding struct {
-	ID              string     `json:"id"`
-	RunID           string     `json:"runId"`
-	Severity        Severity   `json:"severity"`
-	Category        string     `json:"category"`
-	Message         string     `json:"message"`
-	Evidence        []Evidence `json:"evidence"`
-	Suppressed      bool       `json:"suppressed"`
-	Disposition     string     `json:"disposition,omitempty"`
-	DispositionNote string     `json:"dispositionNote,omitempty"`
-	DispositionBy   string     `json:"dispositionBy,omitempty"`
-	DispositionAt   *time.Time `json:"dispositionAt,omitempty"`
-	Version         int        `json:"version,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
+	ID              string       `json:"id"`
+	RunID           string       `json:"runId"`
+	Severity        Severity     `json:"severity"`
+	Category        string       `json:"category"`
+	Message         string       `json:"message"`
+	Evidence        []Evidence   `json:"evidence"`
+	Suggestions     []Suggestion `json:"suggestions,omitempty"`
+	Suppressed      bool         `json:"suppressed"`
+	Disposition     string       `json:"disposition,omitempty"`
+	DispositionNote string       `json:"dispositionNote,omitempty"`
+	DispositionBy   string       `json:"dispositionBy,omitempty"`
+	DispositionAt   *time.Time   `json:"dispositionAt,omitempty"`
+	Version         int          `json:"version,omitempty"`
+	CreatedAt       time.Time    `json:"createdAt"`
 }
 
 // FindingAudit is one immutable disposition transition record.
@@ -348,6 +377,7 @@ type FindingAudit struct {
 	ID                  string    `json:"id"`
 	FindingID           string    `json:"findingId"`
 	Actor               string    `json:"actor"`
+	Verified            bool      `json:"verified"`
 	PreviousDisposition string    `json:"previousDisposition"`
 	NewDisposition      string    `json:"newDisposition"`
 	Note                string    `json:"note,omitempty"`
@@ -368,6 +398,7 @@ type FileReview struct {
 	ContentDigest string    `json:"contentDigest,omitempty"`
 	Reviewed      bool      `json:"reviewed"`
 	Reviewer      string    `json:"reviewer"`
+	Verified      bool      `json:"verified"`
 	ReviewedAt    time.Time `json:"reviewedAt"`
 }
 
@@ -386,6 +417,7 @@ type ReviewNote struct {
 	StartLine  int       `json:"startLine"`
 	EndLine    int       `json:"endLine"`
 	Author     string    `json:"author"`
+	Verified   bool      `json:"verified"`
 	Body       string    `json:"body"`
 	Resolved   bool      `json:"resolved"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -396,6 +428,15 @@ type ReviewNote struct {
 type ReviewNoteList struct {
 	Notes []*ReviewNote `json:"notes"`
 	Count int           `json:"count"`
+}
+
+// MeResponse reports the authenticated caller's verified identity and highest
+// granted capability.
+type MeResponse struct {
+	Name       string `json:"name"`
+	Capability string `json:"capability"`
+	Operator   bool   `json:"operator"`
+	TeamMode   bool   `json:"teamMode"`
 }
 
 // PublishIntent records a previewed or requested external GitHub publication.
@@ -409,9 +450,11 @@ type PublishIntent struct {
 	SummaryBody string    `json:"summaryBody"`
 	InlineCount int       `json:"inlineCount"`
 	Actor       string    `json:"actor"`
+	Verified    bool      `json:"verified"`
 	ExternalID  string    `json:"externalId,omitempty"`
 	ExternalURL string    `json:"externalUrl,omitempty"`
 	Reconciled  bool      `json:"reconciled,omitempty"`
+	LastError   string    `json:"lastError,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
@@ -602,6 +645,7 @@ type LearnedRule struct {
 	SourceFindingID string    `json:"sourceFindingId,omitempty"`
 	ProposedBy      string    `json:"proposedBy"`
 	ReviewedBy      string    `json:"reviewedBy,omitempty"`
+	Verified        bool      `json:"verified"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
@@ -745,7 +789,10 @@ type ServerMeta struct {
 	Workspace              string   `json:"workspace"`
 	LocalMode              string   `json:"localMode,omitempty"`
 	LocalBaseRef           string   `json:"localBaseRef,omitempty"`
+	LocalRoot              string   `json:"localRoot,omitempty"` // absolute checkout root; local mode, loopback requests only
 	RepoName               string   `json:"repoName,omitempty"`
+	OIDCEnabled            bool     `json:"oidcEnabled,omitempty"`
+	OIDCLoginURL           string   `json:"oidcLoginUrl,omitempty"`
 }
 
 // SuppressedFinding is a finding withheld by policy with the matching reason.
@@ -1087,6 +1134,29 @@ func (c *Coverage) Validate() error {
 			problems = append(problems, fmt.Sprintf("skipped[%d].reason is required", i))
 		}
 	}
+	for i, rf := range c.RelatedFiles {
+		if strings.TrimSpace(rf.Repository) == "" {
+			problems = append(problems, fmt.Sprintf("relatedFiles[%d].repository is required", i))
+		}
+		if strings.TrimSpace(rf.Path) == "" {
+			problems = append(problems, fmt.Sprintf("relatedFiles[%d].path is required", i))
+		}
+		switch rf.Status {
+		case review.RelatedFileFetched:
+			if strings.TrimSpace(rf.Digest) == "" {
+				problems = append(problems, fmt.Sprintf("relatedFiles[%d].digest is required for a fetched file", i))
+			}
+			if rf.Bytes < 0 {
+				problems = append(problems, fmt.Sprintf("relatedFiles[%d].bytes must not be negative", i))
+			}
+		case review.RelatedFileSkipped:
+			if strings.TrimSpace(rf.Reason) == "" {
+				problems = append(problems, fmt.Sprintf("relatedFiles[%d].reason is required for a skipped file", i))
+			}
+		default:
+			problems = append(problems, fmt.Sprintf("relatedFiles[%d].status %q is not supported", i, rf.Status))
+		}
+	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
 	}
@@ -1099,10 +1169,22 @@ func ToReviewCoverage(c *Coverage) review.Coverage {
 	for _, sk := range c.Skipped {
 		skipped = append(skipped, review.SkippedFile{Path: sk.Path, Reason: sk.Reason})
 	}
+	related := make([]review.RelatedFileRecord, 0, len(c.RelatedFiles))
+	for _, rf := range c.RelatedFiles {
+		related = append(related, review.RelatedFileRecord{
+			Repository: rf.Repository,
+			Path:       rf.Path,
+			Status:     rf.Status,
+			Bytes:      rf.Bytes,
+			Digest:     rf.Digest,
+			Reason:     rf.Reason,
+		})
+	}
 	return review.Coverage{
 		FilesSeen:     c.FilesSeen,
 		FilesAnalyzed: c.FilesAnalyzed,
 		Skipped:       skipped,
+		RelatedFiles:  related,
 	}
 }
 
@@ -1112,10 +1194,22 @@ func FromReviewCoverage(c review.Coverage) Coverage {
 	for _, sk := range c.Skipped {
 		skipped = append(skipped, SkippedFile{Path: sk.Path, Reason: sk.Reason})
 	}
+	related := make([]RelatedFileRecord, 0, len(c.RelatedFiles))
+	for _, rf := range c.RelatedFiles {
+		related = append(related, RelatedFileRecord{
+			Repository: rf.Repository,
+			Path:       rf.Path,
+			Status:     rf.Status,
+			Bytes:      rf.Bytes,
+			Digest:     rf.Digest,
+			Reason:     rf.Reason,
+		})
+	}
 	return Coverage{
 		FilesSeen:     c.FilesSeen,
 		FilesAnalyzed: c.FilesAnalyzed,
 		Skipped:       skipped,
+		RelatedFiles:  related,
 	}
 }
 
@@ -1238,17 +1332,68 @@ type RepoDeleteResponse struct {
 }
 
 // RetentionPruneRequest configures dry-run or destructive retention pruning.
+// OlderThan is optional: when set it overrides every workspace retention
+// setting with one global window; when empty each workspace's retention_days
+// applies with the 30-day global default as fallback.
 type RetentionPruneRequest struct {
-	OlderThan string `json:"olderThan"`
+	OlderThan string `json:"olderThan,omitempty"`
 	Apply     bool   `json:"apply"`
 }
 
 // RetentionPruneResponse summarizes matched or removed rows from retention pruning.
 type RetentionPruneResponse struct {
-	DryRun          bool      `json:"dryRun"`
-	Cutoff          time.Time `json:"cutoff"`
-	DeliveriesCount int64     `json:"deliveriesCount"`
-	PatchesCleared  int64     `json:"patchesCleared"`
+	DryRun               bool                   `json:"dryRun"`
+	Cutoff               time.Time              `json:"cutoff"`
+	DeliveriesCount      int64                  `json:"deliveriesCount"`
+	PatchesCleared       int64                  `json:"patchesCleared"`
+	RetentionMode        string                 `json:"retentionMode,omitempty"`
+	DefaultRetentionDays int                    `json:"defaultRetentionDays,omitempty"`
+	WorkspaceCutoffs     []WorkspacePruneCutoff `json:"workspaceCutoffs,omitempty"`
+}
+
+// WorkspacePruneCutoff is the API form of one workspace's effective prune cutoff.
+type WorkspacePruneCutoff struct {
+	WorkspaceID   string    `json:"workspaceId"`
+	RetentionDays int       `json:"retentionDays"`
+	Cutoff        time.Time `json:"cutoff"`
+}
+
+// WorkspaceRetentionRequest sets or clears (null) a workspace retention window.
+type WorkspaceRetentionRequest struct {
+	RetentionDays *int `json:"retentionDays"`
+}
+
+// WorkspaceRetentionResponse reports one workspace's effective retention.
+type WorkspaceRetentionResponse struct {
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspaceName string `json:"workspaceName"`
+	RetentionDays *int   `json:"retentionDays"`
+	EffectiveDays int    `json:"effectiveDays"`
+	Source        string `json:"source"`
+}
+
+// AuditEvent is the operator-facing form of one sanitized append-only event.
+type AuditEvent struct {
+	ID            string            `json:"id"`
+	OccurredAt    time.Time         `json:"occurredAt"`
+	WorkspaceID   string            `json:"workspaceId,omitempty"`
+	PrincipalID   string            `json:"principalId,omitempty"`
+	PrincipalName string            `json:"principalName,omitempty"`
+	Action        string            `json:"action"`
+	TargetType    string            `json:"targetType"`
+	TargetID      string            `json:"targetId,omitempty"`
+	Outcome       string            `json:"outcome"`
+	Detail        map[string]string `json:"detail,omitempty"`
+	RequestID     string            `json:"requestId,omitempty"`
+}
+
+// AuditEventPage is a bounded descending audit list or JSON export page.
+type AuditEventPage struct {
+	Events     []*AuditEvent `json:"events"`
+	Count      int           `json:"count"`
+	Limit      int           `json:"limit"`
+	NextBefore string        `json:"nextBefore,omitempty"`
+	Truncated  bool          `json:"truncated"`
 }
 
 // ReadyResponse is returned by GET /v1/readyz.
