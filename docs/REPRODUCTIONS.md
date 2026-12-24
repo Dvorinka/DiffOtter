@@ -1,14 +1,14 @@
-# Confirmed defect reproductions
+# Historical defect reproductions (fixed after v1.0.0)
 
-These five tests fail at `9b57474` (application code identical to `v1.0.0`). They were run on 2026-12-23 in a scratch copy against a disposable PostgreSQL 17, and are not committed as Go files because a failing test would break CI. The owning slice copies its tests into the package, watches them fail, fixes the code, and keeps them as regression tests.
+All five defects below were reproduced at `9b57474` (application code identical to `v1.0.0`) on 2026-12-23 in a scratch copy against disposable PostgreSQL 17, and are now **fixed** in source with permanent regression tests. This file is kept as historical context for the v1.0.0 -> v2.0.0 hardening slices and is no longer an open-defect list.
 
-| Test | Observed at `9b57474` | Owning slice |
-| --- | --- | --- |
-| `TestReproStaleClaimCannotFinishReplacement` | `stale owner finished replacement claim: err=<nil> state=done` | [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) |
-| `TestReproInterruptedClaimsReachDead` | `after 6 interrupted claims state=claimed attempts=6, want dead at 3` | [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) |
-| `TestReproFetchOutageKeepsDeliveryRetryable` | `state=done after outage, want pending; exit=0` | [R02-04d](COMPLETION.md#r02-04d-lost-delivery-outcomes) |
-| `TestReproPullRequestBeforeInstallation` | `state=done before installation arrives, want pending; exit=0` | [R02-04d](COMPLETION.md#r02-04d-lost-delivery-outcomes) |
-| `TestReproReviewMarkerBeyondFirstPage` | `creates=1`, a second review was posted | [R04-02a](COMPLETION.md#r04-02a-durable-publication) |
+| Test | Observed at `9b57474` | Status | Owning slice |
+| --- | --- | --- | --- |
+| `TestReproStaleClaimCannotFinishReplacement` | `stale owner finished replacement claim: err=<nil> state=done` | Fixed (`TestStoreDurableStaleClaimFenced` in [durable_test.go](../internal/store/postgres/durable_test.go)) | [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) |
+| `TestReproInterruptedClaimsReachDead` | `after 6 interrupted claims state=claimed attempts=6, want dead at 3` | Fixed (`TestStoreDurableInterruptedClaimsReachDead` in [durable_test.go](../internal/store/postgres/durable_test.go)) | [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) |
+| `TestReproFetchOutageKeepsDeliveryRetryable` | `state=done after outage, want pending; exit=0` | Fixed (`TestWorkerPostgresFetchOutageKeepsDeliveryRetryable` in [durable_worker_test.go](../internal/cli/durable_worker_test.go)) | [R02-04d](COMPLETION.md#r02-04d-lost-delivery-outcomes) |
+| `TestReproPullRequestBeforeInstallation` | `state=done before installation arrives, want pending; exit=0` | Fixed (`TestWorkerPostgresPullRequestBeforeInstallation` in [durable_worker_test.go](../internal/cli/durable_worker_test.go)) | [R02-04d](COMPLETION.md#r02-04d-lost-delivery-outcomes) |
+| `TestReproReviewMarkerBeyondFirstPage` | `creates=1`, a second review was posted | Fixed (`TestPublishReviewMarkerBeyondFirstPage` in [publish_test.go](../internal/github/publish_test.go)) | [R04-02a](COMPLETION.md#r04-02a-durable-publication) |
 
 ## How to use them
 

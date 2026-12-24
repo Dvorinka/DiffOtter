@@ -43,7 +43,7 @@ The Review Desk and Inbox ship in the binary. Use `diffotter ui --demo` to exerc
 4. Jump from a finding to its path, side and line range on the reviewed commit. Preserve that selection when moving between the finding and its diff.
 5. Test the same fixture set with keyboard at 1440 px and on a 390 px viewport. Check both historical and incomplete states, plus unauthorized and empty inboxes.
 
-Preserve the [Riverbed design system](../.claude/skills/riverbed-design/SKILL.md). Dispositions, notes, reruns and publication previews are implemented. The current sign-in is single-operator; live publication and team use require the distinct gates in [Roadmap](ROADMAP.md#remaining-execution-order).
+Preserve the [Riverbed design system](../.claude/skills/riverbed-design/SKILL.md). Dispositions, notes, reruns, publication previews, opt-in team mode (`read`/`review`/`operate` principals), OIDC PKCE S256 SSO, and isolated SCIM 2.0 provisioning are implemented; live publication and team field validation remain distinct gates in [Roadmap](ROADMAP.md#remaining-execution-order).
 
 ## Visual clarity requirements
 

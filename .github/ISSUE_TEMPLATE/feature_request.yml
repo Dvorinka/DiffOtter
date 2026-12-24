@@ -1,7 +1,11 @@
 name: Feature request
-description: Propose a new analyzer, workflow, CLI option, or UI improvement
+description: Propose a new analyzer, review workflow, CLI option, or UI improvement
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        DiffOtter stays permanently free and open source under Apache-2.0 with zero required cloud or paid APIs.
   - type: textarea
     id: problem
     attributes:
@@ -13,7 +17,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: Describe the desired behavior, CLI/API contract, or UI interaction.
+      description: Describe the desired behavior, CLI/API/OpenAPI contract, or UI interaction.
     validations:
       required: true
   - type: dropdown
@@ -21,11 +25,12 @@ body:
     attributes:
       label: Area
       options:
-        - CLI & local review
-        - Native analyzers / Go AST / policy
-        - Web UI & Patch Workbench
-        - GitHub App & shadow mode
-        - Packaging, Docker & CI
+        - CLI and local review
+        - Native analyzers / Go AST / policy / suggestions
+        - Web UI and Patch Workbench
+        - Multi-forge shadow adapters and PR commands
+        - Team mode, OIDC, SCIM, audit, or air-gap
+        - Packaging, Docker, Kubernetes, and CI
         - Documentation
     validations:
       required: true

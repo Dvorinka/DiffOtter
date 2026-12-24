@@ -1,11 +1,11 @@
 name: Bug report
-description: Report a defect in DiffOtter CLI, engine, API, or web UI
+description: Report a defect in DiffOtter CLI, engine, API, multi-forge worker, or web UI
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting an issue. Please use synthetic inputs only and do not include private source code, tokens, or secrets.
+        Thanks for reporting an issue. Use synthetic inputs only and never include private source code, tokens, DSNs, or secrets.
   - type: textarea
     id: summary
     attributes:
@@ -17,21 +17,34 @@ body:
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: Include the exact command, API request, or UI steps.
+      description: Include the exact command, webhook payload shape, API request, or UI steps.
       placeholder: |
         1. Run `diffotter review --staged --format json`
         2. Observe exit code or output
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Surface
+      options:
+        - CLI and local Git capture
+        - Review engine, analyzers, or policy
+        - Review Desk web UI
+        - GitHub / GHES / GitLab / Forgejo / Bitbucket worker
+        - Team mode, OIDC SSO, SCIM, or audit log
+        - Packaging, Docker, Kubernetes, or CI
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
       label: Environment
-      description: OS, Go version, Node/pnpm version (if web UI), and DiffOtter version or commit SHA.
+      description: OS, Go version, Postgres version (if applicable), Node/pnpm version (if web UI), and DiffOtter version or commit SHA.
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Relevant output or logs
+      label: Relevant output or logs (redacted)
       render: shell

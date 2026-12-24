@@ -1,17 +1,18 @@
 ## Summary
 
 - What changed and why.
-- Any migration, OpenAPI, CLI, or compatibility impact.
+- Any migration, OpenAPI, CLI, multi-forge, team-mode, or compatibility impact.
 
 ## Verification
 
 - [ ] `just check` passes (gofmt, vet, golangci-lint, tests, build).
-- [ ] `pnpm --dir web run typecheck && pnpm --dir web run lint && pnpm --dir web run build` passes (if `web/` changed).
-- [ ] `web/src/api/schema.d.ts` regenerated via `pnpm --dir web run gen:api` (if `api/openapi.yaml` changed).
-- [ ] Postgres integration tests run and skipped cases noted (if store/worker/API changed).
-- [ ] No private source, secrets, or live credentials added to code, tests, or fixtures.
-- [ ] Docs, `CHANGELOG.md`, and `docs/HANDOFF.md` updated as applicable.
+- [ ] `just test-db` passes with `-race` and zero skipped DB tests (if store/worker/API/migration changed).
+- [ ] `just web-check` passes and `internal/webui/dist/` matches `web/dist/` (if `api/openapi.yaml` or `web/` changed).
+- [ ] `env -u LD_LIBRARY_PATH bash web/scripts/qa_browser.sh` and `just qa-local` pass (if UI/behavior changed).
+- [ ] `docsync check`, `actionlint`, and `git diff --check` pass.
+- [ ] No private source, secrets, paid APIs, or live credentials added to code, tests, or fixtures.
+- [ ] Docs, `CHANGELOG.md`, `docs/ROADMAP.md`, and `docs/HANDOFF.md` updated as applicable.
 
 ## Notes
 
-- Shadow-mode guarantee: Mira remains the sole live GitHub publisher unless explicitly authorized and enabled.
+- Shadow-mode guarantee: publishing remains disabled by default unless explicitly authorized and enabled per repository.

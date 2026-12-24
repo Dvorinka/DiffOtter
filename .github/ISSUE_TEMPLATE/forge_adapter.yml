@@ -1,0 +1,29 @@
+name: Forge or provider adapter proposal
+description: Propose a new compiled forge shadow adapter or open-weight provider integration
+labels: ["enhancement", "adapter"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        DiffOtter compiles adapters into the single Go binary behind `internal/forge` and `engine.Provider` (no runtime plugins, no paid services). Read [docs/ADAPTERS.md](https://github.com/Dvorinka/DiffOtter/blob/main/docs/ADAPTERS.md) before opening a proposal.
+  - type: input
+    id: target
+    attributes:
+      label: Target forge or provider
+      placeholder: e.g., Azure DevOps Repositories, Gerrit, or local vLLM profile
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Official API and webhook documentation
+      description: Link the exact API version and webhook authentication documentation.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Fixture and live verification plan
+      description: Describe synthetic loopback fixtures for webhook verification, pagination, stale-head refusal, and size caps. Note whether a free test account is available for live validation.
+    validations:
+      required: true

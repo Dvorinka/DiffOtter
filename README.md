@@ -1,33 +1,104 @@
-# DiffOtter
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diffotter-logo-dark.svg">
+    <img src="assets/diffotter-logo.svg" alt="DiffOtter" width="320">
+  </picture>
+
+  <p><strong>The open-source, self-hosted CodeRabbit alternative.</strong></p>
+
+  <p>One Go binary ships the CLI, 28 offline deterministic and AST analyzers, multi-forge shadow webhooks, Postgres team/SSO/SCIM/audit storage, OpenAPI 3.0.3 API, and an embedded React 19 Riverbed Review Desk.</p>
+
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-171914?style=flat-square" alt="Apache-2.0 License"></a>
+    <a href="go.mod"><img src="https://img.shields.io/badge/go-single_binary-1f6340?style=flat-square" alt="Single Go Binary"></a>
+    <a href="api/openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-3.0.3-474c41?style=flat-square" alt="OpenAPI 3.0.3"></a>
+    <a href="docs/OPERATIONS.md#air-gap-operation-egress-audit-and-residency"><img src="https://img.shields.io/badge/egress-zero_by_default-1f6340?style=flat-square" alt="Zero egress by default"></a>
+    <a href="docs/GITHUB.md"><img src="https://img.shields.io/badge/mode-shadow_safe-ffb24e?style=flat-square&labelColor=171914" alt="Shadow safe by default"></a>
+  </p>
+</div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/diffotter-logo-dark.svg">
-  <img src="assets/diffotter-logo.svg" alt="DiffOtter" width="320">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-hero-dark.png">
+  <img src="docs/screenshots/showcase-hero-light.png" alt="DiffOtter Riverbed Review Desk with file ribbon, stitched line-anchored evidence, and mobile Decide swipe deck" width="100%">
 </picture>
 
-DiffOtter is an open-source, self-hostable code review tool for local Git changes, offline patch triage, and read-only GitHub shadow reviews. One Go binary ships the CLI, deterministic and AST analyzers, policy validator, webhook ingress, continuous worker, HTTP API (OpenAPI 3.0.3 v1.0.0), and an embedded React 19 Review Desk web UI.
+---
 
-- **100% open source, never paid:** Apache-2.0 licensed, self-hosted and local-first, with zero paid tiers, zero hosted lock-in, and zero paid API requirements (optional local/self-hosted open-weight models via Ollama, vLLM, or llama.cpp over OpenAI-compatible HTTP).
-- **Offline by default:** zero outbound source egress unless you explicitly opt in to a local/self-hosted OpenAI-compatible endpoint or GitHub App credentials.
-- **Evidence-linked findings:** every finding is anchored to exact visible lines on the captured commit pair; incomplete captures never read as clean approval.
-- **Shadow-mode safe:** GitHub publishing is disabled by default (`repositories.publish_enabled = false`) and fails closed so Mira remains the sole live publisher during shadow evaluation.
+## Why DiffOtter
 
-**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is published. Local review and self-hosted shadow mode are available. The [roadmap](docs/ROADMAP.md#remaining-execution-order) tracks release-channel hardening, live sandbox acceptance, team authorization, and publishing promotion. Pin the explicit release rather than GitHub or GHCR `latest`. The current browser token is for a trusted instance operator, not independent team members.
+- **100% open source, permanently free:** Apache-2.0 licensed, self-hosted, and local-first. Zero paid tiers, zero per-seat SaaS lock-in, and zero required cloud APIs. Optional model review runs against your own local or self-hosted open-weight HTTP endpoint (Ollama, vLLM, or llama.cpp).
+- **Zero outbound egress by default:** Local capture, review, Patch Workbench, and `ui --local`/`--demo` make zero external requests. Every outbound integration (forge APIs, model endpoints, OIDC, publishing) is opt-in, unset by default, and audited by `diffotter doctor --offline`.
+- **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
+- **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication.
+
+**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is published. Pin the explicit release tag or digest rather than GitHub or GHCR `latest` until the next signed stable release replaces the earlier `v1.0.0-signed` alias. Current source on the active development line completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-03` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
+
+## Open-source CodeRabbit alternative
+
+DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, while keeping shipped behavior distinct from the roadmap and external live gates.
+
+| Review loop capability | Status in source |
+| --- | --- |
+| Line-anchored inline findings | **Shipped:** exact visible old/new lines on the captured base/head pair; incomplete captures never read clean |
+| Deterministic fix suggestions | **Shipped (R30-01):** opt-in (`suggestions.enabled`) validated unified diff hunks for debug-leftover, TLS bypass, and Python bare except; human-applied only, persisted in migration 0020 |
+| PR summary and walkthrough | **Shipped (R30-02):** shared `publish.BuildReviewBody` renders byte-identical preview and live review bodies with identity, risk summary, per-file walkthrough, coverage, test gaps, findings, and one marker |
+| PR comment commands | **Shipped (R30-03):** authorized `/diffotter` and `@diffotter` commands (`review`, `rerun`, `explain`, `summarize`, `why`) answering deterministically from stored evidence for the exact current head; fuzz-tested bounded parser and migration 0021 reply tracking |
+| Built-in static analysis | **Shipped:** 28 offline deterministic, Go AST, workflow, Dockerfile, Kubernetes, SQL, JS/TS, Rust, Python, and HTTP checks; SARIF 2.1.0 export and CI threshold exits |
+| Multi-forge shadow coverage | **Shipped (fixture-proven):** GitHub and GitHub Enterprise Server (`/api/v3`), GitLab (gitlab.com and self-managed), Forgejo, and Bitbucket Cloud behind `internal/forge`. Live account checks remain external |
+| Policy, learnings, and issue context | **Shipped:** strict v1 policy, hierarchy waterfall, presets, dispositions, opt-in learned rules, bounded same-repo issue context, and opt-in cross-repo context (R11-08) |
+| Team access, SSO, SCIM, and audit | **Shipped:** opt-in team mode with scoped `read`/`review`/`operate` principals, OIDC PKCE S256 SSO (R20-01), isolated SCIM 2.0 provisioning (R20-02), and append-only operator audit log (R20-03) |
+| Cost, handoff, impact, and air-gap | **Shipped:** local editor links (R11-06), usage/cost JSON & formula-neutralised CSV export (R11-07), tamper-evident supervised handoff bundles (R11-09), `diffotter impact` & `release-notes` (R20-06), `doctor --offline`, offline installer, and per-workspace retention (R20-04) |
+| Scale and Kubernetes | **Shipped (local kind & bench):** 1/2/4-worker 1,000-delivery benchmark and plain `deploy/k8s/` manifests verified on local kind (R20-05) |
+| Next on roadmap (R30-04..R30-21) | **Queued:** external SARIF ingestion, Quiet/Chill/Assertive profiles, digest trends, docstring suggestions, Azure DevOps, output/template customization, auto-config, merge risk & pre-merge checks, change stack, security posture, local verify scenarios, finishing-touch recipes, grounded Q&A UI, Parcelot/webhook bridge, settings studio, triage queue, local MCP server, and review-quality calibration |
+
+Auto-merge, automatic approvals, a generic cloud coding runtime, hosted billing, and individual developer rankings remain outside scope.
+
+## Product showcase
+
+### Triage inbox and offline patch workbench
+
+The Review Inbox groups snapshots by who acts next (`Needs you`, `Waiting on the machine`, `Settled`) so incomplete and failed runs never hide as clean. The Patch Workbench runs all 28 deterministic and Go AST checks on any pasted or dropped `.diff`/`.patch` file with zero network egress.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/review-desk-dark.png">
-  <img src="docs/screenshots/review-desk-light.png" alt="DiffOtter Review Desk showing the whole change as one ribbon of files with findings marked on it, above a syntax-highlighted diff with a finding stitched under its line" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-inbox-workbench-dark.png">
+  <img src="docs/screenshots/showcase-inbox-workbench-light.png" alt="DiffOtter Review Inbox grouped by action lane alongside the offline Patch Workbench analyzing a Go service preset" width="100%">
 </picture>
 
-## Interface overview
+### Split diffs, change flow, and exact-markdown preview
 
-| Review Inbox | Offline Patch Workbench |
-| --- | --- |
-| ![DiffOtter Review Inbox grouped by who acts next: needs you, waiting on the machine, settled](docs/screenshots/inbox-overview-light.png) | ![DiffOtter Patch Workbench analyzing a Go AST preset offline with its findings marked on the file ribbon](docs/screenshots/patch-workbench-light.png) |
+Inspect side-by-side hunks with intraline emphasis, collapse-all hunks, search match navigation, and large-file render guards. Open the 4-gate Publish Preview Sheet to inspect the exact unmodified markdown that a live publication would post.
 
-| Guided Instance Setup | Review Desk on a phone |
-| --- | --- |
-| ![DiffOtter Setup page configuring provider chain, GitHub App, Postgres DSN, retention hygiene, and live verification](docs/screenshots/setup-light.png) | ![The Review Desk on a phone: reading a file, deciding a finding by swiping its card, and the files as a river](docs/screenshots/review-desk-phone.png) |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-desk-deepdive-dark.png">
+  <img src="docs/screenshots/showcase-desk-deepdive-light.png" alt="DiffOtter split diff view paired with the 4-gate exact-markdown publish preview sheet" width="100%">
+</picture>
+
+### Mobile-native Review Desk and Decide deck
+
+Below desktop width, DiffOtter switches to a bottom action dock, drag-along river lens, vertical RiverBank file sheet, and swipeable Decide cards with instant undo. Every swipe has an accessible button equivalent and passes 320 px reflow checks.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-mobile-decide-dark.png">
+  <img src="docs/screenshots/showcase-mobile-decide-light.png" alt="DiffOtter mobile Review Desk showing the river lens, Decide swipe deck, and RiverBank file sheet" width="100%">
+</picture>
+
+### Protected workspace landing and guided setup
+
+When bearer auth or OIDC SSO is enabled, the entry screen presents an interactive Inbox / Review Desk / Proof preview alongside sign-in. Guided Setup configures local/self-hosted open-weight models, forge credentials, Postgres DSN, live verification, and retention hygiene through one secret-preserving config file.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-landing-setup-dark.png">
+  <img src="docs/screenshots/showcase-landing-setup-light.png" alt="DiffOtter protected workspace landing page paired with the guided instance setup page" width="100%">
+</picture>
+
+### System architecture and trust boundaries
+
+Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0021`), with publishing gated off by default and no runtime plugin loading.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-architecture-dark.png">
+  <img src="docs/screenshots/showcase-architecture-light.png" alt="DiffOtter single-binary architecture diagram showing untrusted inputs, deterministic core, Postgres store, and evidence-linked outputs" width="100%">
+</picture>
 
 ## Quickstart (30 seconds)
 
@@ -38,30 +109,39 @@ go build -o bin/diffotter ./cmd/diffotter
 bin/diffotter init                           # generate & validate .diffotter.json (standard or strict preset)
 bin/diffotter config validate
 bin/diffotter review --staged --format text   # offline deterministic + Go AST + file-aware checks
-bin/diffotter review --staged --format prompt # remediation brief with repository text marked as untrusted
+bin/diffotter review --staged --format prompt # remediation brief with repository text marked untrusted
 bin/diffotter review --base main --format sarif > diffotter.sarif
 ```
 
-Launch the embedded web UI directly from the single binary (no separate Node server needed at runtime):
+Launch the embedded Review Desk directly from the single binary (no separate Node server required at runtime):
 
 ```sh
-bin/diffotter ui --local --listen 127.0.0.1:8080  # review your working tree, staged changes, or merge-base live
+bin/diffotter ui --local --listen 127.0.0.1:8080  # review your working tree, staged diff, or merge-base live
 bin/diffotter ui --demo --listen 127.0.0.1:8080   # explore all 9 inbox states with synthetic sample data
-bin/diffotter migrate --dsn "$DIFFOTTER_DSN"    # apply embedded Postgres migrations (0001..0010)
-bin/diffotter api serve --dsn "$DIFFOTTER_DSN"  # Postgres-backed API and Review Desk (add --auto-migrate if desired)
-bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
-bin/diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d # dry-run default; add --apply to delete
-bin/diffotter retention export --repo owner/repo --dsn "$DIFFOTTER_DSN" # scoped JSON audit bundle
-bin/diffotter completion bash                   # bash, zsh, or fish shell completions
-bin/diffotter review --pr owner/repo#42         # submit/view PR review via configured API
 ```
 
-Key UI capabilities:
-- **Review Inbox:** snapshots grouped by who acts next with PR titles, authors, branches, and GitHub links, each with its outcome written as a sentence, mini-ribbons loaded from `/pulls` without an N*3 waterfall, silent 4s polling on pending runs, a quick peek (`Space`), Card / Compact rows, keyboard triage (`j`/`k`/`Enter`/`r`), and a `/` or `Cmd+K` jump palette.
-- **Review Desk:** the current, a ribbon with one segment per file sized by lines changed, filled as you read and hatched where nothing was checked, with every finding marked in place. Per-file continuity highlights unchanged prior-reviewed files (`Carry over unchanged`) and changed files. Unified and split diffs with syntax and intraline highlighting, in-file search (with Split-view match highlights and prev/next navigation), a large-file render guard for huge diffs, collapse-all hunks (multi-hunk files), findings stitched under their line with `Accept` / `Dismiss` / `Resolve` and `Copy fix prompt`, a deck that shows one finding at a time (swipe or arrow keys, with undo), a phone layout built for one thumb, links to a file or finding, focus mode, an interactive change flow diagram, notes, a 4-gate Publish preview sheet, and authenticated SARIF / Markdown / JSON / Agent prompt downloads.
-- **Patch Workbench:** stateless offline playground (`POST /v1/review/patch`) with 4 curated presets (`Go service`, `CI and Docker`, `Web and SQL`, `Python and CORS`), `.patch`/`.diff` upload, optional inline policy JSON, live Change Flow map, and Markdown/SARIF/JSON/Agent prompt downloads.
-- **Digest, Installations, Policy, Setup & Pilot Lab:** workspace rollup of runs and decisions, GitHub App permission health, per-repo publish opt-in toggles, per-repo typed-confirmation data deletion, redacted recent webhook deliveries, a copyable least-privilege GitHub App manifest, strict v1 policy validator + hierarchy waterfall + opt-in learned rules, guided Setup with live verification and retention pruning, an in-browser paired ledger comparator backed by `internal/pilot`, and a Riverbed Sign-in screen when `DIFFOTTER_API_TOKEN` is set.
-- **Production hardening (v1.0.0):** unauthenticated `/v1/readyz` readiness probes on both API and webhook listeners (checking Postgres and pending migrations), auth-gated Prometheus `/v1/metrics`, `--log-format text|json|off` structured path-only request logging, and strict HTTP security headers including `script-src 'self'` CSP with external `/theme-init.js`.
+Self-hosted Postgres, multi-forge worker, team mode, and operations commands:
+
+```sh
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0021)
+bin/diffotter api serve --dsn "$DIFFOTTER_DSN"                        # API + embedded Review Desk (--auto-migrate optional)
+bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket
+bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
+bin/diffotter deliveries retry <delivery-id> --dsn "$DIFFOTTER_DSN"   # requeue a dead delivery
+bin/diffotter doctor --offline                                        # fail if any outbound egress is configured
+bin/diffotter usage --dsn "$DIFFOTTER_DSN" --format csv               # usage/cost export with explicit unknown columns
+bin/diffotter handoff export --run <run-id> --dsn "$DIFFOTTER_DSN"    # tamper-evident bundle of accepted findings
+bin/diffotter handoff verify bundle.json --repo .                     # fail closed if head moved or bundle tampered
+bin/diffotter impact --base origin/main --format json                 # Go package graph, OpenAPI, and migration impact
+bin/diffotter release-notes --from v1.0.0 --to HEAD --format markdown # conventional categories + linked migrations
+bin/diffotter retention set --workspace shadow --days 14 --dsn "$DIFFOTTER_DSN"
+bin/diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d # dry-run default; add --apply to delete
+bin/diffotter audit list --dsn "$DIFFOTTER_DSN"                       # operator-only append-only audit events (0018)
+bin/diffotter principal create alice --dsn "$DIFFOTTER_DSN"           # opt-in team mode principal (token shown once)
+bin/diffotter principal grant alice --workspace shadow --capability review --dsn "$DIFFOTTER_DSN"
+bin/diffotter principal link alice --oidc-issuer "$ISSUER" --oidc-subject "$SUB" --dsn "$DIFFOTTER_DSN"
+bin/diffotter completion bash                                         # bash, zsh, or fish shell completions
+```
 
 ## Native offline analyzers (28 checks)
 
@@ -69,7 +149,7 @@ All 28 built-in checks execute locally inside the Go binary with zero network eg
 
 | Scope | Checks covered |
 | --- | --- |
-| `line` | Merge conflict markers, core secret literals & PEM keys, extended package/VCS tokens & non-loopback HTTP/Postgres URL passwords, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
+| `line` | Merge conflict markers, core secret literals and PEM keys, extended package/VCS tokens and non-loopback HTTP/Postgres URL passwords, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
 | `go-ast` | `defer` inside loops, SQL string concatenation / `fmt.Sprintf`, `http.Client{}` / `http.ListenAndServe` without timeout, empty `if err != nil {}` branches, `context.Background()`/`TODO()` inside request handlers, `time.After()` inside loops, unchecked `rows.Err()` after `rows.Next()`, weak TLS `MinVersion` (`SSL30`/`TLS10`/`TLS11`), `exec.Command` shell concatenation (Go stdlib `go/parser` + `go/ast`) |
 | `workflow` | Unpinned GitHub Actions `uses:` references, PR/issue/comment expression injection in `run:` blocks, `permissions: write-all` |
 | Dockerfile | `:latest` base images, `USER root`, piped remote script execution (`curl|sh`) |
@@ -102,17 +182,28 @@ All 28 built-in checks execute locally inside the Go binary with zero network eg
     sarif_file: diffotter.sarif
 ```
 
-Use the snippet in a pull-request workflow after fetching the base ref. `diffotter review` exits `0` below threshold, `1` when active findings meet or exceed `--fail-on`, `2` on invalid input/policy, and `3` on incomplete capture or provider failure.
+`diffotter review` exits `0` below threshold, `1` when active findings meet or exceed `--fail-on`, `2` on invalid input/policy, and `3` on incomplete capture or provider failure.
 
-## Self-hosting with Docker Compose
+## Self-hosting: Docker Compose, Kubernetes, and air-gap
 
-Containerized artifacts live in [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), and [.env.example](.env.example). Create an environment file from the template, without replacing an existing one. Set a private `POSTGRES_PASSWORD` and `DIFFOTTER_API_TOKEN`, and restrict access to the API's published port before starting:
+- **Docker Compose:** copy [.env.example](.env.example) to your local env file, set a private `POSTGRES_PASSWORD` and `DIFFOTTER_API_TOKEN`, restrict API port exposure, and run `docker compose up --build` (add `--profile shadow` for webhook ingress and `worker --watch`).
+- **Kubernetes:** plain manifests live in [deploy/k8s/](deploy/k8s/) (namespace, ConfigMap, external Secret references, migration Job, API/webhook/worker Deployments and Services with probes, resource limits, and non-root securityContext). Verified for install, upgrade, and rollback on local `kind` (`just k8s-test`); not yet validated on a managed production cluster. See [deploy/k8s/README.md](deploy/k8s/README.md).
+- **Air-gap and offline install:** verify zero configured egress with `bin/diffotter doctor --offline`, verify runtime isolation with `just test-airgap`, and install prebuilt archives without network using checksum validation:
 
 ```sh
-docker compose up --build
+bash scripts/offline_install.sh --archive diffotter_1.0.0_linux_amd64.tar.gz --checksums SHA256SUMS --prefix /usr/local
 ```
 
-The default stack serves Postgres 17 plus the API and embedded Review Desk. Use `docker compose --profile shadow up --build` for configured webhook ingress and a continuous worker. See [Operations](docs/OPERATIONS.md#embedded-review-desk-ui-and-docker-compose) for TLS, settings and digest pins, and [Contributing](CONTRIBUTING.md#release-distribution) for archive and provenance verification.
+**Residency:** the operator chooses the host. DiffOtter makes no compliance or certification claim (SOC 2, ISO 27001, HIPAA, FedRAMP). See [Operations](docs/OPERATIONS.md#air-gap-operation-egress-audit-and-residency) for the complete outbound-connection inventory and per-connection opt-in switches.
+
+## Regenerating showcase graphics
+
+All showcase visuals in `docs/screenshots/` are rendered offline from live headless captures of `bin/diffotter api serve --demo` using Riverbed HTML/CSS/SVG templates in [scripts/showcase/](scripts/showcase/) with zero external npm dependencies:
+
+```sh
+just build-all
+bash scripts/render_showcase.sh
+```
 
 ## Documentation & community
 
@@ -120,13 +211,14 @@ The default stack serves Postgres 17 plus the API and embedded Review Desk. Use 
 | --- | --- |
 | [Project map](docs/PROJECT_MAP.md) | Package layout, data flows, and test ownership |
 | [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
-| [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, and shadow-mode boundaries |
-| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations, integration tests, and troubleshooting |
-| [GitHub integration](docs/GITHUB.md) | Webhook lifecycle, permissions, and gated publishing |
-| [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md) & [Completion brief](docs/COMPLETION.md) | What shipped, remaining gates, and implementation instructions |
-| [Evaluation](docs/EVALUATION.md) & [Competitors](docs/COMPETITORS.md) | Offline eval manifests, pilot harness, and benchmarks |
-| [Contributing](CONTRIBUTING.md) & [Code of Conduct](CODE_OF_CONDUCT.md) | Development workflow, checks, and community standards |
-| [Security Policy](SECURITY.md) & [Changelog](CHANGELOG.md) | Private reporting, zero-egress boundaries, and release notes |
+| [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
+| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0021`), OIDC/SCIM/audit, air-gap, and Kubernetes |
+| [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, and Bitbucket webhooks, permissions, and gated publishing |
+| [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or open-weight provider adapter (`internal/exampleadapter`) |
+| [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md), [Completion](docs/COMPLETION.md) | Ordered execution queue, current status, and acceptance briefs |
+| [Evaluation](docs/EVALUATION.md) & [Competitors](docs/COMPETITORS.md) | Offline eval manifests, pilot harness, and CodeRabbit parity inventory |
+| [Contributing](CONTRIBUTING.md) & [Code of Conduct](CODE_OF_CONDUCT.md) | Development workflow, verification gates, and community standards |
+| [Security Policy](SECURITY.md) & [Changelog](CHANGELOG.md) | Private reporting, security boundaries, and release history |
 | [Brand kit](assets/README.md) & [Naming](docs/NAMING.md) | Approved DiffOtter artwork, icons, and usage rules |
 
 DiffOtter is published under the [Apache License 2.0](LICENSE).

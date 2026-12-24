@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private)
+    url: https://github.com/Dvorinka/DiffOtter/security/advisories/new
+    about: Report vulnerabilities, leaks, or unsafe defaults privately.
+  - name: Documentation & Operations Guide
+    url: https://github.com/Dvorinka/DiffOtter/blob/main/docs/OPERATIONS.md
+    about: Self-hosting, Postgres setup, multi-forge config, and air-gap operation.
+  - name: Forge & Provider Adapter Guide
+    url: https://github.com/Dvorinka/DiffOtter/blob/main/docs/ADAPTERS.md
+    about: How to add a compiled forge or open-weight provider adapter.
