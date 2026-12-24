@@ -1,9 +1,4 @@
----
-name: riverbed-design
-description: DiffOtter's interface language ("Riverbed"). Use for any change to the web UI in web/src - new views, restyles, components, states, copy - so the Review Desk, Inbox, Digest and future surfaces stay on-brand and visually clearer than competing review tools.
----
-
-# Riverbed
+# DiffOtter design system (Riverbed)
 
 A review is a river you work downstream. **The current** shows the whole change at once. The **amber patch** from the logo marks the places where a person is needed. Every state is also written out in plain words. The language is live in `web/src`; run `just ui-demo` to see every view. `docs/design/riverbed.html` is the original prototype. Where they differ, the app wins.
 
@@ -50,7 +45,7 @@ The light greens and roses are darker than the prototype's because they must sta
 
 ## Type
 
-- Use Geist, which matches the outlined wordmark. Geist Mono is only for literal code: paths, SHAs, line numbers, snippets, rule IDs.
+- Use the local system UI stack (no external font fetch or CDN); the outlined wordmark carries the Geist letterforms in artwork. Use the local monospace stack only for literal code: paths, SHAs, line numbers, snippets, rule IDs.
 - Scale: page 26/600/-2.5%, title 19/600/-1.8%, verdict 15/400, body 14/400, meta 12/500, code 12.5 mono.
 - Use sentence case everywhere. No all-caps labels, no eyebrow text above headings, no middle-dot meta strings, no arrows appended to buttons.
 
@@ -113,13 +108,13 @@ A phone is not a narrow desktop. Below `lg` the desk changes shape:
 
 | Need | Use |
 | --- | --- |
-| Ribbon, mini ribbon, patch mark | `Current`, `MiniCurrent`, `RiverBank`, `PatchGlyph`, `patchTone` in `components/Current.tsx` |
-| One finding at a time | `Deck` in `components/Deck.tsx` |
-| Page title with its sentence, panel head, segmented control, bars, empty state | `components/Page.tsx` |
-| What a run means, in words | `describeRun` in `lib/verdict.ts`. Never write a verdict sentence by hand |
-| Which inbox lane, and the rail count | `laneOf` in `lib/verdict.ts` |
-| Severity, decision, access, risk | `components/StatusBadges.tsx` |
-| Server reasons shown as copy | `asSentence` in `lib/utils.ts` |
+| Ribbon, mini ribbon, patch mark | `Current`, `MiniCurrent`, `RiverBank`, `PatchGlyph`, `patchTone` in `web/src/components/Current.tsx` |
+| One finding at a time | `Deck` in `web/src/components/Deck.tsx` |
+| Page title with its sentence, panel head, segmented control, bars, empty state | `web/src/components/Page.tsx` |
+| What a run means, in words | `describeRun` in `web/src/lib/verdict.ts`. Never write a verdict sentence by hand |
+| Which inbox lane, and the rail count | `laneOf` in `web/src/lib/verdict.ts` |
+| Severity, decision, access, risk | `web/src/components/StatusBadges.tsx` |
+| Server reasons shown as copy | `asSentence` in `web/src/lib/utils.ts` |
 
 Every view covers: loading, empty, failed or denied, and its real content. The desk also covers pending, incomplete, failed, historical and clean. The primary button follows the state: "Decide" while findings are open, "Preview comment" once none are, "Run again" on a failed or incomplete run.
 

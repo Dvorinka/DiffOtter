@@ -91,7 +91,7 @@ Positioning rules for landing pages and READMEs: lead with CodeRabbit-class revi
 - **Cursor Bugbot** demonstrates a short handoff from finding to editor. Evaluate whether an export with the exact problem, source snapshot and evidence can preserve that speed across multiple editors. [Cursor code review guide](https://cursor.com/guides/ai-code-review)
 - **Graphite** combines stacked PRs, an inbox, auto-review and code navigation. Use it as a benchmark for keyboard triage and stacked changes. Bring in stack awareness after single-PR revision semantics are sound. [Graphite review](https://graphite.com/docs/review-pull-requests), [Graphite Agent](https://graphite.com/docs/ai-review-customization)
 - **Reviewable** has mature file-by-revision tracking, discussion state, and configurable completion. Its file matrix is a direct reference for testing whether DiffOtter progress survives new commits in a way reviewers can understand. [Reviewable introduction](https://docs.reviewable.io/index), [File matrix](https://docs.reviewable.io/files)
-- **PR-Agent** is an independent open-source review engine candidate. Compare its deployment, comparator modes, and result anchors with Mira before spending time on a second engine adapter. [PR-Agent source](https://github.com/The-PR-Agent/pr-agent)
+- **PR-Agent** is an independent open-source review engine candidate. Compare its deployment, comparator modes, and result anchors with DiffOtter on matched inputs before considering another adapter. [PR-Agent source](https://github.com/The-PR-Agent/pr-agent)
 
 ## What is actually open for differentiation
 
@@ -100,30 +100,17 @@ The category already offers CLIs, code tours, dashboards, feedback, and self-hos
 | Bet | Baseline | Proof required |
 | --- | --- | --- |
 | Visually clearer review | Greptile inbox and tour, Reviewable file matrix, GitHub PR page | Faster evidence selection with equal or higher task accuracy and clear revision state |
-| A terminal workflow worth keeping | Kodus staged and agent workflow, Macroscope snapshot isolation, Mira branch JSON | One install, understandable review scope, local mode, reproducible JSON, integration tests |
-| Trustworthy PR signal | Mira and CodeRabbit inline output, Qodo policy, Macroscope correctness | Better actionability at a matched high-severity recall floor, no duplicate posts, readable failure and suppression evidence |
-| Operable by small teams | Mira's self-host deployment and Kodus Community | A fresh independently operated setup, provider choice, export and recovery drills, reproducible releases |
+| A terminal workflow worth keeping | Kodus staged and agent workflow, Macroscope snapshot isolation, DiffOtter branch JSON | One install, understandable review scope, local mode, reproducible JSON, integration tests |
+| Trustworthy PR signal | CodeRabbit inline output, Qodo policy, Macroscope correctness | Better actionability at a matched high-severity recall floor, no duplicate posts, readable failure and suppression evidence |
+| Operable by small teams | Self-hosted review stacks and Kodus Community | A fresh independently operated setup, provider choice, export and recovery drills, reproducible releases |
 | Costs that explain themselves | Greptile credits, Macroscope diff meters, BYOK | Per-run token counts and costs with reproducible estimates and explicit budget limits |
 
 Use [Evaluation](EVALUATION.md) to compare these claims. Current versions, model tiers, plan limits, settings, and workload shape matter. Vendor comparisons can help find candidates for a test, but require independent confirmation.
 
-## Reuse decision
+## Ownership and provenance
 
-DiffOtter ships its own frontend, CLI, result contract and GitHub adapter. Mira is an optional comparator and adapter behind the existing review engine boundary. The Go service owns job state, evidence validation and publishing; fixture coverage is not a live comparative result. Live Mira pairing is [deferred](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-mira-evaluation). Do not fork or add a second adapter without a measured gap.
+DiffOtter is an original Apache-2.0 implementation. It is not a fork of CodeRabbit, PR-Agent or any other review product or engine, and contains no copied application code, prompts, proprietary assets or vendor internals. Competitor names appear only in public feature research and for comparing observable workflows.
 
-| Starting point | Benefit | Cost | Decision |
-| --- | --- | --- | --- |
-| New product with Mira as comparator | Clear control over GitHub lifecycle, review data, CLI, and future UI | Initial review depth and language coverage have to be earned | Start here |
-| New product with a pinned Mira engine adapter | Early access to Mira behavior and a faster path to paired testing | Python process and versioning overhead, plus a translation boundary where coverage or evidence may be lost | Time-box the spike. Require fixture-backed anchors, visible skips, and operation without write credentials |
-| Fork Mira | Existing engine, forge support and deployment in one place | Upstream divergence, inherited product contracts, and long-term maintenance across two architectures | Revisit if the adapter cannot expose needed information and a spike shows a clear delivery advantage |
-| Use PR-Agent as an additional adapter | A second eligible baseline and a source of examples for forge integration | Another dependency and interface with its own model behavior and release cadence | Consider after Mira comparison can run reproducibly |
-| Reimplement from product research | Original workflow and control over usability | More validation, especially for failure recovery and reviewer trust | Use for the product surface and GitHub publishing even if an external engine is used |
+The local binary, CLI, API, review engine, policy, forge adapters, embedded Review Desk, showcase renderer, documentation and brand artwork are developed in this repository. Optional external review commands and local/open-weight model endpoints are configured by the operator behind DiffOtter's own documented contracts; no third-party service or review product is required, and no external publisher is enabled by default.
 
-| Source | Evidence | Approved project approach |
-| --- | --- | --- |
-| Mira | Apache-2.0 upstream license blob `eff2baa846d3bf52812f978f0a753804e8799a77`. [License](https://github.com/miracodeai/mira/blob/main/LICENSE) | If porting, pin a commit and inspect the specific file, dependencies, attribution, change notices and any upstream NOTICE. Preserve required text and provenance. Prefer ideas and behavior tests plus an adapter first. |
-| PR-Agent | Current upstream LICENSE is MIT at blob `43fff0c98b18eba319298a18dae01a57ba0eac97`. The April transition announcement described Apache-2.0 at that point. [Current license](https://github.com/The-PR-Agent/pr-agent/blob/main/LICENSE), [Transition](https://www.qodo.ai/blog/qodo-is-handing-pr-agent-over-to-the-community/) | Check the license at the exact commit and file selected. Keep the required notices if redistributing eligible files. |
-| Kodus | Upstream license distinguishes AGPL-3.0 components from separately licensed Enterprise Code. [License](https://github.com/kodustech/kodus-ai/blob/main/license.md), [Enterprise terms](https://github.com/kodustech/kodus-ai/blob/main/license_ee.md) | Use observed workflows as references. Keep code imports out of the Apache-licensed core. A separately deployed integration needs a review of its specific distribution and terms. |
-| Commercial review products | Reviewed product docs describe access and integrations. Proprietary code, creative assets, prompts, and private interfaces carry separate rights. | Design from public workflows and measure using permitted accounts or public examples. Produce original layouts, wording, code, assets, and fixtures. |
-
-DiffOtter uses [Apache-2.0](../LICENSE) for original project work. The launch checklist includes a dependency SBOM, notices, provenance records for copied code, and final checks on the project name. [Apache-2.0 terms](https://www.apache.org/licenses/LICENSE-2.0.html)
+DiffOtter is published under [Apache-2.0](../LICENSE). Dependencies and data sources retain their own licenses and notices as recorded in the dependency SBOM; no third-party application code is imported into DiffOtter.

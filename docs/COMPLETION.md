@@ -191,9 +191,9 @@ Deliver four slices in order. Each leaves the product working.
 
 Rehearse on the sandbox with manual advisory checks and auto-publish off. Record the preview, one approved write, a safe retry, old-head rejection and rollback. Then switch one approved repository with a named previous publisher and an agreed window. Required checks, inline reviews and auto-publish each need their own approval.
 
-## R03-01/R03-02 Optional provider and paired Mira evaluation
+## R03-01/R03-02 Optional provider and paired baseline evaluation
 
-**Deferred by the operator.** The provider path and comparison are fixture-tested. The last direction excluded live local AI, Proxmox and CLIProxy. Do not repair those systems. If approved, use a free, self-hosted open-weight model, validate `setup`, record usage and failures, and pair results with Mira on the same input through the [evaluation commands](EVALUATION.md#pilot-harness-workflow). Report unmatched and evidence-loss cases too.
+**Deferred by the operator.** The provider path and comparison are fixture-tested. The last direction excluded live local AI, Proxmox and CLIProxy. Do not repair those systems. If approved, use a free, self-hosted open-weight model, validate `setup`, record usage and failures, and pair results with an independently produced baseline ledger on the same input through the [evaluation commands](EVALUATION.md#pilot-harness-workflow). Report unmatched and evidence-loss cases too.
 
 ## 1.x Broader adoption
 

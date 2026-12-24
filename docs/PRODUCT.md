@@ -2,7 +2,7 @@
 
 ## Product brief
 
-DiffOtter gives an author or reviewer one place to understand a code change, inspect evidence, and finish a review. The first users are maintainers and small engineering teams that already use GitHub and can self-host or bring their own model. The first user is a daily Mira reviewer who needs a clearer workspace and better terminal ergonomics.
+DiffOtter gives an author or reviewer one place to understand a code change, inspect evidence, and finish a review. The first users are maintainers and small engineering teams that already use GitHub and can self-host or bring their own model. They need a clearer workspace, evidence they can verify and predictable terminal ergonomics.
 
 The initial use case starts before opening a PR and continues through reviewing it after a push. DiffOtter is 100% open source and self-hosted under Apache-2.0, never a paid service, paid tier, or open-core split.
 
@@ -43,7 +43,7 @@ The Review Desk and Inbox ship in the binary. Use `diffotter ui --demo` to exerc
 4. Jump from a finding to its path, side and line range on the reviewed commit. Preserve that selection when moving between the finding and its diff.
 5. Test the same fixture set with keyboard at 1440 px and on a 390 px viewport. Check both historical and incomplete states, plus unauthorized and empty inboxes.
 
-Preserve the [Riverbed design system](../.claude/skills/riverbed-design/SKILL.md). Dispositions, notes, reruns, publication previews, opt-in team mode (`read`/`review`/`operate` principals), OIDC PKCE S256 SSO, and isolated SCIM 2.0 provisioning are implemented; live publication and team field validation remain distinct gates in [Roadmap](ROADMAP.md#remaining-execution-order).
+Preserve the [DiffOtter design system (Riverbed)](DESIGN.md). Dispositions, notes, reruns, publication previews, opt-in team mode (`read`/`review`/`operate` principals), OIDC PKCE S256 SSO, and isolated SCIM 2.0 provisioning are implemented; live publication and team field validation remain distinct gates in [Roadmap](ROADMAP.md#remaining-execution-order).
 
 ## Visual clarity requirements
 

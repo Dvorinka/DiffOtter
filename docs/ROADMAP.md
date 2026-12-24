@@ -63,7 +63,7 @@ An agent cannot close these alone. The operator actions are the shortest path to
 | [R04-01b](COMPLETION.md#r04-01-team-usability-and-accessibility) | Arrange an independent accessibility reviewer and 5-8 reviewers | R05-06, R02-06, R04-01a |
 | [R10-01](COMPLETION.md#r10-01-two-week-shadow-soak) | Name one team and a 14-day window | R10-04x, R02-06, R05-06 |
 | [R04-02b](COMPLETION.md#r04-02b-approved-publishing-and-rollback) | Give explicit write approval for one repository | R04-02a, R04-01b, R10-01, [quality gates](EVALUATION.md#measurements-and-proposed-gates) |
-| [R03-01/R03-02](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-mira-evaluation) | Lift the exclusion on local AI and Mira, or approve another benchmark | - |
+| [R03-01/R03-02](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-baseline-evaluation) | Lift the exclusion on local AI/model evaluation, or approve another benchmark | - |
 | Forge live checks | Provide a free test account per forge before calling it supported | R11-02 to R11-05 |
 
 Required checks and rollout to more repositories are separate decisions. To close a milestone, record every in-scope gate as passed with evidence, or as deferred with its limit on the release claim.
@@ -73,7 +73,7 @@ Required checks and rollout to more repositories are separate decisions. To clos
 | Release | State | Deliverables and gate |
 | --- | --- | --- |
 | **0.1 Local foundation** | Implemented in source | Stable staged, working-tree and merge-base capture, diff export, review schema v1, deterministic checks and CLI diagnostics. Fresh checkout builds. Machine output distinguishes invalid input, clean review and incomplete capture. Fixture provenance and distribution evidence remain release tasks |
-| **0.2 GitHub shadow** | Shipped; live sandbox open | Durable ingress, current-commit capture and a read-only inbox are in source. Fresh selected-repo install, revocation, redelivery and scope evidence are still required. Mira remains the only publisher |
+| **0.2 GitHub shadow** | Shipped; live sandbox open | Durable ingress, current-commit capture and a read-only inbox are in source. Fresh selected-repo install, revocation, redelivery and scope evidence are still required. Publishing stays disabled by default until explicit operator opt-in |
 | **0.3 Review engine alpha** | Shipped core; live comparison deferred | Offline engine, policy/budget, ledger, comparison and optional adapters ship. No live model quality claim without exact-input pairing and adjudication |
 | **0.4 Author and reviewer beta** | Shipped core; promotion open | Keyboard triage, diff navigation, dispositions, preview and gated publisher ship. Unique live effects, team usability, measured review quality and rollback still need evidence |
 | **0.5 Team workflows** | Shipped tools; isolation open | Policy, learned rules, digests, revision history, exports and retention ship. Shared-token sign-in is not per-user authorization |
@@ -102,7 +102,7 @@ These are the shipped slices; continue with the [remaining execution order](#rem
 | ID | Shipped capability | Evidence / open follow-up |
 | --- | --- | --- |
 | R03-01 | Policy source and revision, budgets and explicit usage/cost | Deterministic and loopback provider tests; real provider deferred |
-| R03-02 | Ledger comparison and optional Mira translation | Fixture tests; real pairing deferred |
+| R03-02 | Ledger comparison and optional local-command translation | Fixture tests; real comparison deferred |
 | R04-01 | Review Desk, file ribbon, triage/audit, notes, exports, local recapture and Workbench | Browser fixtures, axe-core serious/critical scan matrix, keyboard walk and 200% zoom/reduced-motion checks; independent accessibility audit and team evaluation remain R04-01b |
 | R04-02 | Exact-head dry-run previews and default-disabled check/review adapter | Loopback tests. Durable claims, paginated marker reconciliation and unknown-outcome recovery added in R04-02a; live promotion is R04-02b |
 | R04-03 | Agent remediation output and per-file continuity | Engine and API contract tests; no automatic fix execution |
@@ -126,7 +126,7 @@ These are the shipped slices; continue with the [remaining execution order](#rem
 
 ## Pilot migration and release records
 
-- Keep Mira publishing during shadow. Review matching commit pairs in a low-risk repository first. Expand to active and high-churn repositories after initial lifecycle and scope checks pass.
+- Keep publishing disabled during shadow. Review matching commit pairs in a low-risk repository first. Expand to active and high-churn repositories after initial lifecycle and scope checks pass.
 - Record each gate with checkout/build SHA, fixture provenance, schema/migration versions, the exact commands and observed results, explicit skipped or blocked checks, and recovery steps. For live work include authorized scope and rollback evidence.
 - Later, preview any migration of exclusions, thresholds and rules individually. Preserve history and move learnings only with user approval and provenance. Switch one repo at a time after the publishing gate.
 - For rollback after publication ships, disable DiffOtter publishing and required checks in the documented order, restore the previous publisher per repo, and retain authorized audit and run records.

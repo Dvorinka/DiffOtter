@@ -73,7 +73,7 @@ Authorized `/diffotter review` and `/diffotter rerun` PR comment commands alread
 1. A maintainer can install on a chosen sandbox repo, understand permissions, and verify one successful shadow review from a fresh setup.
 2. Captured fixtures cover deduplication, partial fetches, draft transitions, fork access, blocked installs, force-pushes, API rate limits, timeouts and permission withdrawal.
 3. For each published inline item, the path, side, line range and commit point to its evidence. Retries avoid duplicate effects. A stale result never presents itself as a verdict on a newer SHA.
-4. Disable publishing and optional gate configuration per repository without losing evidence. Keep Mira as sole publisher until the pilot gate. Confirm a rollback during a real shadow-to-active pilot switch. [Roadmap](ROADMAP.md), [Operations plan](OPERATIONS.md)
+4. Disable publishing and optional gate configuration per repository without losing evidence. Keep publishing disabled by default until the pilot gate. Confirm a rollback during a real shadow-to-active pilot switch. [Roadmap](ROADMAP.md), [Operations plan](OPERATIONS.md)
 
 ## GitLab shadow adapter
 

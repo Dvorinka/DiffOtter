@@ -35,7 +35,7 @@
 
 ## Open-source CodeRabbit alternative
 
-DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, while keeping shipped behavior distinct from the roadmap and external live gates.
+DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, while keeping shipped behavior distinct from the roadmap and external live gates. It is an original Apache-2.0 implementation, not a fork of CodeRabbit or any other review product; no copied application code, prompts or proprietary assets are included.
 
 | Review loop capability | Status in source |
 | --- | --- |
@@ -54,6 +54,17 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 Auto-merge, automatic approvals, a generic cloud coding runtime, hosted billing, and individual developer rankings remain outside scope.
 
 ## Product showcase
+
+All twelve showcase visuals are embedded below as light/dark pairs and kept in [docs/screenshots/](docs/screenshots/). Every image is rendered offline from live local `bin/diffotter api serve --demo` captures with the repository-owned Riverbed showcase pipeline; no external image service or vendor asset is used.
+
+| Showcase | Light | Dark | What it demonstrates |
+| --- | --- | --- | --- |
+| Hero | [showcase-hero-light.png](docs/screenshots/showcase-hero-light.png) | [showcase-hero-dark.png](docs/screenshots/showcase-hero-dark.png) | Review Desk overview, file ribbon, stitched line-anchored evidence and mobile Decide preview |
+| Inbox + Workbench | [showcase-inbox-workbench-light.png](docs/screenshots/showcase-inbox-workbench-light.png) | [showcase-inbox-workbench-dark.png](docs/screenshots/showcase-inbox-workbench-dark.png) | Action-lane Review Inbox beside the offline Patch Workbench running deterministic and Go AST checks |
+| Desk deep dive | [showcase-desk-deepdive-light.png](docs/screenshots/showcase-desk-deepdive-light.png) | [showcase-desk-deepdive-dark.png](docs/screenshots/showcase-desk-deepdive-dark.png) | Split diff with intraline emphasis, hunk controls, search and the exact-markdown publish preview sheet |
+| Mobile desk | [showcase-mobile-decide-light.png](docs/screenshots/showcase-mobile-decide-light.png) | [showcase-mobile-decide-dark.png](docs/screenshots/showcase-mobile-decide-dark.png) | Phone dock, drag-along river lens, RiverBank file sheet and accessible Decide card deck |
+| Landing + Setup | [showcase-landing-setup-light.png](docs/screenshots/showcase-landing-setup-light.png) | [showcase-landing-setup-dark.png](docs/screenshots/showcase-landing-setup-dark.png) | Protected workspace entry, interactive product preview and guided self-hosted Setup |
+| Architecture | [showcase-architecture-light.png](docs/screenshots/showcase-architecture-light.png) | [showcase-architecture-dark.png](docs/screenshots/showcase-architecture-dark.png) | Evidence pipeline from untrusted inputs through deterministic core, Postgres and gated outputs |
 
 ### Triage inbox and offline patch workbench
 
@@ -220,5 +231,6 @@ bash scripts/render_showcase.sh
 | [Contributing](CONTRIBUTING.md) & [Code of Conduct](CODE_OF_CONDUCT.md) | Development workflow, verification gates, and community standards |
 | [Security Policy](SECURITY.md) & [Changelog](CHANGELOG.md) | Private reporting, security boundaries, and release history |
 | [Brand kit](assets/README.md) & [Naming](docs/NAMING.md) | Approved DiffOtter artwork, icons, and usage rules |
+| [Design system](docs/DESIGN.md) | Riverbed interface language, tokens, typography, components, motion, copy and responsive rules |
 
 DiffOtter is published under the [Apache License 2.0](LICENSE).
