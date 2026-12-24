@@ -655,6 +655,11 @@ $AB wait '[data-testid="policy-page"]' >/dev/null
 $AB click '[data-testid="policy-validate-btn"]' >/dev/null
 $AB wait '[data-testid="policy-match-result"]' >/dev/null
 $AB wait 250 >/dev/null
+POLICY_PROFILE="$($AB eval "document.querySelector('[data-testid=\"policy-profile-line\"]')?.innerText || ''")"
+if [[ "$POLICY_PROFILE" != *"Profile: chill"* || "$POLICY_PROFILE" != *"minSeverity: warning (source: profile)"* || "$POLICY_PROFILE" != *"failOn source: policy"* ]]; then
+  echo "FAIL: policy validate profile/source line = $POLICY_PROFILE" >&2
+  exit 1
+fi
 $AB click '[data-testid="analyzer-scope-go-ast"]' >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="analyzer-scope-all"]' >/dev/null
@@ -665,6 +670,11 @@ $AB screenshot --full "$OUT_DIR/policy-desktop-dark.png"
 $AB click '[data-testid="policy-tab-hierarchy"]' >/dev/null
 $AB wait '[data-testid="policy-explain-result"]' >/dev/null
 $AB wait 200 >/dev/null
+POLICY_EXPLAIN="$($AB eval "document.querySelector('[data-testid=\"policy-profile-result\"]')?.innerText || ''")"
+if [[ "$POLICY_EXPLAIN" != *"Profile: chill"* || "$POLICY_EXPLAIN" != *"source: repository layer"* || "$POLICY_EXPLAIN" != *"minSeverity: warning"* ]]; then
+  echo "FAIL: policy explain profile/source line = $POLICY_EXPLAIN" >&2
+  exit 1
+fi
 $AB screenshot "$OUT_DIR/policy-hierarchy-desktop-dark.png"
 
 $AB click '[data-testid="policy-tab-learnings"]' >/dev/null

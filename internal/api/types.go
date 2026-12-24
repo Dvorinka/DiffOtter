@@ -673,8 +673,12 @@ type PolicyExplainRequest struct {
 type PolicyExplainResponse struct {
 	Valid                 bool                    `json:"valid"`
 	EffectiveRevision     string                  `json:"effectiveRevision,omitempty"`
+	Profile               string                  `json:"profile"`
+	ProfileSource         string                  `json:"profileSource"`
 	FailOn                string                  `json:"failOn"`
 	FailOnSource          string                  `json:"failOnSource"`
+	MinSeverity           string                  `json:"minSeverity"`
+	MinSeveritySource     string                  `json:"minSeveritySource"`
 	Layers                []PolicyLayerSummaryDTO `json:"layers"`
 	EffectiveSuppressions []PolicyRuleProvDTO     `json:"effectiveSuppressions"`
 	Errors                []string                `json:"errors"`
@@ -683,7 +687,9 @@ type PolicyExplainResponse struct {
 type PolicyLayerSummaryDTO struct {
 	Scope            string `json:"scope"`
 	Source           string `json:"source"`
+	Profile          string `json:"profile,omitempty"`
 	FailOn           string `json:"failOn,omitempty"`
+	MinSeverity      string `json:"minSeverity,omitempty"`
 	SuppressionCount int    `json:"suppressionCount"`
 	Revision         string `json:"revision"`
 }
@@ -769,12 +775,17 @@ type PolicyMatchResult struct {
 
 // PolicyValidateResponse is returned by POST /v1/policy/validate.
 type PolicyValidateResponse struct {
-	Valid          bool               `json:"valid"`
-	PolicyRevision string             `json:"policyRevision,omitempty"`
-	FailOn         string             `json:"failOn"`
-	Suppressions   []PolicyRuleInfo   `json:"suppressions"`
-	Errors         []string           `json:"errors"`
-	Match          *PolicyMatchResult `json:"match,omitempty"`
+	Valid             bool               `json:"valid"`
+	PolicyRevision    string             `json:"policyRevision,omitempty"`
+	Profile           string             `json:"profile"`
+	ProfileSource     string             `json:"profileSource"`
+	FailOn            string             `json:"failOn"`
+	FailOnSource      string             `json:"failOnSource"`
+	MinSeverity       string             `json:"minSeverity"`
+	MinSeveritySource string             `json:"minSeveritySource"`
+	Suppressions      []PolicyRuleInfo   `json:"suppressions"`
+	Errors            []string           `json:"errors"`
+	Match             *PolicyMatchResult `json:"match,omitempty"`
 }
 
 // ServerMeta describes the running API instance mode and safety boundaries.

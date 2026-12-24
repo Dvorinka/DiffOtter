@@ -2743,13 +2743,23 @@ components:
 
     PolicyValidateResponse:
       type: object
-      required: [valid, failOn, suppressions, errors]
+      required: [valid, profileSource, failOn, failOnSource, minSeverity, minSeveritySource, suppressions, errors]
       properties:
         valid:
           type: boolean
         policyRevision:
           type: string
+        profile:
+          type: string
+        profileSource:
+          type: string
         failOn:
+          type: string
+        failOnSource:
+          type: string
+        minSeverity:
+          type: string
+        minSeveritySource:
           type: string
         suppressions:
           type: array
@@ -3100,7 +3110,11 @@ components:
           type: string
         source:
           type: string
+        profile:
+          type: string
         failOn:
+          type: string
+        minSeverity:
           type: string
         suppressionCount:
           type: integer
@@ -3124,15 +3138,23 @@ components:
 
     PolicyExplainResponse:
       type: object
-      required: [valid, failOn, failOnSource, layers, effectiveSuppressions, errors]
+      required: [valid, profileSource, failOn, failOnSource, minSeverity, minSeveritySource, layers, effectiveSuppressions, errors]
       properties:
         valid:
           type: boolean
         effectiveRevision:
           type: string
+        profile:
+          type: string
+        profileSource:
+          type: string
         failOn:
           type: string
         failOnSource:
+          type: string
+        minSeverity:
+          type: string
+        minSeveritySource:
           type: string
         layers:
           type: array

@@ -418,10 +418,21 @@ func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, bud
 	return "run_" + hex.EncodeToString(h.Sum(nil)[:8])
 }
 
-// applySuppressions withholds findings matched by policy and records the
-// matching reason. Order is preserved so results stay deterministic.
+// applySuppressions withholds findings matched by policy and findings below
+// the effective profile/minSeverity threshold, recording why. Below-threshold
+// findings move to suppressed rather than disappearing silently. Order is
+// preserved so results stay deterministic.
 func applySuppressions(findings []review.Finding, p *policy.Policy) ([]review.Finding, []review.SuppressedFinding) {
-	if p == nil || len(p.Suppressions) == 0 {
+	threshold := "info"
+	profileName := ""
+	explicitMin := false
+	if p != nil {
+		threshold = p.EffectiveMinSeverity()
+		profileName = p.Profile
+		explicitMin = p.MinSeverity != ""
+	}
+	thresholdRank := severityRank(review.Severity(threshold))
+	if p == nil || (len(p.Suppressions) == 0 && thresholdRank >= severityRank(review.SeverityInfo)) {
 		return findings, nil
 	}
 	active := make([]review.Finding, 0, len(findings))
@@ -433,6 +444,14 @@ func applySuppressions(findings []review.Finding, p *policy.Policy) ([]review.Fi
 		}
 		if rule, ok := p.Match(finding.Category, filePath); ok {
 			suppressed = append(suppressed, review.SuppressedFinding{Finding: finding, Reason: rule.Reason})
+			continue
+		}
+		if thresholdRank >= 0 && severityRank(finding.Severity) > thresholdRank {
+			reason := fmt.Sprintf("below minimum severity (%s)", threshold)
+			if profileName != "" && !explicitMin {
+				reason = fmt.Sprintf("below %s profile minimum severity (%s)", profileName, threshold)
+			}
+			suppressed = append(suppressed, review.SuppressedFinding{Finding: finding, Reason: reason})
 			continue
 		}
 		active = append(active, finding)

@@ -26,14 +26,18 @@ func printConfigUsage(w io.Writer) {
 }
 
 type policyReport struct {
-	Valid          bool                  `json:"valid"`
-	Source         string                `json:"source,omitempty"`
-	PolicyRevision string                `json:"policyRevision"`
-	FailOn         string                `json:"failOn"`
-	FailOnSource   string                `json:"failOnSource"`
-	Suppressions   []policy.Suppression  `json:"suppressions"`
-	Context        *policy.ContextPolicy `json:"context,omitempty"`
-	Errors         []string              `json:"errors"`
+	Valid             bool                  `json:"valid"`
+	Source            string                `json:"source,omitempty"`
+	PolicyRevision    string                `json:"policyRevision"`
+	Profile           string                `json:"profile"`
+	ProfileSource     string                `json:"profileSource"`
+	FailOn            string                `json:"failOn"`
+	FailOnSource      string                `json:"failOnSource"`
+	MinSeverity       string                `json:"minSeverity"`
+	MinSeveritySource string                `json:"minSeveritySource"`
+	Suppressions      []policy.Suppression  `json:"suppressions"`
+	Context           *policy.ContextPolicy `json:"context,omitempty"`
+	Errors            []string              `json:"errors"`
 }
 
 func runConfig(args []string, stdout, stderr io.Writer) int {
@@ -81,10 +85,13 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	}
 
 	report := policyReport{
-		FailOn:       "none",
-		FailOnSource: "default",
-		Suppressions: []policy.Suppression{},
-		Errors:       []string{},
+		ProfileSource:     "default",
+		FailOn:            "none",
+		FailOnSource:      "default",
+		MinSeverity:       "info",
+		MinSeveritySource: "default",
+		Suppressions:      []policy.Suppression{},
+		Errors:            []string{},
 	}
 
 	var (
@@ -121,9 +128,21 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		report.Valid = true
 	}
 	if p != nil {
+		report.Profile = p.Profile
+		if p.Profile != "" {
+			report.ProfileSource = "policy"
+		}
 		report.FailOn = p.EffectiveFailOn()
 		if p.FailOn != "" {
 			report.FailOnSource = "policy"
+		} else if p.Profile != "" && p.EffectiveFailOn() != "none" {
+			report.FailOnSource = "profile"
+		}
+		report.MinSeverity = p.EffectiveMinSeverity()
+		if p.MinSeverity != "" {
+			report.MinSeveritySource = "policy"
+		} else if p.Profile != "" {
+			report.MinSeveritySource = "profile"
 		}
 		report.Suppressions = p.Suppressions
 		report.Context = p.Context
@@ -158,6 +177,13 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func displayProfile(profile string) string {
+	if strings.TrimSpace(profile) == "" {
+		return "none"
+	}
+	return cleanText(profile)
+}
+
 func renderPolicyReportText(r policyReport) string {
 	var b strings.Builder
 	b.WriteString("DiffOtter policy\n")
@@ -172,7 +198,9 @@ func renderPolicyReportText(r policyReport) string {
 	} else {
 		b.WriteString("status: invalid\n")
 	}
+	fmt.Fprintf(&b, "effective profile: %s (source: %s)\n", displayProfile(r.Profile), cleanText(r.ProfileSource))
 	fmt.Fprintf(&b, "effective failOn: %s (source: %s)\n", cleanText(r.FailOn), cleanText(r.FailOnSource))
+	fmt.Fprintf(&b, "effective minSeverity: %s (source: %s)\n", cleanText(r.MinSeverity), cleanText(r.MinSeveritySource))
 	if r.Valid {
 		fmt.Fprintf(&b, "suppressions: %d\n", len(r.Suppressions))
 		for i, s := range r.Suppressions {

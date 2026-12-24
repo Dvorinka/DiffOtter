@@ -35,10 +35,69 @@ const (
 // execution settings and secrets stay operator-owned.
 type Policy struct {
 	SchemaVersion int                `json:"schemaVersion"`
+	Profile       string             `json:"profile,omitempty"`
 	FailOn        string             `json:"failOn,omitempty"`
+	MinSeverity   string             `json:"minSeverity,omitempty"`
 	Suppressions  []Suppression      `json:"suppressions,omitempty"`
 	Context       *ContextPolicy     `json:"context,omitempty"`
 	Suggestions   *SuggestionsPolicy `json:"suggestions,omitempty"`
+}
+
+// Named review profiles. Profiles are opt-in defaults layered through policy
+// precedence: an explicit failOn or minSeverity in the same layer overrides
+// the profile default, and higher-precedence layers override lower ones.
+const (
+	ProfileQuiet     = "quiet"
+	ProfileChill     = "chill"
+	ProfileAssertive = "assertive"
+)
+
+// ProfileSpec describes one named review profile's deterministic thresholds.
+// MinSeverity is the lowest finding severity kept active; lower-severity
+// findings move to suppressed with an explicit reason so nothing is hidden.
+type ProfileSpec struct {
+	Name        string `json:"name"`
+	FailOn      string `json:"failOn"`
+	MinSeverity string `json:"minSeverity"`
+	Summary     string `json:"summary"`
+}
+
+var profileOrder = []string{ProfileQuiet, ProfileChill, ProfileAssertive}
+
+var profileSpecs = map[string]ProfileSpec{
+	ProfileQuiet: {
+		Name:        ProfileQuiet,
+		FailOn:      "error",
+		MinSeverity: "error",
+		Summary:     "Only error findings stay active and fail the review; warnings and info are suppressed with an explicit reason.",
+	},
+	ProfileChill: {
+		Name:        ProfileChill,
+		FailOn:      "warning",
+		MinSeverity: "warning",
+		Summary:     "Warning and error findings stay active and warnings fail the review; info is suppressed with an explicit reason.",
+	},
+	ProfileAssertive: {
+		Name:        ProfileAssertive,
+		FailOn:      "info",
+		MinSeverity: "info",
+		Summary:     "All findings stay active and any finding (including info) fails the review.",
+	},
+}
+
+// Profile returns the named profile specification.
+func Profile(name string) (ProfileSpec, bool) {
+	spec, ok := profileSpecs[strings.TrimSpace(name)]
+	return spec, ok
+}
+
+// Profiles returns the supported profile specifications in deterministic order.
+func Profiles() []ProfileSpec {
+	out := make([]ProfileSpec, 0, len(profileOrder))
+	for _, name := range profileOrder {
+		out = append(out, profileSpecs[name])
+	}
+	return out
 }
 
 // SuggestionsPolicy opts into deterministic fix suggestions. It is off by
@@ -94,10 +153,20 @@ func (p *Policy) Validate() error {
 	if p.SchemaVersion != SchemaVersion {
 		add("schemaVersion %d is not supported (want %d)", p.SchemaVersion, SchemaVersion)
 	}
+	if p.Profile != "" {
+		if _, ok := Profile(p.Profile); !ok {
+			add("profile %q is not supported (want quiet, chill, or assertive)", p.Profile)
+		}
+	}
 	switch p.FailOn {
 	case "", "none", "info", "warning", "error":
 	default:
 		add("failOn %q is not supported (want none, info, warning, or error)", p.FailOn)
+	}
+	switch p.MinSeverity {
+	case "", "info", "warning", "error":
+	default:
+		add("minSeverity %q is not supported (want info, warning, or error)", p.MinSeverity)
 	}
 	for i, s := range p.Suppressions {
 		if strings.TrimSpace(s.Category) == "" {
@@ -248,7 +317,7 @@ func Parse(data []byte) (*Policy, error) {
 		}
 		if strings.Contains(err.Error(), "unknown field") {
 			return nil, &ValidationError{Problems: []string{
-				err.Error() + " (allowed keys: schemaVersion, failOn, suppressions with category, path, reason, context with repositories, suggestions with enabled)",
+				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled)",
 			}}
 		}
 		return nil, &ValidationError{Problems: []string{"malformed policy JSON: " + err.Error()}}
@@ -318,12 +387,35 @@ func (p *Policy) Revision() string {
 	return "policy_" + hex.EncodeToString(sum[:8])
 }
 
-// EffectiveFailOn returns the configured fail-on threshold or "none".
+// EffectiveFailOn returns the configured fail-on threshold, the profile
+// default when a profile is selected without an explicit failOn, or "none".
 func (p *Policy) EffectiveFailOn() string {
-	if p == nil || p.FailOn == "" {
+	if p == nil {
 		return "none"
 	}
-	return p.FailOn
+	if p.FailOn != "" {
+		return p.FailOn
+	}
+	if spec, ok := Profile(p.Profile); ok {
+		return spec.FailOn
+	}
+	return "none"
+}
+
+// EffectiveMinSeverity returns the lowest finding severity kept active: an
+// explicit minSeverity, the profile default when selected, or "info" when
+// unconfigured (all findings stay active).
+func (p *Policy) EffectiveMinSeverity() string {
+	if p == nil {
+		return "info"
+	}
+	if p.MinSeverity != "" {
+		return p.MinSeverity
+	}
+	if spec, ok := Profile(p.Profile); ok {
+		return spec.MinSeverity
+	}
+	return "info"
 }
 
 // Match returns the first suppression matching the category and path.

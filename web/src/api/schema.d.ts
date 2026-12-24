@@ -3311,7 +3311,12 @@ export interface components {
         PolicyValidateResponse: {
             valid: boolean;
             policyRevision?: string;
+            profile?: string;
+            profileSource: string;
             failOn: string;
+            failOnSource: string;
+            minSeverity: string;
+            minSeveritySource: string;
             suppressions: components["schemas"]["PolicyRuleInfo"][];
             errors: string[];
             match?: components["schemas"]["PolicyMatchResult"];
@@ -3495,7 +3500,9 @@ export interface components {
         PolicyLayerSummary: {
             scope: string;
             source: string;
+            profile?: string;
             failOn?: string;
+            minSeverity?: string;
             suppressionCount: number;
             revision: string;
         };
@@ -3509,8 +3516,12 @@ export interface components {
         PolicyExplainResponse: {
             valid: boolean;
             effectiveRevision?: string;
+            profile?: string;
+            profileSource: string;
             failOn: string;
             failOnSource: string;
+            minSeverity: string;
+            minSeveritySource: string;
             layers: components["schemas"]["PolicyLayerSummary"][];
             effectiveSuppressions: components["schemas"]["PolicyRuleProv"][];
             errors: string[];

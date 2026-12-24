@@ -23,6 +23,7 @@ interface PolicyPageProps {
 const DEFAULT_POLICY_SAMPLE = JSON.stringify(
   {
     schemaVersion: 1,
+    profile: "chill",
     failOn: "warning",
     suppressions: [
       {
@@ -44,6 +45,7 @@ const DEFAULT_POLICY_SAMPLE = JSON.stringify(
 const DEFAULT_ORG_LAYER = JSON.stringify(
   {
     schemaVersion: 1,
+    profile: "quiet",
     failOn: "error",
     suppressions: [
       { category: "secret", path: "docs/fixtures/*.md", reason: "org fixture baseline" },
@@ -228,6 +230,13 @@ export function PolicyPage({ workspace, onNotify, canOperate = true }: PolicyPag
                       <p>
                         <span className="font-semibold">This policy is valid.</span> {threshold(validation.failOn)}
                       </p>
+                      <p data-testid="policy-profile-line" className="text-[13px] text-ink-muted">
+                        Profile: <span className="font-mono">{validation.profile || "none"}</span> (source:{" "}
+                        {validation.profileSource || "built-in"}) | minSeverity:{" "}
+                        <span className="font-mono">{validation.minSeverity || "info"}</span> (source:{" "}
+                        {validation.minSeveritySource || "built-in"}) | failOn source:{" "}
+                        {validation.failOnSource || "built-in"}
+                      </p>
                       <p className="break-all font-mono text-xs text-ink-subtle">{validation.policyRevision}</p>
                     </Alert>
                   ) : (
@@ -298,6 +307,13 @@ export function PolicyPage({ workspace, onNotify, canOperate = true }: PolicyPag
                       <h3 className="text-sm font-semibold text-ink">What applies in the end</h3>
                       <p className="text-sm text-ink-muted">
                         {threshold(explanation.failOn)} Set by the {explanation.failOnSource?.split(":")[0]} layer.
+                      </p>
+                      <p data-testid="policy-profile-result" className="text-sm text-ink-muted">
+                        Profile: <span className="font-mono">{explanation.profile || "none"}</span> (source:{" "}
+                        {explanation.profileSource?.split(":")[0]} layer) | minSeverity:{" "}
+                        <span className="font-mono">{explanation.minSeverity || "info"}</span> (source:{" "}
+                        {explanation.minSeveritySource?.split(":")[0]} layer) | failOn source:{" "}
+                        {explanation.failOnSource?.split(":")[0]} layer
                       </p>
                       <ul className="divide-y divide-line">
                         {explanation.effectiveSuppressions.map((sr, i) => (

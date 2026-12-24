@@ -1233,9 +1233,12 @@ func effectivePolicyWithLearnedRules(ctx context.Context, st store.Store, worksp
 	}
 	merged := &policy.Policy{SchemaVersion: policy.SchemaVersion}
 	if base != nil {
+		merged.Profile = base.Profile
 		merged.FailOn = base.FailOn
+		merged.MinSeverity = base.MinSeverity
 		merged.Suppressions = append(merged.Suppressions, base.Suppressions...)
 		merged.Context = base.Context
+		merged.Suggestions = base.Suggestions
 	}
 	merged.Suppressions = append(merged.Suppressions, extra...)
 	return merged, baseSource + "+learned"

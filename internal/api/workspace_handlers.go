@@ -952,9 +952,13 @@ func (s *Server) handleValidatePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := PolicyValidateResponse{
-		FailOn:       "none",
-		Suppressions: []PolicyRuleInfo{},
-		Errors:       []string{},
+		ProfileSource:     "built-in",
+		FailOn:            "none",
+		FailOnSource:      "built-in",
+		MinSeverity:       "info",
+		MinSeveritySource: "built-in",
+		Suppressions:      []PolicyRuleInfo{},
+		Errors:            []string{},
 	}
 	p, err := policy.Parse([]byte(req.PolicyJSON))
 	if err != nil {
@@ -969,7 +973,24 @@ func (s *Server) handleValidatePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Valid = true
 	resp.PolicyRevision = engine.PolicyRevisionFor(p)
+	resp.Profile = p.Profile
+	if p.Profile != "" {
+		resp.ProfileSource = "policy"
+	}
 	resp.FailOn = p.EffectiveFailOn()
+	switch {
+	case p.FailOn != "":
+		resp.FailOnSource = "policy"
+	case p.Profile != "" && resp.FailOn != "none":
+		resp.FailOnSource = "profile"
+	}
+	resp.MinSeverity = p.EffectiveMinSeverity()
+	switch {
+	case p.MinSeverity != "":
+		resp.MinSeveritySource = "policy"
+	case p.Profile != "":
+		resp.MinSeveritySource = "profile"
+	}
 	for _, rule := range p.Suppressions {
 		resp.Suppressions = append(resp.Suppressions, PolicyRuleInfo{
 			Category: rule.Category,
@@ -1528,8 +1549,11 @@ func (s *Server) handleExplainPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := PolicyExplainResponse{
 		Valid:                 true,
+		ProfileSource:         "built-in",
 		FailOn:                "none",
 		FailOnSource:          "built-in",
+		MinSeverity:           "info",
+		MinSeveritySource:     "built-in",
 		Layers:                []PolicyLayerSummaryDTO{},
 		EffectiveSuppressions: []PolicyRuleProvDTO{},
 		Errors:                []string{},
@@ -1557,13 +1581,19 @@ func (s *Server) handleExplainPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	exp := policy.ResolveHierarchy(layers...)
 	resp.EffectiveRevision = exp.EffectiveRevision
+	resp.Profile = exp.Profile
+	resp.ProfileSource = exp.ProfileSource
 	resp.FailOn = exp.FailOn
 	resp.FailOnSource = exp.FailOnSource
+	resp.MinSeverity = exp.MinSeverity
+	resp.MinSeveritySource = exp.MinSeveritySource
 	for _, l := range exp.Layers {
 		resp.Layers = append(resp.Layers, PolicyLayerSummaryDTO{
 			Scope:            l.Scope,
 			Source:           l.Source,
+			Profile:          l.Profile,
 			FailOn:           l.FailOn,
+			MinSeverity:      l.MinSeverity,
 			SuppressionCount: l.SuppressionCount,
 			Revision:         l.Revision,
 		})

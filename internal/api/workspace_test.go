@@ -227,7 +227,7 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected analyzers: %+v err=%v", analyzers, err)
 	}
 	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/validate", map[string]any{
-		"policyJson":   `{"schemaVersion":1,"failOn":"warning","suppressions":[{"category":"secret","path":"docs/*.md","reason":"fixture"}]}`,
+		"policyJson":   `{"schemaVersion":1,"profile":"chill","failOn":"warning","suppressions":[{"category":"secret","path":"docs/*.md","reason":"fixture"}]}`,
 		"testCategory": "secret",
 		"testPath":     "docs/example.md",
 	})
@@ -236,8 +236,18 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(body, &pvr); err != nil {
 		t.Fatalf("unmarshal policy validate: %v", err)
 	}
-	if !pvr.Valid || pvr.Match == nil || !pvr.Match.Matched {
+	if !pvr.Valid || pvr.Match == nil || !pvr.Match.Matched || pvr.Profile != "chill" ||
+		pvr.ProfileSource != "policy" || pvr.FailOnSource != "policy" ||
+		pvr.MinSeverity != "warning" || pvr.MinSeveritySource != "profile" {
 		t.Fatalf("unexpected policy validation response: %+v", pvr)
+	}
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/validate", map[string]any{
+		"policyJson": `{"schemaVersion":1,"profile":"loud"}`,
+	})
+	requireStatus(t, resp, 200)
+	var badProfile PolicyValidateResponse
+	if err := json.Unmarshal(body, &badProfile); err != nil || badProfile.Valid || len(badProfile.Errors) == 0 || !strings.Contains(badProfile.Errors[0], "profile") {
+		t.Fatalf("unknown profile response: %+v err=%v", badProfile, err)
 	}
 	// Check that Go AST / file-aware analyzers are registered with scope.
 	if analyzers.Count < 16 {
@@ -308,13 +318,19 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	// Policy explain merges layered hierarchy.
 	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/explain", map[string]any{
 		"layers": []map[string]any{
-			{"scope": "operator", "source": "org.json", "policyJson": `{"schemaVersion":1,"failOn":"error","suppressions":[{"category":"secret","path":"docs/*","reason":"org"}]}`},
-			{"scope": "repository", "source": ".diffotter.json", "policyJson": `{"schemaVersion":1,"failOn":"warning"}`},
+			{"scope": "operator", "source": "org.json", "policyJson": `{"schemaVersion":1,"profile":"quiet","failOn":"error","suppressions":[{"category":"secret","path":"docs/*","reason":"org"}]}`},
+			{"scope": "repository", "source": ".diffotter.json", "policyJson": `{"schemaVersion":1,"profile":"chill","failOn":"warning"}`},
 		},
 	})
 	requireStatus(t, resp, 200)
 	var explained PolicyExplainResponse
-	if err := json.Unmarshal(body, &explained); err != nil || !explained.Valid || explained.FailOn != "warning" || len(explained.EffectiveSuppressions) != 1 {
+	if err := json.Unmarshal(body, &explained); err != nil || !explained.Valid || explained.FailOn != "warning" ||
+		explained.FailOnSource != "repository:.diffotter.json" || explained.Profile != "chill" ||
+		explained.ProfileSource != "repository:.diffotter.json" || explained.MinSeverity != "warning" ||
+		explained.MinSeveritySource != "repository:.diffotter.json:profile.chill" ||
+		len(explained.EffectiveSuppressions) != 1 || len(explained.Layers) != 2 ||
+		explained.Layers[0].Profile != "quiet" || explained.Layers[1].Profile != "chill" ||
+		explained.Layers[0].MinSeverity != "error" || explained.Layers[1].MinSeverity != "warning" {
 		t.Fatalf("unexpected explain response: %+v err=%v", explained, err)
 	}
 

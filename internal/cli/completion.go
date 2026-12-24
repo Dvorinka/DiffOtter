@@ -39,7 +39,7 @@ _diffotter() {
       COMPREPLY=( $(compgen -W "--staged --base --help" -- "${cur}") )
       ;;
     init)
-      COMPREPLY=( $(compgen -W "--output --preset --fail-on --force --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "--output --preset --profile --fail-on --min-severity --force --help" -- "${cur}") )
       ;;
     config)
       if [[ ${COMP_CWORD} -eq 2 ]]; then
