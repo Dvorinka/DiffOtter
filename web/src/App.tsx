@@ -26,6 +26,7 @@ const DigestPage = lazy(() => import("@/pages/DigestPage").then((m) => ({ defaul
 const SecurityPosturePage = lazy(() => import("@/pages/SecurityPosturePage").then((m) => ({ default: m.SecurityPosturePage })));
 const InstallationsPage = lazy(() => import("@/pages/InstallationsPage").then((m) => ({ default: m.InstallationsPage })));
 const PolicyPage = lazy(() => import("@/pages/PolicyPage").then((m) => ({ default: m.PolicyPage })));
+const StudioPage = lazy(() => import("@/pages/StudioPage").then((m) => ({ default: m.StudioPage })));
 const PilotPage = lazy(() => import("@/pages/PilotPage").then((m) => ({ default: m.PilotPage })));
 const SetupPage = lazy(() => import("@/pages/SetupPage").then((m) => ({ default: m.SetupPage })));
 
@@ -50,6 +51,7 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
     case "posture":
     case "installations":
     case "policy":
+    case "studio":
     case "pilot":
     case "setup":
       return { route: raw };
@@ -522,6 +524,15 @@ export function App(): React.ReactElement {
 
         {route === "policy" ? (
           <PolicyPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} canOperate={canOperate} />
+        ) : null}
+
+        {route === "studio" ? (
+          <StudioPage
+            workspace={workspace || meta?.workspace || "shadow"}
+            repositories={repositories}
+            onNotify={notify}
+            canOperate={canOperate}
+          />
         ) : null}
 
         {route === "pilot" ? (

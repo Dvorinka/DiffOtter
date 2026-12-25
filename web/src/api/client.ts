@@ -69,6 +69,16 @@ export type SetupVerifyResponse = components["schemas"]["SetupVerifyResponse"];
 export type RepoExportBundle = components["schemas"]["RepoExportBundle"];
 export type RepoDeleteResponse = components["schemas"]["RepoDeleteResponse"];
 export type RetentionPruneResponse = components["schemas"]["RetentionPruneResponse"];
+export type StudioSettings = components["schemas"]["StudioSettingsResponse"];
+export type StudioEffectiveSettings = components["schemas"]["StudioEffectiveSettings"];
+export type StudioOverrideInfo = components["schemas"]["StudioOverrideInfo"];
+export type StudioOverrideSummary = components["schemas"]["StudioOverrideSummary"];
+export type StudioOverrideResponse = components["schemas"]["StudioOverrideResponse"];
+export type StudioDeleteResponse = components["schemas"]["StudioDeleteResponse"];
+export type StudioPreviewResponse = components["schemas"]["StudioPreviewResponse"];
+export type StudioRetentionInfo = components["schemas"]["StudioRetentionInfo"];
+export type StudioConnectedTools = components["schemas"]["StudioConnectedTools"];
+export type WorkspaceRetention = components["schemas"]["WorkspaceRetentionResponse"];
 export type Problem = components["schemas"]["Problem"];
 
 export interface PilotCompareSummary {
@@ -518,6 +528,29 @@ export const api = {
     request<RetentionPruneResponse>("/v1/admin/retention/prune", {
       method: "POST",
       body: JSON.stringify({ olderThan, apply }),
+    }),
+  getStudioSettings: (workspace: string, repository?: string) =>
+    request<StudioSettings>(withQuery("/v1/settings/studio", { workspace, repository })),
+  putStudioOverride: (body: { workspace: string; repository?: string; policyJson: string }) =>
+    request<StudioOverrideResponse>("/v1/settings/studio", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteStudioOverride: (workspace: string, repository?: string) =>
+    request<StudioDeleteResponse>(withQuery("/v1/settings/studio", { workspace, repository }), {
+      method: "DELETE",
+    }),
+  previewStudio: (body: { workspace: string; repository?: string; policyJson: string; runId?: string }) =>
+    request<StudioPreviewResponse>("/v1/settings/studio/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getWorkspaceRetention: (workspace?: string) =>
+    request<WorkspaceRetention>(withQuery("/v1/workspace/retention", { workspace })),
+  setWorkspaceRetention: (workspace: string, retentionDays: number | null) =>
+    request<WorkspaceRetention>(withQuery("/v1/workspace/retention", { workspace }), {
+      method: "PUT",
+      body: JSON.stringify({ retentionDays }),
     }),
   publishRun: (
     runId: string,

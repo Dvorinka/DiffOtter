@@ -126,6 +126,16 @@ func ResolveHierarchy(layers ...PolicyLayer) PolicyExplanation {
 			// highest-precedence layer that sets it wins.
 			effective.FinishingTouches = layer.Policy.FinishingTouches
 		}
+		if layer.Policy.Suggestions != nil {
+			// Fix suggestions are a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.Suggestions = layer.Policy.Suggestions
+		}
+		if layer.Policy.Docstrings != nil {
+			// Docstring suggestions are a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.Docstrings = layer.Policy.Docstrings
+		}
 		for _, s := range layer.Policy.Suppressions {
 			k := key{cat: s.Category, path: s.Path}
 			if _, exists := suppMap[k]; !exists {

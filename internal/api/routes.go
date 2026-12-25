@@ -129,6 +129,10 @@ func (s *Server) routeTable() []apiRoute {
 		{"GET /v1/workspace/usage", capabilityRead, false, s.handleGetWorkspaceUsage},
 		{"GET /v1/workspace/retention", capabilityOperate, false, s.handleGetWorkspaceRetention},
 		{"PUT /v1/workspace/retention", capabilityOperate, false, s.handleSetWorkspaceRetention},
+		{"GET /v1/settings/studio", capabilityRead, false, s.handleGetStudio},
+		{"PUT /v1/settings/studio", capabilityOperate, false, s.handlePutStudio},
+		{"DELETE /v1/settings/studio", capabilityOperate, false, s.handleDeleteStudio},
+		{"POST /v1/settings/studio/preview", capabilityRead, false, s.handleStudioPreview},
 		{"POST /v1/pilot/compare", capabilityRead, false, s.handlePilotCompare},
 
 		// Review mutation routes.

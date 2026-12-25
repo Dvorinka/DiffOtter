@@ -115,7 +115,7 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 }
 
 func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, applied map[string]bool) error {
-	// Checks ordered from 0001..0026; stop once a migration is not yet present.
+	// Checks ordered from 0001..0027; stop once a migration is not yet present.
 	present := map[string]bool{
 		"0001_initial.sql":                     tableExists(ctx, db, "workspaces"),
 		"0002_run_states_and_pr.sql":           columnExists(ctx, db, "snapshots", "pull_request_number"),
@@ -143,6 +143,7 @@ func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, 
 		"0024_run_prereview.sql":               columnExists(ctx, db, "runs", "merge_risk"),
 		"0025_run_finishing_touches.sql":       columnExists(ctx, db, "runs", "finishing_touches"),
 		"0026_webhook_outbox.sql":              tableExists(ctx, db, "webhook_outbox"),
+		"0027_policy_overrides.sql":            tableExists(ctx, db, "policy_overrides"),
 	}
 	for _, file := range files {
 		if !present[file] {

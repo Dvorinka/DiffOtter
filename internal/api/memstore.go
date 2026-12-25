@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -42,6 +43,7 @@ type MemStore struct {
 	deliveries      []*store.Delivery
 	auditEvents     []*store.AuditEvent
 	checkIgnores    map[store.ID]map[string]*store.PreMergeCheckIgnore
+	policyOverrides map[string]*store.PolicyOverride
 	localEnabled    bool
 	localOpts       snapshot.Options
 	localPolicyPath string
@@ -50,22 +52,23 @@ type MemStore struct {
 // NewMemStore returns an empty in-memory WorkspaceStore.
 func NewMemStore() *MemStore {
 	return &MemStore{
-		workspaces:    map[store.ID]*store.Workspace{},
-		installations: map[int64]*store.Installation{},
-		repositories:  map[store.ID]*store.Repository{},
-		snapshots:     map[store.ID]*store.Snapshot{},
-		runs:          map[store.ID]*store.Run{},
-		findings:      map[store.ID]*store.Finding{},
-		audits:        map[store.ID][]*store.FindingAudit{},
-		fileReviews:   map[store.ID]map[string]*store.FileReview{},
-		notes:         map[store.ID]*store.ReviewNote{},
-		publish:       map[store.ID][]*store.PublishIntent{},
-		learnedRules:  map[store.ID]*store.LearnedRule{},
-		principals:    map[store.ID]*store.Principal{},
-		memberships:   map[store.ID][]*store.Membership{},
-		scimGroups:    map[store.ID]*store.SCIMGroup{},
-		scimMembers:   map[store.ID]map[store.ID]struct{}{},
-		checkIgnores:  map[store.ID]map[string]*store.PreMergeCheckIgnore{},
+		workspaces:      map[store.ID]*store.Workspace{},
+		installations:   map[int64]*store.Installation{},
+		repositories:    map[store.ID]*store.Repository{},
+		snapshots:       map[store.ID]*store.Snapshot{},
+		runs:            map[store.ID]*store.Run{},
+		findings:        map[store.ID]*store.Finding{},
+		audits:          map[store.ID][]*store.FindingAudit{},
+		fileReviews:     map[store.ID]map[string]*store.FileReview{},
+		notes:           map[store.ID]*store.ReviewNote{},
+		publish:         map[store.ID][]*store.PublishIntent{},
+		learnedRules:    map[store.ID]*store.LearnedRule{},
+		principals:      map[store.ID]*store.Principal{},
+		memberships:     map[store.ID][]*store.Membership{},
+		scimGroups:      map[store.ID]*store.SCIMGroup{},
+		scimMembers:     map[store.ID]map[store.ID]struct{}{},
+		checkIgnores:    map[store.ID]map[string]*store.PreMergeCheckIgnore{},
+		policyOverrides: map[string]*store.PolicyOverride{},
 	}
 }
 
@@ -178,6 +181,74 @@ func (m *MemStore) SetWorkspaceRetention(_ context.Context, id store.ID, days *i
 	}
 	m.workspaces[id] = cp
 	return cloneWorkspace(cp), nil
+}
+
+// policyOverrideKey identifies one override scope in the in-memory map.
+func policyOverrideKey(workspaceID, repositoryID store.ID) string {
+	return string(workspaceID) + "\x00" + string(repositoryID)
+}
+
+func clonePolicyOverride(o *store.PolicyOverride) *store.PolicyOverride {
+	cp := *o
+	cp.Policy = append(json.RawMessage(nil), o.Policy...)
+	return &cp
+}
+
+// GetPolicyOverride returns the in-memory override for one scope.
+func (m *MemStore) GetPolicyOverride(_ context.Context, workspaceID, repositoryID store.ID) (*store.PolicyOverride, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	o, ok := m.policyOverrides[policyOverrideKey(workspaceID, repositoryID)]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return clonePolicyOverride(o), nil
+}
+
+// SetPolicyOverride inserts or replaces the in-memory override for one scope.
+func (m *MemStore) SetPolicyOverride(ctx context.Context, override *store.PolicyOverride) (*store.PolicyOverride, error) {
+	if err := override.Validate(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := clonePolicyOverride(override)
+	cp.ActorID = store.ActorIDFromContext(ctx)
+	cp.UpdatedAt = time.Now().UTC()
+	m.policyOverrides[policyOverrideKey(cp.WorkspaceID, cp.RepositoryID)] = cp
+	return clonePolicyOverride(cp), nil
+}
+
+// DeletePolicyOverride removes the in-memory override for one scope.
+func (m *MemStore) DeletePolicyOverride(_ context.Context, workspaceID, repositoryID store.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := policyOverrideKey(workspaceID, repositoryID)
+	if _, ok := m.policyOverrides[key]; !ok {
+		return store.ErrNotFound
+	}
+	delete(m.policyOverrides, key)
+	return nil
+}
+
+// ListPolicyOverrides returns every in-memory override for one workspace,
+// workspace scope first, then repository scopes ordered by repository ID.
+func (m *MemStore) ListPolicyOverrides(_ context.Context, workspaceID store.ID) ([]*store.PolicyOverride, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*store.PolicyOverride
+	for _, o := range m.policyOverrides {
+		if o.WorkspaceID == workspaceID {
+			out = append(out, clonePolicyOverride(o))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].RepositoryID == "") != (out[j].RepositoryID == "") {
+			return out[i].RepositoryID == ""
+		}
+		return out[i].RepositoryID < out[j].RepositoryID
+	})
+	return out, nil
 }
 
 func (m *MemStore) ListInstallations(context.Context) ([]*store.Installation, error) {

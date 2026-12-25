@@ -1879,6 +1879,200 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/studio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read effective review settings with per-setting sources for one scope
+         * @description Read-capability route for the R30-18 review settings studio. Returns
+         *     the effective review policy resolved through the shared hierarchy
+         *     (built-in -> workspace override -> repository override) with
+         *     per-setting sources and layer summaries, the stored workspace and
+         *     repository override documents (if any) with revision/updatedBy/
+         *     updatedAt, visible repository override summaries, the workspace
+         *     retention setting with the 30-day default, and redacted connected-tool
+         *     status (Parcelot and signed outbox). No secret values are ever
+         *     returned. Team mode: a repository parameter requires read on that
+         *     repository (404 when out of scope); a workspace scope requires
+         *     workspace-wide read.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Optional owner/repo repository scope. When omitted the workspace scope is read. */
+                    repository?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Effective studio settings for the requested scope */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudioSettingsResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Save a scoped review policy override
+         * @description Operate-capability route. Strictly validates policyJson (unknown keys,
+         *     malformed or oversized documents are rejected with 400 and zero
+         *     writes), saves the override for the workspace scope or the optional
+         *     owner/repo repository scope with the verified actor from the auth
+         *     context, and records a settings.studio.update audit event with
+         *     scope/revision/actor but no policy content. Team mode requires
+         *     workspace-wide operate for a workspace override or operate on that
+         *     repository for a repository override (404 when out of scope).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudioOverrideRequest"];
+                };
+            };
+            responses: {
+                /** @description Saved override with the resolved effective settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudioOverrideResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        /**
+         * Delete a scoped review policy override
+         * @description Operate-capability route. Removes the override for the workspace scope
+         *     or the optional owner/repo repository scope with the same authorization
+         *     rules as PUT and records a settings.studio.delete audit event. Returns
+         *     404 when no override exists for the scope.
+         */
+        delete: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Optional owner/repo repository scope. When omitted the workspace-scoped override is deleted. */
+                    repository?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Override deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudioDeleteResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/studio/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview the exact PR review body for a draft policy override
+         * @description Read-capability, read-only route (no mutations, no audit writes).
+         *     Strictly validates the draft policyJson (400 on invalid), resolves the
+         *     effective policy with the draft applied at the requested scope, and
+         *     when an accessible completed run is selected renders the exact PR
+         *     review body through the shared deterministic publish renderer
+         *     (byte-identical to a publish preview for the same run and effective
+         *     output policy). Without a runId, or when the run is not completed,
+         *     returns previewAvailable=false with an explicit reason and never
+         *     fabricates a body. Team scoping matches GET /v1/settings/studio.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudioPreviewRequest"];
+                };
+            };
+            responses: {
+                /** @description Preview result or explicit no-preview state with effective settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudioPreviewResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/usage": {
         parameters: {
             query?: never;
@@ -4888,6 +5082,190 @@ export interface components {
              * @example sha256:abc123...
              */
             integrityDigest: string;
+        };
+        StudioWorkspaceInfo: {
+            id: string;
+            name: string;
+        };
+        StudioRepositoryInfo: {
+            owner: string;
+            name: string;
+            fullName: string;
+        };
+        /** @description Section toggles for the customized PR body; absent keys keep the default. */
+        StudioOutputSections: {
+            summary?: boolean;
+            walkthrough?: boolean;
+            mergeRisk?: boolean;
+            preMergeChecks?: boolean;
+            coverage?: boolean;
+            findings?: boolean;
+            suggestions?: boolean;
+            finishingTouches?: boolean;
+        };
+        StudioPathInstruction: {
+            pattern: string;
+            instruction: string;
+        };
+        /** @description Whole-block output customization; the highest-precedence layer that sets it wins. */
+        StudioOutputPolicy: {
+            sections?: components["schemas"]["StudioOutputSections"];
+            tone?: string;
+            language?: string;
+            formattingNotes?: string;
+            prMessageTemplate?: string;
+            inlineCommentTemplate?: string;
+            pathInstructions?: components["schemas"]["StudioPathInstruction"][];
+        };
+        StudioPreMergeCheckConfig: {
+            id: string;
+            title?: string;
+            kind: string;
+            /** @enum {string} */
+            mode: "off" | "warning" | "error";
+            pattern?: string;
+            minLength?: number;
+            template?: string;
+            requiredSections?: string[];
+            paths?: string[];
+            companionPaths?: string[];
+        };
+        /** @description Whole-block pre-merge check configuration; the highest-precedence layer that sets it wins. */
+        StudioPreMergeChecksPolicy: {
+            checks?: components["schemas"]["StudioPreMergeCheckConfig"][];
+        };
+        /** @description Whole-block finishing-touch recipe configuration; opt-in and never applied automatically. */
+        StudioFinishingTouchesPolicy: {
+            enabled?: boolean;
+            recipes?: string[];
+            instructions?: {
+                [key: string]: string;
+            };
+        };
+        StudioDocstringsPolicy: {
+            enabled?: boolean;
+        };
+        StudioSuggestionsPolicy: {
+            enabled?: boolean;
+        };
+        StudioEffectiveSettings: {
+            profile: string;
+            profileSource: string;
+            failOn: string;
+            failOnSource: string;
+            minSeverity: string;
+            minSeveritySource: string;
+            output?: components["schemas"]["StudioOutputPolicy"];
+            preMergeChecks?: components["schemas"]["StudioPreMergeChecksPolicy"];
+            finishingTouches?: components["schemas"]["StudioFinishingTouchesPolicy"];
+            docstrings?: components["schemas"]["StudioDocstringsPolicy"];
+            suggestions?: components["schemas"]["StudioSuggestionsPolicy"];
+            revision: string;
+        };
+        StudioOverrideInfo: {
+            /** @enum {string} */
+            scope: "workspace" | "repository";
+            /** @description owner/repo when the override is repository-scoped. */
+            repository?: string;
+            /** @description The stored strict policy document (review policy keys only, never secrets). */
+            policy: Record<string, never>;
+            revision: string;
+            updatedBy: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        StudioOverrideSummary: {
+            repository: string;
+            revision: string;
+            updatedBy: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        StudioRetentionInfo: {
+            /** @description The workspace's own setting, or null when inheriting the default. */
+            retentionDays: number | null;
+            /** @description The global fallback window (30 days). */
+            defaultDays: number;
+            effectiveDays: number;
+            /** @enum {string} */
+            source: "workspace" | "global-default";
+        };
+        StudioParcelotStatus: {
+            configured: boolean;
+            project?: string;
+            /** @description Basename of the configured export file only; full paths never leave the host. */
+            file?: string;
+            /** @description Whether a token is configured; the value is never returned. */
+            tokenSet: boolean;
+        };
+        StudioOutboxDestination: {
+            id: string;
+            events: string[];
+        };
+        StudioOutboxStatus: {
+            configured: boolean;
+            destinations: components["schemas"]["StudioOutboxDestination"][];
+            count: number;
+            /** @description Whether any destination has a signing secret; values are never returned. */
+            secretSet: boolean;
+        };
+        StudioConnectedTools: {
+            parcelot: components["schemas"]["StudioParcelotStatus"];
+            outbox: components["schemas"]["StudioOutboxStatus"];
+            /** @description Environment/config management note; connected tools are not editable here. */
+            note: string;
+        };
+        StudioSettingsResponse: {
+            schemaVersion: number;
+            workspace: components["schemas"]["StudioWorkspaceInfo"];
+            repository?: components["schemas"]["StudioRepositoryInfo"];
+            /** @enum {string} */
+            scope: "workspace" | "repository";
+            effective: components["schemas"]["StudioEffectiveSettings"];
+            layers: components["schemas"]["PolicyLayerSummary"][];
+            suppressions: components["schemas"]["PolicyRuleProv"][];
+            workspaceOverride?: components["schemas"]["StudioOverrideInfo"];
+            repositoryOverride?: components["schemas"]["StudioOverrideInfo"];
+            repositoryOverrides: components["schemas"]["StudioOverrideSummary"][];
+            retention: components["schemas"]["StudioRetentionInfo"];
+            connectedTools: components["schemas"]["StudioConnectedTools"];
+        };
+        StudioOverrideRequest: {
+            workspace: string;
+            /** @description Optional owner/repo repository scope; omitted means the workspace scope. */
+            repository?: string;
+            /** @description Strict policy JSON document (review policy keys only). */
+            policyJson: string;
+        };
+        StudioOverrideResponse: {
+            override: components["schemas"]["StudioOverrideInfo"];
+            effective: components["schemas"]["StudioEffectiveSettings"];
+        };
+        StudioDeleteResponse: {
+            deleted: boolean;
+            /** @enum {string} */
+            scope: "workspace" | "repository";
+            workspace: string;
+            repository?: string;
+        };
+        StudioPreviewRequest: {
+            workspace: string;
+            repository?: string;
+            /** @description Draft override policy JSON, strictly validated. */
+            policyJson: string;
+            /** @description Optional accessible completed run to render the exact review body for. */
+            runId?: string;
+        };
+        StudioPreviewResponse: {
+            previewAvailable: boolean;
+            /** @description Explicit state when previewAvailable is false, for example no_review_selected or run_not_completed. */
+            reason?: string;
+            runId?: string;
+            /** @description The exact PR review body rendered by the shared deterministic publish renderer; never fabricated. */
+            body?: string;
+            policyRevision: string;
+            effective: components["schemas"]["StudioEffectiveSettings"];
+            layers: components["schemas"]["PolicyLayerSummary"][];
         };
     };
     responses: {

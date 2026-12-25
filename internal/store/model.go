@@ -753,6 +753,9 @@ type Store interface {
 	CreateMembership(ctx Context, membership *Membership) (*Membership, error)
 	ListMemberships(ctx Context, principalID ID) ([]*Membership, error)
 	DeleteMembership(ctx Context, id ID) error
+
+	// Scoped review policy overrides (R30-18 review settings studio).
+	PolicyOverrideStore
 }
 
 // EffectiveMembershipStore resolves direct and SCIM group-derived memberships.

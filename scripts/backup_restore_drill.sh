@@ -73,6 +73,10 @@ INSERT INTO premerge_check_ignores (run_id, check_id, actor, reason)
 VALUES ('run_drill', 'tests_updated', 'alice', 'drill ignore reason');
 INSERT INTO webhook_outbox (id, destination_id, destination_url, event_type, payload, payload_sha256, dedupe_key, state, attempts, last_error, created_at)
 VALUES ('ob_drill', 'drill-dst', 'https://127.0.0.1:9999/hook', 'review_summary', '{"schemaVersion":1}'::jsonb, 'sha256:drill', 'run:run_drill:dst:drill-dst:event:review_summary', 'pending', 0, '', now());
+INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by, actor_id)
+VALUES ('w_drill', NULL, '{"schemaVersion":1,"profile":"chill"}'::jsonb, 'alice', 'p_drill');
+INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by)
+VALUES ('w_drill', 'r_drill', '{"schemaVersion":1,"failOn":"error"}'::jsonb, 'alice');
 SQL
 
 # Dump and restore into second disposable database.
@@ -90,8 +94,8 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "26" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 26" >&2
+if [[ "$MIGRATIONS" != "27" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 27" >&2
   exit 1
 fi
 RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"

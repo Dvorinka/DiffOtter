@@ -9,7 +9,7 @@ rm -f "$OUT_DIR"/denied-*.png "$OUT_DIR"/desk-*.png "$OUT_DIR"/digest-*.png \
   "$OUT_DIR"/empty-*.png "$OUT_DIR"/inbox-*.png "$OUT_DIR"/installations-*.png \
   "$OUT_DIR"/pilot-*.png "$OUT_DIR"/policy-*.png "$OUT_DIR"/publish-*.png \
   "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png "$OUT_DIR"/team-*.png \
-  "$OUT_DIR"/landing-*.png
+  "$OUT_DIR"/landing-*.png "$OUT_DIR"/studio-*.png
 
 QA_CFG_DIR="$(mktemp -d)"
 export DIFFOTTER_CONFIG="${QA_CFG_DIR}/.diffotter.config.json"
@@ -1030,6 +1030,162 @@ $AB click '[data-testid="approve-rule-lr_demo_1"]' >/dev/null
 $AB wait 300 >/dev/null
 dismiss_toast
 $AB screenshot "$OUT_DIR/policy-learnings-desktop-dark.png"
+
+# R30-18: review settings studio API assertions against the live demo server.
+# The demo MemStore supports overrides, so save/delete is exercised safely and
+# restored afterwards to avoid polluting later QA.
+STUDIO_GET="$(curl -sf "${BASE_URL}/v1/settings/studio?workspace=shadow")"
+echo "$STUDIO_GET" | grep '"scope":"workspace"' >/dev/null
+echo "$STUDIO_GET" | grep '"retention"' >/dev/null
+echo "$STUDIO_GET" | grep '"connectedTools"' >/dev/null
+echo "$STUDIO_GET" | grep '"tokenSet"' >/dev/null
+echo "$STUDIO_GET" | grep '"secretSet"' >/dev/null
+if echo "$STUDIO_GET" | grep -qiE 'super-secret|BEGIN [A-Z ]*PRIVATE KEY|"token":"[^"]+"'; then
+  echo "FAIL: studio GET leaked a secret value" >&2
+  exit 1
+fi
+echo "studio_get_redacted: OK"
+
+# Invalid override is rejected with 400 and zero writes.
+STUDIO_BAD="$(curl -s -o /dev/null -w '%{http_code}' -X PUT "${BASE_URL}/v1/settings/studio" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","policyJson":"{\"schemaVersion\":1,\"bogus\":true}"}')"
+if [[ "$STUDIO_BAD" != "400" ]]; then
+  echo "FAIL: studio invalid put status = $STUDIO_BAD, want 400" >&2
+  exit 1
+fi
+STUDIO_OVERSIZED="$(curl -s -o /dev/null -w '%{http_code}' -X PUT "${BASE_URL}/v1/settings/studio" -H 'Content-Type: application/json' \
+  -d "{\"workspace\":\"shadow\",\"policyJson\":\"{\\\"schemaVersion\\\":1,\\\"pad\\\":\\\"$(python3 -c 'print("x"*70000)')\\\"}\"}")"
+if [[ "$STUDIO_OVERSIZED" != "400" ]]; then
+  echo "FAIL: studio oversized put status = $STUDIO_OVERSIZED, want 400" >&2
+  exit 1
+fi
+echo "studio_validation_400: OK"
+
+# Save a workspace override, verify it is effective, then delete it again.
+curl -sf -X PUT "${BASE_URL}/v1/settings/studio" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","policyJson":"{\"schemaVersion\":1,\"profile\":\"quiet\"}"}' | grep '"scope":"workspace"' >/dev/null
+STUDIO_AFTER_PUT="$(curl -sf "${BASE_URL}/v1/settings/studio?workspace=shadow")"
+echo "$STUDIO_AFTER_PUT" | grep '"profile":"quiet"' >/dev/null
+echo "$STUDIO_AFTER_PUT" | grep '"workspaceOverride"' >/dev/null
+curl -sf -X DELETE "${BASE_URL}/v1/settings/studio?workspace=shadow" | grep '"deleted":true' >/dev/null
+STUDIO_AFTER_DELETE="$(curl -sf "${BASE_URL}/v1/settings/studio?workspace=shadow")"
+if echo "$STUDIO_AFTER_DELETE" | grep -q '"workspaceOverride"'; then
+  echo "FAIL: studio override still present after delete" >&2
+  exit 1
+fi
+echo "studio_save_delete_restore: OK"
+
+# Preview: explicit no-run state, then the exact body for the demo run.
+STUDIO_PREVIEW_NONE="$(curl -sf -X POST "${BASE_URL}/v1/settings/studio/preview" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","policyJson":"{\"schemaVersion\":1}"}')"
+echo "$STUDIO_PREVIEW_NONE" | grep '"previewAvailable":false' >/dev/null
+echo "$STUDIO_PREVIEW_NONE" | grep '"reason":"no_review_selected"' >/dev/null
+STUDIO_PREVIEW_RUN="$(curl -sf -X POST "${BASE_URL}/v1/settings/studio/preview" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","repository":"octo/payments-api","policyJson":"{\"schemaVersion\":1,\"output\":{\"tone\":\"concise\"}}","runId":"run_pr42_latest"}')"
+echo "$STUDIO_PREVIEW_RUN" | grep '"previewAvailable":true' >/dev/null
+echo "$STUDIO_PREVIEW_RUN" | grep '"body":"' >/dev/null
+echo "studio_preview_api: OK"
+
+# Studio browser flow (desktop dark first, matching the policy section theme).
+$AB click '[data-testid="nav-studio"]' >/dev/null
+$AB wait '[data-testid="studio-page"]' >/dev/null
+$AB wait '[data-testid="studio-effective-table"]' >/dev/null
+STUDIO_PROFILE_SOURCE="$($AB eval "document.querySelector('[data-testid=\"studio-effective-profile-source\"]')?.textContent || ''")"
+echo "studio_profile_source: $STUDIO_PROFILE_SOURCE"
+if [[ "$STUDIO_PROFILE_SOURCE" != *"built-in"* ]]; then
+  echo "FAIL: studio effective profile source = $STUDIO_PROFILE_SOURCE" >&2
+  exit 1
+fi
+# Retention tab content is inside a tab panel; switch to it first.
+$AB click '[data-testid="studio-tab-retention"]' >/dev/null
+$AB wait '[data-testid="studio-retention-display"]' >/dev/null
+STUDIO_RETENTION="$($AB eval "document.querySelector('[data-testid=\"studio-retention-display\"]')?.textContent || ''")"
+if [[ "$STUDIO_RETENTION" != *"30"* ]]; then
+  echo "FAIL: studio retention display = $STUDIO_RETENTION" >&2
+  exit 1
+fi
+$AB click '[data-testid="studio-tab-tools"]' >/dev/null
+$AB wait '[data-testid="studio-tools-panel"]' >/dev/null
+STUDIO_TOOLS="$($AB eval "document.querySelector('[data-testid=\"studio-tools-panel\"]')?.innerText || ''")"
+if echo "$STUDIO_TOOLS" | grep -qiE 'super-secret|PRIVATE KEY'; then
+  echo "FAIL: studio tools panel leaked a secret" >&2
+  exit 1
+fi
+$AB screenshot "$OUT_DIR/studio-tools-desktop-dark.png"
+
+# Overrides tab: validation error, then save + delete restore through the UI.
+$AB click '[data-testid="studio-tab-overrides"]' >/dev/null
+$AB wait '[data-testid="studio-policy-editor"]' >/dev/null
+$AB fill '[data-testid="studio-policy-editor"]' '{"schemaVersion":1,"bogus":true}' >/dev/null
+$AB click '[data-testid="studio-validate-btn"]' >/dev/null
+$AB wait '[data-testid="studio-validation-errors"]' >/dev/null
+$AB fill '[data-testid="studio-policy-editor"]' '{"schemaVersion":1,"profile":"quiet"}' >/dev/null
+$AB click '[data-testid="studio-validate-btn"]' >/dev/null
+$AB wait '[data-testid="studio-validation-ok"]' >/dev/null
+$AB click '[data-testid="studio-confirm-save"]' >/dev/null
+$AB click '[data-testid="studio-save-override"]' >/dev/null
+$AB wait 400 >/dev/null
+STUDIO_SAVE_STATUS="$($AB eval "document.querySelector('[data-testid=\"studio-status-text\"]')?.textContent || ''")"
+if [[ "$STUDIO_SAVE_STATUS" != *"saved"* && "$STUDIO_SAVE_STATUS" != *"Saved"* ]]; then
+  echo "FAIL: studio save status = $STUDIO_SAVE_STATUS" >&2
+  exit 1
+fi
+$AB wait '[data-testid="studio-override-current"]' >/dev/null
+dismiss_toast
+# Restore: delete the override again so later QA sees a clean demo store.
+$AB click '[data-testid="studio-confirm-delete"]' >/dev/null
+$AB click '[data-testid="studio-delete-override"]' >/dev/null
+$AB wait 400 >/dev/null
+$AB wait '[data-testid="studio-override-none"]' >/dev/null
+dismiss_toast
+echo "studio_ui_save_delete: OK"
+
+# Preview tab: no-run state, then an exact body for the demo run.
+$AB click '[data-testid="studio-tab-preview"]' >/dev/null
+$AB wait '[data-testid="studio-preview-panel"]' >/dev/null
+$AB click '[data-testid="studio-preview-button"]' >/dev/null
+$AB wait '[data-testid="studio-preview-no-run"]' >/dev/null
+STUDIO_NO_RUN="$($AB eval "document.querySelector('[data-testid=\"studio-preview-reason\"]')?.textContent || ''")"
+if [[ "$STUDIO_NO_RUN" != *"No review selected"* ]]; then
+  echo "FAIL: studio no-run reason = $STUDIO_NO_RUN" >&2
+  exit 1
+fi
+$AB select '[data-testid="studio-preview-repo-select"]' 'octo/payments-api' >/dev/null
+$AB wait 400 >/dev/null
+$AB eval "(() => { const el = document.querySelector('[data-testid=\"studio-preview-revision-select\"]'); if (!el || el.options.length < 2) throw new Error('no revisions loaded'); el.selectedIndex = 1; el.dispatchEvent(new Event('change', { bubbles: true })); return 'OK'; })()" >/dev/null
+$AB wait 400 >/dev/null
+$AB eval "(() => { const el = document.querySelector('[data-testid=\"studio-preview-run-select\"]'); if (!el || el.options.length < 2) throw new Error('no runs loaded'); el.selectedIndex = 1; el.dispatchEvent(new Event('change', { bubbles: true })); return 'OK'; })()" >/dev/null
+$AB click '[data-testid="studio-preview-button"]' >/dev/null
+$AB wait '[data-testid="studio-preview-body"]' >/dev/null
+STUDIO_BODY_LEN="$($AB eval "(document.querySelector('[data-testid=\"studio-preview-body\"]')?.textContent || '').length")"
+if [[ "$STUDIO_BODY_LEN" -lt 100 ]]; then
+  echo "FAIL: studio preview body too short: $STUDIO_BODY_LEN" >&2
+  exit 1
+fi
+$AB screenshot --full "$OUT_DIR/studio-preview-desktop-dark.png"
+check_no_overflow studio-desktop-dark
+check_a11y studio
+check_axe studio-desktop-dark
+
+# Studio mobile light + dark: overflow and axe.
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow studio-mobile-light
+check_axe studio-mobile-light
+$AB screenshot --full "$OUT_DIR/studio-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow studio-mobile-dark
+check_axe studio-mobile-dark
+$AB screenshot --full "$OUT_DIR/studio-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow studio-desktop-light
+check_axe studio-desktop-light
+$AB screenshot --full "$OUT_DIR/studio-desktop-light.png"
+echo "studio_browser_flow: OK"
 
 # Digest Light & Dark + Precision ring check
 apply_digest_range() {

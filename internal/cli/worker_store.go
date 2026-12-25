@@ -1294,9 +1294,40 @@ func effectivePolicyWithLearnedRules(ctx context.Context, st store.Store, worksp
 			baseSource = "built-in"
 		}
 	}
+	// Stored scoped review policy overrides (R30-18 settings studio) layer on
+	// top of the operator policy through the shared hierarchy semantics:
+	// operator -> workspace override -> repository override, applied before
+	// learned rules so saved studio settings affect future reviews. Overrides
+	// that fail strict parsing are skipped defensively; studio writes are
+	// validated strictly, so this only guards against corrupt rows.
+	merged := base
+	source := baseSource
+	var layers []policy.PolicyLayer
+	if base != nil {
+		layers = append(layers, policy.PolicyLayer{Scope: "operator", Source: baseSource, Policy: base})
+	}
+	overrideApplied := false
+	if wsOverride, err := st.GetPolicyOverride(ctx, workspaceID, ""); err == nil && wsOverride != nil {
+		if p, perr := policy.Parse(wsOverride.Policy); perr == nil {
+			layers = append(layers, policy.PolicyLayer{Scope: "workspace", Source: "override", Policy: p})
+			overrideApplied = true
+		}
+	}
+	if repoID != "" {
+		if repoOverride, err := st.GetPolicyOverride(ctx, workspaceID, repoID); err == nil && repoOverride != nil {
+			if p, perr := policy.Parse(repoOverride.Policy); perr == nil {
+				layers = append(layers, policy.PolicyLayer{Scope: "repository", Source: "override", Policy: p})
+				overrideApplied = true
+			}
+		}
+	}
+	if overrideApplied {
+		merged = policy.ResolveHierarchy(layers...).EffectivePolicy
+		source = baseSource + "+override"
+	}
 	rules, err := st.ListLearnedRules(ctx, workspaceID)
 	if err != nil || len(rules) == 0 {
-		return base, baseSource
+		return merged, source
 	}
 	var extra []policy.Suppression
 	for _, lr := range rules {
@@ -1313,21 +1344,15 @@ func effectivePolicyWithLearnedRules(ctx context.Context, st store.Store, worksp
 		})
 	}
 	if len(extra) == 0 {
-		return base, baseSource
+		return merged, source
 	}
-	merged := &policy.Policy{SchemaVersion: policy.SchemaVersion}
-	if base != nil {
-		merged.Profile = base.Profile
-		merged.FailOn = base.FailOn
-		merged.MinSeverity = base.MinSeverity
-		merged.Suppressions = append(merged.Suppressions, base.Suppressions...)
-		merged.Context = base.Context
-		merged.Suggestions = base.Suggestions
-		merged.Docstrings = base.Docstrings
-		merged.Output = base.Output
+	combined := &policy.Policy{SchemaVersion: policy.SchemaVersion}
+	if merged != nil {
+		*combined = *merged
+		combined.Suppressions = append([]policy.Suppression(nil), merged.Suppressions...)
 	}
-	merged.Suppressions = append(merged.Suppressions, extra...)
-	return merged, baseSource + "+learned"
+	combined.Suppressions = append(combined.Suppressions, extra...)
+	return combined, source + "+learned"
 }
 
 func providerCostFromEnv(inTokens, outTokens int64) (float64, bool, string) {
