@@ -30,7 +30,7 @@ func TestMigrateAuditEventsAndPreserveThemAcrossRepositoryDeletion(t *testing.T)
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if len(applied) != 10 || applied[0] != "0018_audit_events.sql" || applied[1] != "0019_workspace_retention.sql" || applied[2] != "0020_finding_suggestions.sql" || applied[3] != "0021_command_replies.sql" || applied[4] != "0022_run_unanchored.sql" || applied[5] != "0023_run_docstrings.sql" || applied[6] != "0024_run_prereview.sql" || applied[7] != "0025_run_finishing_touches.sql" || applied[8] != "0026_webhook_outbox.sql" || applied[9] != "0027_policy_overrides.sql" {
+	if len(applied) != 11 || applied[0] != "0018_audit_events.sql" || applied[1] != "0019_workspace_retention.sql" || applied[2] != "0020_finding_suggestions.sql" || applied[3] != "0021_command_replies.sql" || applied[4] != "0022_run_unanchored.sql" || applied[5] != "0023_run_docstrings.sql" || applied[6] != "0024_run_prereview.sql" || applied[7] != "0025_run_finishing_touches.sql" || applied[8] != "0026_webhook_outbox.sql" || applied[9] != "0027_policy_overrides.sql" || applied[10] != "0028_queue_saved_views.sql" {
 		t.Fatalf("applied=%v", applied)
 	}
 	db = openRawDB(t, dsn)

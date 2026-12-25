@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="$ROOT/.cache/visual-qa"
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/denied-*.png "$OUT_DIR"/desk-*.png "$OUT_DIR"/digest-*.png \
-  "$OUT_DIR"/posture-*.png \
+  "$OUT_DIR"/posture-*.png "$OUT_DIR"/queue-*.png \
   "$OUT_DIR"/empty-*.png "$OUT_DIR"/inbox-*.png "$OUT_DIR"/installations-*.png \
   "$OUT_DIR"/pilot-*.png "$OUT_DIR"/policy-*.png "$OUT_DIR"/publish-*.png \
   "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png "$OUT_DIR"/team-*.png \
@@ -217,6 +217,7 @@ scan_axe_matrix() {
     done
   done <<'EOF'
 inbox|inbox|[data-testid="inbox-list"]
+queue|queue|[data-testid="queue-page"]
 desk|desk/snap_pr42_head|[data-testid="review-desk"]
 workbench|workbench|[data-testid="workbench-results"]
 digest|digest|[data-testid="digest-page"]
@@ -1333,6 +1334,224 @@ $AB wait 250 >/dev/null
 check_no_overflow posture-mobile-dark
 $AB screenshot --full "$OUT_DIR/posture-mobile-dark.png"
 $AB set viewport 1440 900 >/dev/null
+$AB wait 200 >/dev/null
+
+# R30-19: triage and risk queue API assertions against the live demo server.
+QUEUE_GET="$(curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow")"
+echo "$QUEUE_GET" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["readOnly"] is True, "readOnly must be true"
+assert q["total"] >= 5, "demo queue must be populated"
+items = q["items"]
+assert [i["rank"] for i in items] == list(range(1, len(items) + 1)), "ranks sequential"
+scores = [i["priorityScore"] for i in items]
+assert scores == sorted(scores, reverse=True), "priority score descending"
+for i in items:
+    assert i["reasons"], "why-rank reasons present"
+    assert sum(r["weight"] for r in i["reasons"]) == i["priorityScore"], "score equals reason weight sum"
+    blob = json.dumps(i).lower().replace("authorassociation", "")
+    assert "author" not in blob, "no author identity in items"
+stale = [i for i in items if i["pullRequestNumber"] == 48]
+assert stale and stale[0]["staleHead"] is True, "demo PR 48 stale head flagged"
+assert stale[0]["state"] != "ready", "stale item never ready"
+assert q["ageReference"] and q["ageReferenceSource"] == "latest_recorded", "deterministic age reference"
+assert any(v["name"] == "Needs attention" for v in q["savedViews"]), "demo saved view listed"
+print("queue_api_shape: OK")
+'
+QUEUE_GET2="$(curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow")"
+if [[ "$QUEUE_GET" != "$QUEUE_GET2" ]]; then
+  echo "FAIL: queue response is not deterministic across calls" >&2
+  exit 1
+fi
+echo "queue_api_deterministic: OK"
+
+# Queue filters: state, min risk, repository, author association, asOf.
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&state=blocked" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["total"] >= 1, "demo has blocked items"
+assert all(i["state"] == "blocked" for i in q["items"]), "state filter"
+assert q["filters"]["state"] == "blocked", "applied filters echo"
+print("queue_filter_state: OK")
+'
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&minRiskLevel=4" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert all(i["riskLevel"] >= 4 for i in q["items"]), "minRiskLevel filter"
+print("queue_filter_risk: OK")
+'
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&repository=octo/empty-service" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["isEmpty"] is True and q["total"] == 0, "empty repository is an explicit empty state"
+print("queue_filter_empty: OK")
+'
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&asOf=2026-12-25T00:00:00Z" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["ageReferenceSource"] == "as_of" and q["ageReference"] == "2026-12-25T00:00:00Z", "explicit asOf reference"
+print("queue_asof: OK")
+'
+for bad in "state=bogus" "minRiskLevel=9" "repository=no-slash" "authorAssociation=alice" "asOf=not-a-date"; do
+  code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/v1/workspace/queue?workspace=shadow&${bad}")"
+  if [[ "$code" != "400" ]]; then
+    echo "FAIL: queue invalid filter ${bad} status = $code, want 400" >&2
+    exit 1
+  fi
+done
+code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/v1/workspace/queue?workspace=shadow&view=no-such-view")"
+if [[ "$code" != "404" ]]; then
+  echo "FAIL: queue unknown view status = $code, want 404" >&2
+  exit 1
+fi
+echo "queue_filter_validation: OK"
+
+# Saved views over the API: create, apply, duplicate 409, delete, 404 repeat.
+QUEUE_VIEW_CREATE="$(curl -sf -X POST "${BASE_URL}/v1/workspace/queue/views?workspace=shadow" -H 'Content-Type: application/json' \
+  -d '{"name":"QA api view","filters":{"state":"attention"}}')"
+QUEUE_VIEW_ID="$(echo "$QUEUE_VIEW_CREATE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["view"]["id"])')"
+echo "$QUEUE_VIEW_CREATE" | grep '"name":"QA api view"' >/dev/null
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&view=${QUEUE_VIEW_ID}" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["appliedView"], "appliedView echoed"
+assert q["total"] >= 1 and all(i["state"] == "attention" for i in q["items"]), "view filters applied"
+print("queue_view_apply: OK")
+'
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/workspace/queue/views?workspace=shadow" -H 'Content-Type: application/json' \
+  -d '{"name":"QA api view","filters":{}}')"
+if [[ "$code" != "409" ]]; then
+  echo "FAIL: queue duplicate view status = $code, want 409" >&2
+  exit 1
+fi
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/workspace/queue/views?workspace=shadow" -H 'Content-Type: application/json' \
+  -d '{"name":"bad","filters":{"state":"bogus"}}')"
+if [[ "$code" != "400" ]]; then
+  echo "FAIL: queue invalid view status = $code, want 400" >&2
+  exit 1
+fi
+curl -sf -X DELETE "${BASE_URL}/v1/workspace/queue/views/${QUEUE_VIEW_ID}?workspace=shadow" | grep '"deleted":true' >/dev/null
+code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "${BASE_URL}/v1/workspace/queue/views/${QUEUE_VIEW_ID}?workspace=shadow")"
+if [[ "$code" != "404" ]]; then
+  echo "FAIL: queue delete repeat status = $code, want 404" >&2
+  exit 1
+fi
+echo "queue_views_crud: OK"
+
+# Triage queue browser flow: nav, ranking, why-rank, filters, saved views,
+# keyboard open, empty state, desktop/mobile light/dark overflow + axe.
+ensure_theme light
+$AB click '[data-testid="nav-queue"]' >/dev/null
+$AB wait '[data-testid="queue-page"]' >/dev/null
+$AB wait '[data-testid="queue-item"]' >/dev/null
+$AB wait 300 >/dev/null
+
+QUEUE_RANKS_OK="$($AB eval "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); const ranks = items.map((el) => Number(el.getAttribute('data-rank'))); return items.length >= 5 && ranks.every((r, i) => r === i + 1); })()")"
+echo "queue_ranks_sequential: $QUEUE_RANKS_OK"
+if [[ "$QUEUE_RANKS_OK" != "true" ]]; then
+  echo "FAIL: queue ranks are not sequential from 1" >&2
+  exit 1
+fi
+QUEUE_READONLY="$($AB eval "document.querySelector('[data-testid=\"queue-readonly-note\"]')?.textContent || ''")"
+if [[ "$QUEUE_READONLY" != *"never auto-merges"* ]]; then
+  echo "FAIL: queue read-only notice missing: $QUEUE_READONLY" >&2
+  exit 1
+fi
+QUEUE_AGE_REF="$($AB eval "document.querySelector('[data-testid=\"queue-age-reference\"]')?.textContent || ''")"
+if [[ "$QUEUE_AGE_REF" != *"Age reference"* ]]; then
+  echo "FAIL: queue age reference label missing: $QUEUE_AGE_REF" >&2
+  exit 1
+fi
+echo "queue_nav_readonly_ageref: OK"
+
+# Why-this-rank expands with coded, weighted reasons.
+$AB eval "document.querySelector('[data-testid=\"queue-why-toggle\"]').click()" >/dev/null
+$AB wait '[data-testid="queue-why-list"]' >/dev/null
+QUEUE_WHY_OK="$($AB eval "(() => { const codes = Array.from(document.querySelectorAll('[data-testid=\"queue-why-code\"]')); const weights = Array.from(document.querySelectorAll('[data-testid=\"queue-why-weight\"]')); const details = Array.from(document.querySelectorAll('[data-testid=\"queue-why-detail\"]')); return codes.length > 0 && weights.length === codes.length && details.length === codes.length && weights.every((w) => /^\\+\\d+$/.test((w.textContent || '').trim())); })()")"
+echo "queue_why_rank: $QUEUE_WHY_OK"
+if [[ "$QUEUE_WHY_OK" != "true" ]]; then
+  echo "FAIL: why-this-rank reasons missing codes/weights/details" >&2
+  exit 1
+fi
+$AB eval "document.querySelector('[data-testid=\"queue-why-toggle\"]').click()" >/dev/null
+
+# State filter through the UI.
+$AB select '[data-testid="queue-filter-state"]' 'blocked' >/dev/null
+$AB click '[data-testid="queue-apply-filters"]' >/dev/null
+$AB wait --fn "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); return items.length >= 1 && items.every((el) => el.getAttribute('data-state') === 'blocked'); })()" >/dev/null
+echo "queue_ui_filter_state: OK"
+$AB click '[data-testid="queue-clear-filters"]' >/dev/null
+$AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
+
+# Saved view apply through the UI (seeded demo view).
+$AB select '[data-testid="queue-view-select"]' 'qview_demo_attention' >/dev/null
+$AB wait --fn "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); return items.length >= 1 && items.every((el) => el.getAttribute('data-state') === 'attention'); })()" >/dev/null
+echo "queue_ui_view_apply: OK"
+
+# Saved view create through the UI, then delete with two-step confirmation.
+$AB click '[data-testid="queue-clear-filters"]' >/dev/null
+$AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
+$AB fill '[data-testid="queue-view-name"]' 'QA browser view' >/dev/null
+$AB click '[data-testid="queue-view-save"]' >/dev/null
+$AB wait --fn "Array.from(document.querySelectorAll('[data-testid=\"queue-view-select\"] option')).some((o) => (o.textContent || '') === 'QA browser view')" >/dev/null
+echo "queue_ui_view_save: OK"
+$AB eval "(() => { const sel = document.querySelector('[data-testid=\"queue-view-select\"]'); const opt = Array.from(sel.options).find((o) => (o.textContent || '') === 'QA browser view'); const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, opt.value); sel.dispatchEvent(new Event('change', { bubbles: true })); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="queue-view-delete"]' >/dev/null
+$AB wait --fn "(document.querySelector('[data-testid=\"queue-view-delete\"]')?.textContent || '').includes('Confirm')" >/dev/null
+$AB click '[data-testid="queue-view-delete"]' >/dev/null
+$AB wait --fn "!Array.from(document.querySelectorAll('[data-testid=\"queue-view-select\"] option')).some((o) => (o.textContent || '') === 'QA browser view')" >/dev/null
+echo "queue_ui_view_delete: OK"
+
+# Empty state through the repository filter (octo/empty-service has no snapshots).
+$AB select '[data-testid="queue-filter-repo"]' 'octo/empty-service' >/dev/null
+$AB click '[data-testid="queue-apply-filters"]' >/dev/null
+$AB wait '[data-testid="queue-empty"]' >/dev/null
+echo "queue_ui_empty: OK"
+$AB click '[data-testid="queue-clear-filters"]' >/dev/null
+$AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
+
+# Keyboard: focus the first item's open button, j moves down, Enter opens the Review Desk.
+$AB eval "document.querySelector('[data-testid=\"queue-item-open\"]').focus()" >/dev/null
+$AB press j >/dev/null
+$AB wait 150 >/dev/null
+QUEUE_FOCUSED_RANK="$($AB eval "document.activeElement?.closest('[data-testid=\"queue-item\"]')?.getAttribute('data-rank') || ''")"
+echo "queue_keyboard_focus_rank: $QUEUE_FOCUSED_RANK"
+if [[ "$QUEUE_FOCUSED_RANK" != "2" ]]; then
+  echo "FAIL: j did not move focus to rank 2 (got $QUEUE_FOCUSED_RANK)" >&2
+  exit 1
+fi
+$AB press Enter >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+echo "queue_keyboard_open_desk: OK"
+$AB click '[data-testid="nav-queue"]' >/dev/null
+$AB wait '[data-testid="queue-page"]' >/dev/null
+$AB wait '[data-testid="queue-item"]' >/dev/null
+$AB wait 250 >/dev/null
+
+# Overflow + axe, desktop and mobile, light and dark.
+check_no_overflow queue-desktop-light
+check_axe queue-desktop-light
+$AB screenshot --full "$OUT_DIR/queue-desktop-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow queue-desktop-dark
+check_axe queue-desktop-dark
+$AB screenshot --full "$OUT_DIR/queue-desktop-dark.png"
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow queue-mobile-light
+check_axe queue-mobile-light
+$AB screenshot --full "$OUT_DIR/queue-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow queue-mobile-dark
+check_axe queue-mobile-dark
+$AB screenshot --full "$OUT_DIR/queue-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
 $AB wait 200 >/dev/null
 
 # Pilot Light (Live Go comparator)

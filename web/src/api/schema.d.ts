@@ -1731,6 +1731,219 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the ranked workspace triage and risk queue
+         * @description Ranks the latest snapshot per repository and pull request by
+         *     deterministic review risk and readiness: stored merge risk (or an
+         *     explicit deterministic default from snapshot/run facts, never
+         *     fabricated), failing or unknown pre-merge checks, incomplete
+         *     coverage/run/snapshot evidence, stale head, and age against a
+         *     deterministic reference (explicit `asOf`, otherwise the latest
+         *     recorded timestamp in scope; never wall-clock). Every item carries
+         *     explicit why-this-rank reasons with weights. Ties break by priority
+         *     score descending, risk score descending, age descending, repository
+         *     ascending, pull request number ascending, then snapshot ID
+         *     ascending. Failing error-mode checks block an item; unknown or
+         *     incomplete evidence is never ready. The queue is read-only: it never
+         *     merges, approves or assigns, and no per-person ranking fields or
+         *     author identities are returned (authorAssociation is a coarse
+         *     first_time/returning/unknown category used only as a filter).
+         *     In team mode only repositories the caller can read contribute items.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Optional readiness state filter. */
+                    state?: "ready" | "attention" | "blocked" | "unknown";
+                    /** @description Optional minimum merge-risk level filter (1..5). */
+                    minRiskLevel?: number;
+                    /** @description Optional exact merge-risk level filter (1..5). */
+                    riskLevel?: number;
+                    /** @description Optional repository filter in owner/repo format. */
+                    repository?: string;
+                    /** @description Optional author-association category filter. */
+                    authorAssociation?: "first_time" | "returning" | "unknown";
+                    /** @description Explicit deterministic age reference (RFC3339). Omitted means the latest recorded timestamp in scope. */
+                    asOf?: string;
+                    /** @description Saved view ID or name supplying base filters; explicit query parameters override them. */
+                    view?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Ranked workspace queue */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkspaceQueueResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/queue/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List workspace queue saved views
+         * @description Lists the saved filter presets stored for the workspace.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Saved queue views */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QueueViewListResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a workspace queue saved view
+         * @description Saves a named filter preset for the workspace. Requires workspace-wide
+         *     review membership in team mode. The actor comes from the verified auth
+         *     context only. Names are unique per workspace (409 on duplicate) and
+         *     bounded to 80 printable characters; at most 50 views per workspace.
+         *     Records a queue.view.create audit event without filter content.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QueueViewCreateRequest"];
+                };
+            };
+            responses: {
+                /** @description Created saved view */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QueueViewResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/queue/views/{viewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a workspace queue saved view
+         * @description Deletes one saved view owned by the workspace. Requires workspace-wide
+         *     review membership in team mode. Records a queue.view.delete audit event.
+         */
+        delete: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    viewId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted saved view */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QueueViewDeleteResponse"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/digest": {
         parameters: {
             query?: never;
@@ -4437,6 +4650,120 @@ export interface components {
         PostureTopEntry: {
             name: string;
             count: number;
+        };
+        /** @description Queue filter preset. Zero values disable the corresponding filter. */
+        QueueFilters: {
+            /** @description Minimum merge-risk level (1..5); 0 or omitted disables the filter. */
+            minRiskLevel?: number;
+            /** @description Exact merge-risk level (1..5); 0 or omitted disables the filter. */
+            riskLevel?: number;
+            /** @enum {string} */
+            state?: "ready" | "attention" | "blocked" | "unknown";
+            /** @description Repository filter in owner/repo format. */
+            repository?: string;
+            /**
+             * @description Coarse author-association category; never an author identity.
+             * @enum {string}
+             */
+            authorAssociation?: "first_time" | "returning" | "unknown";
+        };
+        QueueReason: {
+            /** @description Stable reason code (merge_risk, check_error, stale_head, age, ...). */
+            code: string;
+            /** @description Human-readable explanation bounded to 500 bytes. */
+            detail: string;
+            /** @description Deterministic ranking weight contributed to the priority score. */
+            weight: number;
+        };
+        QueueChecksSummary: {
+            total: number;
+            passed: number;
+            warning: number;
+            /** @description Failing error-mode checks without a durable ignore; blocks the item. */
+            error: number;
+            /** @description Error-mode checks with a durable human ignore; status unchanged. */
+            errorIgnored: number;
+            unknown: number;
+            skipped: number;
+        };
+        /** @description One ranked pull request. Carries no author identity. */
+        QueueItem: {
+            rank: number;
+            /** @description owner/repo full name. */
+            repository: string;
+            /** Format: int64 */
+            pullRequestNumber: number;
+            title: string;
+            head: string;
+            base: string;
+            snapshotId: string;
+            runId?: string;
+            runState?: string;
+            verdict?: string;
+            riskLevel: number;
+            riskLevelName: string;
+            riskScore: number;
+            /** @enum {string} */
+            riskSource: "stored" | "default_facts" | "default_incomplete";
+            riskReasons?: string[];
+            /** @enum {string} */
+            state: "ready" | "attention" | "blocked" | "unknown";
+            checks: components["schemas"]["QueueChecksSummary"];
+            /** @enum {string} */
+            coverageState: "complete" | "partial" | "missing";
+            staleHead: boolean;
+            /** Format: int64 */
+            ageSeconds: number;
+            /** @enum {string} */
+            ageBucket: "0-1d" | "1-3d" | "3-7d" | "7-30d" | "31d+" | "unknown";
+            /** @enum {string} */
+            authorAssociation: "first_time" | "returning" | "unknown";
+            priorityScore: number;
+            reasons: components["schemas"]["QueueReason"][];
+        };
+        QueueViewInfo: {
+            id: string;
+            name: string;
+            filters: components["schemas"]["QueueFilters"];
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        WorkspaceQueueResponse: {
+            workspace: string;
+            items: components["schemas"]["QueueItem"][];
+            total: number;
+            /** @description True when more pull requests existed than the 200-item queue bound. */
+            truncated: boolean;
+            /** @description True when the bounded input window dropped older facts. */
+            inputTruncated: boolean;
+            /** @description Explicit empty state; never a healthy claim. */
+            isEmpty: boolean;
+            /** Format: date-time */
+            ageReference?: string;
+            /** @enum {string} */
+            ageReferenceSource: "as_of" | "latest_recorded" | "none";
+            filters: components["schemas"]["QueueFilters"];
+            /** @description Saved view ID whose filters supplied the base, when requested. */
+            appliedView?: string;
+            savedViews: components["schemas"]["QueueViewInfo"][];
+            /** @description Always true; the queue never merges, approves or assigns. */
+            readOnly: boolean;
+        };
+        QueueViewListResponse: {
+            workspace: string;
+            views: components["schemas"]["QueueViewInfo"][];
+        };
+        QueueViewCreateRequest: {
+            name: string;
+            filters?: components["schemas"]["QueueFilters"];
+        };
+        QueueViewResponse: {
+            view: components["schemas"]["QueueViewInfo"];
+        };
+        QueueViewDeleteResponse: {
+            deleted: boolean;
+            id: string;
         };
         SecurityPostureResponse: {
             workspace: string;

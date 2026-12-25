@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { laneOf } from "@/lib/verdict";
 
 const WorkbenchPage = lazy(() => import("@/pages/WorkbenchPage").then((m) => ({ default: m.WorkbenchPage })));
+const QueuePage = lazy(() => import("@/pages/QueuePage").then((m) => ({ default: m.QueuePage })));
 const DigestPage = lazy(() => import("@/pages/DigestPage").then((m) => ({ default: m.DigestPage })));
 const SecurityPosturePage = lazy(() => import("@/pages/SecurityPosturePage").then((m) => ({ default: m.SecurityPosturePage })));
 const InstallationsPage = lazy(() => import("@/pages/InstallationsPage").then((m) => ({ default: m.InstallationsPage })));
@@ -47,6 +48,7 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
   }
   switch (raw) {
     case "workbench":
+    case "queue":
     case "digest":
     case "posture":
     case "installations":
@@ -489,6 +491,19 @@ export function App(): React.ReactElement {
       <Suspense fallback={<PageFallback />}>
         {route === "workbench" && canReview ? (
           <WorkbenchPage onNotify={notify} />
+        ) : null}
+
+        {route === "queue" ? (
+          <QueuePage
+            workspace={workspace || meta?.workspace || "shadow"}
+            repositories={repositories}
+            canReview={canReview}
+            onOpenSnapshot={(snapshotId, repoFullName) => {
+              setSelectedRepo(repoFullName);
+              navigate("desk", snapshotId);
+            }}
+            onNotify={notify}
+          />
         ) : null}
 
         {route === "digest" ? (

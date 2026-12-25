@@ -79,6 +79,15 @@ export type StudioPreviewResponse = components["schemas"]["StudioPreviewResponse
 export type StudioRetentionInfo = components["schemas"]["StudioRetentionInfo"];
 export type StudioConnectedTools = components["schemas"]["StudioConnectedTools"];
 export type WorkspaceRetention = components["schemas"]["WorkspaceRetentionResponse"];
+export type QueueFilters = components["schemas"]["QueueFilters"];
+export type QueueReason = components["schemas"]["QueueReason"];
+export type QueueChecksSummary = components["schemas"]["QueueChecksSummary"];
+export type QueueItem = components["schemas"]["QueueItem"];
+export type QueueViewInfo = components["schemas"]["QueueViewInfo"];
+export type WorkspaceQueueResponse = components["schemas"]["WorkspaceQueueResponse"];
+export type QueueViewListResponse = components["schemas"]["QueueViewListResponse"];
+export type QueueViewResponse = components["schemas"]["QueueViewResponse"];
+export type QueueViewDeleteResponse = components["schemas"]["QueueViewDeleteResponse"];
 export type Problem = components["schemas"]["Problem"];
 
 export interface PilotCompareSummary {
@@ -547,6 +556,42 @@ export const api = {
     }),
   getWorkspaceRetention: (workspace?: string) =>
     request<WorkspaceRetention>(withQuery("/v1/workspace/retention", { workspace })),
+  getWorkspaceQueue: (
+    workspace?: string,
+    opts?: {
+      state?: string;
+      minRiskLevel?: number;
+      riskLevel?: number;
+      repository?: string;
+      authorAssociation?: string;
+      asOf?: string;
+      view?: string;
+    },
+  ) =>
+    request<WorkspaceQueueResponse>(
+      withQuery("/v1/workspace/queue", {
+        workspace,
+        state: opts?.state,
+        minRiskLevel: opts?.minRiskLevel,
+        riskLevel: opts?.riskLevel,
+        repository: opts?.repository,
+        authorAssociation: opts?.authorAssociation,
+        asOf: opts?.asOf,
+        view: opts?.view,
+      }),
+    ),
+  listQueueViews: (workspace?: string) =>
+    request<QueueViewListResponse>(withQuery("/v1/workspace/queue/views", { workspace })),
+  createQueueView: (workspace: string, body: { name: string; filters?: QueueFilters }) =>
+    request<QueueViewResponse>(withQuery("/v1/workspace/queue/views", { workspace }), {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteQueueView: (workspace: string, viewId: string) =>
+    request<QueueViewDeleteResponse>(
+      withQuery(`/v1/workspace/queue/views/${encodeURIComponent(viewId)}`, { workspace }),
+      { method: "DELETE" },
+    ),
   setWorkspaceRetention: (workspace: string, retentionDays: number | null) =>
     request<WorkspaceRetention>(withQuery("/v1/workspace/retention", { workspace }), {
       method: "PUT",

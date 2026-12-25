@@ -44,6 +44,7 @@ type MemStore struct {
 	auditEvents     []*store.AuditEvent
 	checkIgnores    map[store.ID]map[string]*store.PreMergeCheckIgnore
 	policyOverrides map[string]*store.PolicyOverride
+	queueViews      map[store.ID]*store.QueueSavedView
 	localEnabled    bool
 	localOpts       snapshot.Options
 	localPolicyPath string
@@ -69,6 +70,7 @@ func NewMemStore() *MemStore {
 		scimMembers:     map[store.ID]map[store.ID]struct{}{},
 		checkIgnores:    map[store.ID]map[string]*store.PreMergeCheckIgnore{},
 		policyOverrides: map[string]*store.PolicyOverride{},
+		queueViews:      map[store.ID]*store.QueueSavedView{},
 	}
 }
 
@@ -249,6 +251,83 @@ func (m *MemStore) ListPolicyOverrides(_ context.Context, workspaceID store.ID) 
 		return out[i].RepositoryID < out[j].RepositoryID
 	})
 	return out, nil
+}
+
+// cloneQueueView copies one saved queue view.
+func cloneQueueView(v *store.QueueSavedView) *store.QueueSavedView {
+	cp := *v
+	return &cp
+}
+
+// ListQueueViews returns every in-memory saved queue view for one workspace,
+// ordered by name ascending then ID ascending.
+func (m *MemStore) ListQueueViews(_ context.Context, workspaceID store.ID) ([]*store.QueueSavedView, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*store.QueueSavedView
+	for _, v := range m.queueViews {
+		if v.WorkspaceID == workspaceID {
+			out = append(out, cloneQueueView(v))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// CreateQueueView inserts one in-memory saved queue view. A duplicate
+// (workspace, name) pair returns store.ErrDuplicate; reaching the
+// per-workspace view bound returns store.ErrInvalidInput.
+func (m *MemStore) CreateQueueView(ctx context.Context, view *store.QueueSavedView) (*store.QueueSavedView, error) {
+	if err := view.Validate(); err != nil {
+		return nil, err
+	}
+	filters, err := json.Marshal(view.Filters)
+	if err != nil {
+		return nil, err
+	}
+	if len(filters) > store.MaxQueueViewFiltersBytes {
+		return nil, store.ErrInvalidInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, v := range m.queueViews {
+		if v.WorkspaceID != view.WorkspaceID {
+			continue
+		}
+		count++
+		if v.Name == view.Name {
+			return nil, store.ErrDuplicate
+		}
+	}
+	if count >= store.MaxQueueViewsPerWorkspace {
+		return nil, store.ErrInvalidInput
+	}
+	cp := cloneQueueView(view)
+	cp.ActorID = store.ActorIDFromContext(ctx)
+	if cp.CreatedAt.IsZero() {
+		cp.CreatedAt = time.Now().UTC()
+	}
+	m.queueViews[cp.ID] = cp
+	return cloneQueueView(cp), nil
+}
+
+// DeleteQueueView removes one in-memory saved queue view owned by the
+// workspace.
+func (m *MemStore) DeleteQueueView(_ context.Context, workspaceID, viewID store.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.queueViews[viewID]
+	if !ok || v.WorkspaceID != workspaceID {
+		return store.ErrNotFound
+	}
+	delete(m.queueViews, viewID)
+	return nil
 }
 
 func (m *MemStore) ListInstallations(context.Context) ([]*store.Installation, error) {
@@ -2007,6 +2086,110 @@ func NewDemoStore() *MemStore {
 		IncompleteReasons: []string{"installation 108 suspended: pending review canceled"},
 		CreatedAt:         now.Add(-3 * time.Hour),
 		CompletedAt:       tMinus(179 * time.Minute),
+	}
+
+	// PR #48 stale head: the newest snapshot has no run yet, while the
+	// group's latest run reviews the older head. The triage queue must flag
+	// this pull request as stale.
+	m.snapshots["snap_pr48_prev"] = &store.Snapshot{
+		ID:                "snap_pr48_prev",
+		RepositoryID:      "repo_payments",
+		PullRequestNumber: 48,
+		PRTitle:           "Retry webhook deliveries with exponential backoff",
+		PRAuthor:          "carol",
+		PRURL:             "https://github.com/octo/payments-api/pull/48",
+		BaseRef:           "main",
+		HeadRef:           "feat/webhook-retry",
+		Mode:              snapshot.ModeBase,
+		Base:              "1111111111111111111111111111111111111111",
+		Head:              "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d",
+		PatchDigest:       "delivery-sha256:48prev0001",
+		Complete:          true,
+		CreatedAt:         now.Add(-26 * time.Hour),
+	}
+	m.runs["run_pr48_prev"] = &store.Run{
+		ID:             "run_pr48_prev",
+		SnapshotID:     "snap_pr48_prev",
+		PolicyRevision: engine.PolicyRevisionFor(demoPolicy),
+		PolicySource:   ".diffotter.json",
+		State:          review.StateCompleted,
+		Verdict:        review.VerdictNeedsAttention,
+		Coverage:       &review.Coverage{FilesSeen: 2, FilesAnalyzed: 2, Skipped: []review.SkippedFile{}},
+		MergeRisk: &review.MergeRisk{
+			Level:     review.MergeRiskLevelModerate,
+			LevelName: review.MergeRiskLevelName(review.MergeRiskLevelModerate),
+			Score:     5,
+			Reasons:   []string{"changes retry timing logic", "no test updates detected"},
+		},
+		PreMergeChecks: []review.PreMergeCheckResult{
+			{ID: "pr_title", Title: "PR title", Kind: "pr_title", Mode: review.PreMergeCheckModeWarning, Status: review.PreMergeCheckStatusPass, Detail: "title matches the configured pattern"},
+			{ID: "linked_issue", Title: "Linked issue", Kind: "linked_issue", Mode: review.PreMergeCheckModeError, Status: review.PreMergeCheckStatusError, Detail: "no linked issue found in the pull request description"},
+			{ID: "tests_updated", Title: "Tests updated", Kind: "tests_updated", Mode: review.PreMergeCheckModeWarning, Status: review.PreMergeCheckStatusWarning, Detail: "retry logic changed without test updates"},
+		},
+		CreatedAt:   now.Add(-26 * time.Hour),
+		CompletedAt: tMinus(26*time.Hour - time.Minute),
+	}
+	m.snapshots["snap_pr48_head"] = &store.Snapshot{
+		ID:                "snap_pr48_head",
+		RepositoryID:      "repo_payments",
+		PullRequestNumber: 48,
+		PRTitle:           "Retry webhook deliveries with exponential backoff",
+		PRAuthor:          "carol",
+		PRURL:             "https://github.com/octo/payments-api/pull/48",
+		BaseRef:           "main",
+		HeadRef:           "feat/webhook-retry",
+		Mode:              snapshot.ModeBase,
+		Base:              "1111111111111111111111111111111111111111",
+		Head:              "9f8e7d6c5b4a39281706f5e4d3c2b1a090f8e7d6c",
+		PatchDigest:       "delivery-sha256:48head0002",
+		Complete:          true,
+		CreatedAt:         now.Add(-50 * time.Minute),
+	}
+
+	// PR #41 old and quiet: a completed clean low-risk review about 40 days
+	// old, so the queue exercises the oldest age bucket.
+	m.snapshots["snap_pr41_old"] = &store.Snapshot{
+		ID:                "snap_pr41_old",
+		RepositoryID:      "repo_payments",
+		PullRequestNumber: 41,
+		PRTitle:           "Document currency rounding rules",
+		PRAuthor:          "bob",
+		PRURL:             "https://github.com/octo/payments-api/pull/41",
+		BaseRef:           "main",
+		HeadRef:           "docs/rounding-rules",
+		Mode:              snapshot.ModeBase,
+		Base:              "1111111111111111111111111111111111111111",
+		Head:              "5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
+		PatchDigest:       "delivery-sha256:41old00001",
+		Complete:          true,
+		CreatedAt:         now.Add(-40 * 24 * time.Hour),
+	}
+	m.runs["run_pr41_old"] = &store.Run{
+		ID:             "run_pr41_old",
+		SnapshotID:     "snap_pr41_old",
+		PolicyRevision: engine.PolicyRevision,
+		PolicySource:   "built-in",
+		State:          review.StateCompleted,
+		Verdict:        review.VerdictClean,
+		Coverage:       &review.Coverage{FilesSeen: 1, FilesAnalyzed: 1, Skipped: []review.SkippedFile{}},
+		MergeRisk: &review.MergeRisk{
+			Level:     review.MergeRiskLevelMinimal,
+			LevelName: review.MergeRiskLevelName(review.MergeRiskLevelMinimal),
+			Score:     0,
+			Reasons:   []string{"documentation-only change"},
+		},
+		CreatedAt:   now.Add(-40 * 24 * time.Hour),
+		CompletedAt: tMinus(40*24*time.Hour - time.Minute),
+	}
+
+	// Seed one demo saved queue view so the selector starts populated.
+	m.queueViews["qview_demo_attention"] = &store.QueueSavedView{
+		ID:          "qview_demo_attention",
+		WorkspaceID: "shadow",
+		Name:        "Needs attention",
+		Filters:     store.QueueFilters{State: store.QueueStateAttention},
+		CreatedBy:   "operator",
+		CreatedAt:   now.Add(-30 * time.Minute),
 	}
 
 	// Seed opt-in learned rules with explicit provenance for Policy & Rules UI.

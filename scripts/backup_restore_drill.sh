@@ -77,6 +77,8 @@ INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by, a
 VALUES ('w_drill', NULL, '{"schemaVersion":1,"profile":"chill"}'::jsonb, 'alice', 'p_drill');
 INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by)
 VALUES ('w_drill', 'r_drill', '{"schemaVersion":1,"failOn":"error"}'::jsonb, 'alice');
+INSERT INTO queue_saved_views (id, workspace_id, name, filters, created_by, actor_id)
+VALUES ('qv_drill', 'w_drill', 'drill-view', '{"state":"attention","minRiskLevel":3}'::jsonb, 'alice', 'p_drill');
 SQL
 
 # Dump and restore into second disposable database.
@@ -94,8 +96,8 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "27" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 27" >&2
+if [[ "$MIGRATIONS" != "28" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 28" >&2
   exit 1
 fi
 RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"

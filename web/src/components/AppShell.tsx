@@ -7,6 +7,7 @@ import {
   FlaskConical,
   Inbox,
   Keyboard,
+  ListChecks,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -35,7 +36,7 @@ import { validateEditorTemplate, type EditorPreset } from "@/lib/editorLinks";
 import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
-export type RouteKey = "inbox" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "studio" | "pilot" | "setup" | "missing";
+export type RouteKey = "inbox" | "queue" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "studio" | "pilot" | "setup" | "missing";
 
 interface AppShellProps {
   route: RouteKey;
@@ -62,6 +63,7 @@ interface AppShellProps {
 
 const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: "inbox", label: "Inbox", icon: Inbox },
+  { key: "queue", label: "Queue", icon: ListChecks },
   { key: "workbench", label: "Workbench", icon: Code2 },
   { key: "digest", label: "Digest", icon: BarChart3 },
   { key: "policy", label: "Policy", icon: ShieldCheck },
@@ -74,6 +76,7 @@ const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ cla
 
 /** Four pages fit a phone's tab bar. The rest sit behind More. */
 const MORE = [
+  { key: "policy", label: "Policy", icon: ShieldCheck, about: "Review behavior, analyzers and learned rules" },
   { key: "posture", label: "Posture", icon: ShieldAlert, about: "Security posture, scan coverage and aging findings" },
   { key: "studio", label: "Studio", icon: SlidersHorizontal, about: "Review behavior, scoped overrides, retention and connected tools" },
   { key: "installations", label: "Installations", icon: Server, about: "What DiffOtter may read, and whether it still can" },
@@ -101,6 +104,7 @@ const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: stri
 const SHORTCUTS: Array<{ title: string; keys: Array<[string, string]> }> = [
   { title: "Anywhere", keys: [["/", "Jump to"], ["?", "Show this list"]] },
   { title: "Inbox", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["Space", "Peek"], ["r", "Refresh"]] },
+  { title: "Queue", keys: [["j k", "Move down or up"], ["Enter", "Open in Review Desk"]] },
   { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["v", "Mark file read"], ["u s", "Unified or split"], ["f", "Focus"]] },
   { title: "Findings", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"]] },
 ];

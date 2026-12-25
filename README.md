@@ -109,7 +109,7 @@ When bearer auth or OIDC SSO is enabled, the entry screen presents an interactiv
 
 ### System architecture and trust boundaries
 
-Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0027`), with publishing gated off by default and no runtime plugin loading.
+Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0028`), with publishing gated off by default and no runtime plugin loading.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-architecture-dark.png">
@@ -139,7 +139,7 @@ bin/diffotter ui --demo --listen 127.0.0.1:8080   # explore all 9 inbox states w
 Self-hosted Postgres, multi-forge worker, team mode, and operations commands:
 
 ```sh
-bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0027)
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0028)
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN"                        # API + embedded Review Desk (--auto-migrate optional)
 bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket, Azure DevOps
 bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
@@ -228,7 +228,7 @@ bash scripts/render_showcase.sh
 | [Project map](docs/PROJECT_MAP.md) | Package layout, data flows, and test ownership |
 | [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
-| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0027`), OIDC/SCIM/audit, air-gap, and Kubernetes |
+| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0028`), OIDC/SCIM/audit, air-gap, and Kubernetes |
 | [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
 | [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or open-weight provider adapter (`internal/exampleadapter`) |
 | [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md), [Completion](docs/COMPLETION.md) | Ordered execution queue, current status, and acceptance briefs |

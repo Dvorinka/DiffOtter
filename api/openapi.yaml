@@ -1022,6 +1022,150 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/workspace/queue:
+    get:
+      summary: Get the ranked workspace triage and risk queue
+      tags: [workspace]
+      description: |
+        Ranks the latest snapshot per repository and pull request by
+        deterministic review risk and readiness: stored merge risk (or an
+        explicit deterministic default from snapshot/run facts, never
+        fabricated), failing or unknown pre-merge checks, incomplete
+        coverage/run/snapshot evidence, stale head, and age against a
+        deterministic reference (explicit `asOf`, otherwise the latest
+        recorded timestamp in scope; never wall-clock). Every item carries
+        explicit why-this-rank reasons with weights. Ties break by priority
+        score descending, risk score descending, age descending, repository
+        ascending, pull request number ascending, then snapshot ID
+        ascending. Failing error-mode checks block an item; unknown or
+        incomplete evidence is never ready. The queue is read-only: it never
+        merges, approves or assigns, and no per-person ranking fields or
+        author identities are returned (authorAssociation is a coarse
+        first_time/returning/unknown category used only as a filter).
+        In team mode only repositories the caller can read contribute items.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: state
+          schema:
+            type: string
+            enum: [ready, attention, blocked, unknown]
+          description: Optional readiness state filter.
+        - in: query
+          name: minRiskLevel
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+          description: Optional minimum merge-risk level filter (1..5).
+        - in: query
+          name: riskLevel
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+          description: Optional exact merge-risk level filter (1..5).
+        - in: query
+          name: repository
+          schema:
+            type: string
+          description: Optional repository filter in owner/repo format.
+        - in: query
+          name: authorAssociation
+          schema:
+            type: string
+            enum: [first_time, returning, unknown]
+          description: Optional author-association category filter.
+        - in: query
+          name: asOf
+          schema:
+            type: string
+            format: date-time
+          description: Explicit deterministic age reference (RFC3339). Omitted means the latest recorded timestamp in scope.
+        - in: query
+          name: view
+          schema:
+            type: string
+          description: Saved view ID or name supplying base filters; explicit query parameters override them.
+      responses:
+        '200':
+          description: Ranked workspace queue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceQueueResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/queue/views:
+    get:
+      summary: List workspace queue saved views
+      tags: [workspace]
+      description: Lists the saved filter presets stored for the workspace.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: Saved queue views
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueViewListResponse'
+    post:
+      summary: Create a workspace queue saved view
+      tags: [workspace]
+      description: |
+        Saves a named filter preset for the workspace. Requires workspace-wide
+        review membership in team mode. The actor comes from the verified auth
+        context only. Names are unique per workspace (409 on duplicate) and
+        bounded to 80 printable characters; at most 50 views per workspace.
+        Records a queue.view.create audit event without filter content.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueViewCreateRequest'
+      responses:
+        '200':
+          description: Created saved view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueViewResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/workspace/queue/views/{viewId}:
+    delete:
+      summary: Delete a workspace queue saved view
+      tags: [workspace]
+      description: |
+        Deletes one saved view owned by the workspace. Requires workspace-wide
+        review membership in team mode. Records a queue.view.delete audit event.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: viewId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted saved view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueViewDeleteResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /v1/workspace/digest:
     get:
       summary: Get live workspace review digest, trends and exportable Markdown summary
@@ -4160,6 +4304,228 @@ components:
           type: string
         count:
           type: integer
+
+    QueueFilters:
+      type: object
+      description: Queue filter preset. Zero values disable the corresponding filter.
+      properties:
+        minRiskLevel:
+          type: integer
+          minimum: 0
+          maximum: 5
+          description: Minimum merge-risk level (1..5); 0 or omitted disables the filter.
+        riskLevel:
+          type: integer
+          minimum: 0
+          maximum: 5
+          description: Exact merge-risk level (1..5); 0 or omitted disables the filter.
+        state:
+          type: string
+          enum: [ready, attention, blocked, unknown]
+        repository:
+          type: string
+          description: Repository filter in owner/repo format.
+        authorAssociation:
+          type: string
+          enum: [first_time, returning, unknown]
+          description: Coarse author-association category; never an author identity.
+
+    QueueReason:
+      type: object
+      required: [code, detail, weight]
+      properties:
+        code:
+          type: string
+          description: Stable reason code (merge_risk, check_error, stale_head, age, ...).
+        detail:
+          type: string
+          description: Human-readable explanation bounded to 500 bytes.
+        weight:
+          type: integer
+          description: Deterministic ranking weight contributed to the priority score.
+
+    QueueChecksSummary:
+      type: object
+      required: [total, passed, warning, error, errorIgnored, unknown, skipped]
+      properties:
+        total:
+          type: integer
+        passed:
+          type: integer
+        warning:
+          type: integer
+        error:
+          type: integer
+          description: Failing error-mode checks without a durable ignore; blocks the item.
+        errorIgnored:
+          type: integer
+          description: Error-mode checks with a durable human ignore; status unchanged.
+        unknown:
+          type: integer
+        skipped:
+          type: integer
+
+    QueueItem:
+      type: object
+      required: [rank, repository, pullRequestNumber, title, head, base, snapshotId, riskLevel, riskLevelName, riskScore, riskSource, state, checks, coverageState, staleHead, ageSeconds, ageBucket, authorAssociation, priorityScore, reasons]
+      description: One ranked pull request. Carries no author identity.
+      properties:
+        rank:
+          type: integer
+        repository:
+          type: string
+          description: owner/repo full name.
+        pullRequestNumber:
+          type: integer
+          format: int64
+        title:
+          type: string
+        head:
+          type: string
+        base:
+          type: string
+        snapshotId:
+          type: string
+        runId:
+          type: string
+        runState:
+          type: string
+        verdict:
+          type: string
+        riskLevel:
+          type: integer
+          minimum: 1
+          maximum: 5
+        riskLevelName:
+          type: string
+        riskScore:
+          type: integer
+        riskSource:
+          type: string
+          enum: [stored, default_facts, default_incomplete]
+        riskReasons:
+          type: array
+          items:
+            type: string
+        state:
+          type: string
+          enum: [ready, attention, blocked, unknown]
+        checks:
+          $ref: '#/components/schemas/QueueChecksSummary'
+        coverageState:
+          type: string
+          enum: [complete, partial, missing]
+        staleHead:
+          type: boolean
+        ageSeconds:
+          type: integer
+          format: int64
+        ageBucket:
+          type: string
+          enum: [0-1d, 1-3d, 3-7d, 7-30d, 31d+, unknown]
+        authorAssociation:
+          type: string
+          enum: [first_time, returning, unknown]
+        priorityScore:
+          type: integer
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueReason'
+
+    QueueViewInfo:
+      type: object
+      required: [id, name, filters, createdBy, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        filters:
+          $ref: '#/components/schemas/QueueFilters'
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    WorkspaceQueueResponse:
+      type: object
+      required: [workspace, items, total, truncated, inputTruncated, isEmpty, ageReferenceSource, filters, savedViews, readOnly]
+      properties:
+        workspace:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueItem'
+        total:
+          type: integer
+        truncated:
+          type: boolean
+          description: True when more pull requests existed than the 200-item queue bound.
+        inputTruncated:
+          type: boolean
+          description: True when the bounded input window dropped older facts.
+        isEmpty:
+          type: boolean
+          description: Explicit empty state; never a healthy claim.
+        ageReference:
+          type: string
+          format: date-time
+        ageReferenceSource:
+          type: string
+          enum: [as_of, latest_recorded, none]
+        filters:
+          $ref: '#/components/schemas/QueueFilters'
+        appliedView:
+          type: string
+          description: Saved view ID whose filters supplied the base, when requested.
+        savedViews:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueViewInfo'
+        readOnly:
+          type: boolean
+          description: Always true; the queue never merges, approves or assigns.
+
+    QueueViewListResponse:
+      type: object
+      required: [workspace, views]
+      properties:
+        workspace:
+          type: string
+        views:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueViewInfo'
+
+    QueueViewCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        filters:
+          $ref: '#/components/schemas/QueueFilters'
+
+    QueueViewResponse:
+      type: object
+      required: [view]
+      properties:
+        view:
+          $ref: '#/components/schemas/QueueViewInfo'
+
+    QueueViewDeleteResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted:
+          type: boolean
+        id:
+          type: string
 
     SecurityPostureResponse:
       type: object
