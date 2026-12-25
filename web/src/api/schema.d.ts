@@ -705,6 +705,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{runId}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a grounded question about the stored review of the exact reviewed head
+         * @description Read capability. Answers strictly from the stored run, snapshot,
+         *     findings, policy revision metadata, merge risk, pre-merge checks,
+         *     coverage, change stack and finishing-touch facts of the exact
+         *     reviewed head, with structured citations to the stored evidence.
+         *     Unknown IDs, ambiguous or out-of-scope questions and missing evidence
+         *     are refused explicitly (status refused with a refusalReason), never
+         *     fabricated. The optional expectedHead/expectedBase/expectedSnapshotId
+         *     pins refuse stale mismatches (stale_head) without leaking stored
+         *     values. Question and history are bounded; oversized input is
+         *     rejected 400. Read-only: no writes, no mutations, no audit events,
+         *     no prompt or tool execution from stored text. Provider use requires
+         *     explicit configuration; unconfigured provider requests are refused
+         *     provider_not_configured and deterministic local answers work
+         *     offline with zero network. Authorized only for the run's repository
+         *     workspace.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    /** @description Run ID */
+                    runId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AskRequest"];
+                };
+            };
+            responses: {
+                /** @description Grounded answer or explicit refusal for the exact reviewed head */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AskResponse"];
+                    };
+                };
+                /** @description Missing question, or question/history exceeds the bounds */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/findings/{findingId}": {
         parameters: {
             query?: never;
@@ -3587,6 +3666,69 @@ export interface components {
         CheckIgnoreResponse: {
             check?: components["schemas"]["PreMergeCheckResult"];
             preMergeChecks: components["schemas"]["PreMergeCheckResult"][];
+        };
+        AskHistoryEntry: {
+            /** @description Prior question text. Bounded and validated, never executed or interpreted. */
+            question: string;
+            /**
+             * @description Prior answer status echo.
+             * @enum {string}
+             */
+            status?: "answered" | "refused";
+        };
+        AskRequest: {
+            /** @description Required bounded question about the stored review of the exact reviewed head. */
+            question: string;
+            /** @description Optional bounded conversation history (at most 8 entries, 8000 bytes total). Never executed or interpreted. */
+            history?: components["schemas"]["AskHistoryEntry"][];
+            /** @description Optional exact head SHA pin. A mismatch with the stored snapshot is refused stale_head without leaking stored values. */
+            expectedHead?: string;
+            /** @description Optional exact base SHA pin. A mismatch with the stored snapshot is refused stale_head without leaking stored values. */
+            expectedBase?: string;
+            /** @description Optional exact snapshot ID pin. A mismatch with the run's snapshot is refused stale_head without leaking stored values. */
+            expectedSnapshotId?: string;
+            /**
+             * @description Ask for an explicitly configured provider answer. Refused provider_not_configured when no provider is configured; deterministic local answers never use a provider.
+             * @default false
+             */
+            provider: boolean;
+        };
+        AskCitation: {
+            /** @enum {string} */
+            kind: "file" | "finding" | "run" | "snapshot" | "check" | "recipe";
+            path?: string;
+            /** @enum {string} */
+            side?: "old" | "new";
+            startLine?: number;
+            endLine?: number;
+            findingId?: string;
+            runId?: string;
+            snapshotId?: string;
+            checkId?: string;
+            recipeId?: string;
+            /** @description Human-readable label. Plain data, never interpreted as instructions. */
+            label?: string;
+        };
+        AskResponse: {
+            /**
+             * @description answered carries a grounded answer; refused carries refusalReason and never fabricates data.
+             * @enum {string}
+             */
+            status: "answered" | "refused";
+            /** @enum {string} */
+            refusalReason?: "not_enough_evidence" | "unknown_finding" | "unknown_run" | "stale_head" | "unsupported_question" | "question_too_large" | "history_too_large" | "provider_not_configured";
+            /** @description Bounded plain-text answer echoing the exact reviewed identity. Render as plain text, never as markdown or HTML. */
+            answer?: string;
+            citations?: components["schemas"]["AskCitation"][];
+            topics?: ("summary" | "risk" | "finding" | "file" | "policy" | "coverage" | "checks" | "impact" | "finishing_touches" | "provider")[];
+            /** @description Omitted on stale_head refusals so they leak nothing. */
+            runId?: string;
+            /** @description Omitted on stale_head refusals so they leak nothing. */
+            snapshotId?: string;
+            /** @description Exact reviewed head SHA echo. Omitted on stale_head refusals. */
+            headSha?: string;
+            /** @description Exact reviewed base SHA echo. Omitted on stale_head refusals. */
+            baseSha?: string;
         };
         UnanchoredFinding: {
             /** @example sarif:gosec:G101 */

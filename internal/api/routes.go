@@ -112,6 +112,7 @@ func (s *Server) routeTable() []apiRoute {
 		{"GET /v1/snapshots/{snapshotId}/file-reviews", capabilityRead, false, s.handleListFileReviews},
 		{"GET /v1/snapshots/{snapshotId}/notes", capabilityRead, false, s.handleListReviewNotes},
 		{"GET /v1/runs/{runId}", capabilityRead, false, s.handleGetRun},
+		{"POST /v1/runs/{runId}/ask", capabilityRead, false, s.handleAskRun},
 		{"GET /v1/runs/{runId}/findings", capabilityRead, false, s.handleListFindings},
 		{"GET /v1/runs/{runId}/export", capabilityRead, false, s.handleExportRun},
 		{"GET /v1/runs/{runId}/publish-intents", capabilityRead, false, s.handleListPublishIntents},

@@ -510,6 +510,62 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/runs/{runId}/ask:
+    post:
+      summary: Ask a grounded question about the stored review of the exact reviewed head
+      tags: [runs]
+      description: |
+        Read capability. Answers strictly from the stored run, snapshot,
+        findings, policy revision metadata, merge risk, pre-merge checks,
+        coverage, change stack and finishing-touch facts of the exact
+        reviewed head, with structured citations to the stored evidence.
+        Unknown IDs, ambiguous or out-of-scope questions and missing evidence
+        are refused explicitly (status refused with a refusalReason), never
+        fabricated. The optional expectedHead/expectedBase/expectedSnapshotId
+        pins refuse stale mismatches (stale_head) without leaking stored
+        values. Question and history are bounded; oversized input is
+        rejected 400. Read-only: no writes, no mutations, no audit events,
+        no prompt or tool execution from stored text. Provider use requires
+        explicit configuration; unconfigured provider requests are refused
+        provider_not_configured and deterministic local answers work
+        offline with zero network. Authorized only for the run's repository
+        workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+          description: Run ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskRequest'
+      responses:
+        '200':
+          description: Grounded answer or explicit refusal for the exact reviewed head
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskResponse'
+        '400':
+          description: Missing question, or question/history exceeds the bounds
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /v1/findings/{findingId}:
     get:
       summary: Get finding by ID
@@ -2826,6 +2882,115 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreMergeCheckResult'
+
+    AskHistoryEntry:
+      type: object
+      required: [question]
+      properties:
+        question:
+          type: string
+          maxLength: 2000
+          description: Prior question text. Bounded and validated, never executed or interpreted.
+        status:
+          type: string
+          enum: [answered, refused]
+          description: Prior answer status echo.
+
+    AskRequest:
+      type: object
+      required: [question]
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Required bounded question about the stored review of the exact reviewed head.
+        history:
+          type: array
+          maxItems: 8
+          description: Optional bounded conversation history (at most 8 entries, 8000 bytes total). Never executed or interpreted.
+          items:
+            $ref: '#/components/schemas/AskHistoryEntry'
+        expectedHead:
+          type: string
+          description: Optional exact head SHA pin. A mismatch with the stored snapshot is refused stale_head without leaking stored values.
+        expectedBase:
+          type: string
+          description: Optional exact base SHA pin. A mismatch with the stored snapshot is refused stale_head without leaking stored values.
+        expectedSnapshotId:
+          type: string
+          description: Optional exact snapshot ID pin. A mismatch with the run's snapshot is refused stale_head without leaking stored values.
+        provider:
+          type: boolean
+          default: false
+          description: Ask for an explicitly configured provider answer. Refused provider_not_configured when no provider is configured; deterministic local answers never use a provider.
+
+    AskCitation:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [file, finding, run, snapshot, check, recipe]
+        path:
+          type: string
+        side:
+          type: string
+          enum: [old, new]
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        findingId:
+          type: string
+        runId:
+          type: string
+        snapshotId:
+          type: string
+        checkId:
+          type: string
+        recipeId:
+          type: string
+        label:
+          type: string
+          description: Human-readable label. Plain data, never interpreted as instructions.
+
+    AskResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [answered, refused]
+          description: answered carries a grounded answer; refused carries refusalReason and never fabricates data.
+        refusalReason:
+          type: string
+          enum: [not_enough_evidence, unknown_finding, unknown_run, stale_head, unsupported_question, question_too_large, history_too_large, provider_not_configured]
+        answer:
+          type: string
+          description: Bounded plain-text answer echoing the exact reviewed identity. Render as plain text, never as markdown or HTML.
+        citations:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/AskCitation'
+        topics:
+          type: array
+          items:
+            type: string
+            enum: [summary, risk, finding, file, policy, coverage, checks, impact, finishing_touches, provider]
+        runId:
+          type: string
+          description: Omitted on stale_head refusals so they leak nothing.
+        snapshotId:
+          type: string
+          description: Omitted on stale_head refusals so they leak nothing.
+        headSha:
+          type: string
+          description: Exact reviewed head SHA echo. Omitted on stale_head refusals.
+        baseSha:
+          type: string
+          description: Exact reviewed base SHA echo. Omitted on stale_head refusals.
 
     UnanchoredFinding:
       type: object

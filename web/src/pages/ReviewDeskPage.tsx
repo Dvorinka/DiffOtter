@@ -24,6 +24,7 @@ import { Alert, Input, SelectField, Skeleton, Textarea } from "@/components/ui/p
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChangeFlowDiagram } from "@/components/ChangeFlowDiagram";
 import { ChangeStackPane } from "@/components/ChangeStackPane";
+import { AskDrawer } from "@/components/AskDrawer";
 import { Current, CurrentLegend, PatchGlyph, RiverBank } from "@/components/Current";
 import { Deck, type Decision } from "@/components/Deck";
 import { DiffViewer } from "@/components/DiffViewer";
@@ -147,6 +148,7 @@ export function ReviewDeskPage({
   const [showAudits, setShowAudits] = useState(false);
 
   const [rerunning, setRerunning] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewPolicyJSON, setPreviewPolicyJSON] = useState("");
@@ -476,6 +478,31 @@ export function ReviewDeskPage({
       const el = document.getElementById(`diff-${ev.side}-${ev.startLine}`);
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
+  }
+
+  /** Citation navigation from the grounded Q&A drawer (R30-16). */
+  function openAskFindingCitation(findingId: string) {
+    const f =
+      findings.find((x) => x.id === findingId) ??
+      suppressed.map((s) => s.finding).find((x) => x.id === findingId);
+    if (f) {
+      jumpToFinding(f);
+    } else {
+      setSelectedFindingId(findingId);
+    }
+  }
+
+  function openAskFileCitation(path: string, side: "old" | "new", startLine: number, endLine: number) {
+    setSheet(null);
+    setDeckOpen(false);
+    selectFile(path);
+    if (startLine > 0) {
+      setHighlightedAnchor({ path, side, startLine, endLine: Math.max(endLine, startLine) });
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`diff-${side}-${startLine}`);
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
   }
 
   async function saveDisposition() {
@@ -1777,6 +1804,18 @@ export function ReviewDeskPage({
             {focusMode ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
             {focusMode ? "Leave focus" : "Focus"}
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="ask-open-btn"
+            aria-haspopup="dialog"
+            aria-expanded={askOpen}
+            disabled={!activeRun}
+            title={activeRun ? "Ask a grounded question about this exact reviewed commit" : "No review run is stored for this snapshot"}
+            onClick={() => setAskOpen(true)}
+          >
+            Ask
+          </Button>
           {canReview ? (
             <>
               <Button variant={canPreviewPublish || activeRun?.state === "pending" ? "outline" : "default"} size="sm" data-testid="rerun-btn" disabled={rerunning} onClick={() => void handleRerun()}>
@@ -2180,6 +2219,18 @@ export function ReviewDeskPage({
                       </Button>
                     </>
                   ) : null}
+                  <Button
+                    variant="outline"
+                    className="col-span-2"
+                    data-testid="about-ask-btn"
+                    disabled={!activeRun}
+                    onClick={() => {
+                      setSheet(null);
+                      setAskOpen(true);
+                    }}
+                  >
+                    Ask about this review
+                  </Button>
                   <Button variant="outline" className={canReview ? "col-span-2" : "col-span-2"} data-testid="about-evidence" onClick={() => setSheet("evidence")}>
                     All findings and run facts
                   </Button>
@@ -2331,6 +2382,18 @@ export function ReviewDeskPage({
           )}
         </SheetContent>
       </Dialog>
+
+      <AskDrawer
+        open={askOpen}
+        onOpenChange={setAskOpen}
+        runId={activeRun?.id ?? ""}
+        snapshotId={snapshotId}
+        headSha={diff.head}
+        baseSha={diff.base}
+        workspace={workspace}
+        onSelectFinding={openAskFindingCitation}
+        onSelectFile={openAskFileCitation}
+      />
     </div>
   );
 }

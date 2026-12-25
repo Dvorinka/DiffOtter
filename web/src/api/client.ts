@@ -41,6 +41,10 @@ export type MergeRisk = components["schemas"]["MergeRisk"];
 export type PreMergeCheckResult = components["schemas"]["PreMergeCheckResult"];
 export type ChecksRerunResponse = components["schemas"]["ChecksRerunResponse"];
 export type CheckIgnoreResponse = components["schemas"]["CheckIgnoreResponse"];
+export type AskRequest = components["schemas"]["AskRequest"];
+export type AskResponse = components["schemas"]["AskResponse"];
+export type AskCitation = components["schemas"]["AskCitation"];
+export type AskHistoryEntry = components["schemas"]["AskHistoryEntry"];
 export type PriorReviewedFile = components["schemas"]["PriorReviewedFile"];
 export type ChangeStack = components["schemas"]["ChangeStack"];
 export type ChangeLayer = components["schemas"]["ChangeLayer"];
@@ -385,6 +389,11 @@ export const api = {
       withQuery(`/v1/runs/${encodeURIComponent(runId)}/checks/${encodeURIComponent(checkId)}/ignore`, { workspace }),
       { method: "POST", body: JSON.stringify({ reason }) },
     ),
+  askRun: (runId: string, body: AskRequest, workspace?: string) =>
+    request<AskResponse>(withQuery(`/v1/runs/${encodeURIComponent(runId)}/ask`, { workspace }), {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   listAnalyzers: () => request<AnalyzerList>("/v1/policy/analyzers"),
   validatePolicy: (body: { policyJson: string; testCategory?: string; testPath?: string }) =>
     request<PolicyValidateResponse>("/v1/policy/validate", {

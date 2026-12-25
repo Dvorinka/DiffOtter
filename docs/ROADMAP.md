@@ -45,8 +45,8 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 35 | [R30-13](COMPLETION.md#r30-13-codebase-security-posture-dashboard) | Done | R30-06 | Severity and coverage posture with dependency/SARIF inputs, no person ranking |
 | 36 | [R30-14](COMPLETION.md#r30-14-local-verification-scenarios) | Done | R30-12 | Opt-in configured command scenarios with bounded evidence, human-run only |
 | 37 | [R30-15](COMPLETION.md#r30-15-finishing-touch-recipes) | Done | R30-01 | Named reviewable recipes and supervised handoff bundles only |
-| 38 | [R30-16](COMPLETION.md#r30-16-grounded-review-qanda-and-explain-ui) | Ready | R30-03 | Stored-evidence ask/explain in Review Desk with line citations |
-| 39 | [R30-17](COMPLETION.md#r30-17-parcelot-and-signed-tool-bridge) | Queued | R30-04 | Parcelot SARIF/scan import and signed outbound webhooks, opt-in |
+| 38 | [R30-16](COMPLETION.md#r30-16-grounded-review-qanda-and-explain-ui) | Done | R30-03 | Stored-evidence ask/explain in Review Desk with line citations |
+| 39 | [R30-17](COMPLETION.md#r30-17-parcelot-and-signed-tool-bridge) | Ready | R30-04 | Parcelot SARIF/scan import and signed outbound webhooks, opt-in |
 | 40 | [R30-18](COMPLETION.md#r30-18-review-settings-studio) | Queued | R30-09 | Operator UI for profiles, messages, checks, tools and previews with audit |
 | 41 | [R30-19](COMPLETION.md#r30-19-triage-and-risk-queue) | Queued | R30-11 | Workspace queue ranked by deterministic risk with saved filters, no auto-merge |
 | 42 | [R30-20](COMPLETION.md#r30-20-local-mcp-review-server) | Queued | R30-16 | Read-only stdio MCP tools for reviews, findings and handoff bundles |

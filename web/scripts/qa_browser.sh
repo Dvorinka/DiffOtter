@@ -73,6 +73,43 @@ curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=json&workspace=shado
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=prompt&workspace=shadow" | grep 'DiffOtter' >/dev/null
 echo "export_endpoints: OK (sarif, markdown, json, prompt)"
 
+# R30-16: grounded review Q&A API assertions against the live demo server.
+ASK_HEAD="a94f3c2d88b1e60722c3481a95d11e8f7b02c410"
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review"}' | grep '"status":"answered"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review"}' | grep "${ASK_HEAD}" >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"explain finding f_pr42_01"}' | grep '"status":"answered"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"explain finding f_pr42_01"}' | grep '"kind":"file"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"blorp zqx wibble"}' | grep '"refusalReason":"unsupported_question"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"explain finding f_zzz_999"}' | grep '"refusalReason":"unknown_finding"' >/dev/null
+# Stale head pin refuses without leaking the stored head.
+STALE_BODY="$(curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review","expectedHead":"9999999999999999999999999999999999999999"}')"
+echo "$STALE_BODY" | grep '"refusalReason":"stale_head"' >/dev/null
+if echo "$STALE_BODY" | grep "${ASK_HEAD}" >/dev/null; then
+  echo "FAIL: stale_head refusal leaked the stored head SHA" >&2
+  exit 1
+fi
+# Matching pins answer; oversized question is 400; unknown run is 404.
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d "{\"question\":\"Summarize this review\",\"expectedHead\":\"${ASK_HEAD}\"}" | grep '"status":"answered"' >/dev/null
+LONG_Q="$(printf 'a%.0s' $(seq 1 2001))"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d "{\"question\":\"${LONG_Q}\"}")"
+[[ "$CODE" == "400" ]] || { echo "FAIL: oversized question returned $CODE, want 400" >&2; exit 1; }
+CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/runs/run_missing/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize"}')"
+[[ "$CODE" == "404" ]] || { echo "FAIL: unknown run returned $CODE, want 404" >&2; exit 1; }
+# Provider request refused when unconfigured.
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review","provider":true}' | grep '"refusalReason":"provider_not_configured"' >/dev/null
+echo "ask_api: OK (answered, citations, refusals, stale_head, bounds, provider)"
+
 check_a11y() {
   local label="$1"
   local out
@@ -641,6 +678,116 @@ fi
 check_no_overflow desk-changestack-desktop-dark
 check_axe desk-changestack-desktop-dark
 $AB screenshot "$OUT_DIR/desk-changestack-desktop-dark.png"
+
+# R30-16: grounded Q&A ask drawer (desktop dark).
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 250 >/dev/null
+ASK_SHA_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"ask-sha\"]'); return !!el && (el.textContent || '').includes('Grounded to head'); })()")"
+echo "ask_drawer_sha: $ASK_SHA_OK"
+if [[ "$ASK_SHA_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must display the exact reviewed head" >&2
+  exit 1
+fi
+# Suggested chip asks a grounded question; answer + citations render.
+$AB click '[data-testid="ask-chip-summary"]' >/dev/null
+$AB wait '[data-testid="ask-answer"]' >/dev/null
+$AB wait 250 >/dev/null
+ASK_ANSWER_OK="$($AB eval "(() => { const st = document.querySelector('[data-testid=\"ask-status\"]'); const ans = document.querySelector('[data-testid=\"ask-answer\"]'); const cits = document.querySelectorAll('[data-testid^=\"ask-citation-\"]'); if (!st || !ans) return false; const t = (ans.textContent || ''); return (st.textContent || '').includes('Answered') && t.includes('Grounded answer') && t.includes('a94f3c2d') && cits.length >= 1; })()")"
+echo "ask_drawer_answer: $ASK_ANSWER_OK"
+if [[ "$ASK_ANSWER_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must render a grounded answer with the head SHA echo and citations" >&2
+  exit 1
+fi
+ASK_HISTORY_OK="$($AB eval "(() => { const h = document.querySelectorAll('[data-testid^=\"ask-history-\"]'); return h.length >= 1; })()")"
+echo "ask_drawer_history: $ASK_HISTORY_OK"
+if [[ "$ASK_HISTORY_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must keep bounded in-memory history" >&2
+  exit 1
+fi
+# Clicking a finding citation closes the drawer and opens the finding.
+ASK_CIT_CLICK_OK="$($AB eval "(async () => { const btns = [...document.querySelectorAll('[data-testid^=\"ask-citation-\"]')]; const b = btns.find((x) => (x.textContent || '').includes('f_pr42')); if (!b) return 'no-finding-citation'; b.click(); await new Promise((r) => setTimeout(r, 400)); const drawer = document.querySelector('[data-testid=\"ask-drawer\"]'); return !drawer ? 'true' : 'drawer-still-open'; })()")"
+echo "ask_drawer_citation_click: $ASK_CIT_CLICK_OK"
+if [[ "$ASK_CIT_CLICK_OK" != "true" ]]; then
+  echo "FAIL: finding citation must close the drawer and navigate ($ASK_CIT_CLICK_OK)" >&2
+  exit 1
+fi
+# Reopen; a gibberish question is refused explicitly.
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 250 >/dev/null
+$AB fill '[data-testid="ask-input"]' 'zzz qqq blorp' >/dev/null
+$AB click '[data-testid="ask-submit"]' >/dev/null
+$AB wait '[data-testid="ask-refusal"]' >/dev/null
+$AB wait 250 >/dev/null
+ASK_REFUSAL_OK="$($AB eval "(() => { const r = document.querySelector('[data-testid=\"ask-refusal\"]'); const reason = document.querySelector('[data-testid=\"ask-refusal-reason\"]'); return !!r && !!reason && (reason.textContent || '').includes('unsupported_question'); })()")"
+echo "ask_drawer_refusal: $ASK_REFUSAL_OK"
+if [[ "$ASK_REFUSAL_OK" != "true" ]]; then
+  echo "FAIL: gibberish question must be refused with an explicit reason" >&2
+  exit 1
+fi
+# Keyboard: Escape closes the drawer and focus returns to the trigger.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+ASK_ESC_OK="$($AB eval "(() => { const drawer = document.querySelector('[data-testid=\"ask-drawer\"]'); const active = document.activeElement; const returned = active && active.getAttribute('data-testid') === 'ask-open-btn'; return !drawer && returned ? 'true' : 'false drawer=' + !!drawer + ' focus=' + (active ? (active.getAttribute('data-testid') || active.tagName) : 'none'); })()")"
+echo "ask_drawer_escape_focus: $ASK_ESC_OK"
+if [[ "$ASK_ESC_OK" != "true" ]]; then
+  echo "FAIL: Escape must close the ask drawer and return focus to the trigger ($ASK_ESC_OK)" >&2
+  exit 1
+fi
+# Overflow + axe with the drawer open, desktop dark then light.
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 250 >/dev/null
+check_no_overflow desk-ask-desktop-dark
+check_axe desk-ask-desktop-dark
+$AB screenshot "$OUT_DIR/desk-ask-desktop-dark.png"
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow desk-ask-desktop-light
+check_axe desk-ask-desktop-light
+$AB screenshot "$OUT_DIR/desk-ask-desktop-light.png"
+# Mobile 390px with the drawer open (opened through the about sheet, the
+# mobile-native path), dark then light.
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+ensure_theme dark
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="about-ask-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="ask-chip-risk"]' >/dev/null
+$AB wait '[data-testid="ask-answer"]' >/dev/null
+$AB wait 300 >/dev/null
+ASK_MOBILE_OK="$($AB eval "(() => { const st = document.querySelector('[data-testid=\"ask-status\"]'); const ans = document.querySelector('[data-testid=\"ask-answer\"]'); return !!st && !!ans && (st.textContent || '').includes('Answered') && (ans.textContent || '').includes('merge risk'); })()")"
+echo "ask_drawer_mobile_answer: $ASK_MOBILE_OK"
+if [[ "$ASK_MOBILE_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must answer on mobile 390px" >&2
+  exit 1
+fi
+check_no_overflow desk-ask-mobile-dark
+check_axe desk-ask-mobile-dark
+$AB screenshot "$OUT_DIR/desk-ask-mobile-dark.png"
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow desk-ask-mobile-light
+check_axe desk-ask-mobile-light
+$AB screenshot "$OUT_DIR/desk-ask-mobile-light.png"
+# Restore desktop dark and close the drawer for the following sections.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 250 >/dev/null
+ensure_theme dark
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
 
 # Mobile 390px: the about sheet carries the same stack pane; no overflow, axe clean.
 $AB set viewport 390 844 >/dev/null

@@ -371,6 +371,59 @@ type CheckIgnoreResponse struct {
 	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks"`
 }
 
+// AskHistoryEntry is one prior question turn echoed by the caller. It is
+// bounded and validated but never executed or interpreted.
+type AskHistoryEntry struct {
+	Question string `json:"question"`
+	Status   string `json:"status,omitempty"`
+}
+
+// AskRequest is the body for the grounded review Q&A endpoint. Question is
+// required and bounded; history is optional and bounded; the expected* fields
+// pin the exact reviewed SHA and refuse stale mismatches; provider asks for
+// an explicitly configured provider answer and is refused
+// provider_not_configured when none is configured.
+type AskRequest struct {
+	Question           string            `json:"question"`
+	History            []AskHistoryEntry `json:"history,omitempty"`
+	ExpectedHead       string            `json:"expectedHead,omitempty"`
+	ExpectedBase       string            `json:"expectedBase,omitempty"`
+	ExpectedSnapshotID string            `json:"expectedSnapshotId,omitempty"`
+	Provider           bool              `json:"provider,omitempty"`
+}
+
+// AskCitation is one structured reference to the stored evidence behind an
+// answer. Consumers render citations as plain data.
+type AskCitation struct {
+	Kind       string `json:"kind"`
+	Path       string `json:"path,omitempty"`
+	Side       string `json:"side,omitempty"`
+	StartLine  int    `json:"startLine,omitempty"`
+	EndLine    int    `json:"endLine,omitempty"`
+	FindingID  string `json:"findingId,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	SnapshotID string `json:"snapshotId,omitempty"`
+	CheckID    string `json:"checkId,omitempty"`
+	RecipeID   string `json:"recipeId,omitempty"`
+	Label      string `json:"label,omitempty"`
+}
+
+// AskResponse is one deterministic grounded answer or explicit refusal for
+// the exact reviewed head. Status is answered|refused; a refusal carries
+// refusalReason and never fabricates data. Stale-head refusals omit the
+// identity fields so they leak nothing about the stored review.
+type AskResponse struct {
+	Status        string        `json:"status"`
+	RefusalReason string        `json:"refusalReason,omitempty"`
+	Answer        string        `json:"answer,omitempty"`
+	Citations     []AskCitation `json:"citations,omitempty"`
+	Topics        []string      `json:"topics,omitempty"`
+	RunID         string        `json:"runId,omitempty"`
+	SnapshotID    string        `json:"snapshotId,omitempty"`
+	HeadSHA       string        `json:"headSha,omitempty"`
+	BaseSHA       string        `json:"baseSha,omitempty"`
+}
+
 // Coverage accounts for every file seen in a snapshot.
 type Coverage struct {
 	FilesSeen     int                 `json:"filesSeen"`
