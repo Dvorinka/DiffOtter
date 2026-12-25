@@ -75,6 +75,23 @@ curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=json&workspace=shado
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=prompt&workspace=shadow" | grep 'DiffOtter' >/dev/null
 echo "export_endpoints: OK (sarif, markdown, json, prompt)"
 
+# R41-07: since-last-look comparison API assertions.
+curl -sf "${BASE_URL}/v1/snapshots/snap_pr42_head/since-last-look" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d["available"] is True, d
+assert d["previousSnapshotId"] == "snap_pr42_prev", d
+assert d["counts"]["filesChanged"] > 0 and d["counts"]["filesAdded"] > 0, d["counts"]
+assert any(f["path"] == "internal/webhook/client.go" and f["change"] == "changed" and f["addedDelta"] > 0 for f in d["files"]), d["files"]
+assert d["findings"]["available"] is True and d["findings"]["addedCount"] > 0, d["findings"]
+'
+curl -sf "${BASE_URL}/v1/snapshots/snap_pr43_clean/since-last-look" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d["available"] is False and "no previous snapshot" in d["reason"], d
+'
+echo "since_last_look_api: OK"
+
 # R30-16: grounded review Q&A API assertions against the live demo server.
 ASK_HEAD="a94f3c2d88b1e60722c3481a95d11e8f7b02c410"
 curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
@@ -1813,6 +1830,30 @@ echo "r40_sovereignty_studio: OK"
 $AB open "${BASE_URL}/#/desk/snap_pr42_head" >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
 $AB wait '[data-testid="reading-pace-strip"]' >/dev/null
+# R41-07: since-last-look panel shows deltas and expands to files/findings.
+$AB wait '[data-testid="since-last-look"][data-available="true"]' >/dev/null
+SINCE_SUMMARY="$($AB eval "document.querySelector('[data-testid=\"since-last-look-toggle\"]')?.textContent?.trim() || ''")"
+echo "r41_since_summary: $SINCE_SUMMARY"
+if [[ "$SINCE_SUMMARY" != *"Since last look"* || "$SINCE_SUMMARY" != *"new"* ]]; then
+  echo "FAIL: since-last-look summary missing deltas: $SINCE_SUMMARY" >&2
+  exit 1
+fi
+$AB click '[data-testid="since-last-look-toggle"]' >/dev/null
+$AB wait '[data-testid="since-last-look-body"]' >/dev/null
+SINCE_FILES="$($AB eval "document.querySelectorAll('[data-testid=\"since-file-list\"] li').length")"
+SINCE_FINDINGS="$($AB eval "document.querySelectorAll('[data-testid=\"since-findings-added\"] li').length")"
+echo "r41_since_files: $SINCE_FILES findings_added: $SINCE_FINDINGS"
+if [[ "${SINCE_FILES:-0}" -lt 1 || "${SINCE_FINDINGS:-0}" -lt 1 ]]; then
+  echo "FAIL: since-last-look body missing files or findings" >&2
+  exit 1
+fi
+SINCE_CLIENT="$($AB eval "Boolean(document.querySelector('[data-testid=\"since-file-internal/webhook/client.go\"]'))")"
+if [[ "$SINCE_CLIENT" != "true" ]]; then
+  echo "FAIL: since-last-look missing changed client.go entry" >&2
+  exit 1
+fi
+$AB click '[data-testid="since-last-look-toggle"]' >/dev/null
+$AB wait 120 >/dev/null
 PACE_TEXT="$($AB eval "document.querySelector('[data-testid=\"reading-pace-strip\"]')?.textContent?.trim() || ''")"
 echo "r40_reading_pace: $PACE_TEXT"
 if [[ "$PACE_TEXT" != *"min left"* ]]; then
@@ -2198,6 +2239,14 @@ if [[ "$EVIDENCE_OK" != "true" ]]; then
   echo "FAIL: keyboard-selected finding evidence not shown" >&2
   exit 1
 fi
+$AB press w >/dev/null
+$AB wait 280 >/dev/null
+WHY_OK="$($AB eval "(() => { const why = document.querySelector('[data-testid=\"finding-why\"]'); return Boolean(why && document.activeElement === why && why.textContent.includes('Why this finding') && why.textContent.includes('anchored at')); })()")"
+if [[ "$WHY_OK" != "true" ]]; then
+  echo "FAIL: keyboard w did not focus finding why evidence" >&2
+  exit 1
+fi
+echo "r41_finding_why_key: OK"
 $AB press a >/dev/null
 $AB wait 150 >/dev/null
 tab_to_testid disposition-select 260
