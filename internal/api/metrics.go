@@ -39,6 +39,14 @@ func (w *statusResponseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *statusResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // WithMetrics records per-status-class HTTP request counts without external dependencies.
 func (s *Server) WithMetrics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -49,6 +49,8 @@ func TestRoutePolicyTableCapabilities(t *testing.T) {
 		"PATCH /scim/v2/Groups/{groupId}":                     capabilitySCIM,
 		"DELETE /scim/v2/Groups/{groupId}":                    capabilitySCIM,
 		"GET /v1/me":                                          capabilityRead,
+		"GET /v1/system/sovereignty":                          capabilityRead,
+		"GET /v1/events/stream":                               capabilityRead,
 		"GET /v1/repos":                                       capabilityRead,
 		"GET /v1/repos/{owner}/{repo}":                        capabilityRead,
 		"GET /v1/repos/{owner}/{repo}/security-posture":       capabilityRead,

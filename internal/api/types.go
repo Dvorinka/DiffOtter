@@ -971,12 +971,38 @@ type PatchReviewRequest struct {
 
 // PatchReviewResponse returns parsed diff, risk walkthrough, v1 review result, SARIF, Markdown, and Agent prompt.
 type PatchReviewResponse struct {
-	Diff     SnapshotDiff            `json:"diff"`
-	Summary  SnapshotSummaryResponse `json:"summary"`
-	Result   review.Result           `json:"result"`
-	SARIF    string                  `json:"sarif"`
-	Markdown string                  `json:"markdown"`
-	Prompt   string                  `json:"prompt,omitempty"`
+	Diff       SnapshotDiff            `json:"diff"`
+	Summary    SnapshotSummaryResponse `json:"summary"`
+	Result     review.Result           `json:"result"`
+	SARIF      string                  `json:"sarif"`
+	Markdown   string                  `json:"markdown"`
+	Prompt     string                  `json:"prompt,omitempty"`
+	AnalysisMs *float64                `json:"analysisMs,omitempty"`
+}
+
+// EgressSwitch describes one opt-in outbound connection switch without
+// exposing secrets, tokens, or configured endpoint URLs.
+type EgressSwitch struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Category string `json:"category"`
+	Active   bool   `json:"active"`
+	EnvHint  string `json:"envHint"`
+}
+
+// SovereigntyReport summarizes live air-gap, storage, authentication, and
+// dependency posture for operators and reviewers.
+type SovereigntyReport struct {
+	AirGapped               bool           `json:"airGapped"`
+	ActiveEgressCount       int            `json:"activeEgressCount"`
+	StorageMode             string         `json:"storageMode"`
+	AuthMode                string         `json:"authMode"`
+	PublishingEnabled       bool           `json:"publishingEnabled"`
+	AutoPublishMode         string         `json:"autoPublishMode"`
+	BuiltinAnalyzers        int            `json:"builtinAnalyzers"`
+	FrontendExternalOrigins int            `json:"frontendExternalOrigins"`
+	GoDirectDependencies    int            `json:"goDirectDependencies"`
+	EgressSwitches          []EgressSwitch `json:"egressSwitches"`
 }
 
 // AnalyzerList holds built-in analyzers.
@@ -1108,6 +1134,8 @@ type ServerMeta struct {
 	LocalMode              string   `json:"localMode,omitempty"`
 	LocalBaseRef           string   `json:"localBaseRef,omitempty"`
 	LocalRoot              string   `json:"localRoot,omitempty"` // absolute checkout root; local mode, loopback requests only
+	LocalStatePersisted    bool     `json:"localStatePersisted,omitempty"`
+	LocalStatePersistError string   `json:"localStatePersistError,omitempty"`
 	RepoName               string   `json:"repoName,omitempty"`
 	OIDCEnabled            bool     `json:"oidcEnabled,omitempty"`
 	OIDCLoginURL           string   `json:"oidcLoginUrl,omitempty"`

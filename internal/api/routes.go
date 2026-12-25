@@ -85,6 +85,8 @@ func (s *Server) routeTable() []apiRoute {
 		{"DELETE /scim/v2/Groups/{groupId}", capabilitySCIM, false, s.handleSCIMDeleteGroup},
 
 		{"GET /v1/me", capabilityRead, false, s.handleMe},
+		{"GET /v1/system/sovereignty", capabilityRead, false, s.handleGetSovereignty},
+		{"GET /v1/events/stream", capabilityRead, false, s.handleEventStream},
 
 		// Instance-wide operate routes: operator token only in team mode.
 		{"GET /v1/metrics", capabilityOperate, true, s.handleMetrics},
