@@ -359,6 +359,11 @@ func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
 	if len(run.FinishingTouches) > 0 {
 		res.FinishingTouches = append([]review.FinishingTouchRecipe(nil), run.FinishingTouches...)
 	}
+	if run.Support != nil {
+		summary := *run.Support
+		summary.Errors = append([]string(nil), run.Support.Errors...)
+		res.Support = &summary
+	}
 	for _, f := range stored {
 		rf := review.Finding{
 			ID:          string(f.ID),
@@ -367,6 +372,10 @@ func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
 			Message:     f.Message,
 			Evidence:    f.Evidence,
 			Suggestions: f.Suggestions,
+		}
+		if f.Support != nil {
+			sp := *f.Support
+			rf.Support = &sp
 		}
 		if f.Suppressed {
 			reason := f.SuppressionReason

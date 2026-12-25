@@ -121,6 +121,11 @@ type Options struct {
 	PRBody           string
 	LinkedIssueCount int
 	HasPRMetadata    bool
+	// SupportVerifier is an optional advisory-only supporting decision model.
+	// It runs after deterministic analysis and suppressions, never removes
+	// findings, never changes severity or the verdict, and its failures stay
+	// visible in the result support summary without failing the run.
+	SupportVerifier SupportVerifier
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -259,8 +264,12 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 			sarifInputs = append(sarifInputs, input)
 		}
 	}
+	supportID := ""
+	if opts.SupportVerifier != nil {
+		supportID = "support:" + opts.SupportVerifier.ID()
+	}
 	if runID == "" {
-		runID = deriveRunID(snap, providerID, policyRevision, budgets, sarifInputs)
+		runID = deriveRunID(snap, providerID, policyRevision, budgets, sarifInputs, supportID)
 	}
 
 	r := review.Result{
@@ -416,6 +425,9 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 			break
 		}
 	}
+	if opts.SupportVerifier != nil && len(reasons) == 0 {
+		attachSupport(ctx, opts.SupportVerifier, &r, parsed)
+	}
 	return r
 }
 
@@ -485,7 +497,7 @@ func appendReason(reasons []string, reason string) []string {
 	return append(reasons, reason)
 }
 
-func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInputs [][]byte) string {
+func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInputs [][]byte, supportID string) string {
 	h := sha256.New()
 	ref := snap.Ref()
 	parts := []string{
@@ -500,6 +512,9 @@ func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, bud
 		}
 		sum := sha256.Sum256(sarifInput)
 		parts = append(parts, "sarif:"+hex.EncodeToString(sum[:]))
+	}
+	if supportID != "" {
+		parts = append(parts, supportID)
 	}
 	for _, part := range parts {
 		_, _ = fmt.Fprintf(h, "%d:%s\x00", len(part), part)

@@ -26,6 +26,7 @@ type SARIFRun struct {
 	Tool        SARIFTool         `json:"tool"`
 	Invocations []SARIFInvocation `json:"invocations"`
 	Results     []SARIFResult     `json:"results"`
+	Properties  map[string]string `json:"properties,omitempty"`
 }
 
 type SARIFTool struct {
@@ -149,13 +150,27 @@ func RenderSARIF(r Result, version string) ([]byte, error) {
 				},
 			})
 		}
-		return SARIFResult{
+		result := SARIFResult{
 			RuleID:              finding.Category,
 			Level:               sarifLevel(finding.Severity),
 			Message:             SARIFText{Text: finding.Message},
 			Locations:           locations,
 			PartialFingerprints: map[string]string{"diffotterFinding/v1": finding.ID},
 		}
+		if finding.Support != nil {
+			props := map[string]string{
+				"diffotterSupportAdvisory": "true",
+				"diffotterSupportStatus":   finding.Support.Status,
+			}
+			if finding.Support.Assessment != "" {
+				props["diffotterSupportAssessment"] = finding.Support.Assessment
+			}
+			if finding.Support.Confidence > 0 {
+				props["diffotterSupportConfidence"] = fmt.Sprintf("%.2f", finding.Support.Confidence)
+			}
+			result.Properties = props
+		}
+		return result
 	}
 	for _, finding := range r.Findings {
 		results = append(results, buildResult(finding))
@@ -208,19 +223,24 @@ func RenderSARIF(r Result, version string) ([]byte, error) {
 		})
 	}
 
+	run := SARIFRun{
+		Tool: SARIFTool{Driver: SARIFDriver{
+			Name:           "DiffOtter",
+			Version:        version,
+			InformationURI: "https://github.com/Dvorinka/DiffOtter",
+			Rules:          rules,
+		}},
+		Invocations: []SARIFInvocation{invocation},
+		Results:     results,
+	}
+	if r.Support != nil {
+		run.Properties = sarifSupportProperties(*r.Support)
+	}
+
 	log := SARIFLog{
 		Version: "2.1.0",
 		Schema:  SARIFSchemaURL,
-		Runs: []SARIFRun{{
-			Tool: SARIFTool{Driver: SARIFDriver{
-				Name:           "DiffOtter",
-				Version:        version,
-				InformationURI: "https://github.com/Dvorinka/DiffOtter",
-				Rules:          rules,
-			}},
-			Invocations: []SARIFInvocation{invocation},
-			Results:     results,
-		}},
+		Runs:    []SARIFRun{run},
 	}
 
 	var buf bytes.Buffer
@@ -231,6 +251,50 @@ func RenderSARIF(r Result, version string) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func sarifSupportProperties(s SupportSummary) map[string]string {
+	props := map[string]string{
+		"diffotterSupportAdvisory":      "true",
+		"diffotterSupportStatus":        s.Status,
+		"diffotterSupportCheckedCount":  fmt.Sprintf("%d", s.CheckedCount),
+		"diffotterSupportVerifiedCount": fmt.Sprintf("%d", s.VerifiedCount),
+	}
+	if s.CostKnown {
+		props["diffotterSupportCostUsd"] = fmt.Sprintf("%.6f", s.CostUSD)
+	}
+	return props
+}
+
+func supportSummaryLine(s SupportSummary) string {
+	line := fmt.Sprintf("%d checked", s.CheckedCount)
+	if s.CheckedCount > 0 {
+		line += fmt.Sprintf(", %d verified", s.VerifiedCount)
+		if s.AbstainedCount > 0 {
+			line += fmt.Sprintf(", %d abstained", s.AbstainedCount)
+		}
+		if s.SkippedCount > 0 {
+			line += fmt.Sprintf(", %d skipped", s.SkippedCount)
+		}
+		if s.UnavailableCount > 0 {
+			line += fmt.Sprintf(", %d unavailable", s.UnavailableCount)
+		}
+	}
+	return line
+}
+
+func supportFindingLabel(s FindingSupport) string {
+	label := s.Status
+	if s.Assessment != "" {
+		label = s.Assessment
+	}
+	if s.Reason != "" {
+		label += " (" + s.Reason + ")"
+	}
+	if s.Confidence > 0 {
+		label += fmt.Sprintf(" confidence %.0f%%", s.Confidence*100)
+	}
+	return label
 }
 
 // RenderText formats a review Result for terminal display.
@@ -281,6 +345,13 @@ func RenderText(r Result) string {
 		}
 		for _, suggestion := range finding.Suggestions {
 			writeTextSuggestion(&b, "   ", suggestion)
+		}
+		if finding.Support != nil {
+			fmt.Fprintf(&b, "   support (advisory only): %s", cleanText(supportFindingLabel(*finding.Support)))
+			if finding.Support.Model != "" {
+				fmt.Fprintf(&b, " by %s", cleanText(finding.Support.Model))
+			}
+			b.WriteByte('\n')
 		}
 	}
 	if len(r.Suppressed) > 0 {
@@ -338,7 +409,32 @@ func RenderText(r Result) string {
 	writeTextPreMergeChecks(&b, r)
 	writeTextChangeStack(&b, r)
 	writeTextFinishingTouches(&b, r)
+	writeTextSupport(&b, r)
 	return b.String()
+}
+
+func writeTextSupport(b *strings.Builder, r Result) {
+	s := r.Support
+	if s == nil {
+		return
+	}
+	fmt.Fprintf(b, "support: %s (advisory only; %s)\n", cleanText(s.Status), cleanText(supportSummaryLine(*s)))
+	if s.Provider != "" || s.Model != "" {
+		fmt.Fprintf(b, "  model: %s %s\n", cleanText(s.Provider), cleanText(s.Model))
+	}
+	if s.UsageKnown {
+		fmt.Fprintf(b, "  usage: %d input, %d output tokens (total %d)\n", s.InputTokens, s.OutputTokens, s.TotalTokens)
+	} else {
+		fmt.Fprintf(b, "  usage: not known (%s)\n", cleanText(s.UnknownUsageReason))
+	}
+	if s.CostKnown {
+		fmt.Fprintf(b, "  cost: %.6f USD\n", s.CostUSD)
+	} else {
+		fmt.Fprintf(b, "  cost: not known (%s)\n", cleanText(s.UnknownCostReason))
+	}
+	for _, e := range s.Errors {
+		fmt.Fprintf(b, "  error: %s\n", cleanText(e))
+	}
 }
 
 // writeTextFinishingTouches renders the additive finishing-touch recipe
@@ -621,6 +717,13 @@ func RenderMarkdown(r Result) string {
 		for _, suggestion := range finding.Suggestions {
 			writeMarkdownSuggestion(&b, suggestion)
 		}
+		if finding.Support != nil {
+			fmt.Fprintf(&b, "**Support (advisory only):** %s", mdEscape(supportFindingLabel(*finding.Support)))
+			if finding.Support.Model != "" {
+				fmt.Fprintf(&b, ", model %s", mdCode(finding.Support.Model))
+			}
+			b.WriteString(". Never suppresses findings or changes the verdict.\n\n")
+		}
 	}
 
 	if len(r.Suppressed) > 0 {
@@ -687,7 +790,37 @@ func RenderMarkdown(r Result) string {
 	writeMarkdownPreMergeChecks(&b, r)
 	writeMarkdownChangeStack(&b, r)
 	writeMarkdownFinishingTouches(&b, r)
+	writeMarkdownSupport(&b, r)
 	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
+func writeMarkdownSupport(b *strings.Builder, r Result) {
+	s := r.Support
+	if s == nil {
+		return
+	}
+	b.WriteString("\n## Supporting decision model (advisory only)\n\n")
+	b.WriteString("Supporting model assessments are advisory only: they never suppress findings, change severity, or change the verdict.\n\n")
+	fmt.Fprintf(b, "- **Status:** %s\n", mdCode(s.Status))
+	if s.Provider != "" || s.Model != "" {
+		fmt.Fprintf(b, "- **Model:** %s %s\n", mdEscape(s.Provider), mdCode(s.Model))
+	}
+	fmt.Fprintf(b, "- **Checked:** %d (verified %d: actionable %d, likely false positive %d, needs context %d; abstained %d, skipped %d, unavailable %d)\n",
+		s.CheckedCount, s.VerifiedCount, s.ActionableCount, s.LikelyFalsePositiveCount, s.NeedsContextCount,
+		s.AbstainedCount, s.SkippedCount, s.UnavailableCount)
+	if s.UsageKnown {
+		fmt.Fprintf(b, "- **Usage:** %d input, %d output tokens (total %d)\n", s.InputTokens, s.OutputTokens, s.TotalTokens)
+	} else {
+		fmt.Fprintf(b, "- **Usage:** not known (%s)\n", mdEscape(s.UnknownUsageReason))
+	}
+	if s.CostKnown {
+		fmt.Fprintf(b, "- **Cost:** %.6f USD\n", s.CostUSD)
+	} else {
+		fmt.Fprintf(b, "- **Cost:** not known (%s)\n", mdEscape(s.UnknownCostReason))
+	}
+	for _, e := range s.Errors {
+		fmt.Fprintf(b, "- **Error:** %s\n", mdEscape(e))
+	}
 }
 
 // writeMarkdownFinishingTouches renders the additive finishing-touch recipe
@@ -924,6 +1057,25 @@ func RenderAgentPrompt(r Result, patchBytes []byte) string {
 			fmt.Fprintf(&b, "- %d more checks\n", len(r.PreMergeChecks)-limit)
 		}
 	}
+	if r.Support != nil {
+		s := r.Support
+		b.WriteString("\n## Supporting Decision Model (advisory only)\n\n")
+		b.WriteString("Supporting model assessments never suppress findings, change severity, or change the verdict.\n")
+		fmt.Fprintf(&b, "- Status: %s (%s)\n", cleanText(s.Status), cleanText(supportSummaryLine(*s)))
+		if s.Provider != "" || s.Model != "" {
+			fmt.Fprintf(&b, "- Model: %s %s\n", cleanText(s.Provider), cleanText(s.Model))
+		}
+		if s.UsageKnown {
+			fmt.Fprintf(&b, "- Usage: %d input, %d output tokens (total %d)\n", s.InputTokens, s.OutputTokens, s.TotalTokens)
+		} else {
+			fmt.Fprintf(&b, "- Usage: not known (%s)\n", cleanText(s.UnknownUsageReason))
+		}
+		if s.CostKnown {
+			fmt.Fprintf(&b, "- Cost: %.6f USD\n", s.CostUSD)
+		} else {
+			fmt.Fprintf(&b, "- Cost: not known (%s)\n", cleanText(s.UnknownCostReason))
+		}
+	}
 	if r.ChangeStack != nil {
 		writePromptChangeStack(&b, r.ChangeStack)
 	}
@@ -1037,6 +1189,13 @@ func RenderAgentPrompt(r Result, patchBytes []byte) string {
 			}
 			fmt.Fprintf(&b, "\n- **[%s] %s** at `%s`\n", f.Severity, cleanText(f.Category), cleanText(loc))
 			fmt.Fprintf(&b, "  %s\n", cleanText(f.Message))
+			if f.Support != nil {
+				fmt.Fprintf(&b, "  Support (advisory only, never suppresses or changes the verdict): %s", cleanText(supportFindingLabel(*f.Support)))
+				if f.Support.Model != "" {
+					fmt.Fprintf(&b, ", model %s", cleanText(f.Support.Model))
+				}
+				b.WriteByte('\n')
+			}
 			if snippet := extractFindingSnippet(parsedByPath[ev.Path], ev); snippet != "" {
 				b.WriteString("  ```diff\n")
 				for _, line := range strings.Split(snippet, "\n") {

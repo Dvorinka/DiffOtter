@@ -19,6 +19,9 @@ func TestHandleGetSovereigntyAirGappedAndRedacted(t *testing.T) {
 		"DIFFOTTER_BITBUCKET_TOKEN", "DIFFOTTER_BITBUCKET_API_URL",
 		"DIFFOTTER_AZUREDEVOPS_TOKEN", "DIFFOTTER_AZUREDEVOPS_API_URL",
 		"DIFFOTTER_PARCELOT_URL", "DIFFOTTER_PARCELOT_TOKEN",
+		"DIFFOTTER_SUPPORT_PROVIDER", "DIFFOTTER_SUPPORT_URL", "DIFFOTTER_SUPPORT_MODEL",
+		"DIFFOTTER_SUPPORT_API_KEY", "DIFFOTTER_SUPPORT_ALLOW_PRIVATE_HTTP",
+		"DIFFOTTER_SUPPORT_ZDR", "DIFFOTTER_SUPPORT_PROVIDER_ONLY",
 		"DIFFOTTER_OUTBOX_DESTINATIONS",
 		"DIFFOTTER_OIDC_ISSUER", "DIFFOTTER_OIDC_CLIENT_ID",
 		"DIFFOTTER_PUBLISH_ENABLED", "DIFFOTTER_AUTO_PUBLISH_MODE",
@@ -75,5 +78,47 @@ func TestHandleGetSovereigntyAirGappedAndRedacted(t *testing.T) {
 	}
 	if report2.AirGapped || report2.ActiveEgressCount != 1 {
 		t.Fatalf("expected active egress count 1, got %+v", report2)
+	}
+
+	// Supporting decision model flips only its boolean/categorical switch
+	// without leaking the API key or restricted words in the JSON output.
+	t.Setenv("DIFFOTTER_GITLAB_TOKEN", "")
+	supportSecret := "support-secret-key-never-leak"
+	t.Setenv("DIFFOTTER_SUPPORT_PROVIDER", "jev")
+	t.Setenv("DIFFOTTER_SUPPORT_URL", "https://openrouter.ai/api/v1/decisions")
+	t.Setenv("DIFFOTTER_SUPPORT_API_KEY", supportSecret)
+	rec3 := httptest.NewRecorder()
+	mux.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/v1/system/sovereignty", nil))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("GET /v1/system/sovereignty (support) = %d", rec3.Code)
+	}
+	body3 := rec3.Body.String()
+	if strings.Contains(body3, supportSecret) {
+		t.Fatalf("sovereignty report leaked support API key: %s", body3)
+	}
+	lower := strings.ToLower(body3)
+	for _, forbidden := range []string{`"token"`, `"secret"`, `"dsn"`, "http://", "https://", "postgres://"} {
+		if strings.Contains(lower, forbidden) {
+			t.Fatalf("sovereignty JSON contains forbidden pattern %q: %s", forbidden, body3)
+		}
+	}
+	var report3 SovereigntyReport
+	if err := json.Unmarshal([]byte(body3), &report3); err != nil {
+		t.Fatal(err)
+	}
+	foundSupport := false
+	for _, sw := range report3.EgressSwitches {
+		if sw.ID == "support_model" {
+			foundSupport = true
+			if !sw.Active || sw.Label != "Supporting decision model" || sw.Category != "model" || sw.EnvHint != "DIFFOTTER_SUPPORT_URL" {
+				t.Fatalf("support_model switch = %+v", sw)
+			}
+		}
+	}
+	if !foundSupport {
+		t.Fatalf("support_model switch missing from %+v", report3.EgressSwitches)
+	}
+	if report3.AirGapped || report3.ActiveEgressCount != 1 {
+		t.Fatalf("expected active egress count 1 for support switch, got %+v", report3)
 	}
 }

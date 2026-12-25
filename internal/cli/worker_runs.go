@@ -22,6 +22,20 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
+func cloneFindingSupportPtr(in *review.FindingSupport) *review.FindingSupport {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	if in.Probabilities != nil {
+		cp.Probabilities = make(map[string]float64, len(in.Probabilities))
+		for k, v := range in.Probabilities {
+			cp.Probabilities[k] = v
+		}
+	}
+	return &cp
+}
+
 func providerCostFromEnv(inTokens, outTokens int64) (float64, bool, string) {
 	inRaw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_INPUT_COST_PER_1M"))
 	outRaw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M"))
@@ -110,6 +124,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		PRBody:           snap.PRBody,
 		LinkedIssueCount: len(snap.IssueContext),
 		HasPRMetadata:    snap.PullRequestNumber > 0,
+		SupportVerifier:  w.supportVerifier,
 	})
 	// Record what the policy requested in run coverage: fetched files carry
 	// bytes and digest, skipped files carry the refusal reason. Raw related
@@ -137,6 +152,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			Message:     f.Message,
 			Evidence:    f.Evidence,
 			Suggestions: f.Suggestions,
+			Support:     cloneFindingSupportPtr(f.Support),
 		})
 	}
 	for _, sf := range result.Suppressed {
@@ -147,6 +163,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			Message:           sf.Finding.Message,
 			Evidence:          sf.Finding.Evidence,
 			Suggestions:       sf.Finding.Suggestions,
+			Support:           cloneFindingSupportPtr(sf.Finding.Support),
 			Suppressed:        true,
 			SuppressionReason: sf.Reason,
 		})
@@ -154,13 +171,22 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
 		return "", false, fmt.Errorf("complete run: %w", err)
 	}
+	if result.Support != nil {
+		if supportStore, ok := w.store.(store.SupportStore); ok {
+			if err := supportStore.UpdateRunSupport(ctx, run.ID, result.Support); err != nil {
+				return "", false, fmt.Errorf("update run support: %w", err)
+			}
+		}
+	}
 	outboxSuffix := ""
 	if len(w.outboxDests) > 0 {
 		outboxSuffix = w.enqueueOutboxEvents(ctx, repo, snap, run, &result, parcelotSARIF)
 	}
 	if result.Usage != nil && w.provider != nil {
 		costUSD, costKnown, unknownCostReason := 0.0, false, "provider usage not returned"
-		if result.Usage.UsageKnown {
+		if result.Usage.CostKnown {
+			costUSD, costKnown, unknownCostReason = result.Usage.CostUSD, true, ""
+		} else if result.Usage.UsageKnown {
 			costUSD, costKnown, unknownCostReason = providerCostFromEnv(result.Usage.InputTokens, result.Usage.OutputTokens)
 		}
 		usage := &store.RunUsage{
@@ -181,6 +207,9 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	suffix := fmt.Sprintf(" outcome=%s/%s", result.State, result.Verdict)
 	if len(related.records) > 0 {
 		suffix += fmt.Sprintf(" related=%d/%d", related.fetched, len(related.records))
+	}
+	if result.Support != nil {
+		suffix += fmt.Sprintf(" support=%s/%d", result.Support.Status, result.Support.CheckedCount)
 	}
 	suffix += outboxSuffix
 	f := w.forgeFor(store.ForgeFromContext(ctx))

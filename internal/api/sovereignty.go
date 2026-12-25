@@ -36,6 +36,13 @@ func (s *Server) buildSovereigntyReport(ctx context.Context) SovereigntyReport {
 			EnvHint:  "DIFFOTTER_PROVIDER_FALLBACK_MODELS",
 		},
 		{
+			ID:       "support_model",
+			Label:    "Supporting decision model",
+			Category: "model",
+			Active:   cfg.SupportProvider != "" || cfg.SupportURL != "" || cfg.SupportModel != "" || cfg.SupportAPIKey != "",
+			EnvHint:  "DIFFOTTER_SUPPORT_URL",
+		},
+		{
 			ID:       "github_api",
 			Label:    "GitHub or GHES API",
 			Category: "forge",

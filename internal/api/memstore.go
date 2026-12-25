@@ -85,6 +85,25 @@ func cloneFinding(f *store.Finding) *store.Finding {
 	cp.DispositionAt = cloneTimePtr(f.DispositionAt)
 	cp.Evidence = append([]review.Evidence(nil), f.Evidence...)
 	cp.Suggestions = append([]review.Suggestion(nil), f.Suggestions...)
+	if f.Support != nil {
+		sp := *f.Support
+		if f.Support.Probabilities != nil {
+			sp.Probabilities = make(map[string]float64, len(f.Support.Probabilities))
+			for k, v := range f.Support.Probabilities {
+				sp.Probabilities[k] = v
+			}
+		}
+		cp.Support = &sp
+	}
+	return &cp
+}
+
+func cloneSupportSummary(s *review.SupportSummary) *review.SupportSummary {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.Errors = append([]string(nil), s.Errors...)
 	return &cp
 }
 

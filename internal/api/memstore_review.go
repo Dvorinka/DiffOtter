@@ -24,6 +24,7 @@ func (m *MemStore) CreateRun(_ context.Context, r *store.Run) error {
 	}
 	cp := *r
 	cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+	cp.Support = cloneSupportSummary(r.Support)
 	if r.MergeRisk != nil {
 		riskCopy := *r.MergeRisk
 		riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
@@ -96,6 +97,7 @@ func (m *MemStore) GetRun(_ context.Context, id store.ID) (*store.Run, error) {
 	cp.Unanchored = append([]review.UnanchoredFinding(nil), r.Unanchored...)
 	cp.Docstrings = append([]review.DocstringSuggestion(nil), r.Docstrings...)
 	cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+	cp.Support = cloneSupportSummary(r.Support)
 	if r.MergeRisk != nil {
 		riskCopy := *r.MergeRisk
 		riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
@@ -120,6 +122,24 @@ func clonePreMergeChecks(checks []review.PreMergeCheckResult) []review.PreMergeC
 		}
 	}
 	return out
+}
+
+// UpdateRunSupport persists or clears the advisory support summary for an
+// existing run without touching findings, state or verdict.
+func (m *MemStore) UpdateRunSupport(_ context.Context, runID store.ID, support *review.SupportSummary) error {
+	if support != nil {
+		if err := review.ValidateSupportSummary(*support); err != nil {
+			return fmt.Errorf("%w: %v", store.ErrInvalidInput, err)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runs[runID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	r.Support = cloneSupportSummary(support)
+	return nil
 }
 
 // UpdateRunPreReview persists recomputed deterministic merge-risk and
@@ -193,6 +213,7 @@ func (m *MemStore) ListRunsBySnapshot(_ context.Context, snapshotID store.ID) ([
 			cp.CompletedAt = cloneTimePtr(r.CompletedAt)
 			cp.IncompleteReasons = append([]string(nil), r.IncompleteReasons...)
 			cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+			cp.Support = cloneSupportSummary(r.Support)
 			if r.MergeRisk != nil {
 				riskCopy := *r.MergeRisk
 				riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)

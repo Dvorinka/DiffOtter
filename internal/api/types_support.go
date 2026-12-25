@@ -232,6 +232,11 @@ func (r *Run) Validate() error {
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
 	}
+	if r.Support != nil {
+		if err := review.ValidateSupportSummary(*r.Support); err != nil {
+			return fmt.Errorf("support: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -272,6 +277,11 @@ func (f *Finding) Validate() error {
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
+	}
+	if f.Support != nil {
+		if err := review.ValidateFindingSupport(*f.Support); err != nil {
+			return fmt.Errorf("support: %w", err)
+		}
 	}
 	return nil
 }

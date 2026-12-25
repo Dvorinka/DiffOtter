@@ -86,8 +86,13 @@ func printWorkerUsage(w io.Writer) {
 		"read-only (bounded, no tools executed) when forming review runs.",
 		"Auto-publishing is off by default (shadow mode) and requires",
 		"both --publish-enabled (DIFFOTTER_PUBLISH_ENABLED=true), repo opt-in, and",
-		"--auto-publish-mode (advisory_check, review_comment, or both). Prints one line",
-		"per delivery and a summary. Exit codes: 0 all deliveries",
+		"--auto-publish-mode (advisory_check, review_comment, or both). Optional",
+		"advisory support flags: --support-model <name> (or",
+		"DIFFOTTER_SUPPORT_MODEL / DIFFOTTER_SUPPORT_PROVIDER=jev),",
+		"--support-url <url>, --support-timeout <d>, --support-max-findings <n>,",
+		"and --support-allow-private-http configure an advisory-only supporting",
+		"decision model that never suppresses findings or changes the verdict.",
+		"Prints one line per delivery and a summary. Exit codes: 0 all deliveries",
 		"processed, 1 a delivery failed to plan, 2 invalid input or configuration.",
 	)
 }
@@ -113,6 +118,14 @@ type workerConfig struct {
 	FallbackProviderURL string
 	PublishEnabled      bool
 	AutoPublishMode     string
+	SupportProvider     string
+	SupportURL          string
+	SupportModel        string
+	SupportTimeout      time.Duration
+	SupportMaxFindings  int
+	SupportAllowPrivate bool
+	SupportZDR          *bool
+	SupportProviderOnly []string
 }
 
 func runWorker(args []string, stdout, stderr io.Writer) int {
@@ -217,6 +230,23 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		if providerErr != nil {
 			return 2
 		}
+		supportVerifier, supportErr := buildSupportVerifier(supportBuildConfig{
+			Provider:         cfg.SupportProvider,
+			URL:              cfg.SupportURL,
+			Model:            cfg.SupportModel,
+			APIKey:           cfg.OperatorConfig.SupportAPIKey,
+			ProviderAPIKey:   cfg.OperatorConfig.ProviderAPIKey,
+			ProviderURL:      cfg.OperatorConfig.ProviderURL,
+			Timeout:          cfg.SupportTimeout,
+			MaxFindings:      cfg.SupportMaxFindings,
+			AllowPrivateHTTP: cfg.SupportAllowPrivate,
+			ZDR:              cfg.SupportZDR,
+			ProviderOnly:     cfg.SupportProviderOnly,
+		})
+		if supportErr != nil {
+			printf(stderr, "diffotter: invalid support model configuration: %v\n", supportErr)
+			return 2
+		}
 		workerPolicy := (*policy.Policy)(nil)
 		policySource := "built-in"
 		if cfg.PolicyPath != "" {
@@ -233,6 +263,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			forge:                  forgeIfConfigured(ghClient),
 			forges:                 forges,
 			provider:               provider,
+			supportVerifier:        supportVerifier,
 			policy:                 workerPolicy,
 			policySource:           policySource,
 			sarifInput:             sarifInput,
@@ -619,6 +650,11 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	allowPrivateHTTP := fs.Bool("allow-private-http", false, "")
 	fallbackModel := fs.String("fallback-model", "", "")
 	fallbackURL := fs.String("fallback-provider-url", "", "")
+	supportModel := fs.String("support-model", "", "")
+	supportURL := fs.String("support-url", "", "")
+	supportTimeout := fs.Duration("support-timeout", 0, "")
+	supportMaxFindings := fs.Int("support-max-findings", 0, "")
+	supportAllowPrivate := fs.Bool("support-allow-private-http", false, "")
 	publishEnabled := fs.Bool("publish-enabled", false, "")
 	autoPublishMode := fs.String("auto-publish-mode", "", "")
 	if err := fs.Parse(args); err != nil {
@@ -688,6 +724,38 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		write(stderr, "diffotter: --local-command requires --dsn")
 		return nil, 2
 	}
+	if supportURLFlagSet := setFlags["support-url"]; supportURLFlagSet && strings.TrimSpace(*supportURL) == "" {
+		write(stderr, "diffotter: --support-url requires a non-empty URL")
+		return nil, 2
+	}
+	if setFlags["support-model"] && strings.TrimSpace(*supportModel) == "" {
+		write(stderr, "diffotter: --support-model requires a non-empty model name or jev")
+		return nil, 2
+	}
+	supportModelValue := strings.TrimSpace(*supportModel)
+	if !setFlags["support-model"] {
+		supportModelValue = strings.TrimSpace(opCfg.SupportModel)
+	}
+	supportURLValue := strings.TrimSpace(*supportURL)
+	if !setFlags["support-url"] {
+		supportURLValue = strings.TrimSpace(opCfg.SupportURL)
+	}
+	if setFlags["support-url"] && !setFlags["support-model"] && supportModelValue == "" && strings.TrimSpace(opCfg.SupportProvider) == "" {
+		write(stderr, "diffotter: --support-url requires --support-model")
+		return nil, 2
+	}
+	if setFlags["support-timeout"] && *supportTimeout <= 0 {
+		write(stderr, "diffotter: --support-timeout must be positive")
+		return nil, 2
+	}
+	if setFlags["support-max-findings"] && *supportMaxFindings <= 0 {
+		write(stderr, "diffotter: --support-max-findings must be positive")
+		return nil, 2
+	}
+	supportAllowPriv := *supportAllowPrivate
+	if !setFlags["support-allow-private-http"] {
+		supportAllowPriv = opCfg.SupportAllowPrivate
+	}
 	if *watch && dsnValue == "" {
 		write(stderr, "diffotter: --watch requires --dsn")
 		return nil, 2
@@ -754,5 +822,13 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		FallbackProviderURL: strings.TrimSpace(*fallbackURL),
 		PublishEnabled:      pubEnabled,
 		AutoPublishMode:     autoMode,
+		SupportProvider:     opCfg.SupportProvider,
+		SupportURL:          supportURLValue,
+		SupportModel:        supportModelValue,
+		SupportTimeout:      *supportTimeout,
+		SupportMaxFindings:  *supportMaxFindings,
+		SupportAllowPrivate: supportAllowPriv,
+		SupportZDR:          opCfg.SupportZDR,
+		SupportProviderOnly: opCfg.SupportProviderOnly,
 	}, 0
 }

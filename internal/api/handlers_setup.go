@@ -12,6 +12,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/jev"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -26,6 +27,13 @@ type SetupConfigResponse struct {
 	FallbackModels         []string `json:"fallbackModels"`
 	FallbackURL            string   `json:"fallbackProviderUrl"`
 	FallbackAPIKey         string   `json:"fallbackProviderApiKey,omitempty"`
+	SupportProvider        string   `json:"supportProvider"`
+	SupportURL             string   `json:"supportUrl"`
+	SupportModel           string   `json:"supportModel"`
+	SupportAPIKey          string   `json:"supportApiKey,omitempty"`
+	SupportAllowPrivate    bool     `json:"supportAllowPrivateHttp"`
+	SupportZDR             bool     `json:"supportZdr"`
+	SupportProviderOnly    []string `json:"supportProviderOnly"`
 	GitHubAppID            string   `json:"githubAppId"`
 	GitHubAppPrivateKey    string   `json:"githubAppPrivateKey,omitempty"`
 	GitHubWebhookSecret    string   `json:"githubWebhookSecret,omitempty"`
@@ -38,6 +46,7 @@ type SetupConfigResponse struct {
 	AutoPublishMode        string   `json:"autoPublishMode"`
 	ProviderAPIKeySet      bool     `json:"providerApiKeySet"`
 	FallbackAPIKeySet      bool     `json:"fallbackProviderApiKeySet"`
+	SupportAPIKeySet       bool     `json:"supportApiKeySet"`
 	GitHubAppPrivateKeySet bool     `json:"githubAppPrivateKeySet"`
 	GitHubWebhookSecretSet bool     `json:"githubWebhookSecretSet"`
 	APITokenSet            bool     `json:"apiTokenSet"`
@@ -56,6 +65,13 @@ type SetupConfigUpdateRequest struct {
 	FallbackModels       []string                 `json:"fallbackModels"`
 	FallbackURL          string                   `json:"fallbackProviderUrl"`
 	FallbackAPIKey       string                   `json:"fallbackProviderApiKey,omitempty"`
+	SupportProvider      string                   `json:"supportProvider"`
+	SupportURL           string                   `json:"supportUrl"`
+	SupportModel         string                   `json:"supportModel"`
+	SupportAPIKey        string                   `json:"supportApiKey,omitempty"`
+	SupportAllowPrivate  bool                     `json:"supportAllowPrivateHttp"`
+	SupportZDR           *bool                    `json:"supportZdr,omitempty"`
+	SupportProviderOnly  []string                 `json:"supportProviderOnly"`
 	GitHubAppID          string                   `json:"githubAppId"`
 	GitHubAppPrivateKey  string                   `json:"githubAppPrivateKey,omitempty"`
 	GitHubWebhookSecret  string                   `json:"githubWebhookSecret,omitempty"`
@@ -104,6 +120,14 @@ func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 	if fallbacks == nil {
 		fallbacks = []string{}
 	}
+	providerOnly := red.SupportProviderOnly
+	if providerOnly == nil {
+		providerOnly = []string{}
+	}
+	supportZDR := true
+	if red.SupportZDR != nil {
+		supportZDR = *red.SupportZDR
+	}
 	autoMode := red.AutoPublishMode
 	if autoMode == "" {
 		autoMode = "off"
@@ -116,6 +140,13 @@ func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 		FallbackModels:         fallbacks,
 		FallbackURL:            red.FallbackURL,
 		FallbackAPIKey:         red.FallbackAPIKey,
+		SupportProvider:        red.SupportProvider,
+		SupportURL:             red.SupportURL,
+		SupportModel:           red.SupportModel,
+		SupportAPIKey:          red.SupportAPIKey,
+		SupportAllowPrivate:    red.SupportAllowPrivate,
+		SupportZDR:             supportZDR,
+		SupportProviderOnly:    providerOnly,
 		GitHubAppID:            red.GitHubAppID,
 		GitHubAppPrivateKey:    red.GitHubAppPrivateKey,
 		GitHubWebhookSecret:    red.GitHubWebhookSecret,
@@ -128,6 +159,7 @@ func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 		AutoPublishMode:        autoMode,
 		ProviderAPIKeySet:      status.ProviderAPIKeySet,
 		FallbackAPIKeySet:      status.FallbackAPIKeySet,
+		SupportAPIKeySet:       status.SupportAPIKeySet,
 		GitHubAppPrivateKeySet: status.GitHubAppPrivateKeySet,
 		GitHubWebhookSecretSet: status.GitHubWebhookSecretSet,
 		APITokenSet:            status.APITokenSet,
@@ -171,6 +203,13 @@ func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
 		FallbackModels:       payload.FallbackModels,
 		FallbackURL:          payload.FallbackURL,
 		FallbackAPIKey:       payload.FallbackAPIKey,
+		SupportProvider:      payload.SupportProvider,
+		SupportURL:           payload.SupportURL,
+		SupportModel:         payload.SupportModel,
+		SupportAPIKey:        payload.SupportAPIKey,
+		SupportAllowPrivate:  payload.SupportAllowPrivate,
+		SupportZDR:           payload.SupportZDR,
+		SupportProviderOnly:  payload.SupportProviderOnly,
 		GitHubAppID:          payload.GitHubAppID,
 		GitHubAppPrivateKey:  payload.GitHubAppPrivateKey,
 		GitHubWebhookSecret:  payload.GitHubWebhookSecret,
@@ -281,6 +320,36 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Supporting decision model check: offline validation only (no HTTP call).
+	if eff.SupportProvider == "" && eff.SupportURL == "" && eff.SupportModel == "" && eff.SupportAPIKey == "" {
+		add("support-model", "warn", "not configured (optional advisory-only; deterministic review unchanged)")
+	} else if cfgErr != nil && (strings.Contains(cfgErr.Error(), "supportUrl") || strings.Contains(cfgErr.Error(), "supportProvider")) {
+		add("support-model", "fail", cfgErr.Error())
+	} else {
+		endpoint := eff.SupportURL
+		model := eff.SupportModel
+		if strings.EqualFold(eff.SupportProvider, "jev") {
+			if endpoint == "" {
+				endpoint = jev.DefaultEndpoint
+			}
+			if model == "" {
+				model = jev.DefaultModel
+			}
+		}
+		if _, err := jev.NewClient(jev.Config{
+			Endpoint:         endpoint,
+			Model:            model,
+			APIKey:           eff.SupportAPIKey,
+			AllowPrivateHTTP: eff.SupportAllowPrivate,
+			ProviderOnly:     eff.SupportProviderOnly,
+			ZDR:              eff.SupportZDR,
+		}); err != nil {
+			add("support-model", "fail", err.Error())
+		} else {
+			add("support-model", "ok", "advisory-only support model validated (endpoint and provider policy accepted; no request sent)")
+		}
+	}
+
 	// GitHub App check: validate URL first, then mint JWT and call GET /app.
 	if cfgErr != nil && strings.Contains(cfgErr.Error(), "githubApiBaseUrl") {
 		add("github-app", "fail", cfgErr.Error())
@@ -381,7 +450,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if cfgErr != nil && !strings.Contains(cfgErr.Error(), "githubApiBaseUrl") {
+	if cfgErr != nil && !strings.Contains(cfgErr.Error(), "githubApiBaseUrl") && !strings.Contains(cfgErr.Error(), "supportUrl") && !strings.Contains(cfgErr.Error(), "supportProvider") && !strings.Contains(cfgErr.Error(), "providerUrl") && !strings.Contains(cfgErr.Error(), "fallbackProviderUrl") {
 		add("publishing", "fail", cfgErr.Error())
 	} else if eff.PublishEnabled {
 		add("publishing", "ok", fmt.Sprintf("enabled (auto-publish mode: %s; per-repo opt-in still required)", eff.AutoPublishMode))

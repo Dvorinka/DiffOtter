@@ -189,6 +189,15 @@ type Config struct {
 	// env value so validation and consumers fail explicitly instead of
 	// silently ignoring the operator's intent. Never serialized.
 	OutboxDestinationsErr string `json:"-"`
+	// Supporting decision model (opt-in; advisory-only, never suppresses
+	// findings or changes verdicts). Unset means zero network calls.
+	SupportProvider     string   `json:"supportProvider,omitempty"`
+	SupportURL          string   `json:"supportUrl,omitempty"`
+	SupportModel        string   `json:"supportModel,omitempty"`
+	SupportAPIKey       string   `json:"supportApiKey,omitempty"`
+	SupportAllowPrivate bool     `json:"supportAllowPrivateHttp,omitempty"`
+	SupportZDR          *bool    `json:"supportZdr,omitempty"`
+	SupportProviderOnly []string `json:"supportProviderOnly,omitempty"`
 	// Database & API
 	DSN        string `json:"dsn,omitempty"`
 	APIToken   string `json:"apiToken,omitempty"`
@@ -229,6 +238,7 @@ type SecretStatus struct {
 	DSNSet                      bool `json:"dsnSet"`
 	OIDCClientSecretSet         bool `json:"oidcClientSecretSet"`
 	OIDCSessionSecretSet        bool `json:"oidcSessionSecretSet"`
+	SupportAPIKeySet            bool `json:"supportApiKeySet"`
 }
 
 // ClearSecrets marks secret fields to explicitly remove during MergeUpdate.
@@ -252,6 +262,7 @@ type ClearSecrets struct {
 	DSN                      bool `json:"dsn,omitempty"`
 	OIDCClientSecret         bool `json:"oidcClientSecret,omitempty"`
 	OIDCSessionSecret        bool `json:"oidcSessionSecret,omitempty"`
+	SupportAPIKey            bool `json:"supportApiKey,omitempty"`
 }
 
 var (
@@ -363,10 +374,18 @@ func Redacted(cfg Config) Config {
 	// Deep-copy the destinations slice before masking so redaction never
 	// mutates the caller's config through the shared backing array.
 	out.OutboxDestinations = append([]OutboxDestination(nil), cfg.OutboxDestinations...)
-	for i := range out.OutboxDestinations {
-		if out.OutboxDestinations[i].Secret != "" {
-			out.OutboxDestinations[i].Secret = RedactedPlaceholder
+	// Deep-copy the destinations slice before masking so redaction never
+	// mutates the caller's config through the shared backing array.
+	out.OutboxDestinations = append([]OutboxDestination(nil), cfg.OutboxDestinations...)
+	if out.OutboxDestinations != nil {
+		for i := range out.OutboxDestinations {
+			if out.OutboxDestinations[i].Secret != "" {
+				out.OutboxDestinations[i].Secret = RedactedPlaceholder
+			}
 		}
+	}
+	if out.SupportAPIKey != "" {
+		out.SupportAPIKey = RedactedPlaceholder
 	}
 	if out.APIToken != "" {
 		out.APIToken = RedactedPlaceholder
@@ -409,6 +428,7 @@ func StatusOf(cfg Config) SecretStatus {
 
 		OIDCClientSecretSet:  strings.TrimSpace(cfg.OIDCClientSecret) != "",
 		OIDCSessionSecretSet: strings.TrimSpace(cfg.OIDCSessionSecret) != "",
+		SupportAPIKeySet:     strings.TrimSpace(cfg.SupportAPIKey) != "",
 	}
 }
 
@@ -475,6 +495,29 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	out.ParcelotURL = strings.TrimSpace(incoming.ParcelotURL)
 	out.ParcelotProject = strings.TrimSpace(incoming.ParcelotProject)
 	out.ParcelotFile = strings.TrimSpace(incoming.ParcelotFile)
+	out.SupportProvider = strings.ToLower(strings.TrimSpace(incoming.SupportProvider))
+	out.SupportURL = strings.TrimSpace(incoming.SupportURL)
+	out.SupportModel = strings.TrimSpace(incoming.SupportModel)
+	if incoming.SupportZDR != nil {
+		zdr := *incoming.SupportZDR
+		out.SupportZDR = &zdr
+	} else if existing.SupportZDR != nil {
+		zdr := *existing.SupportZDR
+		out.SupportZDR = &zdr
+	} else {
+		out.SupportZDR = nil
+	}
+	if len(incoming.SupportProviderOnly) > 0 {
+		cleaned := make([]string, 0, len(incoming.SupportProviderOnly))
+		for _, p := range incoming.SupportProviderOnly {
+			if t := strings.TrimSpace(p); t != "" {
+				cleaned = append(cleaned, t)
+			}
+		}
+		out.SupportProviderOnly = cleaned
+	} else {
+		out.SupportProviderOnly = nil
+	}
 	out.APIBaseURL = strings.TrimSpace(incoming.APIBaseURL)
 	out.OIDCIssuer = strings.TrimSpace(incoming.OIDCIssuer)
 	out.OIDCClientID = strings.TrimSpace(incoming.OIDCClientID)
@@ -514,6 +557,7 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	out.SCIMToken = mergeSecret(existing.SCIMToken, incoming.SCIMToken, clear.SCIMToken)
 	out.OIDCClientSecret = mergeSecret(existing.OIDCClientSecret, incoming.OIDCClientSecret, clear.OIDCClientSecret)
 	out.OIDCSessionSecret = mergeSecret(existing.OIDCSessionSecret, incoming.OIDCSessionSecret, clear.OIDCSessionSecret)
+	out.SupportAPIKey = mergeSecret(existing.SupportAPIKey, incoming.SupportAPIKey, clear.SupportAPIKey)
 
 	if clear.DSN {
 		out.DSN = ""
@@ -586,6 +630,21 @@ func ResolveEnv(fileCfg Config) Config {
 		}
 	}
 
+	out.SupportProvider = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_PROVIDER"), fileCfg.SupportProvider)
+	out.SupportURL = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_URL"), fileCfg.SupportURL)
+	out.SupportModel = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_MODEL"), fileCfg.SupportModel)
+	out.SupportAPIKey = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_API_KEY"), fileCfg.SupportAPIKey)
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_SUPPORT_ALLOW_PRIVATE_HTTP")); raw != "" {
+		out.SupportAllowPrivate = strings.EqualFold(raw, "true")
+	}
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_SUPPORT_ZDR")); raw != "" {
+		zdr := strings.EqualFold(raw, "true")
+		out.SupportZDR = &zdr
+	}
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_SUPPORT_PROVIDER_ONLY")); raw != "" {
+		out.SupportProviderOnly = splitCSV(raw)
+	}
+
 	out.DSN = firstNonEmpty(os.Getenv("DIFFOTTER_DSN"), fileCfg.DSN)
 	out.APIToken = firstNonEmpty(os.Getenv("DIFFOTTER_API_TOKEN"), fileCfg.APIToken)
 	out.APIBaseURL = firstNonEmpty(os.Getenv("DIFFOTTER_API_URL"), fileCfg.APIBaseURL)
@@ -634,6 +693,26 @@ func Validate(cfg Config) error {
 	}
 	if cfg.GitHubInstallationID < 0 {
 		return errors.New("githubInstallationId must be positive or zero")
+	}
+	if strings.TrimSpace(cfg.ProviderURL) != "" {
+		if err := validateEndpointURL("providerUrl", cfg.ProviderURL, cfg.ProviderAllowPrivate); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(cfg.FallbackURL) != "" {
+		if err := validateEndpointURL("fallbackProviderUrl", cfg.FallbackURL, cfg.ProviderAllowPrivate); err != nil {
+			return err
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.SupportProvider)) {
+	case "", "jev", "decisions":
+	default:
+		return fmt.Errorf("unsupported supportProvider %q (want jev or decisions)", cfg.SupportProvider)
+	}
+	if strings.TrimSpace(cfg.SupportURL) != "" {
+		if err := validateEndpointURL("supportUrl", cfg.SupportURL, cfg.SupportAllowPrivate); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(cfg.GitHubAPIBaseURL) != "" {
 		if err := validateEndpointURL("githubApiBaseUrl", cfg.GitHubAPIBaseURL, false); err != nil {
@@ -755,6 +834,13 @@ var metadataIPs = []net.IP{
 	net.ParseIP("fd00:ec2::254"),   // AWS IMDS IPv6
 	net.ParseIP("192.0.0.192"),     // Oracle Cloud metadata
 	net.ParseIP("168.63.129.16"),   // Azure wire server
+}
+
+// IsBlockedEndpointHost reports whether a host is a blocked cloud metadata
+// name/IP, link-local, unspecified, or multicast address. It is shared with
+// callers that validate operator-configured outbound endpoints.
+func IsBlockedEndpointHost(host string) bool {
+	return isBlockedEndpointHost(host)
 }
 
 func isBlockedEndpointHost(host string) bool {

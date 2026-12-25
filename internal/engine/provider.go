@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 )
 
@@ -70,6 +72,9 @@ func NewOpenAICompatible(cfg OpenAIConfig) (*OpenAIProvider, error) {
 	}
 	if parsed.Host == "" {
 		return nil, errors.New("provider endpoint requires a host")
+	}
+	if configstore.IsBlockedEndpointHost(parsed.Hostname()) {
+		return nil, errors.New("provider endpoint must not use a link-local or cloud metadata address")
 	}
 	switch {
 	case strings.EqualFold(parsed.Scheme, "https"):
@@ -135,9 +140,10 @@ type chatResponse struct {
 		} `json:"message"`
 	} `json:"choices"`
 	Usage *struct {
-		PromptTokens     int64 `json:"prompt_tokens"`
-		CompletionTokens int64 `json:"completion_tokens"`
-		TotalTokens      int64 `json:"total_tokens"`
+		PromptTokens     int64    `json:"prompt_tokens"`
+		CompletionTokens int64    `json:"completion_tokens"`
+		TotalTokens      int64    `json:"total_tokens"`
+		Cost             *float64 `json:"cost"`
 	} `json:"usage"`
 }
 
@@ -260,6 +266,13 @@ func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, err
 			OutputTokens: chat.Usage.CompletionTokens,
 			TotalTokens:  total,
 			UsageKnown:   true,
+		}
+		if chat.Usage.Cost != nil {
+			cost := *chat.Usage.Cost
+			if cost >= 0 && !math.IsNaN(cost) && !math.IsInf(cost, 0) {
+				usage.CostUSD = cost
+				usage.CostKnown = true
+			}
 		}
 	}
 	return Response{Findings: *parsed.Findings, Usage: usage}, nil

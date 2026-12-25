@@ -293,6 +293,35 @@ func NewDemoStore() *MemStore {
 		Version:     1,
 		CreatedAt:   now.Add(-3*time.Minute - 40*time.Second),
 	}
+	m.findings["f_pr42_extra"].Support = &review.FindingSupport{
+		Provider:    "jev",
+		Model:       "typesafe/jev-1.14",
+		Status:      review.SupportStatusVerified,
+		Assessment:  review.SupportAssessmentActionable,
+		Confidence:  0.91,
+		Probability: 0.91,
+		Probabilities: map[string]float64{
+			"actionable":            0.91,
+			"likely_false_positive": 0.06,
+			"needs_context":         0.03,
+		},
+		Advisory: true,
+	}
+	m.runs[pr42RunID].Support = &review.SupportSummary{
+		Provider:        "jev",
+		Model:           "typesafe/jev-1.14",
+		Status:          review.SupportSummaryCompleted,
+		CheckedCount:    1,
+		VerifiedCount:   1,
+		ActionableCount: 1,
+		InputTokens:     412,
+		OutputTokens:    18,
+		TotalTokens:     430,
+		UsageKnown:      true,
+		CostUSD:         0.00042,
+		CostKnown:       true,
+		AdvisoryOnly:    true,
+	}
 	m.findings["f_pr42_info"] = &store.Finding{
 		ID:          "f_pr42_info",
 		RunID:       pr42RunID,

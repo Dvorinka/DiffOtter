@@ -27,14 +27,15 @@ func printDoctorUsage(w io.Writer) {
 	write(w,
 		"Usage: diffotter doctor [--online] [--offline] [--config <path>] [--dsn <dsn>] [--format text|json]",
 		"",
-		"Report local Git, policy, database, and provider configuration problems with redacted",
-		"diagnostics. Offline by default; --online adds a reachability dial to the",
-		"configured provider host without sending any request or credentials.",
+		"Report local Git, policy, database, provider, and support model configuration",
+		"problems with redacted diagnostics. Offline by default; --online adds a",
+		"reachability dial to the configured provider host without sending any request",
+		"or credentials.",
 		"--offline audits the effective configuration and fails when any outbound",
-		"egress is configured (provider endpoint or key, fallback chain, forge",
-		"tokens or API URL overrides, OIDC issuer, publishing, the Parcelot bridge",
-		"or outbox webhook destinations, or a non-loopback database or API base",
-		"URL). --online and --offline are mutually exclusive.",
+		"egress is configured (provider endpoint or key, fallback chain, supporting",
+		"decision model, forge tokens or API URL overrides, OIDC issuer, publishing,",
+		"the Parcelot bridge or outbox webhook destinations, or a non-loopback",
+		"database or API base URL). --online and --offline are mutually exclusive.",
 		"--dsn checks Postgres connectivity, migration readiness, and delivery queue depth.",
 		"Exit codes: 0 no failed checks, 1 one or more checks failed, 2 invalid input.",
 	)
@@ -151,6 +152,27 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			add("provider", "ok", fmt.Sprintf("endpoint configured for %s; %s%s", endpoint, auth, extra))
 		}
+	}
+
+	verifier, supportErr := buildSupportVerifier(supportBuildConfig{
+		Provider:         opCfg.SupportProvider,
+		URL:              opCfg.SupportURL,
+		Model:            opCfg.SupportModel,
+		APIKey:           opCfg.SupportAPIKey,
+		ProviderAPIKey:   opCfg.ProviderAPIKey,
+		ProviderURL:      opCfg.ProviderURL,
+		Timeout:          0,
+		MaxFindings:      0,
+		AllowPrivateHTTP: opCfg.SupportAllowPrivate,
+		ZDR:              opCfg.SupportZDR,
+		ProviderOnly:     opCfg.SupportProviderOnly,
+	})
+	if supportErr != nil {
+		add("support-model", "fail", supportErr.Error())
+	} else if verifier == nil {
+		add("support-model", "ok", "not configured (opt-in advisory support disabled; zero egress)")
+	} else {
+		add("support-model", "ok", fmt.Sprintf("configured (%s; advisory only; no request sent)", verifier.ID()))
 	}
 
 	dsnValue := strings.TrimSpace(*dsn)
@@ -324,6 +346,13 @@ func doctorEgressFindings(cfg configstore.Config, dsnOverride string) []string {
 	add(cfg.FallbackURL != "", "fallback provider endpoint configured")
 	add(cfg.FallbackAPIKey != "", "fallback provider API key set")
 	add(len(cfg.FallbackModels) > 0, "fallback models configured")
+	add(cfg.SupportProvider != "", "support provider configured")
+	add(cfg.SupportURL != "", "support endpoint configured")
+	add(cfg.SupportModel != "", "support model configured")
+	add(cfg.SupportAPIKey != "", "support API key set")
+	add(cfg.SupportAllowPrivate, "support private LAN HTTP enabled")
+	add(cfg.SupportZDR != nil, "support ZDR override configured")
+	add(len(cfg.SupportProviderOnly) > 0, "support provider allowlist configured")
 	add(cfg.GitHubAppID != "" || cfg.GitHubAppPrivateKey != "", "GitHub App credentials configured")
 	add(os.Getenv("DIFFOTTER_GITHUB_TOKEN") != "", "GitHub static token set")
 	add(cfg.GitHubAPIBaseURL != "", "GitHub API base URL override configured")

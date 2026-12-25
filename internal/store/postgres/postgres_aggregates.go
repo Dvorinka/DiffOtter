@@ -12,6 +12,30 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
+// UpdateRunSupport persists (or clears) the optional advisory supporting
+// decision model summary for a run without touching state, verdict or findings.
+func (s *Store) UpdateRunSupport(ctx context.Context, runID store.ID, support *review.SupportSummary) error {
+	var raw []byte
+	if support != nil {
+		if err := review.ValidateSupportSummary(*support); err != nil {
+			return fmt.Errorf("%w: %v", store.ErrInvalidInput, err)
+		}
+		encoded, err := json.Marshal(support)
+		if err != nil {
+			return fmt.Errorf("marshal support summary: %w", err)
+		}
+		raw = encoded
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET support_summary=$1 WHERE id=$2`, raw, runID)
+	if err != nil {
+		return fmt.Errorf("update run support: %w", err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 // UpdateRunUsage persists explicit token usage/cost metadata on a run.
 func (s *Store) UpdateRunUsage(ctx context.Context, runID store.ID, usage *store.RunUsage) error {
 	if usage == nil {

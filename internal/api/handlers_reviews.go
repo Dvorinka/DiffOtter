@@ -336,6 +336,11 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 	}
 	out.PreMergeChecks = toAPIPreMergeChecks(ctx, st, run)
 	out.FinishingTouches = append([]review.FinishingTouchRecipe(nil), run.FinishingTouches...)
+	if run.Support != nil {
+		summary := *run.Support
+		summary.Errors = append([]string(nil), run.Support.Errors...)
+		out.Support = &summary
+	}
 	if run.Usage != nil {
 		out.Usage = &RunUsage{
 			Provider:          run.Usage.Provider,
@@ -464,6 +469,16 @@ func toAPIFinding(f *store.Finding) *Finding {
 			StartLine: e.StartLine,
 			EndLine:   e.EndLine,
 		})
+	}
+	if f.Support != nil {
+		sp := *f.Support
+		if f.Support.Probabilities != nil {
+			sp.Probabilities = make(map[string]float64, len(f.Support.Probabilities))
+			for k, v := range f.Support.Probabilities {
+				sp.Probabilities[k] = v
+			}
+		}
+		out.Support = &sp
 	}
 	for _, s := range f.Suggestions {
 		out.Suggestions = append(out.Suggestions, Suggestion{

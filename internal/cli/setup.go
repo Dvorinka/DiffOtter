@@ -27,9 +27,10 @@ func printSetupUsage(w io.Writer) {
 		"Usage: diffotter setup [--format text|json] [--dsn <dsn>] [--github-installation-id <id>] [--config <path>] [--interactive] [--write-config]",
 		"",
 		"Verify a DiffOtter instance is fully configured: AI provider (incl. fallback",
-		"chain rules), GitHub App credentials (live JWT + optional installation token",
-		"exchange), webhook secret, API bearer token posture, and Postgres migration",
-		"state. Secrets are never printed.",
+		"chain rules), optional advisory supporting decision model, GitHub App",
+		"credentials (live JWT + optional installation token exchange), webhook",
+		"secret, API bearer token posture, and Postgres migration state. Secrets",
+		"are never printed.",
 		"",
 		"With --interactive, prompts for any missing values and writes them to the",
 		"config file (.diffotter.config.json by default, or DIFFOTTER_CONFIG / --config),",
@@ -126,6 +127,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		add("config", "ok", fmt.Sprintf("resolved from %s (flags > env > file)", filepath.Base(cfgPath)))
 	}
 	checkProviderSetup(resolved, add)
+	checkSupportSetup(resolved, add)
 	checkGitHubAppSetup(ctx, resolved, add)
 	if strings.TrimSpace(resolved.GitHubWebhookSecret) != "" {
 		add("webhook-secret", "ok", "webhook secret configured (value redacted)")
@@ -245,6 +247,42 @@ func promptInteractiveSetup(stdout io.Writer, cfg *configstore.Config) error {
 	printf(stdout, "Allow plain HTTP to private LAN IPs? (true/false) [%t]: ", cfg.ProviderAllowPrivate)
 	if line, _ := rd.readLine(); strings.TrimSpace(strings.TrimRight(line, "\r\n")) != "" {
 		cfg.ProviderAllowPrivate = strings.EqualFold(strings.TrimSpace(line), "true")
+	}
+
+	write(stdout, "")
+	write(stdout, "Supporting decision model (optional, advisory only):")
+	v, _ = prompt("Support provider (jev|decisions, blank for none)", cfg.SupportProvider)
+	if v != "" {
+		cfg.SupportProvider = strings.ToLower(v)
+	}
+	v, _ = prompt("Support URL (optional; jev defaults to OpenRouter Decisions)", cfg.SupportURL)
+	if v != "" {
+		cfg.SupportURL = v
+	}
+	v, _ = prompt("Support model (e.g. jev or typesafe/jev-1.14)", cfg.SupportModel)
+	if v != "" {
+		cfg.SupportModel = v
+	}
+	v, _ = prompt("Support API key", cfg.SupportAPIKey)
+	if v != "" {
+		cfg.SupportAPIKey = v
+	}
+	zdrDisplay := true
+	if cfg.SupportZDR != nil {
+		zdrDisplay = *cfg.SupportZDR
+	}
+	printf(stdout, "Strict ZDR routing? (true/false) [%t]: ", zdrDisplay)
+	if line, _ := rd.readLine(); strings.TrimSpace(strings.TrimRight(line, "\r\n")) != "" {
+		zdr := strings.EqualFold(strings.TrimSpace(line), "true")
+		cfg.SupportZDR = &zdr
+	}
+	v, _ = prompt("Support provider allowlist (comma-separated, optional)", strings.Join(cfg.SupportProviderOnly, ","))
+	if v != "" {
+		cfg.SupportProviderOnly = splitCSV(v)
+	}
+	printf(stdout, "Support: allow plain HTTP to private LAN IPs? (true/false) [%t]: ", cfg.SupportAllowPrivate)
+	if line, _ := rd.readLine(); strings.TrimSpace(strings.TrimRight(line, "\r\n")) != "" {
+		cfg.SupportAllowPrivate = strings.EqualFold(strings.TrimSpace(line), "true")
 	}
 
 	write(stdout, "")
@@ -369,6 +407,31 @@ func checkProviderSetup(cfg configstore.Config, add func(name, status, detail st
 	}
 	_ = provider
 	add("provider", "ok", detail)
+}
+
+// checkSupportSetup validates the optional advisory supporting decision model
+// configuration without sending any request.
+func checkSupportSetup(cfg configstore.Config, add func(name, status, detail string)) {
+	verifier, err := buildSupportVerifier(supportBuildConfig{
+		Provider:         cfg.SupportProvider,
+		URL:              cfg.SupportURL,
+		Model:            cfg.SupportModel,
+		APIKey:           cfg.SupportAPIKey,
+		ProviderAPIKey:   cfg.ProviderAPIKey,
+		ProviderURL:      cfg.ProviderURL,
+		AllowPrivateHTTP: cfg.SupportAllowPrivate,
+		ZDR:              cfg.SupportZDR,
+		ProviderOnly:     cfg.SupportProviderOnly,
+	})
+	if err != nil {
+		add("support-model", "fail", err.Error())
+		return
+	}
+	if verifier == nil {
+		add("support-model", "warn", "not configured (optional advisory-only; deterministic review unchanged)")
+		return
+	}
+	add("support-model", "ok", fmt.Sprintf("configured (%s; advisory only; never suppresses findings or changes verdicts)", verifier.ID()))
 }
 
 // checkGitHubAppSetup parses the App private key, mints a JWT, and verifies it

@@ -79,13 +79,17 @@ const (
 
 // Usage records optional token usage reported by an external review provider.
 // Unknown values stay explicit (UsageKnown=false) rather than defaulting to 0.
+// CostUSD is only meaningful when CostKnown is true (for example an exact USD
+// usage.cost reported by OpenRouter).
 type Usage struct {
-	Provider      string `json:"provider,omitempty"`
-	InputTokens   int64  `json:"inputTokens,omitempty"`
-	OutputTokens  int64  `json:"outputTokens,omitempty"`
-	TotalTokens   int64  `json:"totalTokens,omitempty"`
-	UsageKnown    bool   `json:"usageKnown"`
-	UnknownReason string `json:"unknownReason,omitempty"`
+	Provider      string  `json:"provider,omitempty"`
+	InputTokens   int64   `json:"inputTokens,omitempty"`
+	OutputTokens  int64   `json:"outputTokens,omitempty"`
+	TotalTokens   int64   `json:"totalTokens,omitempty"`
+	UsageKnown    bool    `json:"usageKnown"`
+	UnknownReason string  `json:"unknownReason,omitempty"`
+	CostUSD       float64 `json:"costUsd,omitempty"`
+	CostKnown     bool    `json:"costKnown,omitempty"`
 }
 
 // Result is the machine-readable review result contract.
@@ -129,6 +133,10 @@ type Result struct {
 	// Empty when the policy section is absent or disabled; recipes are data
 	// for human approval only and are never applied automatically.
 	FinishingTouches []FinishingTouchRecipe `json:"finishingTouches,omitempty"`
+	// Support carries the optional advisory-only supporting decision model
+	// summary. Nil when no supporting model is configured; support never
+	// suppresses findings, changes severity or changes the verdict.
+	Support *SupportSummary `json:"support,omitempty"`
 }
 
 // UnanchoredFinding records one external result that could not be anchored to
@@ -184,12 +192,13 @@ type SkippedFile struct {
 
 // Finding is one anchored review observation.
 type Finding struct {
-	ID          string       `json:"id"`
-	Severity    Severity     `json:"severity"`
-	Category    string       `json:"category"`
-	Message     string       `json:"message"`
-	Evidence    []Evidence   `json:"evidence"`
-	Suggestions []Suggestion `json:"suggestions,omitempty"`
+	ID          string          `json:"id"`
+	Severity    Severity        `json:"severity"`
+	Category    string          `json:"category"`
+	Message     string          `json:"message"`
+	Evidence    []Evidence      `json:"evidence"`
+	Suggestions []Suggestion    `json:"suggestions,omitempty"`
+	Support     *FindingSupport `json:"support,omitempty"`
 }
 
 // SuppressedFinding is a finding withheld by policy with the matching reason.
@@ -384,6 +393,11 @@ func Validate(r Result) error {
 				)
 			}
 		}
+		if finding.Support != nil {
+			if err := ValidateFindingSupport(*finding.Support); err != nil {
+				add("%s.support: %v", prefix, err)
+			}
+		}
 		if len(finding.Suggestions) > MaxSuggestionsPerFinding {
 			add("%s.suggestions has %d entries (limit %d)", prefix, len(finding.Suggestions), MaxSuggestionsPerFinding)
 		}
@@ -469,6 +483,11 @@ func Validate(r Result) error {
 	}
 	if err := ValidateFinishingTouches(r.FinishingTouches); err != nil {
 		add("%v", err)
+	}
+	if r.Support != nil {
+		if err := ValidateSupportSummary(*r.Support); err != nil {
+			add("support: %v", err)
+		}
 	}
 
 	return errors.Join(problems...)

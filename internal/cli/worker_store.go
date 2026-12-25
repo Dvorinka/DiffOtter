@@ -32,6 +32,7 @@ type postgresWorker struct {
 	forge                  forge.Forge
 	forges                 map[string]forge.Forge
 	provider               engine.Provider
+	supportVerifier        engine.SupportVerifier
 	policy                 *policy.Policy
 	policySource           string
 	sarifInput             []byte

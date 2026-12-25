@@ -14,14 +14,14 @@ import (
 
 // Runs
 
-const runColumns = `id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, finishing_touches, usage, created_at, completed_at`
+const runColumns = `id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, finishing_touches, usage, created_at, completed_at, support_summary`
 
 func scanRun(scan func(...any) error) (*store.Run, error) {
 	r := &store.Run{}
 	var completedAt sql.NullTime
 	var policySource string
-	var coverageRaw, reasonsRaw, unanchoredRaw, docstringsRaw, mergeRiskRaw, premergeChecksRaw, finishingTouchesRaw, usageRaw []byte
-	if err := scan(&r.ID, &r.SnapshotID, &r.PolicyRevision, &policySource, &r.State, &r.Verdict, &coverageRaw, &reasonsRaw, &unanchoredRaw, &docstringsRaw, &mergeRiskRaw, &premergeChecksRaw, &finishingTouchesRaw, &usageRaw, &r.CreatedAt, &completedAt); err != nil {
+	var coverageRaw, reasonsRaw, unanchoredRaw, docstringsRaw, mergeRiskRaw, premergeChecksRaw, finishingTouchesRaw, usageRaw, supportSummaryRaw []byte
+	if err := scan(&r.ID, &r.SnapshotID, &r.PolicyRevision, &policySource, &r.State, &r.Verdict, &coverageRaw, &reasonsRaw, &unanchoredRaw, &docstringsRaw, &mergeRiskRaw, &premergeChecksRaw, &finishingTouchesRaw, &usageRaw, &r.CreatedAt, &completedAt, &supportSummaryRaw); err != nil {
 		return nil, fmt.Errorf("scan run: %w", err)
 	}
 	r.PolicySource = policySource
@@ -66,6 +66,13 @@ func scanRun(scan func(...any) error) (*store.Run, error) {
 		if err := json.Unmarshal(usageRaw, &r.Usage); err != nil {
 			return nil, fmt.Errorf("unmarshal usage: %w", err)
 		}
+	}
+	if len(supportSummaryRaw) > 0 {
+		var summary review.SupportSummary
+		if err := json.Unmarshal(supportSummaryRaw, &summary); err != nil {
+			return nil, fmt.Errorf("unmarshal support summary: %w", err)
+		}
+		r.Support = &summary
 	}
 	if completedAt.Valid {
 		r.CompletedAt = &completedAt.Time
@@ -147,10 +154,17 @@ func (s *Store) CreateRun(ctx context.Context, r *store.Run) error {
 	if finishingTouches == nil {
 		finishingTouches = []byte("[]")
 	}
+	var supportSummary []byte
+	if r.Support != nil {
+		supportSummary, err = json.Marshal(r.Support)
+		if err != nil {
+			return err
+		}
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, finishing_touches, usage, created_at, completed_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		r.ID, r.SnapshotID, r.PolicyRevision, r.PolicySource, r.State, r.Verdict, coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, finishingTouches, usage, r.CreatedAt, r.CompletedAt)
+		`INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, finishing_touches, usage, created_at, completed_at, support_summary)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		r.ID, r.SnapshotID, r.PolicyRevision, r.PolicySource, r.State, r.Verdict, coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, finishingTouches, usage, r.CreatedAt, r.CompletedAt, supportSummary)
 	if err != nil {
 		return fmt.Errorf("create run: %w", err)
 	}
@@ -243,6 +257,7 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 		finding     *store.Finding
 		evidence    []byte
 		suggestions []byte
+		support     []byte
 	}
 	prepped := make([]prepared, 0, len(findings))
 	for _, f := range findings {
@@ -260,7 +275,14 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 		if err != nil {
 			return fmt.Errorf("marshal suggestions: %w", err)
 		}
-		prepped = append(prepped, prepared{f, evidence, suggestions})
+		var support []byte
+		if f.Support != nil {
+			support, err = json.Marshal(f.Support)
+			if err != nil {
+				return fmt.Errorf("marshal finding support: %w", err)
+			}
+		}
+		prepped = append(prepped, prepared{f, evidence, suggestions, support})
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -292,9 +314,9 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 			version = 1
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-			p.finding.ID, p.finding.RunID, p.finding.Severity, p.finding.Category, p.finding.Message, p.evidence, p.suggestions, p.finding.Suppressed, p.finding.SuppressionReason, disposition, p.finding.DispositionNote, p.finding.DispositionBy, p.finding.DispositionAt, version, p.finding.CreatedAt); err != nil {
+			`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+			p.finding.ID, p.finding.RunID, p.finding.Severity, p.finding.Category, p.finding.Message, p.evidence, p.suggestions, p.finding.Suppressed, p.finding.SuppressionReason, disposition, p.finding.DispositionNote, p.finding.DispositionBy, p.finding.DispositionAt, version, p.finding.CreatedAt, p.support); err != nil {
 			return fmt.Errorf("record finding: %w", err)
 		}
 	}
@@ -317,14 +339,15 @@ func (s *Store) UpdateRunState(ctx context.Context, id store.ID, state review.St
 
 // Findings
 
-const findingColumns = `id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at`
+const findingColumns = `id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support`
 
 func scanFinding(scan func(...any) error) (*store.Finding, error) {
 	f := &store.Finding{}
 	var evidence []byte
 	var suggestions []byte
+	var supportRaw []byte
 	var dispositionAt sql.NullTime
-	if err := scan(&f.ID, &f.RunID, &f.Severity, &f.Category, &f.Message, &evidence, &suggestions, &f.Suppressed, &f.SuppressionReason, &f.Disposition, &f.DispositionNote, &f.DispositionBy, &dispositionAt, &f.Version, &f.CreatedAt); err != nil {
+	if err := scan(&f.ID, &f.RunID, &f.Severity, &f.Category, &f.Message, &evidence, &suggestions, &f.Suppressed, &f.SuppressionReason, &f.Disposition, &f.DispositionNote, &f.DispositionBy, &dispositionAt, &f.Version, &f.CreatedAt, &supportRaw); err != nil {
 		return nil, fmt.Errorf("scan finding: %w", err)
 	}
 	ev, err := store.UnmarshalEvidence(evidence)
@@ -337,6 +360,13 @@ func scanFinding(scan func(...any) error) (*store.Finding, error) {
 		return nil, fmt.Errorf("unmarshal suggestions: %w", err)
 	}
 	f.Suggestions = sug
+	if len(supportRaw) > 0 {
+		var support review.FindingSupport
+		if err := json.Unmarshal(supportRaw, &support); err != nil {
+			return nil, fmt.Errorf("unmarshal finding support: %w", err)
+		}
+		f.Support = &support
+	}
 	if dispositionAt.Valid {
 		f.DispositionAt = &dispositionAt.Time
 	}
@@ -363,10 +393,17 @@ func (s *Store) RecordFinding(ctx context.Context, f *store.Finding) error {
 	if err != nil {
 		return fmt.Errorf("marshal suggestions: %w", err)
 	}
+	var supportJSON []byte
+	if f.Support != nil {
+		supportJSON, err = json.Marshal(f.Support)
+		if err != nil {
+			return fmt.Errorf("marshal finding support: %w", err)
+		}
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-		f.ID, f.RunID, f.Severity, f.Category, f.Message, evidence, suggestions, f.Suppressed, f.SuppressionReason, f.Disposition, f.DispositionNote, f.DispositionBy, f.DispositionAt, f.Version, f.CreatedAt)
+		`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		f.ID, f.RunID, f.Severity, f.Category, f.Message, evidence, suggestions, f.Suppressed, f.SuppressionReason, f.Disposition, f.DispositionNote, f.DispositionBy, f.DispositionAt, f.Version, f.CreatedAt, supportJSON)
 	if err != nil {
 		return fmt.Errorf("record finding: %w", err)
 	}

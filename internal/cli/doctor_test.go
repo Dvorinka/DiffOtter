@@ -44,10 +44,10 @@ func TestDoctorHealthyLocalReport(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("doctor report invalid: %v\n%s", err, out)
 	}
-	if !report.Healthy || len(report.Checks) != 4 || report.PolicyRevision != "local-review-v1" {
+	if !report.Healthy || len(report.Checks) != 5 || report.PolicyRevision != "local-review-v1" {
 		t.Fatalf("doctor report = %+v", report)
 	}
-	names := []string{"git", "worktree", "policy", "provider"}
+	names := []string{"git", "worktree", "policy", "provider", "support-model"}
 	for i, check := range report.Checks {
 		if check.Name != names[i] || check.Status != "ok" {
 			t.Fatalf("check[%d] = %+v", i, check)
@@ -184,6 +184,9 @@ func clearEgressEnv(t *testing.T) {
 		"DIFFOTTER_BITBUCKET_TOKEN", "DIFFOTTER_BITBUCKET_API_URL",
 		"DIFFOTTER_AZUREDEVOPS_TOKEN", "DIFFOTTER_AZUREDEVOPS_API_URL", "DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET",
 		"DIFFOTTER_PARCELOT_URL", "DIFFOTTER_PARCELOT_TOKEN", "DIFFOTTER_PARCELOT_PROJECT", "DIFFOTTER_PARCELOT_FILE",
+		"DIFFOTTER_SUPPORT_PROVIDER", "DIFFOTTER_SUPPORT_URL", "DIFFOTTER_SUPPORT_MODEL",
+		"DIFFOTTER_SUPPORT_API_KEY", "DIFFOTTER_SUPPORT_ALLOW_PRIVATE_HTTP",
+		"DIFFOTTER_SUPPORT_ZDR", "DIFFOTTER_SUPPORT_PROVIDER_ONLY",
 		"DIFFOTTER_OUTBOX_DESTINATIONS",
 		"DIFFOTTER_OIDC_ISSUER", "DIFFOTTER_OIDC_CLIENT_ID", "DIFFOTTER_OIDC_CLIENT_SECRET",
 		"DIFFOTTER_PUBLISH_ENABLED", "DIFFOTTER_AUTO_PUBLISH_MODE",

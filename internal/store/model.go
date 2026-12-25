@@ -285,9 +285,11 @@ type Run struct {
 	// is absent or disabled; recipes are data for human approval only and are
 	// never applied automatically.
 	FinishingTouches []review.FinishingTouchRecipe `json:"finishingTouches,omitempty"`
-	Usage            *RunUsage                     `json:"usage,omitempty"`
-	CreatedAt        time.Time                     `json:"createdAt"`
-	CompletedAt      *time.Time                    `json:"completedAt,omitempty"`
+	// Support is the optional advisory-only supporting decision model summary.
+	Support     *review.SupportSummary `json:"support,omitempty"`
+	Usage       *RunUsage              `json:"usage,omitempty"`
+	CreatedAt   time.Time              `json:"createdAt"`
+	CompletedAt *time.Time             `json:"completedAt,omitempty"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are
@@ -326,21 +328,22 @@ func ValidDisposition(d string) bool {
 
 // Finding is one review result finding with validated evidence anchors.
 type Finding struct {
-	ID                ID                  `json:"id"`
-	RunID             ID                  `json:"runId"`
-	Severity          review.Severity     `json:"severity"`
-	Category          string              `json:"category"`
-	Message           string              `json:"message"`
-	Evidence          []review.Evidence   `json:"evidence"`
-	Suggestions       []review.Suggestion `json:"suggestions,omitempty"`
-	Suppressed        bool                `json:"suppressed,omitempty"`
-	SuppressionReason string              `json:"suppressionReason,omitempty"`
-	Disposition       string              `json:"disposition,omitempty"`
-	DispositionNote   string              `json:"dispositionNote,omitempty"`
-	DispositionBy     string              `json:"dispositionBy,omitempty"`
-	DispositionAt     *time.Time          `json:"dispositionAt,omitempty"`
-	Version           int                 `json:"version,omitempty"`
-	CreatedAt         time.Time           `json:"createdAt"`
+	ID                ID                     `json:"id"`
+	RunID             ID                     `json:"runId"`
+	Severity          review.Severity        `json:"severity"`
+	Category          string                 `json:"category"`
+	Message           string                 `json:"message"`
+	Evidence          []review.Evidence      `json:"evidence"`
+	Suggestions       []review.Suggestion    `json:"suggestions,omitempty"`
+	Support           *review.FindingSupport `json:"support,omitempty"`
+	Suppressed        bool                   `json:"suppressed,omitempty"`
+	SuppressionReason string                 `json:"suppressionReason,omitempty"`
+	Disposition       string                 `json:"disposition,omitempty"`
+	DispositionNote   string                 `json:"dispositionNote,omitempty"`
+	DispositionBy     string                 `json:"dispositionBy,omitempty"`
+	DispositionAt     *time.Time             `json:"dispositionAt,omitempty"`
+	Version           int                    `json:"version,omitempty"`
+	CreatedAt         time.Time              `json:"createdAt"`
 }
 
 // FindingAudit records an immutable transition of a finding's human disposition.
@@ -897,6 +900,11 @@ func (r *Run) Validate() error {
 	if !r.Verdict.Valid() {
 		return ErrInvalidInput
 	}
+	if r.Support != nil {
+		if err := review.ValidateSupportSummary(*r.Support); err != nil {
+			return ErrInvalidInput
+		}
+	}
 	return nil
 }
 
@@ -919,7 +927,21 @@ func (f *Finding) Validate() error {
 	if len(f.Evidence) == 0 {
 		return ErrInvalidInput
 	}
+	if f.Support != nil {
+		if err := review.ValidateFindingSupport(*f.Support); err != nil {
+			return ErrInvalidInput
+		}
+	}
 	return nil
+}
+
+// SupportStore is the additive persistence surface for the optional advisory
+// supporting decision model summary on a run. It is separate from the main
+// Store interface so existing fakes do not need to implement it.
+type SupportStore interface {
+	// UpdateRunSupport persists or clears the advisory support summary for an
+	// existing run without touching findings, state or verdict.
+	UpdateRunSupport(ctx context.Context, runID ID, support *review.SupportSummary) error
 }
 
 // MarshalEvidence serializes review evidence to JSON-compatible bytes.
