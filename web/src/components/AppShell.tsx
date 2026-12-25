@@ -110,7 +110,7 @@ const SHORTCUTS: Array<{ title: string; keys: Array<[string, string]> }> = [
   { title: "Inbox", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["Space", "Peek"], ["r", "Refresh"]] },
   { title: "Queue", keys: [["j k", "Move down or up"], ["Enter", "Open in Review Desk"]] },
   { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["} {", "Next or previous hunk"], ["g g", "Top of file"], ["G", "Bottom of file"], ["v", "Mark file read"], ["u s", "Unified or split"], ["f", "Focus"]] },
-  { title: "Findings", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"]] },
+  { title: "Findings", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"], ["w", "Why this finding was raised"]] },
 ];
 
 export function AppShell({

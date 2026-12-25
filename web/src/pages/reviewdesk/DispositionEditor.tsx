@@ -2,6 +2,7 @@ import React from "react";
 import type { Finding, FindingAudit } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { SelectField, Textarea } from "@/components/ui/primitives";
+import { getRemediationGuidance } from "@/lib/remediation";
 import type { FindingDisposition } from "./helpers";
 
 export interface DispositionEditorProps {
@@ -39,8 +40,42 @@ export function DispositionEditor({
   onProposeLearnedRule,
   onOpenPolicy,
 }: DispositionEditorProps): React.ReactElement {
+  const evidence = selectedFinding.evidence[0];
+  const guidance = getRemediationGuidance(selectedFinding);
   return (
     <div className="flex flex-col gap-2 px-4 pb-4" data-testid="disposition-editor">
+      <section
+        tabIndex={-1}
+        data-testid="finding-why"
+        aria-label="Why this finding was raised"
+        className="rounded-md border border-line bg-surface-inset p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ink-subtle"
+      >
+        <p className="text-xs font-semibold text-ink">Why this finding</p>
+        <p className="mt-1 text-[12.5px] leading-snug text-ink-muted">
+          <span className="font-medium text-ink">{selectedFinding.severity} {selectedFinding.category || "finding"}</span>
+          {evidence ? (
+            <>
+              {" "}anchored at{" "}
+              <span className="break-all font-mono text-[11.5px] text-ink">
+                {evidence.path}:{evidence.side === "old" ? "old" : "new"} L{evidence.startLine}
+                {evidence.endLine > evidence.startLine ? `-${evidence.endLine}` : ""}
+              </span>
+            </>
+          ) : null}
+          . {selectedFinding.message}
+        </p>
+        {guidance ? (
+          <p className="mt-1.5 border-t border-line pt-1.5 text-[12px] leading-snug text-ink-muted">
+            <span className="font-medium text-ink">Fix:</span> {guidance.summary}{" "}
+            <code className="break-words rounded bg-surface px-1 py-0.5 font-mono text-[11.5px] text-ink">{guidance.safeExample}</code>
+          </p>
+        ) : null}
+        {selectedFinding.suggestions && selectedFinding.suggestions.length > 0 ? (
+          <p className="mt-1.5 text-[12px] text-ink-muted">
+            {selectedFinding.suggestions.length} suggested diff{selectedFinding.suggestions.length === 1 ? "" : "s"} available above; copy and apply manually.
+          </p>
+        ) : null}
+      </section>
       <SelectField
         aria-label="Decision"
         data-testid="disposition-select"

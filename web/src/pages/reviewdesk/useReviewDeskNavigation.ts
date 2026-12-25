@@ -15,6 +15,7 @@ export interface UseReviewDeskNavigationParams {
   reviewedMap: Map<string, boolean>;
   openFile: (path: string) => void;
   jumpToFinding: (finding: Finding) => void;
+  showFindingWhy: (finding: Finding) => void;
   readAndAdvance: (path: string) => Promise<void>;
   setDeckOpen: Dispatch<SetStateAction<boolean>>;
   setDispositionDraft: Dispatch<SetStateAction<FindingDisposition>>;
@@ -35,6 +36,7 @@ export function useReviewDeskNavigation({
   reviewedMap,
   openFile,
   jumpToFinding,
+  showFindingWhy,
   readAndAdvance,
   setDeckOpen,
   setDispositionDraft,
@@ -78,6 +80,9 @@ export function useReviewDeskNavigation({
         const fi = filteredFindings.findIndex((f) => f.id === selectedFindingId);
         const prev = filteredFindings[(fi - 1 + filteredFindings.length) % filteredFindings.length];
         if (prev) jumpToFinding(prev);
+      } else if (e.key === "w" && selectedFinding) {
+        e.preventDefault();
+        showFindingWhy(selectedFinding);
       } else if (e.key === "v" && selectedFile) {
         const fileObj = diff.files.find((f) => f.path === selectedFile);
         if (fileObj && !fileObj.binary) {
@@ -104,7 +109,7 @@ export function useReviewDeskNavigation({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diff, selectedFile, filteredFindings, selectedFindingId, selectedFinding, reviewedMap]);
+  }, [diff, selectedFile, filteredFindings, selectedFindingId, selectedFinding, reviewedMap, showFindingWhy]);
 
   // A deep link lands once per target, after its file or finding has loaded.
   useEffect(() => {

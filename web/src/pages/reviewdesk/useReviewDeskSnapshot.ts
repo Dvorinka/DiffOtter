@@ -7,6 +7,7 @@ import {
   type ReviewNote,
   type Run,
   type SnapshotDiff,
+  type SnapshotSinceResponse,
   type SnapshotSummaryResponse,
   type SuppressedFinding,
 } from "@/api/client";
@@ -25,6 +26,7 @@ export interface UseReviewDeskSnapshotParams {
 export interface ReviewDeskSnapshotState {
   diff: SnapshotDiff | null;
   summary: SnapshotSummaryResponse | null;
+  since: SnapshotSinceResponse | null;
   runs: Run[];
   setRuns: Dispatch<SetStateAction<Run[]>>;
   selectedRunId: string;
@@ -65,6 +67,7 @@ export function useReviewDeskSnapshot({
 }: UseReviewDeskSnapshotParams): ReviewDeskSnapshotState {
   const [diff, setDiff] = useState<SnapshotDiff | null>(null);
   const [summary, setSummary] = useState<SnapshotSummaryResponse | null>(null);
+  const [since, setSince] = useState<SnapshotSinceResponse | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string>("");
   const [findings, setFindings] = useState<Finding[]>([]);
@@ -86,15 +89,17 @@ export function useReviewDeskSnapshot({
       setError(null);
     }
     try {
-      const [diffRes, runsRes, frRes, notesRes, sumRes] = await Promise.all([
+      const [diffRes, runsRes, frRes, notesRes, sumRes, sinceRes] = await Promise.all([
         api.getSnapshotDiff(snapshotId, workspace),
         api.listRuns(snapshotId, workspace),
         api.listFileReviews(snapshotId, workspace),
         api.listReviewNotes(snapshotId, workspace),
         api.getSnapshotSummary(snapshotId, workspace).catch(() => null),
+        api.getSnapshotSinceLastLook(snapshotId, workspace).catch(() => null),
       ]);
       setDiff(diffRes);
       setSummary(sumRes);
+      setSince(sinceRes);
       setRuns(runsRes.runs);
       setFileReviews(frRes.fileReviews);
       setNotes(notesRes.notes);
@@ -213,6 +218,7 @@ export function useReviewDeskSnapshot({
   return {
     diff,
     summary,
+    since,
     runs,
     setRuns,
     selectedRunId,

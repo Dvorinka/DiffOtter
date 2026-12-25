@@ -13,6 +13,7 @@ import {
   type DiffFile,
   type Finding,
   type FindingAudit,
+  type SnapshotSinceResponse,
 } from "@/api/client";
 import type { Decision } from "@/components/Deck";
 import type { DiffMode, ReviewAnchor } from "@/components/diff/model";
@@ -84,6 +85,7 @@ export interface ReviewDeskController {
   reviewedMap: Map<string, boolean>;
   textFiles: DiffFile[];
   reviewedCount: number;
+  since: SnapshotSinceResponse | null;
   changedSince: Set<string>;
   unchangedPrior: Set<string>;
   findingsByFile: Map<string, Finding[]>;
@@ -95,6 +97,7 @@ export interface ReviewDeskController {
   tourItem: TourItem | undefined;
   skipped: Map<string, string>;
   jumpToFinding: (finding: Finding) => void;
+  showFindingWhy: (finding: Finding) => void;
   openAskFindingCitation: (findingId: string) => void;
   openAskFileCitation: (path: string, side: "old" | "new", startLine: number, endLine: number) => void;
   saveDisposition: () => Promise<void>;
@@ -134,6 +137,7 @@ export function useReviewDeskController({
   const {
     diff,
     summary,
+    since,
     setRuns,
     selectedRunId,
     setSelectedRunId,
@@ -290,6 +294,35 @@ export function useReviewDeskController({
   }
 
   /** Citation navigation from the grounded Q&A drawer (R30-16). */
+  function showFindingWhy(f: Finding) {
+    const ev = f.evidence[0];
+    setSelectedFindingId(f.id);
+    if (ev) {
+      setSelectedFile(ev.path);
+      setHighlightedAnchor({
+        path: ev.path,
+        side: ev.side,
+        startLine: ev.startLine,
+        endLine: ev.endLine,
+      });
+      requestAnimationFrame(() => {
+        const line = document.getElementById(`diff-${ev.side}-${ev.startLine}`);
+        line?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+    if (window.matchMedia("(width < 64rem)").matches) {
+      setSheet("evidence");
+    }
+    setDeckOpen(false);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const why = document.querySelector<HTMLElement>('[data-testid="finding-why"]');
+        why?.scrollIntoView({ block: "nearest" });
+        why?.focus({ preventScroll: true });
+      });
+    });
+  }
+
   function openAskFindingCitation(findingId: string) {
     const f =
       findings.find((x) => x.id === findingId) ??
@@ -707,6 +740,7 @@ export function useReviewDeskController({
     reviewedMap,
     openFile,
     jumpToFinding,
+    showFindingWhy,
     readAndAdvance,
     setDeckOpen,
     setDispositionDraft,
@@ -751,6 +785,7 @@ export function useReviewDeskController({
     batchBusy,
     diffRef,
     navSlide,
+    since,
     selectedFinding,
     findingCategories,
     filteredFindings,
@@ -768,6 +803,7 @@ export function useReviewDeskController({
     tourItem,
     skipped,
     jumpToFinding,
+    showFindingWhy,
     openAskFindingCitation,
     openAskFileCitation,
     saveDisposition,

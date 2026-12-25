@@ -25,6 +25,7 @@ import { FinishingTouchesPane } from "./reviewdesk/FinishingTouches";
 import { PreReviewPanel } from "./reviewdesk/PreReviewPanel";
 import { PublishPreviewSheet } from "./reviewdesk/PublishPreviewSheet";
 import { RiverSection } from "./reviewdesk/RiverSection";
+import { SinceLastLook } from "./reviewdesk/SinceLastLook";
 import { useReviewDeskController } from "./reviewdesk/useReviewDeskController";
 import { useReviewDeskSnapshot } from "./reviewdesk/useReviewDeskSnapshot";
 import {
@@ -134,6 +135,7 @@ export function ReviewDeskPage({
   const {
     diff,
     summary,
+    since,
     runs,
     selectedRunId,
     setSelectedRunId,
@@ -509,6 +511,8 @@ export function ReviewDeskPage({
         latestSibling={latestSibling}
         onSelectSnapshot={onSelectSnapshot}
       />
+
+      <SinceLastLook since={since} onSelectFile={selectFile} />
 
       {/* The river stays in view while the diff scrolls under it */}
       <RiverSection
