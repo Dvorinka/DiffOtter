@@ -31,7 +31,7 @@
 - **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
 - **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication.
 
-**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is the prior published baseline; the signed `v2.0.0` release line finalizes the platform and parity work. Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-21` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
+**Project status:** [v2.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v2.0.0) is the published, signed stable release (Release workflow run `51737831333`; Linux/macOS amd64+arm64 and Windows amd64 archives, checksums, CycloneDX SBOM, provenance, and multi-arch GHCR images). Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-21` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
 
 ## Open-source CodeRabbit alternative
 
