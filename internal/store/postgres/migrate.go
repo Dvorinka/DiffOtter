@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/store/migrations"
 )
@@ -44,8 +45,22 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 		return nil, fmt.Errorf("migrate conn: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, migrateLockKey); err != nil {
-		return nil, fmt.Errorf("acquire migration lock: %w", err)
+	// Poll pg_try_advisory_lock instead of blocking in pg_advisory_lock:
+	// a waiting session would hold an old snapshot open, which can deadlock
+	// with CREATE INDEX CONCURRENTLY waiting for all snapshots to drain.
+	locked := false
+	for !locked {
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, migrateLockKey).Scan(&locked); err != nil {
+			return nil, fmt.Errorf("acquire migration lock: %w", err)
+		}
+		if locked {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("acquire migration lock: %w", ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	defer func() {
 		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, migrateLockKey)
