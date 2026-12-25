@@ -171,6 +171,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		}
 		defer func() { _ = pgStore.Close() }()
 		pgStore.SetNotifyEvents(true)
+		pgStore.SetNotifyBatching(true)
 		ghClient, clientErr := githubClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
 		if clientErr != nil {
 			printf(stderr, "diffotter: %v\n", clientErr)
@@ -293,13 +294,24 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgres.Store, stdout, stderr io.Writer) (int, int, error) {
+func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgres.Store, stdout, stderr io.Writer) (total int, failed int, err error) {
 	var counts deliveryCounts
-	total := 0
+	defer func() {
+		if flushErr := worker.flushProgress(ctx); flushErr != nil {
+			printf(stderr, "diffotter: record progress: %v\n", flushErr)
+			if err == nil {
+				err = flushErr
+			}
+		}
+		if notifyErr := pgStore.FlushEvents(ctx); notifyErr != nil {
+			printf(stderr, "diffotter: publish events: %v\n", notifyErr)
+		}
+	}()
+	total = 0
 	for total < workerClaimBatch {
-		claimed, err := pgStore.ClaimDeliveries(ctx, 1, workerMaxAttempts, workerClaimStaleAfter)
-		if err != nil {
-			return total, counts.failed, err
+		claimed, claimErr := pgStore.ClaimDeliveries(ctx, 1, workerMaxAttempts, workerClaimStaleAfter)
+		if claimErr != nil {
+			return total, counts.failed, claimErr
 		}
 		if len(claimed) == 0 {
 			break

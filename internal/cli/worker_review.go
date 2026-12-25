@@ -17,6 +17,114 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
+// workerProgressBuffer coalesces per-delivery repository and installation
+// progress writes into one update per target per worker pass, avoiding
+// row-lock convoys across concurrent workers while keeping the latest event
+// and success metadata visible.
+type workerProgressBuffer struct {
+	repos map[store.ID]*workerProgressTarget
+	insts map[int64]*workerProgressTarget
+}
+
+type workerProgressTarget struct {
+	hasEvent          bool
+	eventAction       string
+	eventDeliveryID   string
+	hasSuccess        bool
+	successAction     string
+	successDeliveryID string
+	forge             string
+}
+
+func (w *postgresWorker) queueRepositoryEvent(repoID store.ID, action, deliveryID string) {
+	if w.progress.repos == nil {
+		w.progress.repos = map[store.ID]*workerProgressTarget{}
+	}
+	t := w.progress.repos[repoID]
+	if t == nil {
+		t = &workerProgressTarget{}
+		w.progress.repos[repoID] = t
+	}
+	t.hasEvent, t.eventAction, t.eventDeliveryID = true, action, deliveryID
+}
+
+func (w *postgresWorker) queueInstallationEvent(ctx context.Context, installationID int64, action, deliveryID string) {
+	if w.progress.insts == nil {
+		w.progress.insts = map[int64]*workerProgressTarget{}
+	}
+	t := w.progress.insts[installationID]
+	if t == nil {
+		t = &workerProgressTarget{forge: store.ForgeFromContext(ctx)}
+		w.progress.insts[installationID] = t
+	}
+	t.hasEvent, t.eventAction, t.eventDeliveryID = true, action, deliveryID
+}
+
+func (w *postgresWorker) queueRepositorySuccess(repoID store.ID, action, deliveryID string) {
+	if w.progress.repos == nil {
+		w.progress.repos = map[store.ID]*workerProgressTarget{}
+	}
+	t := w.progress.repos[repoID]
+	if t == nil {
+		t = &workerProgressTarget{}
+		w.progress.repos[repoID] = t
+	}
+	t.hasSuccess, t.successAction, t.successDeliveryID = true, action, deliveryID
+}
+
+func (w *postgresWorker) queueInstallationSuccess(ctx context.Context, installationID int64, action, deliveryID string) {
+	if w.progress.insts == nil {
+		w.progress.insts = map[int64]*workerProgressTarget{}
+	}
+	t := w.progress.insts[installationID]
+	if t == nil {
+		t = &workerProgressTarget{forge: store.ForgeFromContext(ctx)}
+		w.progress.insts[installationID] = t
+	}
+	t.hasSuccess, t.successAction, t.successDeliveryID = true, action, deliveryID
+}
+
+// flush writes at most one progress/event update per repository or
+// installation touched by this pass, preserving the latest success timestamp
+// and last event action/delivery.
+func (w *postgresWorker) flushProgress(ctx context.Context) error {
+	if len(w.progress.repos) == 0 && len(w.progress.insts) == 0 {
+		return nil
+	}
+	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerMarkTimeout)
+	defer cancel()
+	var firstErr error
+	keepFirst := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for repoID, t := range w.progress.repos {
+		if t.hasSuccess {
+			keepFirst(w.store.RecordRepositoryProgress(flushCtx, repoID, t.successAction, t.successDeliveryID, true, ""))
+			if t.hasEvent && (t.eventAction != t.successAction || t.eventDeliveryID != t.successDeliveryID) {
+				keepFirst(w.store.RecordRepositoryEvent(flushCtx, repoID, t.eventAction, t.eventDeliveryID))
+			}
+		} else if t.hasEvent {
+			keepFirst(w.store.RecordRepositoryEvent(flushCtx, repoID, t.eventAction, t.eventDeliveryID))
+		}
+	}
+	for installationID, t := range w.progress.insts {
+		instCtx := store.WithForge(flushCtx, t.forge)
+		if t.hasSuccess {
+			keepFirst(w.store.RecordInstallationProgress(instCtx, installationID, t.successAction, t.successDeliveryID, true, ""))
+			if t.hasEvent && (t.eventAction != t.successAction || t.eventDeliveryID != t.successDeliveryID) {
+				keepFirst(w.store.RecordInstallationEvent(instCtx, installationID, t.eventAction, t.eventDeliveryID))
+			}
+		} else if t.hasEvent {
+			keepFirst(w.store.RecordInstallationEvent(instCtx, installationID, t.eventAction, t.eventDeliveryID))
+		}
+	}
+	w.progress.repos = nil
+	w.progress.insts = nil
+	return firstErr
+}
+
 // reviewTarget resolves the repository and installation for a review and
 // applies the explicit allowed scope and recorded permission health. It
 // returns a deferred suffix when the delivery is a scope decision and must not
@@ -162,22 +270,14 @@ func (w *postgresWorker) autoRegisterForgeRepository(ctx context.Context, inst *
 }
 
 func (w *postgresWorker) reviewSkipped(ctx context.Context, inst *store.Installation, repo *store.Repository, action, deliveryID, suffix string) (reviewOutcome, error) {
-	if err := w.store.RecordRepositoryEvent(ctx, repo.ID, action, deliveryID); err != nil {
-		return reviewOutcome{}, fmt.Errorf("record repository event: %w", err)
-	}
-	if err := w.store.RecordInstallationEvent(ctx, inst.ID, action, deliveryID); err != nil {
-		return reviewOutcome{}, fmt.Errorf("record installation event: %w", err)
-	}
+	w.queueRepositoryEvent(repo.ID, action, deliveryID)
+	w.queueInstallationEvent(ctx, inst.ID, action, deliveryID)
 	return reviewOutcome{suffix: suffix}, nil
 }
 
 func (w *postgresWorker) recordReviewSuccess(ctx context.Context, inst *store.Installation, repo *store.Repository, action, deliveryID string) error {
-	if err := w.store.RecordRepositoryProgress(ctx, repo.ID, action, deliveryID, true, ""); err != nil {
-		return fmt.Errorf("record repository progress: %w", err)
-	}
-	if err := w.store.RecordInstallationProgress(ctx, inst.ID, action, deliveryID, true, ""); err != nil {
-		return fmt.Errorf("record installation progress: %w", err)
-	}
+	w.queueRepositorySuccess(repo.ID, action, deliveryID)
+	w.queueInstallationSuccess(ctx, inst.ID, action, deliveryID)
 	return nil
 }
 

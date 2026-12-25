@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/store"
@@ -35,6 +37,22 @@ func (s *Store) SetEventSink(sink store.EventSink) {
 func (s *Store) SetNotifyEvents(enabled bool) {
 	s.eventSinkMu.Lock()
 	s.notifyEvents = enabled
+	s.eventBatch = false
+	s.eventSinkMu.Unlock()
+	if !enabled {
+		s.eventMu.Lock()
+		s.pendingEvents = nil
+		s.eventMu.Unlock()
+	}
+}
+
+// SetNotifyBatching defers Postgres NOTIFY events into an in-process buffer
+// flushed by FlushEvents. Workers enable it so a pass sends one bulk notify
+// statement instead of several round-trips per delivery. In-process event
+// sinks still deliver immediately.
+func (s *Store) SetNotifyBatching(enabled bool) {
+	s.eventSinkMu.Lock()
+	s.eventBatch = enabled
 	s.eventSinkMu.Unlock()
 }
 
@@ -91,7 +109,27 @@ func (s *Store) contextForFinding(ctx context.Context, findingID store.ID) (work
 	return workspaceID, repositoryID, snapshotID, runID, err == nil
 }
 
+func (s *Store) batchEventsEnabled() bool {
+	s.eventSinkMu.RLock()
+	defer s.eventSinkMu.RUnlock()
+	return s.eventBatch && s.notifyEvents
+}
+
+func (s *Store) queueEvent(ctx context.Context, ev store.ChangeEvent) {
+	s.eventMu.Lock()
+	s.pendingEvents = append(s.pendingEvents, ev)
+	n := len(s.pendingEvents)
+	s.eventMu.Unlock()
+	if n >= 64 {
+		_ = s.FlushEvents(ctx)
+	}
+}
+
 func (s *Store) publishSnapshotEvent(ctx context.Context, eventType string, snapshotID store.ID) {
+	if s.batchEventsEnabled() {
+		s.queueEvent(ctx, store.ChangeEvent{Type: eventType, SnapshotID: snapshotID})
+		return
+	}
 	if !s.eventsEnabled() {
 		return
 	}
@@ -103,6 +141,10 @@ func (s *Store) publishSnapshotEvent(ctx context.Context, eventType string, snap
 }
 
 func (s *Store) publishRunEvent(ctx context.Context, eventType string, runID store.ID) {
+	if s.batchEventsEnabled() {
+		s.queueEvent(ctx, store.ChangeEvent{Type: eventType, RunID: runID})
+		return
+	}
 	if !s.eventsEnabled() {
 		return
 	}
@@ -114,6 +156,10 @@ func (s *Store) publishRunEvent(ctx context.Context, eventType string, runID sto
 }
 
 func (s *Store) publishFindingEvent(ctx context.Context, eventType string, findingID store.ID) {
+	if s.batchEventsEnabled() {
+		s.queueEvent(ctx, store.ChangeEvent{Type: eventType, FindingID: findingID})
+		return
+	}
 	if !s.eventsEnabled() {
 		return
 	}
@@ -129,6 +175,196 @@ func (s *Store) publishFindingEvent(ctx context.Context, eventType string, findi
 		RunID:        run,
 		FindingID:    findingID,
 	})
+}
+
+func inPlaceholders(ids []string, args *[]any) string {
+	var b strings.Builder
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		*args = append(*args, id)
+		fmt.Fprintf(&b, "$%d", len(*args))
+	}
+	return b.String()
+}
+
+// FlushEvents resolves buffered events and sends one bulk Postgres NOTIFY
+// statement. It is a no-op when batching is disabled or nothing is queued.
+func (s *Store) FlushEvents(ctx context.Context) error {
+	s.eventMu.Lock()
+	evs := s.pendingEvents
+	s.pendingEvents = nil
+	s.eventMu.Unlock()
+	if len(evs) == 0 {
+		return nil
+	}
+	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	snapIDs := map[string]store.ID{}
+	runIDs := map[string]store.ID{}
+	findIDs := map[string]store.ID{}
+	add := func(m map[string]store.ID, id store.ID) {
+		if id != "" {
+			m[string(id)] = id
+		}
+	}
+	for _, ev := range evs {
+		switch {
+		case ev.FindingID != "":
+			add(findIDs, ev.FindingID)
+		case ev.RunID != "":
+			add(runIDs, ev.RunID)
+		case ev.SnapshotID != "":
+			add(snapIDs, ev.SnapshotID)
+		}
+	}
+	toList := func(m map[string]store.ID) []string {
+		out := make([]string, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		return out
+	}
+	type snapContext struct{ workspace, repo store.ID }
+	snaps := map[store.ID]snapContext{}
+	if ids := toList(snapIDs); len(ids) > 0 {
+		var args []any
+		rows, err := s.db.QueryContext(notifyCtx,
+			`SELECT s.id, r.workspace_id, r.id FROM snapshots s JOIN repositories r ON r.id = s.repository_id WHERE s.id IN (`+inPlaceholders(ids, &args)+`)`,
+			args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id store.ID
+			var sc snapContext
+			if err := rows.Scan(&id, &sc.workspace, &sc.repo); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			snaps[id] = sc
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+	}
+	type runContext struct {
+		workspace, repo, snapshot store.ID
+	}
+	runs := map[store.ID]runContext{}
+	if ids := toList(runIDs); len(ids) > 0 {
+		var args []any
+		rows, err := s.db.QueryContext(notifyCtx,
+			`SELECT rn.id, r.workspace_id, r.id, s.id FROM runs rn JOIN snapshots s ON s.id = rn.snapshot_id JOIN repositories r ON r.id = s.repository_id WHERE rn.id IN (`+inPlaceholders(ids, &args)+`)`,
+			args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id store.ID
+			var rc runContext
+			if err := rows.Scan(&id, &rc.workspace, &rc.repo, &rc.snapshot); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			runs[id] = rc
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+	}
+	type findingContext struct {
+		workspace, repo, snapshot, run store.ID
+	}
+	findings := map[store.ID]findingContext{}
+	if ids := toList(findIDs); len(ids) > 0 {
+		var args []any
+		rows, err := s.db.QueryContext(notifyCtx,
+			`SELECT f.id, r.workspace_id, r.id, s.id, rn.id FROM findings f JOIN runs rn ON rn.id = f.run_id JOIN snapshots s ON s.id = rn.snapshot_id JOIN repositories r ON r.id = s.repository_id WHERE f.id IN (`+inPlaceholders(ids, &args)+`)`,
+			args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id store.ID
+			var fc findingContext
+			if err := rows.Scan(&id, &fc.workspace, &fc.repo, &fc.snapshot, &fc.run); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			findings[id] = fc
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+	}
+	solved := make([]store.ChangeEvent, 0, len(evs))
+	for _, ev := range evs {
+		switch {
+		case ev.FindingID != "":
+			fc, ok := findings[ev.FindingID]
+			if !ok {
+				continue
+			}
+			ev.WorkspaceID, ev.RepositoryID, ev.SnapshotID, ev.RunID = fc.workspace, fc.repo, fc.snapshot, fc.run
+		case ev.RunID != "":
+			rc, ok := runs[ev.RunID]
+			if !ok {
+				continue
+			}
+			ev.WorkspaceID, ev.RepositoryID, ev.SnapshotID = rc.workspace, rc.repo, rc.snapshot
+		case ev.SnapshotID != "":
+			sc, ok := snaps[ev.SnapshotID]
+			if !ok {
+				continue
+			}
+			ev.WorkspaceID, ev.RepositoryID = sc.workspace, sc.repo
+		default:
+			continue
+		}
+		solved = append(solved, ev)
+	}
+	if len(solved) == 0 {
+		return nil
+	}
+	payloads := make([]string, 0, len(solved))
+	s.eventSinkMu.RLock()
+	sink := s.eventSink
+	s.eventSinkMu.RUnlock()
+	for _, ev := range solved {
+		if sink != nil {
+			sink(ev)
+		}
+		payload, err := json.Marshal(notifyEventPayload{
+			Type:         ev.Type,
+			WorkspaceID:  string(ev.WorkspaceID),
+			RepositoryID: string(ev.RepositoryID),
+			SnapshotID:   string(ev.SnapshotID),
+			RunID:        string(ev.RunID),
+			FindingID:    string(ev.FindingID),
+		})
+		if err != nil {
+			continue
+		}
+		payloads = append(payloads, string(payload))
+	}
+	if len(payloads) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(payloads)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(notifyCtx,
+		`SELECT pg_notify($1, value) FROM json_array_elements_text($2::json) AS value`, eventNotifyChannel, string(raw))
+	return err
 }
 
 // ListenEvents subscribes to cross-process Postgres notifications and forwards

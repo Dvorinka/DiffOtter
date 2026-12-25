@@ -22,9 +22,12 @@ type Store struct {
 	db  *sql.DB
 	dsn string
 
-	eventSinkMu  sync.RWMutex
-	eventSink    store.EventSink
-	notifyEvents bool
+	eventSinkMu   sync.RWMutex
+	eventSink     store.EventSink
+	notifyEvents  bool
+	eventBatch    bool
+	eventMu       sync.Mutex
+	pendingEvents []store.ChangeEvent
 }
 
 // Open connects to Postgres using dsn (a standard postgres connection string)

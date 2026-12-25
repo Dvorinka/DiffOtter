@@ -28,6 +28,7 @@ var errInstallationUnknown = errors.New("installation not registered")
 
 type postgresWorker struct {
 	store                  store.Store
+	progress               workerProgressBuffer
 	forge                  forge.Forge
 	forges                 map[string]forge.Forge
 	provider               engine.Provider
