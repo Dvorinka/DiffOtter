@@ -59,6 +59,7 @@ func TestRoutePolicyTableCapabilities(t *testing.T) {
 		"GET /v1/snapshots/{snapshotId}":                      capabilityRead,
 		"GET /v1/snapshots/{snapshotId}/diff":                 capabilityRead,
 		"GET /v1/snapshots/{snapshotId}/summary":              capabilityRead,
+		"GET /v1/snapshots/{snapshotId}/since-last-look":      capabilityRead,
 		"GET /v1/snapshots/{snapshotId}/runs":                 capabilityRead,
 		"GET /v1/snapshots/{snapshotId}/file-reviews":         capabilityRead,
 		"GET /v1/snapshots/{snapshotId}/notes":                capabilityRead,
