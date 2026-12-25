@@ -40,7 +40,7 @@ DiffOtter positions as the open-source, self-hosted alternative to CodeRabbit. K
 | --- | --- | --- |
 | Line-anchored inline findings | Shipped: evidence-linked findings on exact base/head lines; incomplete captures never read clean | Shipped |
 | PR summary and walkthrough | Deterministic change-flow map, risk summary, coverage and PR summary in engine/CLI/API | Shipped with per-file explanations and diagrams |
-| Built-in static analysis | 28 deterministic offline checks across ten scopes; SARIF 2.1.0 export | 40-59+ integrated linters/SAST tools |
+| Built-in static analysis | 43 deterministic offline checks across ten scopes, 11 deterministic fix-suggestion rules, 32-case synthetic calibration corpus; SARIF 2.1.0 export | 40-59+ integrated linters/SAST tools |
 | Policy and learnings | Strict v1 policy, hierarchy waterfall, standard/strict presets, reviewer dispositions, opt-in learned rules | CodeRabbit YAML config, path instructions, risk rules, learnings |
 | PR commands | Shipped (R05-02 + R30-03): `/diffotter` and `@diffotter` commands (`review`, `rerun`, `explain`, `summarize`, `why`) answering deterministically from stored evidence for the exact current head | Agentic chat commands and summarize/review/fix workflows |
 | Multi-forge shadow | GitHub/GHES, GitLab/gitlab.com/self-managed, Forgejo, Bitbucket Cloud, Azure DevOps Repositories fixture-proven and shadow-safe | GitHub, GitLab, Bitbucket, Azure DevOps |

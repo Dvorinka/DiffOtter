@@ -5,7 +5,7 @@ DiffOtter ships an opt-in local stdio MCP (Model Context Protocol) server that e
 ## Guarantees
 
 - **Read-only by construction.** The server only calls read methods on the store. It writes no files, makes no network calls, executes no commands, and never mutates review data. The optional write-proposal tool (default off) returns a bounded proposal payload for a human to apply in DiffOtter; it never applies anything itself.
-- **No network by default.** The server reads from the store it was explicitly given (Postgres DSN or in-memory demo data) and writes JSON-RPC to stdout. It opens no HTTP listener and makes no outbound connections.
+- **No network by default.** The server reads from the store it was explicitly given (Postgres DSN, in-memory demo data, or a read-only local checkout capture) and writes JSON-RPC to stdout. It opens no HTTP listener and makes no outbound connections.
 - **No secrets.** Errors and outputs never echo DSNs, tokens, passwords, raw source, stack traces, or OS paths. Diagnostics go to stderr only, redacted.
 - **Bounded.** Request lines are capped at 64 KiB, responses at 256 KiB, list limits are capped (50 reviews / 100 findings), IDs match `^[a-zA-Z0-9_-]{1,128}$`, expected SHAs must be exact 40-character lowercase hex, and unknown JSON fields are rejected (`additionalProperties: false`).
 - **Exact-SHA guard.** Tools that take `expectedHead`/`expectedBase` refuse with a `stale_head` error when the stored review does not match, without leaking the stored values.
@@ -23,9 +23,16 @@ diffotter mcp serve --dsn "host=127.0.0.1 port=5432 user=diffotter dbname=diffot
 # Scoped to one workspace
 diffotter mcp serve --dsn "..." --workspace shadow
 
+# Local checkout capture (read-only; optional state file load, staged/base scope, policy)
+diffotter mcp serve --local
+diffotter mcp serve --local --state-file ~/.local/state/diffotter/state.json --staged
+diffotter mcp serve --local --base main --policy .diffotter.json
+
 # Opt-in write-proposal tool (default off)
 diffotter mcp serve --demo --allow-write-proposals
 ```
+
+`--local` captures the current Git checkout in memory with the same local capture/state loader as `diffotter ui --local` and never writes the state file. Pass `--state-file <path>` (or `DIFFOTTER_LOCAL_STATE_FILE`), `--state-file-quarantine` (rename a corrupt state file to `<path>.bak` and start fresh), `--staged`, `--base <ref>`, or `--policy <path>` only with `--local`. Diagnostics for local capture/state failures are redacted and never echo paths, file contents, or secrets.
 
 stdout carries JSON-RPC responses only. Diagnostics go to stderr. SIGINT or stdin EOF exits 0.
 
@@ -41,6 +48,19 @@ Add to your T3 Code MCP configuration:
     "diffotter": {
       "command": "diffotter",
       "args": ["mcp", "serve", "--dsn", "host=127.0.0.1 port=5432 user=diffotter dbname=diffotter sslmode=disable"]
+    }
+  }
+}
+```
+
+For a local checkout without a database or server, use `--local` (optionally with `--state-file`):
+
+```json
+{
+  "mcpServers": {
+    "diffotter": {
+      "command": "diffotter",
+      "args": ["mcp", "serve", "--local", "--state-file", "/home/me/.local/state/diffotter/state.json"]
     }
   }
 }

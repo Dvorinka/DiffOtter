@@ -6,14 +6,14 @@
 
   <p><strong>The open-source, self-hosted CodeRabbit alternative.</strong></p>
 
-  <p>One Go binary ships the CLI, 28 offline deterministic and AST analyzers, multi-forge shadow webhooks, Postgres team/SSO/SCIM/audit storage, OpenAPI 3.0.3 API, and an embedded React 19 Riverbed Review Desk.</p>
+  <p>One Go binary ships the CLI, 43 offline deterministic and AST analyzers, multi-forge shadow webhooks, Postgres team/SSO/SCIM/audit storage, OpenAPI 3.0.3 API, and an embedded React 19 Riverbed Review Desk.</p>
 
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-171914?style=flat-square" alt="Apache-2.0 License"></a>
-    <a href="go.mod"><img src="https://img.shields.io/badge/go-single_binary-1f6340?style=flat-square" alt="Single Go Binary"></a>
-    <a href="api/openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-3.0.3-474c41?style=flat-square" alt="OpenAPI 3.0.3"></a>
-    <a href="docs/OPERATIONS.md#air-gap-operation-egress-audit-and-residency"><img src="https://img.shields.io/badge/egress-zero_by_default-1f6340?style=flat-square" alt="Zero egress by default"></a>
-    <a href="docs/GITHUB.md"><img src="https://img.shields.io/badge/mode-shadow_safe-ffb24e?style=flat-square&labelColor=171914" alt="Shadow safe by default"></a>
+    <a href="LICENSE"><img src="assets/badges/license-apache-2.0.svg" alt="Apache-2.0 License"></a>
+    <a href="go.mod"><img src="assets/badges/go-single-binary.svg" alt="Single Go Binary"></a>
+    <a href="api/openapi.yaml"><img src="assets/badges/openapi-3.0.3.svg" alt="OpenAPI 3.0.3"></a>
+    <a href="docs/OPERATIONS.md#air-gap-operation-egress-audit-and-residency"><img src="assets/badges/egress-zero-by-default.svg" alt="Zero egress by default"></a>
+    <a href="docs/GITHUB.md"><img src="assets/badges/mode-shadow-safe.svg" alt="Shadow safe by default"></a>
   </p>
 </div>
 
@@ -27,11 +27,11 @@
 ## Why DiffOtter
 
 - **100% open source, permanently free:** Apache-2.0 licensed, self-hosted, and local-first. Zero paid tiers, zero per-seat SaaS lock-in, and zero required cloud APIs. Optional model review runs against your own local or self-hosted open-weight HTTP endpoint (Ollama, vLLM, or llama.cpp).
-- **Zero outbound egress by default:** Local capture, review, Patch Workbench, and `ui --local`/`--demo` make zero external requests. Every outbound integration (forge APIs, model endpoints, OIDC, publishing) is opt-in, unset by default, and audited by `diffotter doctor --offline`.
+- **Zero outbound egress by default:** Local capture, review, Patch Workbench, and `ui --local`/`--demo` make zero external requests. Every outbound integration (forge APIs, model endpoints, OIDC, publishing) is opt-in, unset by default, and audited by `diffotter doctor --offline` and `GET /v1/system/sovereignty` (`SovereigntyPanel` in Setup and Settings Studio).
 - **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
 - **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication.
 
-**Project status:** [v2.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v2.0.0) is the published, signed stable release (Release workflow run `51737831333`; Linux/macOS amd64+arm64 and Windows amd64 archives, checksums, CycloneDX SBOM, provenance, and multi-arch GHCR images). Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-21` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
+**Project status:** [v2.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v2.0.0) is the published, signed stable release (Release workflow run `51737831333`; Linux/macOS amd64+arm64 and Windows amd64 archives, checksums, CycloneDX SBOM, provenance, and multi-arch GHCR images). Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), `R30-01`..`R30-21` and `R40-01`..`R40-08` on fixtures, disposable Postgres and automated browser QA. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
 
 ## Open-source CodeRabbit alternative
 
@@ -48,7 +48,7 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | External SARIF ingestion | **Shipped (R30-04):** opt-in `--sarif-in` on `review` and `worker`, bounded SARIF 2.1.0 parser, deterministic dedup and line anchoring, explicit unanchored reasons persisted in migration 0022; DiffOtter never executes tools named in SARIF |
 | Digest trends | **Shipped (R30-06):** bounded `from`/`to` workspace digest range filter, daily run/finding/disposition/coverage/skipped trends shared by Postgres and fallback, accessible Digest UI chart/table, empty states, no per-person rankings |
 | Docstring suggestions | **Shipped (R30-07):** opt-in Go AST deterministic docstring templates as validated insertion diff hunks in JSON/text/Markdown/prompt/export output, persisted in migration 0023; human approval only, no file edits/commits |
-| Built-in static analysis | **Shipped:** 28 offline deterministic, Go AST, workflow, Dockerfile, Kubernetes, SQL, JS/TS, Rust, Python, and HTTP checks; SARIF 2.1.0 export and CI threshold exits |
+| Built-in static analysis | **Shipped:** 43 offline deterministic, Go AST, workflow, Dockerfile, Kubernetes, SQL, JS/TS, Rust, Python, and HTTP checks; 11 deterministic fix-suggestion rules; 32-case synthetic quality corpus; SARIF 2.1.0 export and CI threshold exits |
 | Multi-forge shadow coverage | **Shipped (fixture-proven):** GitHub and GitHub Enterprise Server (`/api/v3`), GitLab (gitlab.com and self-managed), Forgejo, Bitbucket Cloud, and Azure DevOps Repositories behind `internal/forge`. Live account checks remain external |
 | Policy, learnings, and issue context | **Shipped:** strict v1 policy, hierarchy waterfall, presets, dispositions, opt-in learned rules, bounded same-repo issue context, and opt-in cross-repo context (R11-08) |
 | Team access, SSO, SCIM, and audit | **Shipped:** opt-in team mode with scoped `read`/`review`/`operate` principals, OIDC PKCE S256 SSO (R20-01), isolated SCIM 2.0 provisioning (R20-02), and append-only operator audit log (R20-03) |
@@ -64,8 +64,10 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | Parcelot bridge and signed outbox | **Shipped (R30-17):** opt-in bounded Parcelot SARIF/dependency import (pinned HTTPS or file) and HMAC-signed outbound webhook outbox in migration 0026 with backoff/dead-letter; unset means zero egress |
 | Review Settings Studio | **Shipped (R30-18):** per-setting effective values/sources, scoped policy overrides in migration 0027, retention, redacted connected tools, exact shared-renderer preview, validation and audit; existing Policy/Setup pages remain |
 | Triage and risk queue | **Shipped (R30-19):** bounded deterministic read-only queue ranked by merge risk, checks, coverage, stale head and age with weighted why-rank reasons, filters and saved views in migration 0028; no per-person ranking or auto-merge |
-| Local MCP review server | **Shipped (R30-20):** opt-in `diffotter mcp serve` stdio MCP server with bounded read-only tools (`diffotter_list_reviews`, `diffotter_list_findings`, `diffotter_get_finding`, `diffotter_get_policy`, `diffotter_get_review_summary`, `diffotter_get_handoff`) for T3 Code/Claude/Codex clients; exact-SHA stale-head guards, redacted errors, no network, no store writes; optional `--allow-write-proposals` returns a proposal payload for human application only. See [docs/MCP.md](docs/MCP.md) |
-| Review quality corpus and calibration | **Shipped (R30-21):** offline embedded synthetic corpus (16 cases) and deterministic `diffotter quality report --gate` with 12 regression gates, explicit denominators, honest token-cost unknown and separate measured latency; synthetic fixture evidence, not a live quality claim |
+| Local MCP review server | **Shipped (R30-20/R40-02):** opt-in `diffotter mcp serve` stdio MCP server with bounded read-only tools (`diffotter_list_reviews`, `diffotter_list_findings`, `diffotter_get_finding`, `diffotter_get_policy`, `diffotter_get_review_summary`, `diffotter_get_handoff`) for T3 Code/Claude/Codex clients; `--local` read-only checkout capture plus `--state-file`, `--state-file-quarantine`, `--staged`, `--base`, and `--policy`; exact-SHA stale-head guards, redacted errors, no network, no store writes; optional `--allow-write-proposals` returns a proposal payload for human application only. See [docs/MCP.md](docs/MCP.md) |
+| Local-first workflows and streaming (R40) | **Shipped:** marker-delimited idempotent `diffotter hook install\|uninstall\|status` offline pre-commit/pre-push hooks (foreign hooks refused unless `--force`); corrupt local state `.bak` quarantine and redacted persistence errors; stdlib workspace-scoped SSE `GET /v1/events/stream` with exponential-backoff fallback and opt-in local checkout auto-refresh (Postgres LISTEN/NOTIFY bridges worker events); atomic single-query Postgres delivery claim CTE + partial claim indexes + PR-scoped snapshot metadata index (migration 0029) |
+| Deeper offline review (R40) | **Shipped:** 43 native analyzers, 11 deterministic fix-suggestion rules verified with `git apply --check`, 32-case synthetic quality corpus, Riverbed batch triage with audit, policy-diff Workbench comparison, clean-tree Staged/Base switcher, hunk keyboard navigation and clustered RiverBank marks |
+| Review quality corpus and calibration | **Shipped (R30-21):** offline embedded synthetic corpus (32 cases) and deterministic `diffotter quality report --gate` with 12 regression gates, explicit denominators, honest token-cost unknown and separate measured latency; synthetic fixture evidence, not a live quality claim |
 
 Auto-merge, automatic approvals, a generic cloud coding runtime, hosted billing, and individual developer rankings remain outside scope.
 
@@ -87,7 +89,7 @@ All eighteen showcase visuals are embedded below as light/dark pairs and kept in
 
 ### Triage inbox and offline patch workbench
 
-The Review Inbox groups snapshots by who acts next (`Needs you`, `Waiting on the machine`, `Settled`) so incomplete and failed runs never hide as clean. The Patch Workbench runs all 28 deterministic and Go AST checks on any pasted or dropped `.diff`/`.patch` file with zero network egress.
+The Review Inbox groups snapshots by who acts next (`Needs you`, `Waiting on the machine`, `Settled`) so incomplete and failed runs never hide as clean. The Patch Workbench runs all 43 deterministic and Go AST checks, including live default-vs-custom policy comparison on any pasted or dropped `.diff`/`.patch` file with zero network egress.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-inbox-workbench-dark.png">
@@ -123,7 +125,7 @@ When bearer auth or OIDC SSO is enabled, the entry screen presents an interactiv
 
 ### System architecture and trust boundaries
 
-Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0028`), with publishing gated off by default and no runtime plugin loading.
+Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0029`), with publishing gated off by default and no runtime plugin loading.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-architecture-dark.png">
@@ -173,14 +175,15 @@ bin/diffotter review --base main --format sarif > diffotter.sarif
 Launch the embedded Review Desk directly from the single binary (no separate Node server required at runtime):
 
 ```sh
-bin/diffotter ui --local --listen 127.0.0.1:8080  # review your working tree, staged diff, or merge-base live
-bin/diffotter ui --demo --listen 127.0.0.1:8080   # explore all 9 inbox states with synthetic sample data
+bin/diffotter ui --local --listen 127.0.0.1:8080                                   # review working tree, staged diff, or merge-base live
+bin/diffotter ui --local --state-file ~/.local/state/diffotter/state.json          # zero-Postgres local state persistence across restarts
+bin/diffotter ui --demo --listen 127.0.0.1:8080                                    # explore all 9 inbox states with synthetic sample data
 ```
 
 Self-hosted Postgres, multi-forge worker, team mode, and operations commands:
 
 ```sh
-bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0028)
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0029)
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN"                        # API + embedded Review Desk (--auto-migrate optional)
 bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket, Azure DevOps
 bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
@@ -191,6 +194,8 @@ bin/diffotter config suggest --format json                           # read-only
 bin/diffotter verify suggest --format json                           # opt-in verification scenario scaffolds (never executes)
 bin/diffotter quality report --gate                                 # offline synthetic corpus calibration gates
 bin/diffotter mcp serve --demo                                       # opt-in local read-only stdio MCP server
+bin/diffotter mcp serve --local --state-file ~/.local/state/diffotter/state.json
+bin/diffotter hook install                                           # marker-delimited offline pre-commit/pre-push hooks
 bin/diffotter handoff export --run <run-id> --dsn "$DIFFOTTER_DSN"    # tamper-evident bundle of accepted findings
 bin/diffotter handoff verify bundle.json --repo .                     # fail closed if head moved or bundle tampered
 bin/diffotter impact --base origin/main --format json                 # Go package graph, OpenAPI, and migration impact
@@ -204,21 +209,21 @@ bin/diffotter principal link alice --oidc-issuer "$ISSUER" --oidc-subject "$SUB"
 bin/diffotter completion bash                                         # bash, zsh, or fish shell completions
 ```
 
-## Native offline analyzers (28 checks)
+## Native offline analyzers (43 checks)
 
-All 28 built-in checks execute locally inside the Go binary with zero network egress and zero model spend:
+All 43 built-in checks execute locally inside the Go binary with zero network egress and zero model spend:
 
 | Scope | Checks covered |
 | --- | --- |
-| `line` | Merge conflict markers, core secret literals and PEM keys, extended package/VCS tokens and non-loopback HTTP/Postgres URL passwords, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
-| `go-ast` | `defer` inside loops, SQL string concatenation / `fmt.Sprintf`, `http.Client{}` / `http.ListenAndServe` without timeout, empty `if err != nil {}` branches, `context.Background()`/`TODO()` inside request handlers, `time.After()` inside loops, unchecked `rows.Err()` after `rows.Next()`, weak TLS `MinVersion` (`SSL30`/`TLS10`/`TLS11`), `exec.Command` shell concatenation (Go stdlib `go/parser` + `go/ast`) |
-| `workflow` | Unpinned GitHub Actions `uses:` references, PR/issue/comment expression injection in `run:` blocks, `permissions: write-all` |
-| Dockerfile | `:latest` base images, `USER root`, piped remote script execution (`curl|sh`) |
-| `k8s` | `privileged: true` and `allowPrivilegeEscalation: true` in non-workflow YAML manifests |
-| `sql` | Destructive up-only migration statements (`DROP TABLE`, `TRUNCATE`, unfiltered `DELETE`), ignoring `-- +goose Down` |
-| `js-ts` | `eval()`, `new Function()`, raw `innerHTML` assignment, shell `exec` template interpolation, SQL template literal interpolation |
-| `rust` | `format!` SQL query interpolation (excluding `*_test.rs`) |
-| `python` | `subprocess` with `shell=True`, unsafe `yaml.load()`, `pickle.load()`/`loads()`, bare `except:` blocks |
+| `line` | Merge conflict markers, core secret literals and PEM keys, extended package/VCS tokens and non-loopback HTTP/Postgres URL passwords, hardcoded JWT/session/signing secrets, TLS verification bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`), React `dangerouslySetInnerHTML`, world-writable permissions (`0777`), debug leftovers |
+| `go-ast` | `defer` inside loops, SQL string concatenation / `fmt.Sprintf`, `http.Client{}` / `http.ListenAndServe` without timeout, `http.DefaultClient` and package-level `http.Get`/`Post`/`Head`, template.HTML/JS conversions, deferred Close on write paths, empty `if err != nil {}` branches, `context.Background()`/`TODO()` inside request handlers, `time.After()` inside loops, unchecked `rows.Err()` after `rows.Next()`, weak TLS `MinVersion` (`SSL30`/`TLS10`/`TLS11`), `exec.Command` shell concatenation (Go stdlib `go/parser` + `go/ast`) |
+| `workflow` | Unpinned GitHub Actions `uses:` references, PR/issue/comment expression injection in `run:` blocks, `permissions: write-all`, `pull_request_target` checkout of untrusted PR head code |
+| Dockerfile | `:latest` base images, `USER root`, piped remote script execution (`curl|sh`), literal secret ARG/ENV values, remote `ADD http(s)` fetches |
+| `k8s` | `privileged: true`, `allowPrivilegeEscalation: true`, host namespaces (`hostNetwork`/`hostPID`/`hostIPC`), and `hostPath` volumes in non-workflow YAML manifests |
+| `sql` | Destructive up-only migration statements (`DROP TABLE`, `TRUNCATE`, unfiltered `DELETE`) and `ADD COLUMN NOT NULL` without `DEFAULT`, ignoring `-- +goose Down` |
+| `js-ts` | `eval()`, `new Function()`, raw `innerHTML` assignment, shell `exec` template interpolation, SQL template literal interpolation, wildcard `postMessage` target origin, weak `md5`/`sha1` hashing |
+| `rust` | `format!` SQL query interpolation and shell `Command::new("sh"/"bash")` calls (excluding `*_test.rs`) |
+| `python` | `subprocess` with `shell=True`, unsafe `yaml.load()`, `pickle.load()`/`loads()`, `eval()`/`exec()`, archive `extractall()`, bare `except:` blocks |
 | `http` | Wildcard CORS `Access-Control-Allow-Origin: *` combined with credentials enabled |
 
 ## GitHub Actions CI & SARIF 2.1.0
@@ -273,7 +278,7 @@ bash scripts/render_showcase.sh
 | [Project map](docs/PROJECT_MAP.md) | Package layout, data flows, and test ownership |
 | [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
-| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0028`), OIDC/SCIM/audit, air-gap, and Kubernetes |
+| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0029`), OIDC/SCIM/audit, air-gap, and Kubernetes |
 | [MCP server](docs/MCP.md) | Local read-only stdio MCP server tools, bounds, and client configuration for T3 Code/Claude/Codex |
 | [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
 | [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or open-weight provider adapter (`internal/exampleadapter`) |
