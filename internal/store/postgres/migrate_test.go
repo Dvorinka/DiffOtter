@@ -39,6 +39,11 @@ func TestMigrateEmptyAndIdempotent(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer func() { _ = s.Close() }()
+	for _, idx := range []string{"deliveries_pending_due_idx", "deliveries_claimed_expiry_idx", "snapshots_repo_pr_created_idx"} {
+		if !indexExists(ctx, s.db, idx) {
+			t.Fatalf("migration 0029 index %s missing or invalid", idx)
+		}
+	}
 	stats, err := s.DBStats(ctx)
 	if err != nil {
 		t.Fatalf("DBStats: %v", err)

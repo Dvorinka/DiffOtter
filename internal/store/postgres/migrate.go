@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/Dvorinka/DiffOtter/internal/store/migrations"
 )
@@ -91,6 +92,25 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 		if err != nil {
 			return newlyApplied, err
 		}
+		if hasConcurrentStatement(stmts) {
+			// CREATE INDEX CONCURRENTLY cannot run in a transaction block.
+			// Run these statements without one so writes stay available while
+			// the indexes build, then record the migration row.
+			if err := dropInvalidIndexes(ctx, conn); err != nil {
+				return newlyApplied, fmt.Errorf("prepare migration %s: %w", file, err)
+			}
+			for _, stmt := range stmts {
+				if _, err := conn.ExecContext(ctx, stmt); err != nil {
+					return newlyApplied, fmt.Errorf("apply migration %s: %w", file, err)
+				}
+			}
+			if _, err := conn.ExecContext(ctx,
+				`INSERT INTO diffotter_schema_migrations (version) VALUES ($1)`, file); err != nil {
+				return newlyApplied, fmt.Errorf("record migration %s: %w", file, err)
+			}
+			newlyApplied = append(newlyApplied, file)
+			continue
+		}
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return newlyApplied, fmt.Errorf("begin migration %s: %w", file, err)
@@ -177,10 +197,58 @@ func columnExists(ctx context.Context, db rowQuerier, table, column string) bool
 	return ok
 }
 
+func hasConcurrentStatement(stmts []string) bool {
+	for _, stmt := range stmts {
+		if strings.Contains(strings.ToUpper(stmt), "CONCURRENTLY") {
+			return true
+		}
+	}
+	return false
+}
+
+// dropInvalidIndexes removes invalid indexes left by a failed concurrent build
+// so a retried CREATE INDEX CONCURRENTLY IF NOT EXISTS can complete.
+func dropInvalidIndexes(ctx context.Context, db *sql.Conn) error {
+	rows, err := db.QueryContext(ctx,
+		`SELECT c.relname
+		   FROM pg_index i
+		   JOIN pg_class c ON c.oid = i.indexrelid
+		   JOIN pg_namespace n ON n.oid = c.relnamespace
+		  WHERE NOT i.indisvalid AND n.nspname = 'public'`)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	for _, name := range names {
+		if _, err := db.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS "`+strings.ReplaceAll(name, `"`, `""`)+`"`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func indexExists(ctx context.Context, db rowQuerier, index string) bool {
 	var ok bool
 	_ = db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname=$1)`,
+		`SELECT EXISTS (
+		   SELECT 1
+		     FROM pg_index i
+		     JOIN pg_class c ON c.oid = i.indexrelid
+		     JOIN pg_namespace n ON n.oid = c.relnamespace
+		    WHERE n.nspname = 'public' AND c.relname = $1 AND i.indisvalid)`,
 		index).Scan(&ok)
 	return ok
 }
