@@ -88,8 +88,8 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "24" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 24" >&2
+if [[ "$MIGRATIONS" != "25" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 25" >&2
   exit 1
 fi
 RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"

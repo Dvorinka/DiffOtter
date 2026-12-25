@@ -124,6 +124,11 @@ type Result struct {
 	// changed file into ordered review layers and reports bounded impact
 	// analysis; unsupported or unavailable analyses are explicit.
 	ChangeStack *ChangeStack `json:"changeStack,omitempty"`
+	// FinishingTouches carries opt-in named finishing-touch recipe results
+	// (deterministic reviewable patches or supervised agent prompts).
+	// Empty when the policy section is absent or disabled; recipes are data
+	// for human approval only and are never applied automatically.
+	FinishingTouches []FinishingTouchRecipe `json:"finishingTouches,omitempty"`
 }
 
 // UnanchoredFinding records one external result that could not be anchored to
@@ -460,6 +465,9 @@ func Validate(r Result) error {
 		seenCheckIDs[check.ID] = struct{}{}
 	}
 	if err := ValidateChangeStack(r.ChangeStack); err != nil {
+		add("%v", err)
+	}
+	if err := ValidateFinishingTouches(r.FinishingTouches); err != nil {
 		add("%v", err)
 	}
 

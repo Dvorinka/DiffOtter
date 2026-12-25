@@ -383,7 +383,7 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if snap.Complete {
 		result := runDeterministicOnSnapshot(r.Context(), snap, string(run.ID), effPolicy, effSource)
 		findings := resultToStoreFindings(run.ID, result)
-		if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, findings); err != nil {
+		if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
 			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("complete rerun: %v", err)))
 			return
 		}
@@ -887,7 +887,7 @@ func (s *Server) handleCreatePublishPreview(w http.ResponseWriter, r *http.Reque
 	// The preview body is rendered by the same shared deterministic renderer
 	// the publish coordinator uses, so it is byte-for-byte identical to what
 	// a live publication of this run would post.
-	body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: outputPolicy})
+	body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: outputPolicy, FinishingTouches: run.FinishingTouches})
 
 	intent, err := ws.CreatePublishIntent(r.Context(), &store.PublishIntent{
 		RunID:       run.ID,
@@ -2209,6 +2209,9 @@ func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(run.PreMergeChecks) > 0 {
 		res.PreMergeChecks = mergeStoredCheckIgnores(r.Context(), s.store, run, run.PreMergeChecks)
+	}
+	if len(run.FinishingTouches) > 0 {
+		res.FinishingTouches = append([]review.FinishingTouchRecipe(nil), run.FinishingTouches...)
 	}
 	for _, f := range stored {
 		rf := review.Finding{

@@ -1166,14 +1166,14 @@ func (s *Store) DBStats(ctx context.Context) (*store.DBStats, error) {
 
 // Runs
 
-const runColumns = `id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, usage, created_at, completed_at`
+const runColumns = `id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, finishing_touches, usage, created_at, completed_at`
 
 func scanRun(scan func(...any) error) (*store.Run, error) {
 	r := &store.Run{}
 	var completedAt sql.NullTime
 	var policySource string
-	var coverageRaw, reasonsRaw, unanchoredRaw, docstringsRaw, mergeRiskRaw, premergeChecksRaw, usageRaw []byte
-	if err := scan(&r.ID, &r.SnapshotID, &r.PolicyRevision, &policySource, &r.State, &r.Verdict, &coverageRaw, &reasonsRaw, &unanchoredRaw, &docstringsRaw, &mergeRiskRaw, &premergeChecksRaw, &usageRaw, &r.CreatedAt, &completedAt); err != nil {
+	var coverageRaw, reasonsRaw, unanchoredRaw, docstringsRaw, mergeRiskRaw, premergeChecksRaw, finishingTouchesRaw, usageRaw []byte
+	if err := scan(&r.ID, &r.SnapshotID, &r.PolicyRevision, &policySource, &r.State, &r.Verdict, &coverageRaw, &reasonsRaw, &unanchoredRaw, &docstringsRaw, &mergeRiskRaw, &premergeChecksRaw, &finishingTouchesRaw, &usageRaw, &r.CreatedAt, &completedAt); err != nil {
 		return nil, fmt.Errorf("scan run: %w", err)
 	}
 	r.PolicySource = policySource
@@ -1209,6 +1209,11 @@ func scanRun(scan func(...any) error) (*store.Run, error) {
 			return nil, fmt.Errorf("unmarshal premerge checks: %w", err)
 		}
 	}
+	if len(finishingTouchesRaw) > 0 {
+		if err := json.Unmarshal(finishingTouchesRaw, &r.FinishingTouches); err != nil {
+			return nil, fmt.Errorf("unmarshal finishing touches: %w", err)
+		}
+	}
 	if len(usageRaw) > 0 {
 		if err := json.Unmarshal(usageRaw, &r.Usage); err != nil {
 			return nil, fmt.Errorf("unmarshal usage: %w", err)
@@ -1220,50 +1225,56 @@ func scanRun(scan func(...any) error) (*store.Run, error) {
 	return r, nil
 }
 
-func marshalRunMeta(r *store.Run) (coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, usage []byte, err error) {
+func marshalRunMeta(r *store.Run) (coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, finishingTouches, usage []byte, err error) {
 	if r.Coverage != nil {
 		coverage, err = json.Marshal(r.Coverage)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal coverage: %w", err)
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal coverage: %w", err)
 		}
 	}
 	if r.IncompleteReasons != nil {
 		reasons, err = json.Marshal(r.IncompleteReasons)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal incomplete reasons: %w", err)
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal incomplete reasons: %w", err)
 		}
 	}
 	if len(r.Unanchored) > 0 {
 		unanchored, err = json.Marshal(r.Unanchored)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal unanchored results: %w", err)
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal unanchored results: %w", err)
 		}
 	}
 	if len(r.Docstrings) > 0 {
 		docstrings, err = json.Marshal(r.Docstrings)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal docstring suggestions: %w", err)
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal docstring suggestions: %w", err)
 		}
 	}
 	if r.MergeRisk != nil {
 		mergeRisk, err = json.Marshal(r.MergeRisk)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal merge risk: %w", err)
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal merge risk: %w", err)
 		}
 	}
 	if len(r.PreMergeChecks) > 0 {
 		premergeChecks, err = json.Marshal(r.PreMergeChecks)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal premerge checks: %w", err)
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal premerge checks: %w", err)
+		}
+	}
+	if len(r.FinishingTouches) > 0 {
+		finishingTouches, err = json.Marshal(r.FinishingTouches)
+		if err != nil {
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal finishing touches: %w", err)
 		}
 	}
 	if r.Usage != nil {
 		usage, err = json.Marshal(r.Usage)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal usage: %w", err)
+			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("marshal usage: %w", err)
 		}
 	}
-	return coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, usage, nil
+	return coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, finishingTouches, usage, nil
 }
 
 func (s *Store) CreateRun(ctx context.Context, r *store.Run) error {
@@ -1272,7 +1283,7 @@ func (s *Store) CreateRun(ctx context.Context, r *store.Run) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
-	coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, usage, err := marshalRunMeta(r)
+	coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, finishingTouches, usage, err := marshalRunMeta(r)
 	if err != nil {
 		return err
 	}
@@ -1285,10 +1296,13 @@ func (s *Store) CreateRun(ctx context.Context, r *store.Run) error {
 	if premergeChecks == nil {
 		premergeChecks = []byte("[]")
 	}
+	if finishingTouches == nil {
+		finishingTouches = []byte("[]")
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, usage, created_at, completed_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-		r.ID, r.SnapshotID, r.PolicyRevision, r.PolicySource, r.State, r.Verdict, coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, usage, r.CreatedAt, r.CompletedAt)
+		`INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, coverage, incomplete_reasons, unanchored_results, docstring_suggestions, merge_risk, premerge_checks, finishing_touches, usage, created_at, completed_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		r.ID, r.SnapshotID, r.PolicyRevision, r.PolicySource, r.State, r.Verdict, coverage, reasons, unanchored, docstrings, mergeRisk, premergeChecks, finishingTouches, usage, r.CreatedAt, r.CompletedAt)
 	if err != nil {
 		return fmt.Errorf("create run: %w", err)
 	}
@@ -1332,7 +1346,7 @@ func (s *Store) ListRunsBySnapshot(ctx context.Context, snapshotID store.ID) ([]
 // transaction. A run that is missing or no longer pending is an error and
 // leaves stored findings untouched; re-executing a pending run (for
 // example after a crash mid-write) replaces instead of duplicating.
-func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, findings []*store.Finding) error {
+func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, finishingTouches []review.FinishingTouchRecipe, findings []*store.Finding) error {
 	coverageJSON, err := json.Marshal(coverage)
 	if err != nil {
 		return fmt.Errorf("marshal coverage: %w", err)
@@ -1369,6 +1383,13 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 	if premergeChecks == nil {
 		premergeChecksJSON = []byte("[]")
 	}
+	finishingTouchesJSON, err := json.Marshal(finishingTouches)
+	if err != nil {
+		return fmt.Errorf("marshal finishing touches: %w", err)
+	}
+	if finishingTouches == nil {
+		finishingTouchesJSON = []byte("[]")
+	}
 	type prepared struct {
 		finding     *store.Finding
 		evidence    []byte
@@ -1398,9 +1419,9 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
-		`UPDATE runs SET state=$1, verdict=$2, completed_at=now(), coverage=$3, incomplete_reasons=$4, unanchored_results=$5, docstring_suggestions=$6, merge_risk=$7, premerge_checks=$8
-		 WHERE id=$9 AND state='pending'`,
-		state, verdict, coverageJSON, reasonsJSON, unanchoredJSON, docstringsJSON, mergeRiskJSON, premergeChecksJSON, runID)
+		`UPDATE runs SET state=$1, verdict=$2, completed_at=now(), coverage=$3, incomplete_reasons=$4, unanchored_results=$5, docstring_suggestions=$6, merge_risk=$7, premerge_checks=$8, finishing_touches=$9
+		 WHERE id=$10 AND state='pending'`,
+		state, verdict, coverageJSON, reasonsJSON, unanchoredJSON, docstringsJSON, mergeRiskJSON, premergeChecksJSON, finishingTouchesJSON, runID)
 	if err != nil {
 		return fmt.Errorf("complete run: %w", err)
 	}

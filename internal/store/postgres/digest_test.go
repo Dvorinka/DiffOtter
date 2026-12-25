@@ -58,12 +58,12 @@ func TestWorkspaceDigestRangeFilterCoverageAndEquality(t *testing.T) {
 	}
 	anchor := []review.Evidence{{Path: "a.go", Side: review.SideNew, StartLine: 2, EndLine: 2}}
 	if err := s.CompleteRun(ctx, run1.ID, review.StateCompleted, review.VerdictClean,
-		review.Coverage{FilesSeen: 4, FilesAnalyzed: 3, Skipped: []review.SkippedFile{{Path: "a.bin", Reason: "binary"}}}, nil, nil, nil, nil, nil,
+		review.Coverage{FilesSeen: 4, FilesAnalyzed: 3, Skipped: []review.SkippedFile{{Path: "a.bin", Reason: "binary"}}}, nil, nil, nil, nil, nil, nil,
 		[]*store.Finding{{Severity: review.SeverityWarning, Category: "security", Message: "accepted issue", Evidence: anchor, Disposition: store.DispositionAccepted}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CompleteRun(ctx, run2.ID, review.StateCompleted, review.VerdictNeedsAttention,
-		review.Coverage{FilesSeen: 2, FilesAnalyzed: 2}, nil, nil, nil, nil, nil,
+		review.Coverage{FilesSeen: 2, FilesAnalyzed: 2}, nil, nil, nil, nil, nil, nil,
 		[]*store.Finding{
 			{Severity: review.SeverityWarning, Category: "correctness", Message: "open issue", Evidence: anchor},
 			{Severity: review.SeverityInfo, Category: "style", Message: "suppressed issue", Evidence: anchor, Suppressed: true, SuppressionReason: "policy"},

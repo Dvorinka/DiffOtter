@@ -385,7 +385,7 @@ func (m *MemStore) CreateRun(_ context.Context, r *store.Run) error {
 	return nil
 }
 
-func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, findings []*store.Finding) error {
+func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, finishingTouches []review.FinishingTouchRecipe, findings []*store.Finding) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.runs[runID]
@@ -408,6 +408,7 @@ func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.S
 		r.MergeRisk = nil
 	}
 	r.PreMergeChecks = clonePreMergeChecks(premergeChecks)
+	r.FinishingTouches = append([]review.FinishingTouchRecipe(nil), finishingTouches...)
 	r.CompletedAt = &now
 	for id, f := range m.findings {
 		if f.RunID == runID {
@@ -1477,7 +1478,7 @@ func NewDemoStore() *MemStore {
 		" \t}",
 		" \treturn &http.Client{",
 		" \t\tTransport: transport,",
-		"+\t\tTimeout:   30 * time.Second,",
+		"+\t\tTimeout:   30 * time.Second,   ",
 		" \t}",
 		" }",
 		"@@ -34,4 +38,5 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {",
@@ -1568,21 +1569,26 @@ func NewDemoStore() *MemStore {
 				{"id": "tests_updated", "kind": "tests_updated", "mode": "warning"},
 				{"id": "changelog", "kind": "changelog_docs", "mode": "off", "companionPaths": ["CHANGELOG*", "docs/*"]}
 			]
+		},
+		"finishingTouches": {
+			"enabled": true,
+			"recipes": ["format-cleanup", "import-cleanup", "test-scaffold", "changelog-entry"]
 		}
 	}`))
 	pr42RunID := store.ID("run_pr42_latest")
 	pr42Result := runDeterministicOnSnapshot(context.Background(), pr42Snap, string(pr42RunID), demoPolicy, ".diffotter.json")
 	pr42Cov := pr42Result.Coverage
 	m.runs[pr42RunID] = &store.Run{
-		ID:             pr42RunID,
-		SnapshotID:     pr42Snap.ID,
-		PolicyRevision: pr42Result.PolicyRevision,
-		PolicySource:   ".diffotter.json",
-		State:          pr42Result.State,
-		Verdict:        pr42Result.Verdict,
-		Coverage:       &pr42Cov,
-		MergeRisk:      pr42Result.MergeRisk,
-		PreMergeChecks: pr42Result.PreMergeChecks,
+		ID:               pr42RunID,
+		SnapshotID:       pr42Snap.ID,
+		PolicyRevision:   pr42Result.PolicyRevision,
+		PolicySource:     ".diffotter.json",
+		State:            pr42Result.State,
+		Verdict:          pr42Result.Verdict,
+		Coverage:         &pr42Cov,
+		MergeRisk:        pr42Result.MergeRisk,
+		PreMergeChecks:   pr42Result.PreMergeChecks,
+		FinishingTouches: pr42Result.FinishingTouches,
 		Usage: &store.RunUsage{
 			Basis:             "deterministic-local",
 			UsageKnown:        true,

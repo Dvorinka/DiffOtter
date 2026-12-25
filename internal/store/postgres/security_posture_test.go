@@ -78,7 +78,7 @@ func TestSecurityPostureRangeFilterEqualityAndRepositoryScope(t *testing.T) {
 		review.Coverage{FilesSeen: 5, FilesAnalyzed: 4, Skipped: []review.SkippedFile{{Path: "a.bin", Reason: "binary"}}},
 		nil,
 		[]review.UnanchoredFinding{{Category: "sarif:trivy:CVE-9", Tool: "trivy", Severity: review.SeverityError, Message: "unanchored", Reason: "path_not_in_diff"}},
-		nil, nil, nil,
+		nil, nil, nil, nil,
 		[]*store.Finding{
 			{Severity: review.SeverityError, Category: "sarif:trivy:CVE-2026-0001", Message: "dep issue", Evidence: anchorMod, Disposition: store.DispositionOpen},
 			{Severity: review.SeverityWarning, Category: "security", Message: "open issue", Evidence: anchor, Disposition: store.DispositionOpen},
@@ -90,7 +90,7 @@ func TestSecurityPostureRangeFilterEqualityAndRepositoryScope(t *testing.T) {
 
 	// RepoB run: incomplete, no coverage.
 	if err := s.CompleteRun(ctx, runB1.ID, review.StateIncomplete, review.VerdictUnknown,
-		review.Coverage{}, []string{"patch too large"}, nil, nil, nil, nil, nil); err != nil {
+		review.Coverage{}, []string{"patch too large"}, nil, nil, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

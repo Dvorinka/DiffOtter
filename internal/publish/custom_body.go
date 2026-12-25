@@ -405,7 +405,47 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.FinishingTouches {
 		b.WriteString("\n## Finishing touches\n")
-		b.WriteString("- No finishing-touch recipes available yet.\n")
+		if len(in.FinishingTouches) > 0 {
+			b.WriteString("Named, opt-in recipes derived from stored review facts. Human approval only; DiffOtter never applies, commits, or pushes them.\n")
+			listed := 0
+			for _, recipe := range in.FinishingTouches {
+				if listed >= 10 {
+					break
+				}
+				listed++
+				fmt.Fprintf(&b, "- **%s** [%s/%s]: %s\n", review.MDEscape(recipe.Title), review.MDEscape(recipe.Kind), review.MDEscape(recipe.Status), review.MDEscape(recipe.Summary))
+				if recipe.Status == review.FinishingTouchStatusSkipped && recipe.SkipReason != "" {
+					fmt.Fprintf(&b, "  - Skipped: %s\n", review.MDEscape(recipe.SkipReason))
+				}
+				if recipe.CustomInstructions != "" {
+					fmt.Fprintf(&b, "  - Custom instructions: %s\n", review.MDEscape(recipe.CustomInstructions))
+				}
+				for _, h := range recipe.PatchHunks {
+					if listed > 10 {
+						break
+					}
+					fmt.Fprintf(&b, "  - Patch for %s line %d:\n", review.MDCode(neutralizeComments(h.Path)), h.StartLine)
+					b.WriteString("    ```diff\n")
+					for _, line := range strings.Split(strings.TrimRight(h.Diff, "\n"), "\n") {
+						fmt.Fprintf(&b, "    %s\n", line)
+					}
+					b.WriteString("    ```\n")
+				}
+				if recipe.PromptText != "" {
+					fmt.Fprintf(&b, "  - Supervised prompt:\n")
+					b.WriteString("    ```text\n")
+					for _, line := range strings.Split(strings.TrimRight(recipe.PromptText, "\n"), "\n") {
+						fmt.Fprintf(&b, "    %s\n", review.MDEscape(line))
+					}
+					b.WriteString("    ```\n")
+				}
+			}
+			if len(in.FinishingTouches) > listed {
+				fmt.Fprintf(&b, "- ... and %d more recipe(s) not listed.\n", len(in.FinishingTouches)-listed)
+			}
+		} else {
+			b.WriteString("- No finishing-touch recipes configured for this run.\n")
+		}
 	}
 
 	marker := forge.PublishMarker(string(run.ID), snap.Head)

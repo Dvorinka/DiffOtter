@@ -2315,6 +2315,11 @@ components:
           description: Evaluated configured pre-merge checks with any durable ignore merged in. An ignored check keeps its status; it is never converted to pass.
           items:
             $ref: '#/components/schemas/PreMergeCheckResult'
+        finishingTouches:
+          type: array
+          description: Opt-in named finishing-touch recipe results (deterministic reviewable patches or supervised agent prompts). Human approval only; never applied automatically. Empty when the policy section is absent or disabled.
+          items:
+            $ref: '#/components/schemas/FinishingTouchRecipe'
         createdAt:
           type: string
           format: date-time
@@ -2879,6 +2884,62 @@ components:
         diff:
           type: string
           description: Single unified diff hunk inserting the suggested doc comment; human-applied only.
+
+    FinishingTouchPatchHunk:
+      type: object
+      description: One validated unified diff hunk emitted by a patch-kind finishing-touch recipe. Data only; DiffOtter never applies it.
+      required: [path, startLine, endLine, diff]
+      properties:
+        path:
+          type: string
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        diff:
+          type: string
+          description: Single unified diff hunk with ---/+++ headers; human-applied only.
+
+    FinishingTouchRecipe:
+      type: object
+      description: One named, opt-in finishing-touch recipe result. Deterministic, human-requested only, never executed or applied by DiffOtter.
+      required: [id, name, title, kind, status, summary]
+      properties:
+        id:
+          type: string
+          example: recipe_format-cleanup
+        name:
+          type: string
+          example: format-cleanup
+        title:
+          type: string
+          example: Format cleanup
+        kind:
+          type: string
+          enum: [patch, prompt]
+        status:
+          type: string
+          enum: [available, skipped]
+        summary:
+          type: string
+        instructions:
+          type: string
+        customInstructions:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+        patchHunks:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinishingTouchPatchHunk'
+        promptText:
+          type: string
+          description: Bounded supervised agent prompt for a human to review and run themselves.
+        skipReason:
+          type: string
+          description: Explicit reason the recipe produced no output, when status is skipped.
 
     RunPage:
       type: object
@@ -5058,6 +5119,11 @@ components:
         remediationBrief:
           type: string
           description: Prompt-injection-safe remediation brief (Markdown) rendered from only the accepted findings
+        finishingTouches:
+          type: array
+          description: Opt-in named finishing-touch recipe results stored on the run, validated and bounded. Human approval only; never applied automatically. Omitted when the run has none.
+          items:
+            $ref: '#/components/schemas/FinishingTouchRecipe'
         integrityDigest:
           type: string
           description: "SHA-256 hex digest over the canonical JSON payload, prefixed 'sha256:'"

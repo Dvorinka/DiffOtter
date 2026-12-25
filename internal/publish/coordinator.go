@@ -163,7 +163,7 @@ func (c *Coordinator) Publish(ctx context.Context, req Request) (result *store.P
 	if err != nil {
 		return nil, fmt.Errorf("list findings: %w", err)
 	}
-	body, comments := BuildReviewBody(ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: req.Output})
+	body, comments := BuildReviewBody(ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: req.Output, FinishingTouches: run.FinishingTouches})
 	candidate := &store.PublishIntent{
 		RunID:          run.ID,
 		SnapshotID:     snap.ID,

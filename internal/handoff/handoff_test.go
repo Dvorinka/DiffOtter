@@ -436,3 +436,114 @@ func TestTooManyFindings(t *testing.T) {
 		t.Fatal("expected error for too many findings")
 	}
 }
+
+func TestBuildIncludesFinishingTouches(t *testing.T) {
+	run := testRun()
+	run.FinishingTouches = []review.FinishingTouchRecipe{
+		{
+			ID:      "recipe_format-cleanup",
+			Name:    "format-cleanup",
+			Title:   "Format cleanup",
+			Kind:    review.FinishingTouchKindPatch,
+			Status:  review.FinishingTouchStatusAvailable,
+			Summary: "Trim trailing whitespace. Human approval only; never applied automatically.",
+			Files:   []string{"a.go"},
+			PatchHunks: []review.FinishingTouchPatchHunk{{
+				Path:      "a.go",
+				StartLine: 3,
+				EndLine:   3,
+				Diff:      "--- a/a.go\n+++ b/a.go\n@@ -2,2 +2,2 @@\n context\n-old  \n+old\n",
+			}},
+		},
+	}
+	b, err := Build(BuildInput{
+		Repository: testRepository(),
+		Snapshot:   testSnapshot(),
+		Run:        run,
+		Findings:   []*store.Finding{acceptedFinding("f1", "warning", "test", "a.go")},
+		Patch:      []byte("diff --git a/a.go b/a.go\n"),
+		Version:    "1.0.0",
+		Now:        time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(b.FinishingTouches) != 1 || b.FinishingTouches[0].Name != "format-cleanup" {
+		t.Fatalf("bundle finishing touches = %+v", b.FinishingTouches)
+	}
+
+	// Round-trip preserves the recipes and the digest covers them.
+	raw, err := Encode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if len(decoded.FinishingTouches) != 1 {
+		t.Fatalf("decoded finishing touches = %d", len(decoded.FinishingTouches))
+	}
+
+	// Tampering with the recipes breaks the digest.
+	var rawMap map[string]any
+	if err := json.Unmarshal(raw, &rawMap); err != nil {
+		t.Fatal(err)
+	}
+	rawMap["finishingTouches"] = []any{}
+	tampered, _ := json.Marshal(rawMap)
+	if _, err := Decode(tampered); err == nil {
+		t.Fatal("tampered bundle must fail digest verification")
+	}
+}
+
+func TestBuildWithoutFinishingTouchesUnchanged(t *testing.T) {
+	b, err := Build(BuildInput{
+		Repository: testRepository(),
+		Snapshot:   testSnapshot(),
+		Run:        testRun(),
+		Findings:   []*store.Finding{acceptedFinding("f1", "warning", "test", "a.go")},
+		Patch:      []byte("diff --git a/a.go b/a.go\n"),
+		Version:    "1.0.0",
+		Now:        time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(b.FinishingTouches) != 0 {
+		t.Fatalf("bundle finishing touches = %+v, want empty", b.FinishingTouches)
+	}
+	raw, err := Encode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "finishingTouches") {
+		t.Fatal("bundle without recipes must omit the finishingTouches field")
+	}
+}
+
+func TestBuildRefusesInvalidFinishingTouches(t *testing.T) {
+	run := testRun()
+	run.FinishingTouches = []review.FinishingTouchRecipe{
+		{
+			ID:      "recipe_bad",
+			Name:    "bad",
+			Title:   "Bad",
+			Kind:    "invalid-kind",
+			Status:  review.FinishingTouchStatusAvailable,
+			Summary: "invalid",
+		},
+	}
+	_, err := Build(BuildInput{
+		Repository: testRepository(),
+		Snapshot:   testSnapshot(),
+		Run:        run,
+		Findings:   []*store.Finding{acceptedFinding("f1", "warning", "test", "a.go")},
+		Patch:      []byte("diff --git a/a.go b/a.go\n"),
+		Version:    "1.0.0",
+		Now:        time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if err == nil {
+		t.Fatal("Build must refuse invalid finishing touches")
+	}
+}

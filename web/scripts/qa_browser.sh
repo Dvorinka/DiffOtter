@@ -541,6 +541,59 @@ fi
 check_no_overflow desk-prereview-desktop-dark
 $AB screenshot "$OUT_DIR/desk-prereview-desktop-dark.png"
 
+# Finishing-touch recipes panel (R30-15 deterministic demo seed)
+# The panel sits in the summary walkthrough tab, right after the pre-review panel.
+$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-summary\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="walkthrough-tab-summary"]' >/dev/null
+$AB wait '[data-testid="finishing-touches-panel"]' >/dev/null
+$AB wait 250 >/dev/null
+FT_PANEL_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (!panel) return false; const t = panel.textContent || ''; return t.includes('Finishing touches') && t.includes('Human approval only'); })()")"
+echo "finishing_touches_panel: $FT_PANEL_OK"
+if [[ "$FT_PANEL_OK" != "true" ]]; then
+  echo "FAIL: finishing touches panel with human-approval-only wording not rendered" >&2
+  exit 1
+fi
+FT_CARDS_OK="$($AB eval "(() => { const cards = document.querySelectorAll('li[data-testid^=\"finishing-touch-recipe_\"]'); if (cards.length < 2) return false; const kinds = new Set(); const statuses = new Set(); for (const c of cards) { const k = c.querySelector('[data-testid$=\"-kind\"]'); const s = c.querySelector('[data-testid$=\"-status\"]'); if (k) kinds.add(k.textContent); if (s) statuses.add(s.textContent); } return kinds.has('Patch') && kinds.has('Prompt') && statuses.has('Available'); })()")"
+echo "finishing_touches_cards: $FT_CARDS_OK"
+if [[ "$FT_CARDS_OK" != "true" ]]; then
+  echo "FAIL: finishing touch cards must include at least one available patch and one available prompt recipe" >&2
+  exit 1
+fi
+FT_PATCH_BODY_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"finishing-touch-recipe_format-cleanup-body\"]'); if (!el) return false; const t = el.textContent || ''; return t.includes('@@') && t.includes('--- a/') && t.includes('+++ b/'); })()")"
+echo "finishing_touches_patch_body: $FT_PATCH_BODY_OK"
+if [[ "$FT_PATCH_BODY_OK" != "true" ]]; then
+  echo "FAIL: patch recipe body must show a unified diff hunk" >&2
+  exit 1
+fi
+FT_PROMPT_BODY_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"finishing-touch-recipe_import-cleanup-body\"]'); if (!el) return false; return (el.textContent || '').length > 20; })()")"
+echo "finishing_touches_prompt_body: $FT_PROMPT_BODY_OK"
+if [[ "$FT_PROMPT_BODY_OK" != "true" ]]; then
+  echo "FAIL: prompt recipe body must show supervised prompt text" >&2
+  exit 1
+fi
+FT_COPY_OK="$($AB eval "(() => { const btn = document.querySelector('[data-testid=\"finishing-touch-recipe_format-cleanup-copy\"]'); return !!btn && (btn.getAttribute('aria-label') || '').includes('Copy'); })()")"
+echo "finishing_touches_copy_control: $FT_COPY_OK"
+if [[ "$FT_COPY_OK" != "true" ]]; then
+  echo "FAIL: copy control with accessible label missing on patch recipe" >&2
+  exit 1
+fi
+FT_DOWNLOAD_OK="$($AB eval "(() => { const btn = document.querySelector('[data-testid=\"finishing-touch-recipe_format-cleanup-download\"]'); return !!btn && (btn.getAttribute('aria-label') || '').includes('Download'); })()")"
+echo "finishing_touches_download_control: $FT_DOWNLOAD_OK"
+if [[ "$FT_DOWNLOAD_OK" != "true" ]]; then
+  echo "FAIL: download control with accessible label missing on patch recipe" >&2
+  exit 1
+fi
+FT_NO_APPLY_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (!panel) return false; const btns = [...panel.querySelectorAll('button')]; return !btns.some((b) => /apply/i.test(b.textContent || '') || /apply/i.test(b.getAttribute('aria-label') || '')); })()")"
+echo "finishing_touches_no_apply: $FT_NO_APPLY_OK"
+if [[ "$FT_NO_APPLY_OK" != "true" ]]; then
+  echo "FAIL: finishing touches panel must not contain any Apply control" >&2
+  exit 1
+fi
+check_no_overflow desk-finishing-touches-desktop-dark
+check_a11y desk
+$AB screenshot "$OUT_DIR/desk-finishing-touches-desktop-dark.png"
+
 # Change stack navigator and Explain Change (R30-12 deterministic demo seed)
 # Ensure the stack tab is open (the segmented control toggles, so click only when closed).
 $AB eval "(() => { const panel = document.querySelector('[data-testid=\"change-stack-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-stack\"]'); if (t) { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
@@ -609,6 +662,19 @@ $AB wait 250 >/dev/null
 check_no_overflow desk-changestack-mobile-light
 check_axe desk-changestack-mobile-light
 $AB screenshot "$OUT_DIR/desk-changestack-mobile-light.png"
+
+# Mobile 390px: finishing touches panel in the about sheet; no overflow, axe clean.
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-summary\"]'); if (t) t.click(); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="finishing-touches-panel"]' >/dev/null
+check_no_overflow desk-finishing-touches-mobile-light
+check_axe desk-finishing-touches-mobile-light
+$AB screenshot "$OUT_DIR/desk-finishing-touches-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow desk-finishing-touches-mobile-dark
+$AB screenshot "$OUT_DIR/desk-finishing-touches-mobile-dark.png"
+
 ensure_theme dark
 $AB set viewport 1440 900 >/dev/null
 $AB wait 250 >/dev/null

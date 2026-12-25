@@ -105,26 +105,28 @@ type AcceptedFinding struct {
 // deterministic: encoding/json emits struct fields in declaration order, and
 // all slices are sorted before encoding.
 type Bundle struct {
-	SchemaVersion int                `json:"schemaVersion"`
-	GeneratedAt   string             `json:"generatedAt"`
-	Repository    RepositoryIdentity `json:"repository"`
-	Snapshot      SnapshotIdentity   `json:"snapshot"`
-	Run           RunIdentity        `json:"run"`
-	Findings      []AcceptedFinding  `json:"findings"`
-	Remediation   string             `json:"remediationBrief"`
-	Digest        string             `json:"integrityDigest"`
+	SchemaVersion    int                           `json:"schemaVersion"`
+	GeneratedAt      string                        `json:"generatedAt"`
+	Repository       RepositoryIdentity            `json:"repository"`
+	Snapshot         SnapshotIdentity              `json:"snapshot"`
+	Run              RunIdentity                   `json:"run"`
+	Findings         []AcceptedFinding             `json:"findings"`
+	FinishingTouches []review.FinishingTouchRecipe `json:"finishingTouches,omitempty"`
+	Remediation      string                        `json:"remediationBrief"`
+	Digest           string                        `json:"integrityDigest"`
 }
 
 // payload is the canonical content covered by the integrity digest. The
 // digest field itself is excluded so the bundle can carry it.
 type payload struct {
-	SchemaVersion int                `json:"schemaVersion"`
-	GeneratedAt   string             `json:"generatedAt"`
-	Repository    RepositoryIdentity `json:"repository"`
-	Snapshot      SnapshotIdentity   `json:"snapshot"`
-	Run           RunIdentity        `json:"run"`
-	Findings      []AcceptedFinding  `json:"findings"`
-	Remediation   string             `json:"remediationBrief"`
+	SchemaVersion    int                           `json:"schemaVersion"`
+	GeneratedAt      string                        `json:"generatedAt"`
+	Repository       RepositoryIdentity            `json:"repository"`
+	Snapshot         SnapshotIdentity              `json:"snapshot"`
+	Run              RunIdentity                   `json:"run"`
+	Findings         []AcceptedFinding             `json:"findings"`
+	FinishingTouches []review.FinishingTouchRecipe `json:"finishingTouches,omitempty"`
+	Remediation      string                        `json:"remediationBrief"`
 }
 
 // BuildInput carries everything needed to assemble one bundle.
@@ -244,6 +246,9 @@ func Build(in BuildInput) (*Bundle, error) {
 	if in.Run.Coverage != nil {
 		briefResult.Coverage = *in.Run.Coverage
 	}
+	if len(in.Run.FinishingTouches) > 0 {
+		briefResult.FinishingTouches = append([]review.FinishingTouchRecipe(nil), in.Run.FinishingTouches...)
+	}
 	brief := review.RenderAgentPrompt(briefResult, in.Patch)
 
 	now := in.Now
@@ -253,6 +258,17 @@ func Build(in BuildInput) (*Bundle, error) {
 	mode := string(in.Snapshot.Mode)
 	if mode == "" {
 		mode = string(snapshot.ModeBase)
+	}
+
+	// Validate and bound any stored finishing-touch recipes before they are
+	// bundled. Recipes are additive: when the run has none, the field is
+	// omitted and the bundle is byte-identical to the previous schema.
+	var finishingTouches []review.FinishingTouchRecipe
+	if len(in.Run.FinishingTouches) > 0 {
+		if err := review.ValidateFinishingTouches(in.Run.FinishingTouches); err != nil {
+			return nil, fmt.Errorf("%w: finishing touches: %v", ErrInvalidBundle, err)
+		}
+		finishingTouches = append([]review.FinishingTouchRecipe(nil), in.Run.FinishingTouches...)
 	}
 
 	b := &Bundle{
@@ -280,8 +296,9 @@ func Build(in BuildInput) (*Bundle, error) {
 			State:          string(in.Run.State),
 			Verdict:        string(in.Run.Verdict),
 		},
-		Findings:    findings,
-		Remediation: brief,
+		Findings:         findings,
+		FinishingTouches: finishingTouches,
+		Remediation:      brief,
 	}
 	digest, err := computeDigest(b)
 	if err != nil {
@@ -339,6 +356,11 @@ func Decode(raw []byte) (*Bundle, error) {
 	if strings.TrimSpace(b.Repository.FullName) == "" {
 		return nil, fmt.Errorf("%w: missing repository.fullName", ErrInvalidBundle)
 	}
+	if len(b.FinishingTouches) > 0 {
+		if err := review.ValidateFinishingTouches(b.FinishingTouches); err != nil {
+			return nil, fmt.Errorf("%w: finishing touches: %v", ErrInvalidBundle, err)
+		}
+	}
 	expected, err := computeDigest(&b)
 	if err != nil {
 		return nil, err
@@ -392,13 +414,14 @@ func Verify(b *Bundle, currentHead, currentRepoFullName string) VerifyResult {
 // computeDigest returns the hex SHA-256 over the canonical payload encoding.
 func computeDigest(b *Bundle) (string, error) {
 	p := payload{
-		SchemaVersion: b.SchemaVersion,
-		GeneratedAt:   b.GeneratedAt,
-		Repository:    b.Repository,
-		Snapshot:      b.Snapshot,
-		Run:           b.Run,
-		Findings:      b.Findings,
-		Remediation:   b.Remediation,
+		SchemaVersion:    b.SchemaVersion,
+		GeneratedAt:      b.GeneratedAt,
+		Repository:       b.Repository,
+		Snapshot:         b.Snapshot,
+		Run:              b.Run,
+		Findings:         b.Findings,
+		FinishingTouches: b.FinishingTouches,
+		Remediation:      b.Remediation,
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {

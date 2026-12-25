@@ -283,12 +283,17 @@ type Run struct {
 	MergeRisk *review.MergeRisk `json:"mergeRisk,omitempty"`
 	// PreMergeChecks carries the evaluated configured pre-merge checks with
 	// any durable ignore information merged in.
-	PreMergeChecks  []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
-	Usage           *RunUsage             `json:"usage,omitempty"`
-	CreatedAt       time.Time             `json:"createdAt"`
-	CompletedAt     *time.Time            `json:"completedAt,omitempty"`
-	FindingsCount   int                   `json:"findingsCount"`
-	SuppressedCount int                   `json:"suppressedCount"`
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	// FinishingTouches carries the opt-in named finishing-touch recipe
+	// results (deterministic reviewable patches or supervised agent prompts).
+	// Empty when the policy section is absent or disabled; recipes are data
+	// for human approval only and are never applied automatically.
+	FinishingTouches []review.FinishingTouchRecipe `json:"finishingTouches,omitempty"`
+	Usage            *RunUsage                     `json:"usage,omitempty"`
+	CreatedAt        time.Time                     `json:"createdAt"`
+	CompletedAt      *time.Time                    `json:"completedAt,omitempty"`
+	FindingsCount    int                           `json:"findingsCount"`
+	SuppressedCount  int                           `json:"suppressedCount"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are

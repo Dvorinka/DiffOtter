@@ -34,16 +34,17 @@ const (
 // Policy is the repository policy file. Only review policy keys are accepted;
 // execution settings and secrets stay operator-owned.
 type Policy struct {
-	SchemaVersion  int                   `json:"schemaVersion"`
-	Profile        string                `json:"profile,omitempty"`
-	FailOn         string                `json:"failOn,omitempty"`
-	MinSeverity    string                `json:"minSeverity,omitempty"`
-	Suppressions   []Suppression         `json:"suppressions,omitempty"`
-	Context        *ContextPolicy        `json:"context,omitempty"`
-	Suggestions    *SuggestionsPolicy    `json:"suggestions,omitempty"`
-	Docstrings     *DocstringsPolicy     `json:"docstrings,omitempty"`
-	Output         *OutputPolicy         `json:"output,omitempty"`
-	PreMergeChecks *PreMergeChecksPolicy `json:"preMergeChecks,omitempty"`
+	SchemaVersion    int                     `json:"schemaVersion"`
+	Profile          string                  `json:"profile,omitempty"`
+	FailOn           string                  `json:"failOn,omitempty"`
+	MinSeverity      string                  `json:"minSeverity,omitempty"`
+	Suppressions     []Suppression           `json:"suppressions,omitempty"`
+	Context          *ContextPolicy          `json:"context,omitempty"`
+	Suggestions      *SuggestionsPolicy      `json:"suggestions,omitempty"`
+	Docstrings       *DocstringsPolicy       `json:"docstrings,omitempty"`
+	Output           *OutputPolicy           `json:"output,omitempty"`
+	PreMergeChecks   *PreMergeChecksPolicy   `json:"preMergeChecks,omitempty"`
+	FinishingTouches *FinishingTouchesPolicy `json:"finishingTouches,omitempty"`
 }
 
 // DocstringsPolicy opts into deterministic Go docstring suggestions for
@@ -214,6 +215,15 @@ func (p *Policy) Validate() error {
 			}
 		}
 	}
+	if p.FinishingTouches != nil {
+		if err := p.FinishingTouches.Validate(); err != nil {
+			if ve, ok := err.(*ValidationError); ok {
+				problems = append(problems, ve.Problems...)
+			} else {
+				add("%v", err)
+			}
+		}
+	}
 	if len(problems) > 0 {
 		return &ValidationError{Problems: problems}
 	}
@@ -345,7 +355,7 @@ func Parse(data []byte) (*Policy, error) {
 		}
 		if strings.Contains(err.Error(), "unknown field") {
 			return nil, &ValidationError{Problems: []string{
-				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled, docstrings with enabled, output with sections/tone/language/formattingNotes/prMessageTemplate/inlineCommentTemplate/pathInstructions, preMergeChecks with checks)",
+				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled, docstrings with enabled, output with sections/tone/language/formattingNotes/prMessageTemplate/inlineCommentTemplate/pathInstructions, preMergeChecks with checks, finishingTouches with enabled/recipes/instructions)",
 			}}
 		}
 		return nil, &ValidationError{Problems: []string{"malformed policy JSON: " + err.Error()}}

@@ -39,6 +39,10 @@ type ReviewBodyInput struct {
 	// Output optionally customizes sections, templates, tone notes and path
 	// instructions. Nil preserves the default published body byte-for-byte.
 	Output *policy.OutputPolicy
+	// FinishingTouches optionally carries the computed finishing-touch recipe
+	// results to render in the custom body. Nil preserves the placeholder
+	// message when the section is enabled but no recipes are configured.
+	FinishingTouches []review.FinishingTouchRecipe
 }
 
 // BuildReviewBody renders the deterministic PR review body shared by the

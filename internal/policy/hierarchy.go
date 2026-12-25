@@ -121,6 +121,11 @@ func ResolveHierarchy(layers ...PolicyLayer) PolicyExplanation {
 			// highest-precedence layer that sets it wins.
 			effective.PreMergeChecks = layer.Policy.PreMergeChecks
 		}
+		if layer.Policy.FinishingTouches != nil {
+			// Finishing-touch recipes are a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.FinishingTouches = layer.Policy.FinishingTouches
+		}
 		for _, s := range layer.Policy.Suppressions {
 			k := key{cat: s.Category, path: s.Path}
 			if _, exists := suppMap[k]; !exists {

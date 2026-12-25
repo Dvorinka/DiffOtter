@@ -18,6 +18,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/prereview"
+	"github.com/Dvorinka/DiffOtter/internal/recipes"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
@@ -197,6 +198,19 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 		RepoRoot:          snap.RepoRoot,
 	})
 	r.ChangeStack = &stack
+	if opts.Policy != nil && opts.Policy.FinishingTouches != nil && opts.Policy.FinishingTouches.Enabled {
+		r.FinishingTouches = recipes.Generate(recipes.Input{
+			Parsed:            patch.Parse(snap.Patch),
+			Findings:          r.Findings,
+			Docstrings:        r.Docstrings,
+			Complete:          snap.Complete && r.State == review.StateCompleted,
+			IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), r.IncompleteReasons...),
+			HeadSHA:           snap.Head,
+			BaseSHA:           snap.Base,
+			PRTitle:           opts.PRTitle,
+			Policy:            opts.Policy.FinishingTouches,
+		})
+	}
 	return r
 }
 

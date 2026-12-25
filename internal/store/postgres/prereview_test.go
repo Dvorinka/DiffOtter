@@ -62,7 +62,7 @@ func TestPreReviewPersistence(t *testing.T) {
 		{ID: "tests", Title: "Tests updated", Kind: "tests_updated", Mode: "error", Status: "error", Detail: "no tests"},
 	}
 	if err := s.CompleteRun(ctx, run.ID, review.StateCompleted, review.VerdictClean,
-		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, nil, risk, checks, nil); err != nil {
+		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, nil, risk, checks, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.GetRun(ctx, run.ID)

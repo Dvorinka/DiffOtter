@@ -947,6 +947,7 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		out.MergeRisk = &risk
 	}
 	out.PreMergeChecks = toAPIPreMergeChecks(ctx, st, run)
+	out.FinishingTouches = append([]review.FinishingTouchRecipe(nil), run.FinishingTouches...)
 	if run.Usage != nil {
 		out.Usage = &RunUsage{
 			Provider:          run.Usage.Provider,

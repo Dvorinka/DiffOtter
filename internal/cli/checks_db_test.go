@@ -54,7 +54,7 @@ func TestChecksRerunAndIgnoreEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := pgStore.CompleteRun(ctx, run.ID, review.StateCompleted, review.VerdictClean,
-		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, nil, nil, nil, nil); err != nil {
+		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, nil, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

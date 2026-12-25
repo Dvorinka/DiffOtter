@@ -56,7 +56,7 @@ func seedPreReviewRun(t *testing.T) *MemStore {
 	}
 	risk := &review.MergeRisk{Level: 3, LevelName: "Moderate", Score: 5, Reasons: []string{"code changed without tests"}}
 	if err := ms.CompleteRun(ctx, "run1", review.StateCompleted, review.VerdictClean,
-		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, nil, risk, checks, nil); err != nil {
+		review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, nil, risk, checks, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return ms

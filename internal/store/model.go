@@ -279,9 +279,15 @@ type Run struct {
 	MergeRisk *review.MergeRisk `json:"mergeRisk,omitempty"`
 	// PreMergeChecks carries the evaluated configured pre-merge checks.
 	PreMergeChecks []review.PreMergeCheckResult `json:"preMergeChecks,omitempty"`
-	Usage          *RunUsage                    `json:"usage,omitempty"`
-	CreatedAt      time.Time                    `json:"createdAt"`
-	CompletedAt    *time.Time                   `json:"completedAt,omitempty"`
+	// FinishingTouches carries the opt-in named finishing-touch recipe
+	// results (deterministic reviewable patches or supervised agent prompts).
+	// Empty for runs stored before migration 0025 or when the policy section
+	// is absent or disabled; recipes are data for human approval only and are
+	// never applied automatically.
+	FinishingTouches []review.FinishingTouchRecipe `json:"finishingTouches,omitempty"`
+	Usage            *RunUsage                     `json:"usage,omitempty"`
+	CreatedAt        time.Time                     `json:"createdAt"`
+	CompletedAt      *time.Time                    `json:"completedAt,omitempty"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are
@@ -688,8 +694,9 @@ type Store interface {
 	// pending with its coverage and incomplete reasons. Re-executing a
 	// pending run replaces findings instead of duplicating them. MergeRisk
 	// and PreMergeChecks persist the additive deterministic pre-review
-	// results computed by the engine.
-	CompleteRun(ctx Context, runID ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, findings []*Finding) error
+	// results computed by the engine. FinishingTouches persists the opt-in
+	// named finishing-touch recipe results computed by the engine.
+	CompleteRun(ctx Context, runID ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, finishingTouches []review.FinishingTouchRecipe, findings []*Finding) error
 	UpdateRunUsage(ctx Context, runID ID, usage *RunUsage) error
 	// UpdateRunPreReview persists recomputed deterministic merge-risk and
 	// pre-merge check results for an existing run (safe rerun). It never

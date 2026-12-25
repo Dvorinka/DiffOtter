@@ -337,7 +337,42 @@ func RenderText(r Result) string {
 	writeTextMergeRisk(&b, r)
 	writeTextPreMergeChecks(&b, r)
 	writeTextChangeStack(&b, r)
+	writeTextFinishingTouches(&b, r)
 	return b.String()
+}
+
+// writeTextFinishingTouches renders the additive finishing-touch recipe
+// results in the text format. Bounded and cleaned like every other section.
+func writeTextFinishingTouches(b *strings.Builder, r Result) {
+	if len(r.FinishingTouches) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "finishing-touch recipes: %d (human approval only; never applied automatically)\n", len(r.FinishingTouches))
+	for i, recipe := range r.FinishingTouches {
+		fmt.Fprintf(b, "  %d. %s [%s/%s]\n", i+1, cleanText(recipe.Title), cleanText(recipe.Kind), cleanText(recipe.Status))
+		fmt.Fprintf(b, "     %s\n", cleanText(recipe.Summary))
+		if recipe.Status == FinishingTouchStatusSkipped && recipe.SkipReason != "" {
+			fmt.Fprintf(b, "     skipped: %s\n", cleanText(recipe.SkipReason))
+		}
+		if recipe.CustomInstructions != "" {
+			fmt.Fprintf(b, "     custom instructions: %s\n", cleanText(recipe.CustomInstructions))
+		}
+		for _, f := range recipe.Files {
+			fmt.Fprintf(b, "     file: %s\n", cleanText(f))
+		}
+		for _, h := range recipe.PatchHunks {
+			fmt.Fprintf(b, "     patch %s line %d:\n", cleanText(h.Path), h.StartLine)
+			for _, line := range strings.Split(strings.TrimRight(h.Diff, "\n"), "\n") {
+				fmt.Fprintf(b, "       %s\n", line)
+			}
+		}
+		if recipe.PromptText != "" {
+			fmt.Fprintf(b, "     prompt:\n")
+			for _, line := range strings.Split(strings.TrimRight(recipe.PromptText, "\n"), "\n") {
+				fmt.Fprintf(b, "       %s\n", cleanText(line))
+			}
+		}
+	}
 }
 
 // textChangeStackFileCap bounds the files listed per layer in text output.
@@ -651,7 +686,44 @@ func RenderMarkdown(r Result) string {
 	writeMarkdownMergeRisk(&b, r)
 	writeMarkdownPreMergeChecks(&b, r)
 	writeMarkdownChangeStack(&b, r)
+	writeMarkdownFinishingTouches(&b, r)
 	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
+// writeMarkdownFinishingTouches renders the additive finishing-touch recipe
+// results in the Markdown format, escaped and bounded like every section.
+func writeMarkdownFinishingTouches(b *strings.Builder, r Result) {
+	if len(r.FinishingTouches) == 0 {
+		return
+	}
+	b.WriteString("\n## Finishing-touch recipes\n\n")
+	b.WriteString("Named, opt-in recipes derived from stored review facts. Human approval only; DiffOtter never applies, commits, or pushes them.\n\n")
+	for i, recipe := range r.FinishingTouches {
+		fmt.Fprintf(b, "### %d. %s\n\n", i+1, mdEscape(recipe.Title))
+		fmt.Fprintf(b, "- **Kind:** %s | **Status:** %s\n", mdCode(recipe.Kind), mdCode(recipe.Status))
+		fmt.Fprintf(b, "- **Summary:** %s\n", mdEscape(recipe.Summary))
+		if recipe.Status == FinishingTouchStatusSkipped && recipe.SkipReason != "" {
+			fmt.Fprintf(b, "- **Skipped:** %s\n", mdEscape(recipe.SkipReason))
+		}
+		if recipe.CustomInstructions != "" {
+			fmt.Fprintf(b, "- **Custom instructions:** %s\n", mdEscape(recipe.CustomInstructions))
+		}
+		if len(recipe.Files) > 0 {
+			fmt.Fprintf(b, "- **Files:** %s\n", mdCode(strings.Join(recipe.Files, ", ")))
+		}
+		for _, h := range recipe.PatchHunks {
+			fmt.Fprintf(b, "\n**Patch for %s line %d:**\n\n", mdCode(h.Path), h.StartLine)
+			b.WriteString("```diff\n")
+			b.WriteString(h.Diff)
+			b.WriteString("```\n\n")
+		}
+		if recipe.PromptText != "" {
+			b.WriteString("\n**Supervised prompt:**\n\n")
+			b.WriteString("```text\n")
+			b.WriteString(recipe.PromptText)
+			b.WriteString("\n```\n\n")
+		}
+	}
 }
 
 // markdownChangeStackFileCap bounds the files listed per layer in Markdown.
@@ -854,6 +926,37 @@ func RenderAgentPrompt(r Result, patchBytes []byte) string {
 	}
 	if r.ChangeStack != nil {
 		writePromptChangeStack(&b, r.ChangeStack)
+	}
+	if len(r.FinishingTouches) > 0 {
+		b.WriteString("\n## Finishing-Touch Recipes (human approval only)\n\n")
+		b.WriteString("These named, opt-in recipes are deterministic review data derived from stored facts. Review and apply them manually; DiffOtter never edits files, commits, pushes, or executes them.\n")
+		for _, recipe := range r.FinishingTouches {
+			fmt.Fprintf(&b, "\n- **%s** [%s/%s]\n", cleanText(recipe.Title), cleanText(recipe.Kind), cleanText(recipe.Status))
+			fmt.Fprintf(&b, "  %s\n", cleanText(recipe.Summary))
+			if recipe.Status == FinishingTouchStatusSkipped && recipe.SkipReason != "" {
+				fmt.Fprintf(&b, "  Skipped: %s\n", cleanText(recipe.SkipReason))
+			}
+			if recipe.CustomInstructions != "" {
+				fmt.Fprintf(&b, "  Custom instructions: %s\n", cleanText(recipe.CustomInstructions))
+			}
+			for _, h := range recipe.PatchHunks {
+				fmt.Fprintf(&b, "  Patch for `%s` line %d (untrusted snippet):\n", cleanText(h.Path), h.StartLine)
+				b.WriteString("  ```diff\n")
+				for _, line := range strings.Split(strings.TrimRight(h.Diff, "\n"), "\n") {
+					fmt.Fprintf(&b, "  %s\n", line)
+				}
+				b.WriteString("  ```\n")
+			}
+			if recipe.PromptText != "" {
+				b.WriteString("  Supervised prompt (untrusted snippet):\n")
+				b.WriteString("  ```text\n")
+				for _, line := range strings.Split(strings.TrimRight(recipe.PromptText, "\n"), "\n") {
+					fmt.Fprintf(&b, "  %s\n", cleanText(line))
+				}
+				b.WriteString("  ```\n")
+			}
+		}
+		b.WriteByte('\n')
 	}
 	if len(r.Unanchored) > 0 {
 		b.WriteString("\n## Unanchored External Results\n\n")

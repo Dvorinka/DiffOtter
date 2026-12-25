@@ -779,7 +779,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 	if fetchErr != nil {
 		if errors.Is(fetchErr, forge.ErrPatchUnavailable) || errors.Is(fetchErr, forge.ErrPatchTooLarge) {
 			if run.State == review.StatePending {
-				if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil); err != nil {
+				if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil, nil); err != nil {
 					return reviewOutcome{}, fmt.Errorf("complete run incomplete: %w", err)
 				}
 			}
@@ -790,7 +790,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			}, nil
 		}
 		if attempt >= workerMaxAttempts && run.State == review.StatePending {
-			if err := w.store.CompleteRun(ctx, run.ID, review.StateFailed, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil); err != nil {
+			if err := w.store.CompleteRun(ctx, run.ID, review.StateFailed, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil, nil); err != nil {
 				return reviewOutcome{}, fmt.Errorf("complete run failed: %w", err)
 			}
 		}
@@ -1430,7 +1430,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			SuppressionReason: sf.Reason,
 		})
 	}
-	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, findings); err != nil {
+	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
 		return "", false, fmt.Errorf("complete run: %w", err)
 	}
 	if result.Usage != nil && w.provider != nil {
