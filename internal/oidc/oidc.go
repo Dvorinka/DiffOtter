@@ -45,7 +45,7 @@ type Config struct {
 	Issuer        string
 	ClientID      string
 	ClientSecret  string
-	RedirectURL   string // optional; derived from the login request when empty
+	RedirectURL   string // required absolute public callback URL; never derived from request headers
 	SessionTTL    time.Duration
 	SessionSecret []byte // HMAC key for session cookie signing
 }
@@ -57,6 +57,9 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.ClientID) == "" {
 		return errors.New("oidc: client ID is required")
+	}
+	if strings.TrimSpace(c.RedirectURL) == "" {
+		return errors.New("oidc: redirect URL is required")
 	}
 	if c.SessionTTL <= 0 {
 		c.SessionTTL = DefaultSessionTTL
@@ -74,12 +77,13 @@ type Claims struct {
 }
 
 // Provider wraps a discovered OIDC provider with the oauth2 client config.
+// All fields are read-only after NewProvider, so concurrent logins and
+// callbacks cannot race on the redirect URL or exchange settings.
 type Provider struct {
-	provider    *oidc.Provider
-	oauth2Cfg   *oauth2.Config
-	verifier    *oidc.IDTokenVerifier
-	cfg         Config
-	redirectURL string
+	provider  *oidc.Provider
+	oauth2Cfg *oauth2.Config
+	verifier  *oidc.IDTokenVerifier
+	cfg       Config
 }
 
 // NewProvider discovers the issuer and builds the OIDC client. The issuer
@@ -103,20 +107,11 @@ func NewProvider(ctx context.Context, cfg Config) (*Provider, error) {
 	}
 	verifier := provider.Verifier(&oidc.Config{ClientID: cfg.ClientID})
 	return &Provider{
-		provider:    provider,
-		oauth2Cfg:   oauth2Cfg,
-		verifier:    verifier,
-		cfg:         cfg,
-		redirectURL: redirectURL,
+		provider:  provider,
+		oauth2Cfg: oauth2Cfg,
+		verifier:  verifier,
+		cfg:       cfg,
 	}, nil
-}
-
-// SetRedirectURL sets the redirect URL used for the authorization request
-// and token exchange. When the configured redirect URL is empty, the caller
-// derives it from the incoming request and sets it here before LoginURL.
-func (p *Provider) SetRedirectURL(url string) {
-	p.oauth2Cfg.RedirectURL = url
-	p.redirectURL = url
 }
 
 // LoginURL builds the authorization redirect URL with the given state,

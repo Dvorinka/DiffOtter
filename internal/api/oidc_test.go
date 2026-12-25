@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -172,7 +173,13 @@ func signTestJWT(header, claims map[string]any, key *rsa.PrivateKey) (string, er
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
+// oidcTestServers maps each test OIDC Server to the httptest server whose URL
+// was used as the explicit redirect URL before the provider was constructed.
+var oidcTestServers sync.Map
+
 // newTestOIDCServer builds an API server with OIDC enabled over a MemStore.
+// The callback redirect URL is fixed to the loopback test server before the
+// provider is constructed, matching production's immutable explicit config.
 func newTestOIDCServer(t *testing.T, issuer *testOIDCIssuer, setup func(m *MemStore)) (*Server, *MemStore) {
 	t.Helper()
 	m := NewMemStore()
@@ -181,9 +188,13 @@ func newTestOIDCServer(t *testing.T, issuer *testOIDCIssuer, setup func(m *MemSt
 	}
 	sessionSecret := make([]byte, 32)
 	rand.Read(sessionSecret)
+	mux := http.NewServeMux()
+	httpServer := httptest.NewUnstartedServer(mux)
+	redirectURL := "http://" + httpServer.Listener.Addr().String() + "/v1/auth/oidc/callback"
 	provider, err := diffotteroidc.NewProvider(context.Background(), diffotteroidc.Config{
 		Issuer:        issuer.issuerURL,
 		ClientID:      "diffotter-test-client",
+		RedirectURL:   redirectURL,
 		SessionTTL:    time.Hour,
 		SessionSecret: sessionSecret,
 	})
@@ -195,8 +206,12 @@ func newTestOIDCServer(t *testing.T, issuer *testOIDCIssuer, setup func(m *MemSt
 	s := New(m,
 		WithTeamMode(true),
 		WithAPIToken("operator-token"),
-		WithOIDC(provider, sessions, states, ""),
+		WithOIDC(provider, sessions, states),
 	)
+	s.Mux(mux)
+	httpServer.Start()
+	t.Cleanup(httpServer.Close)
+	oidcTestServers.Store(s, httpServer)
 	return s, m
 }
 
@@ -204,10 +219,7 @@ func newTestOIDCServer(t *testing.T, issuer *testOIDCIssuer, setup func(m *MemSt
 // It returns nil cookies on failure along with the callback status code.
 func loginFlow(t *testing.T, s *Server, issuer *testOIDCIssuer) (session, csrf *http.Cookie, callbackStatus int) {
 	t.Helper()
-	mux := http.NewServeMux()
-	s.Mux(mux)
-	server := httptest.NewServer(mux)
-	defer server.Close()
+	server := newTestServerWithMux(t, s)
 	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 
 	// Step 1: login redirect. Follow it to the test issuer's /auth endpoint
@@ -249,9 +261,13 @@ func loginFlow(t *testing.T, s *Server, issuer *testOIDCIssuer) (session, csrf *
 	return session, csrf, callbackStatus
 }
 
-// newTestServerWithMux builds an httptest server for direct requests.
+// newTestServerWithMux returns the OIDC test server bound to the provider's
+// explicit redirect URL when one exists, otherwise builds an httptest server.
 func newTestServerWithMux(t *testing.T, s *Server) *httptest.Server {
 	t.Helper()
+	if existing, ok := oidcTestServers.Load(s); ok {
+		return existing.(*httptest.Server)
+	}
 	mux := http.NewServeMux()
 	s.Mux(mux)
 	server := httptest.NewServer(mux)
@@ -618,6 +634,55 @@ func TestOIDCMetaExposesLoginURL(t *testing.T) {
 	}
 	if meta.OIDCLoginURL != "/v1/auth/oidc/login" {
 		t.Errorf("oidcLoginUrl = %q", meta.OIDCLoginURL)
+	}
+}
+
+func TestOIDCLoginUsesConfiguredRedirectURLNotHostHeader(t *testing.T) {
+	issuer := newTestOIDCIssuer(t)
+	s, _ := newTestOIDCServer(t, issuer, nil)
+	server := newTestServerWithMux(t, s)
+	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/auth/oidc/login", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "attacker.example"
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("login status = %d, want 302", resp.StatusCode)
+	}
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("parse location: %v", err)
+	}
+	got := loc.Query().Get("redirect_uri")
+	want := "http://" + server.Listener.Addr().String() + "/v1/auth/oidc/callback"
+	if got != want {
+		t.Fatalf("redirect_uri = %q, want configured %q", got, want)
+	}
+	if strings.Contains(got, "attacker.example") {
+		t.Fatalf("redirect_uri derived from Host header: %q", got)
+	}
+}
+
+func TestMetaAuthRequiredInTeamModeWithoutAPIToken(t *testing.T) {
+	s := New(NewMemStore(), WithTeamMode(true))
+	server := newTestServerWithMux(t, s)
+	resp, err := http.Get(server.URL + "/v1/meta")
+	if err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var meta ServerMeta
+	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil {
+		t.Fatal(err)
+	}
+	if !meta.AuthRequired {
+		t.Fatal("authRequired = false in team mode")
 	}
 }
 

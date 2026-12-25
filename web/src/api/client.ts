@@ -234,10 +234,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  // When authenticating via session cookie (no bearer token stored), unsafe
-  // methods need the double-submit CSRF token.
+  // Attach the double-submit CSRF token whenever the cookie is present on an
+  // unsafe method. The server may fall back to session authentication even
+  // when a stale bearer token is still stored (for example after revocation).
   const method = (init?.method ?? "GET").toUpperCase();
-  if (!getStoredToken() && !CSRF_SAFE_METHODS.has(method) && !headers.has("X-CSRF-Token")) {
+  if (!CSRF_SAFE_METHODS.has(method) && !headers.has("X-CSRF-Token")) {
     const csrf = readCSRFCookie();
     if (csrf) {
       headers.set("X-CSRF-Token", csrf);
@@ -269,6 +270,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       instance: path,
     });
   }
+  if (resp.status === 204) {
+    return undefined as T;
+  }
   return (await resp.json()) as T;
 }
 
@@ -286,6 +290,7 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 export const api = {
   meta: () => request<ServerMeta>("/v1/meta"),
   me: () => request<MeResponse>("/v1/me"),
+  oidcLogout: () => request<void>("/v1/auth/oidc/logout", { method: "POST" }),
   listInstallations: (workspace?: string) =>
     request<InstallationList>(withQuery("/v1/installations", { workspace })),
   listRepositories: (workspace?: string) =>

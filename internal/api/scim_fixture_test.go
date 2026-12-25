@@ -78,7 +78,7 @@ func newSCIMFixture(t *testing.T) *scimFixture {
 		WithAPIToken(fixture.operatorToken),
 		WithSCIMToken(fixture.scimToken),
 		WithTeamMode(true),
-		WithOIDC(nil, fixture.sessions, nil, ""),
+		WithOIDC(nil, fixture.sessions, nil),
 		WithMeta(ServerMeta{Workspace: "ws1"}),
 	)
 	mux := http.NewServeMux()

@@ -12,11 +12,12 @@ func TestConfigValidate(t *testing.T) {
 		cfg     Config
 		wantErr bool
 	}{
-		{"valid", Config{Issuer: "https://issuer.example.com", ClientID: "client", SessionSecret: make([]byte, 32)}, false},
-		{"missing issuer", Config{ClientID: "client", SessionSecret: make([]byte, 32)}, true},
-		{"missing client ID", Config{Issuer: "https://issuer.example.com", SessionSecret: make([]byte, 32)}, true},
-		{"short secret", Config{Issuer: "https://issuer.example.com", ClientID: "client", SessionSecret: make([]byte, 16)}, true},
-		{"default TTL", Config{Issuer: "https://issuer.example.com", ClientID: "client", SessionSecret: make([]byte, 32)}, false},
+		{"valid", Config{Issuer: "https://issuer.example.com", ClientID: "client", RedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback", SessionSecret: make([]byte, 32)}, false},
+		{"missing issuer", Config{ClientID: "client", RedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback", SessionSecret: make([]byte, 32)}, true},
+		{"missing client ID", Config{Issuer: "https://issuer.example.com", RedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback", SessionSecret: make([]byte, 32)}, true},
+		{"missing redirect URL", Config{Issuer: "https://issuer.example.com", ClientID: "client", SessionSecret: make([]byte, 32)}, true},
+		{"short secret", Config{Issuer: "https://issuer.example.com", ClientID: "client", RedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback", SessionSecret: make([]byte, 16)}, true},
+		{"default TTL", Config{Issuer: "https://issuer.example.com", ClientID: "client", RedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback", SessionSecret: make([]byte, 32)}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

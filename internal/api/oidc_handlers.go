@@ -39,11 +39,6 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	verifier := oauth2.GenerateVerifier()
 	challenge := oauth2.S256ChallengeFromVerifier(verifier)
 	s.oidcStates.Save(state, nonce, verifier)
-
-	// Derive the redirect URL from the request when not explicitly configured.
-	if s.oidcRedirectURL == "" {
-		s.oidcProvider.SetRedirectURL(deriveRedirectURL(r))
-	}
 	http.Redirect(w, r, s.oidcProvider.LoginURL(state, nonce, challenge), http.StatusFound)
 }
 
@@ -147,20 +142,6 @@ func (s *Server) handleOIDCLogout(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, s.oidcSessions.ClearCSRFCookie())
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// deriveRedirectURL builds the callback URL from the incoming request when
-// the operator has not configured an explicit redirect URL.
-func deriveRedirectURL(r *http.Request) string {
-	scheme := "https"
-	if r.TLS == nil {
-		scheme = "http"
-	}
-	host := r.Host
-	if host == "" {
-		host = "localhost"
-	}
-	return scheme + "://" + host + "/v1/auth/oidc/callback"
 }
 
 // authenticateSession resolves the session cookie to a caller, checking

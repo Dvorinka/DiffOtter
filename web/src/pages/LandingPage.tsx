@@ -28,6 +28,7 @@ export interface LandingPageProps {
   authError: string;
   busy: boolean;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  oidcLoginUrl?: string;
 }
 
 type PreviewStep = "inbox" | "desk" | "proof";
@@ -189,6 +190,7 @@ export function LandingPage({
   authError,
   busy,
   onSubmit,
+  oidcLoginUrl,
 }: LandingPageProps): React.ReactElement {
   const [step, setStep] = useState<PreviewStep>("inbox");
   const [showToken, setShowToken] = useState(false);
@@ -346,6 +348,27 @@ export function LandingPage({
               {busy ? null : <ArrowRight className="size-4" aria-hidden="true" />}
             </Button>
           </form>
+
+          {oidcLoginUrl ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+                <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                or
+                <span className="h-px flex-1 bg-line" aria-hidden="true" />
+              </div>
+              <a
+                href={oidcLoginUrl}
+                data-testid="signin-sso-link"
+                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-line-strong bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--amber-brand)]"
+              >
+                <ShieldCheck className="size-4 text-ok" aria-hidden="true" />
+                Sign in with single sign-on
+              </a>
+              <p className="text-[11.5px] leading-relaxed text-ink-subtle">
+                Uses your organization&apos;s configured OpenID Connect identity provider.
+              </p>
+            </div>
+          ) : null}
 
           <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-inset/60 px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-muted">
             <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-ok" aria-hidden="true" />

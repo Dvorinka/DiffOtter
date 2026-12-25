@@ -199,7 +199,9 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     if (!meta) return;
-    if (meta.authRequired && !getStoredToken()) {
+    // Only probe /v1/me without a bearer token when OIDC session cookies may
+    // be active; otherwise show the sign-in screen without a spurious 401.
+    if (meta.authRequired && !getStoredToken() && !meta.oidcEnabled) {
       setNeedsAuth(true);
       setLoadingRev(false);
       return;
@@ -229,6 +231,7 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     function onUnauthorized() {
+      const hadToken = Boolean(getStoredToken());
       setStoredToken("");
       setHasToken(false);
       setMe(null);
@@ -237,7 +240,9 @@ export function App(): React.ReactElement {
       setRevisions([]);
       setNeedsAuth(true);
       setLoadingRev(false);
-      setAuthError("Session expired or access revoked. Sign in again.");
+      if (hadToken) {
+        setAuthError("Session expired or access revoked. Sign in again.");
+      }
     }
     window.addEventListener("diffotter:unauthorized", onUnauthorized);
     return () => window.removeEventListener("diffotter:unauthorized", onUnauthorized);
@@ -274,7 +279,14 @@ export function App(): React.ReactElement {
     }
   }
 
-  function handleSignOut() {
+  async function handleSignOut() {
+    if (meta?.oidcEnabled) {
+      try {
+        await api.oidcLogout();
+      } catch {
+        // Clear local state regardless; the session cookie may already be gone.
+      }
+    }
     setStoredToken("");
     setHasToken(false);
     setMe(null);
@@ -383,6 +395,7 @@ export function App(): React.ReactElement {
         authError={authError}
         busy={authBusy}
         onSubmit={(e) => void handleSignIn(e)}
+        oidcLoginUrl={meta?.oidcEnabled ? meta.oidcLoginUrl : undefined}
       />
     );
   }
@@ -412,7 +425,7 @@ export function App(): React.ReactElement {
       onRefreshLocal={meta?.mode === "local" ? () => void handleRefreshLocal() : undefined}
       refreshingLocal={refreshingLocal}
       attentionCount={attentionCount}
-      onSignOut={hasToken && meta?.authRequired ? handleSignOut : undefined}
+      onSignOut={meta?.authRequired && (hasToken || Boolean(me)) ? () => void handleSignOut() : undefined}
     >
       {route === "inbox" ? (
         <InboxPage

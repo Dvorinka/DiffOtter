@@ -80,7 +80,6 @@ type Server struct {
 	oidcProvider           *oidc.Provider
 	oidcSessions           *oidc.SessionManager
 	oidcStates             *oidc.StateStore
-	oidcRedirectURL        string
 	metaMu                 sync.RWMutex
 	meta                   ServerMeta
 	metrics                httpMetrics
@@ -140,15 +139,15 @@ func WithConfigPath(path string) ServerOption {
 }
 
 // WithOIDC configures OpenID Connect single sign-on. The provider must
-// already have been discovered via oidc.NewProvider. Session signing uses the
-// supplied secret; secure controls the Secure cookie attribute (false for
-// loopback HTTP deployments). OIDC sign-in is only active in team mode.
-func WithOIDC(provider *oidc.Provider, sessions *oidc.SessionManager, states *oidc.StateStore, redirectURL string) ServerOption {
+// already have been discovered via oidc.NewProvider with an explicit redirect
+// URL. Session signing uses the supplied secret; secure controls the Secure
+// cookie attribute (false for loopback HTTP deployments). OIDC sign-in is only
+// active in team mode.
+func WithOIDC(provider *oidc.Provider, sessions *oidc.SessionManager, states *oidc.StateStore) ServerOption {
 	return func(s *Server) {
 		s.oidcProvider = provider
 		s.oidcSessions = sessions
 		s.oidcStates = states
-		s.oidcRedirectURL = strings.TrimSpace(redirectURL)
 		if provider != nil {
 			s.meta.OIDCEnabled = true
 			s.meta.OIDCLoginURL = "/v1/auth/oidc/login"
@@ -175,7 +174,7 @@ func New(st ReadStore, opts ...ServerOption) *Server {
 			opt(s)
 		}
 	}
-	s.meta.AuthRequired = s.token != ""
+	s.meta.AuthRequired = s.token != "" || s.teamMode
 	s.meta.PublishGloballyEnabled = s.publishGloballyEnabled
 	if s.publishGloballyEnabled {
 		s.meta.ShadowOnly = false

@@ -444,12 +444,11 @@ func TestBitbucketConfigFieldsValidationAndSecrets(t *testing.T) {
 func TestOIDCConfigFieldsValidationAndSecrets(t *testing.T) {
 	// Valid: both issuer and client ID set, HTTPS issuer.
 	validConfigs := []Config{
-		{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter"},
-		{OIDCIssuer: "http://127.0.0.1:8080", OIDCClientID: "diffotter"},
-		{OIDCIssuer: "http://localhost:8080/realms/test", OIDCClientID: "diffotter"},
 		{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback"},
+		{OIDCIssuer: "http://127.0.0.1:8080", OIDCClientID: "diffotter", OIDCRedirectURL: "http://127.0.0.1:8080/v1/auth/oidc/callback"},
+		{OIDCIssuer: "http://localhost:8080/realms/test", OIDCClientID: "diffotter", OIDCRedirectURL: "http://localhost:8080/v1/auth/oidc/callback"},
 		{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "http://127.0.0.1:8080/v1/auth/oidc/callback"},
-		{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCSessionTTLSecond: 3600},
+		{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback", OIDCSessionTTLSecond: 3600},
 	}
 	for _, valid := range validConfigs {
 		if err := Validate(valid); err != nil {
@@ -464,14 +463,15 @@ func TestOIDCConfigFieldsValidationAndSecrets(t *testing.T) {
 	}{
 		{"issuer without client ID", Config{OIDCIssuer: "https://idp.example.com"}},
 		{"client ID without issuer", Config{OIDCClientID: "diffotter"}},
-		{"issuer plain http remote", Config{OIDCIssuer: "http://idp.example.com", OIDCClientID: "diffotter"}},
-		{"issuer link-local", Config{OIDCIssuer: "https://169.254.169.254", OIDCClientID: "diffotter"}},
-		{"issuer metadata hostname", Config{OIDCIssuer: "https://metadata.google.internal", OIDCClientID: "diffotter"}},
-		{"issuer with query", Config{OIDCIssuer: "https://idp.example.com?x=1", OIDCClientID: "diffotter"}},
-		{"issuer with credentials", Config{OIDCIssuer: "https://user:pass@idp.example.com", OIDCClientID: "diffotter"}},
+		{"issuer and client without redirect URL", Config{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter"}},
+		{"issuer plain http remote", Config{OIDCIssuer: "http://idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback"}},
+		{"issuer link-local", Config{OIDCIssuer: "https://169.254.169.254", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback"}},
+		{"issuer metadata hostname", Config{OIDCIssuer: "https://metadata.google.internal", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback"}},
+		{"issuer with query", Config{OIDCIssuer: "https://idp.example.com?x=1", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback"}},
+		{"issuer with credentials", Config{OIDCIssuer: "https://user:pass@idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback"}},
 		{"redirect url public http", Config{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "http://diffotter.example.com/callback"}},
 		{"redirect url metadata", Config{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "http://169.254.169.254/callback"}},
-		{"negative session TTL", Config{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCSessionTTLSecond: -1}},
+		{"negative session TTL", Config{OIDCIssuer: "https://idp.example.com", OIDCClientID: "diffotter", OIDCRedirectURL: "https://diffotter.example.com/v1/auth/oidc/callback", OIDCSessionTTLSecond: -1}},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -693,6 +693,9 @@ func Validate(cfg Config) error {
 		if err := validateEndpointURL("oidcIssuer", oidcIssuer, false); err != nil {
 			return err
 		}
+		if strings.TrimSpace(cfg.OIDCRedirectURL) == "" {
+			return errors.New("oidcRedirectUrl is required when OIDC is configured")
+		}
 	}
 	if strings.TrimSpace(cfg.OIDCRedirectURL) != "" {
 		if err := validateEndpointURL("oidcRedirectUrl", cfg.OIDCRedirectURL, true); err != nil {
@@ -784,10 +787,11 @@ func isBlockedEndpointHost(host string) bool {
 // ValidateEndpointURL applies the shared outbound URL policy to an
 // operator-configured endpoint: HTTPS required except on loopback (plain HTTP
 // additionally allowed to private IPs only when allowPrivateHTTP is set),
-// no credentials in the URL, no query/fragment/opaque parts, and no
-// link-local, multicast, unspecified or cloud-metadata hosts. Packages that
-// make outbound calls (Parcelot bridge, signed outbox) use this gate before
-// any network I/O.
+// no credentials in the URL, no query/fragment/opaque parts, and no literal
+// link-local, multicast, unspecified or cloud-metadata hosts. DNS names are
+// not resolved here; operator-configured endpoints must not resolve to
+// link-local or metadata addresses at dial time. Packages that make outbound
+// calls (Parcelot bridge, signed outbox) use this gate before any network I/O.
 func ValidateEndpointURL(field, raw string, allowPrivateHTTP bool) error {
 	return validateEndpointURL(field, raw, allowPrivateHTTP)
 }

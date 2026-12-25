@@ -272,6 +272,11 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 			printf(stderr, "diffotter: DIFFOTTER_OIDC_ISSUER and DIFFOTTER_OIDC_CLIENT_ID must both be set\n")
 			return 2
 		}
+		oidcRedirectURL := strings.TrimSpace(cfg.OperatorConfig.OIDCRedirectURL)
+		if oidcRedirectURL == "" {
+			printf(stderr, "diffotter: DIFFOTTER_OIDC_REDIRECT_URL (or oidcRedirectUrl) is required when OIDC is configured\n")
+			return 2
+		}
 		sessionSecret := []byte(strings.TrimSpace(cfg.OperatorConfig.OIDCSessionSecret))
 		if len(sessionSecret) < 32 {
 			// Ephemeral random secret: sessions do not survive a restart.
@@ -293,7 +298,7 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 			Issuer:        oidcIssuer,
 			ClientID:      oidcClientID,
 			ClientSecret:  strings.TrimSpace(cfg.OperatorConfig.OIDCClientSecret),
-			RedirectURL:   strings.TrimSpace(cfg.OperatorConfig.OIDCRedirectURL),
+			RedirectURL:   oidcRedirectURL,
 			SessionTTL:    sessionTTL,
 			SessionSecret: sessionSecret,
 		})
@@ -396,7 +401,7 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 		api.WithPublisher(forgeIfConfigured(ghClient), publishEnabled),
 		api.WithTeamMode(teamMode),
 		api.WithConfigPath(cfg.ConfigPath),
-		api.WithOIDC(oidcProvider, oidcSessions, oidcStates, strings.TrimSpace(cfg.OperatorConfig.OIDCRedirectURL)),
+		api.WithOIDC(oidcProvider, oidcSessions, oidcStates),
 	)
 	mux := http.NewServeMux()
 	server.Mux(mux)
