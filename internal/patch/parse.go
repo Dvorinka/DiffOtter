@@ -3,14 +3,66 @@
 package patch
 
 import (
-	"bytes"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 )
 
-var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+// parseHunkHeader parses a unified diff hunk header ("@@ -a[,b] +c[,d] @@...")
+// without regular expression overhead.
+func parseHunkHeader(line string) (oldStart, oldCount, newStart, newCount int, ok bool) {
+	if len(line) < 7 || line[0] != '@' || line[1] != '@' || line[2] != ' ' || line[3] != '-' {
+		return 0, 0, 0, 0, false
+	}
+	i := 4
+	oldStart, i, ok = scanDigits(line, i)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	oldCount = 1
+	if i < len(line) && line[i] == ',' {
+		i++
+		oldCount, i, ok = scanDigits(line, i)
+		if !ok {
+			return 0, 0, 0, 0, false
+		}
+	}
+	if i+2 >= len(line) || line[i] != ' ' || line[i+1] != '+' {
+		return 0, 0, 0, 0, false
+	}
+	i += 2
+	newStart, i, ok = scanDigits(line, i)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	newCount = 1
+	if i < len(line) && line[i] == ',' {
+		i++
+		newCount, i, ok = scanDigits(line, i)
+		if !ok {
+			return 0, 0, 0, 0, false
+		}
+	}
+	if i+3 > len(line) || line[i] != ' ' || line[i+1] != '@' || line[i+2] != '@' {
+		return 0, 0, 0, 0, false
+	}
+	return oldStart, oldCount, newStart, newCount, true
+}
+
+func scanDigits(s string, i int) (int, int, bool) {
+	start := i
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == start {
+		return 0, i, false
+	}
+	n, err := strconv.Atoi(s[start:i])
+	if err != nil {
+		return 0, i, false
+	}
+	return n, i, true
+}
 
 // Line is one added line on the new side of a patch.
 type Line struct {
@@ -75,8 +127,8 @@ func (f File) HasOldRange(start, end int) bool {
 
 // Parse parses a unified diff. Binary entries and deleted files have no added lines.
 func Parse(data []byte) []File {
-	lines := bytes.Split(data, []byte("\n"))
-	files := make([]File, 0)
+	text := string(data)
+	files := make([]File, 0, 4)
 	var current *File
 	inHunk := false
 	oldLine, newLine := 0, 0
@@ -89,39 +141,52 @@ func Parse(data []byte) []File {
 		inHunk = false
 	}
 
-	for i, raw := range lines {
-		if i == len(lines)-1 && len(raw) == 0 {
-			break
+	pos := 0
+	n := len(text)
+	for pos < n {
+		nl := strings.IndexByte(text[pos:], '\n')
+		var line string
+		if nl < 0 {
+			line = text[pos:]
+			pos = n
+		} else {
+			line = text[pos : pos+nl]
+			pos += nl + 1
 		}
-		line := strings.TrimSuffix(string(raw), "\r")
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
 
-		if strings.HasPrefix(line, "diff --git ") {
+		if len(line) >= 11 && line[0] == 'd' && strings.HasPrefix(line, "diff --git ") {
 			finish()
 			current = &File{}
 			continue
 		}
-		if m := hunkHeader.FindStringSubmatch(line); m != nil {
-			if current == nil {
-				current = &File{}
+		if len(line) >= 7 && line[0] == '@' {
+			if os, oc, ns, nc, ok := parseHunkHeader(line); ok {
+				if current == nil {
+					current = &File{}
+				}
+				capLines := oc + nc
+				if capLines > 4096 {
+					capLines = 4096
+				} else if capLines < 0 {
+					capLines = 0
+				}
+				hunk := Hunk{
+					Header:   line,
+					OldStart: os,
+					OldCount: oc,
+					NewStart: ns,
+					NewCount: nc,
+					Lines:    make([]HunkLine, 0, capLines),
+				}
+				current.Hunks = append(current.Hunks, hunk)
+				oldLine = os
+				newLine = ns
+				inHunk = true
+				continue
 			}
-			hunk := Hunk{
-				Header:   line,
-				OldStart: atoi(m[1]),
-				OldCount: 1,
-				NewStart: atoi(m[3]),
-				NewCount: 1,
-			}
-			if m[2] != "" {
-				hunk.OldCount = atoi(m[2])
-			}
-			if m[4] != "" {
-				hunk.NewCount = atoi(m[4])
-			}
-			current.Hunks = append(current.Hunks, hunk)
-			oldLine = hunk.OldStart
-			newLine = hunk.NewStart
-			inHunk = true
-			continue
 		}
 		if inHunk {
 			if line == "" {
@@ -163,34 +228,43 @@ func Parse(data []byte) []File {
 			continue
 		}
 
-		switch {
-		case strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ"):
-			if current == nil {
-				current = &File{}
-			}
-			current.Binary = true
-			if rest, ok := strings.CutPrefix(line, "Binary files "); ok {
-				rest = strings.TrimSuffix(rest, " differ")
-				if _, right, ok := strings.Cut(rest, " and "); ok && right != "/dev/null" {
-					p, _ := parseHeaderPath(right, 'b')
-					current.BinaryPath = p
+		if len(line) < 4 {
+			continue
+		}
+		switch line[0] {
+		case 'B':
+			if strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ") {
+				if current == nil {
+					current = &File{}
+				}
+				current.Binary = true
+				if rest, ok := strings.CutPrefix(line, "Binary files "); ok {
+					rest = strings.TrimSuffix(rest, " differ")
+					if _, right, ok := strings.Cut(rest, " and "); ok && right != "/dev/null" {
+						p, _ := parseHeaderPath(right, 'b')
+						current.BinaryPath = p
+					}
 				}
 			}
-		case strings.HasPrefix(line, "--- "):
-			path, isNull := parseHeaderPath(line[len("--- "):], 'a')
-			if current == nil {
-				current = &File{}
+		case '-':
+			if strings.HasPrefix(line, "--- ") {
+				path, isNull := parseHeaderPath(line[len("--- "):], 'a')
+				if current == nil {
+					current = &File{}
+				}
+				if !isNull {
+					current.OldPath = path
+				}
 			}
-			if !isNull {
-				current.OldPath = path
-			}
-		case strings.HasPrefix(line, "+++ "):
-			path, isNull := parseHeaderPath(line[len("+++ "):], 'b')
-			if current == nil {
-				current = &File{}
-			}
-			if !isNull {
-				current.Path = path
+		case '+':
+			if strings.HasPrefix(line, "+++ ") {
+				path, isNull := parseHeaderPath(line[len("+++ "):], 'b')
+				if current == nil {
+					current = &File{}
+				}
+				if !isNull {
+					current.Path = path
+				}
 			}
 		}
 	}
@@ -265,9 +339,4 @@ func unquoteGitPath(s string) (string, error) {
 		}
 	}
 	return string(out), nil
-}
-
-func atoi(s string) int {
-	n, _ := strconv.Atoi(s)
-	return n
 }

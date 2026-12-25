@@ -31,7 +31,32 @@ var (
 	reChmod777        = regexp.MustCompile(`\b(?:0o?777)\b`)
 	reJSDebugger      = regexp.MustCompile(`^\s*debugger\s*;?\s*$`)
 	rePyBreakpoint    = regexp.MustCompile(`\b(?:pdb\.set_trace|breakpoint)\s*\(\s*\)`)
+	reHardcodedSecret = regexp.MustCompile(`(?i)\b(?:jwt|session|secret|signing|hmac|encryption)[a-z0-9_.-]*\s*(?::=|:|=|:)\s*["']([A-Za-z0-9_+/=-]{8,})["']`)
 )
+
+func detectHardcodedSessionSecret(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "--") ||
+		strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "/*") {
+		return ""
+	}
+	if !containsASCIIFold(text, "secret") && !containsASCIIFold(text, "session") &&
+		!containsASCIIFold(text, "jwt") && !containsASCIIFold(text, "signing") &&
+		!containsASCIIFold(text, "hmac") && !containsASCIIFold(text, "encryption") {
+		return ""
+	}
+	m := reHardcodedSecret.FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	value := strings.ToLower(m[1])
+	for _, placeholder := range []string{"placeholder", "changeme", "change-me", "example", "dummy", "redacted", "your-", "replace", "xxxx", "<", "${"} {
+		if strings.Contains(value, placeholder) {
+			return ""
+		}
+	}
+	return "Hardcoded session, JWT, or signing secret literal was added; load it from environment or secret storage."
+}
 
 func isLoopbackOrPlaceholderHost(host, password string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
@@ -76,19 +101,22 @@ var builtinAnalyzerRegistry = []AnalyzerSpec{
 		Title:       "Extended package/VCS tokens and URL credentials",
 		Description: "Detects GitLab PATs, npm tokens, PyPI tokens, HTTP(S) URLs, and Postgres URLs with embedded non-placeholder passwords on non-loopback hosts.",
 		detect: func(text string) string {
-			switch {
-			case reGitLabPAT.MatchString(text):
+			if strings.Contains(text, "glpat-") && reGitLabPAT.MatchString(text) {
 				return "Possible GitLab personal access token was added."
-			case reNpmToken.MatchString(text):
+			}
+			if strings.Contains(text, "npm_") && reNpmToken.MatchString(text) {
 				return "Possible npm access token was added."
-			case rePyPIToken.MatchString(text):
+			}
+			if strings.Contains(text, "pypi-AgEI") && rePyPIToken.MatchString(text) {
 				return "Possible PyPI API token was added."
 			}
-			if m := reURLWithCreds.FindStringSubmatch(text); m != nil && !isLoopbackOrPlaceholderHost(m[2], m[1]) {
-				return "URL with embedded credentials was added on a non-loopback host."
-			}
-			if m := rePGURLWithCreds.FindStringSubmatch(text); m != nil && !isLoopbackOrPlaceholderHost(m[2], m[1]) {
-				return "Postgres connection URL with embedded credentials was added on a non-loopback host."
+			if strings.Contains(text, "://") && strings.Contains(text, "@") {
+				if m := reURLWithCreds.FindStringSubmatch(text); m != nil && !isLoopbackOrPlaceholderHost(m[2], m[1]) {
+					return "URL with embedded credentials was added on a non-loopback host."
+				}
+				if m := rePGURLWithCreds.FindStringSubmatch(text); m != nil && !isLoopbackOrPlaceholderHost(m[2], m[1]) {
+					return "Postgres connection URL with embedded credentials was added on a non-loopback host."
+				}
 			}
 			return ""
 		},
@@ -100,12 +128,13 @@ var builtinAnalyzerRegistry = []AnalyzerSpec{
 		Title:       "TLS certificate verification disabled",
 		Description: "Flags InsecureSkipVerify: true (Go), rejectUnauthorized: false (Node), and verify=False (Python requests).",
 		detect: func(text string) string {
-			switch {
-			case reInsecureSkipTLS.MatchString(text):
+			if strings.Contains(text, "InsecureSkipVerify") && reInsecureSkipTLS.MatchString(text) {
 				return "TLS verification is disabled via InsecureSkipVerify: true."
-			case reRejectUnauth.MatchString(text):
+			}
+			if strings.Contains(text, "rejectUnauthorized") && reRejectUnauth.MatchString(text) {
 				return "TLS verification is disabled via rejectUnauthorized: false."
-			case rePyVerifyFalse.MatchString(text):
+			}
+			if strings.Contains(text, "verify") && rePyVerifyFalse.MatchString(text) {
 				return "TLS verification may be disabled via verify=False."
 			}
 			return ""
@@ -118,7 +147,7 @@ var builtinAnalyzerRegistry = []AnalyzerSpec{
 		Title:       "Raw HTML injection sink",
 		Description: "Flags React dangerouslySetInnerHTML usage so reviewers confirm sanitization.",
 		detect: func(text string) string {
-			if reDangerHTML.MatchString(text) {
+			if strings.Contains(text, "dangerouslySetInnerHTML") && reDangerHTML.MatchString(text) {
 				return "Raw HTML sink dangerouslySetInnerHTML was added; confirm input sanitization."
 			}
 			return ""
@@ -131,7 +160,7 @@ var builtinAnalyzerRegistry = []AnalyzerSpec{
 		Title:       "World-writable file permission",
 		Description: "Flags 0777 or 0o777 permission literals in added code.",
 		detect: func(text string) string {
-			if reChmod777.MatchString(text) {
+			if strings.Contains(text, "777") && reChmod777.MatchString(text) {
 				return "World-writable permission literal (0777) was added."
 			}
 			return ""
@@ -144,14 +173,22 @@ var builtinAnalyzerRegistry = []AnalyzerSpec{
 		Title:       "Debugger breakpoint leftover",
 		Description: "Flags standalone debugger; (JS/TS) and pdb.set_trace() / breakpoint() (Python) statements.",
 		detect: func(text string) string {
-			switch {
-			case reJSDebugger.MatchString(text):
+			if strings.Contains(text, "debugger") && reJSDebugger.MatchString(text) {
 				return "Debugger statement was left in added code."
-			case rePyBreakpoint.MatchString(text):
+			}
+			if (strings.Contains(text, "pdb.set_trace") || strings.Contains(text, "breakpoint")) && rePyBreakpoint.MatchString(text) {
 				return "Python debugger breakpoint was left in added code."
 			}
 			return ""
 		},
+	},
+	{
+		ID:          "builtin.secret.hardcoded-session",
+		Category:    "secret",
+		Severity:    review.SeverityError,
+		Title:       "Hardcoded session or signing secret",
+		Description: "Flags hardcoded JWT, session, HMAC, or signing secret literals assigned in source or configuration, ignoring obvious placeholders.",
+		detect:      detectHardcodedSessionSecret,
 	},
 }
 
@@ -323,6 +360,118 @@ var extendedAnalyzerSpecs = []AnalyzerSpec{
 		Scope:       "workflow",
 		Title:       "GitHub Actions write-all permissions",
 		Description: "Flags permissions: write-all in workflow YAML files instead of least-privilege scopes.",
+	},
+	{
+		ID:          "builtin.go.default-client",
+		Category:    "reliability",
+		Severity:    review.SeverityWarning,
+		Scope:       "go-ast",
+		Title:       "Go default HTTP client without timeout",
+		Description: "Flags http.DefaultClient and package-level http.Get/Post/Head calls outside test files because they have no timeout.",
+	},
+	{
+		ID:          "builtin.go.template-html",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "go-ast",
+		Title:       "Go html/template unescaped conversion",
+		Description: "Flags template.HTML and template.JS conversions outside test files that bypass contextual escaping.",
+	},
+	{
+		ID:          "builtin.go.defer-close-write",
+		Category:    "correctness",
+		Severity:    review.SeverityWarning,
+		Scope:       "go-ast",
+		Title:       "Go deferred Close on write path",
+		Description: "Flags defer f.Close() on files opened with os.Create/CreateTemp when the Close error is never checked.",
+	},
+	{
+		ID:          "builtin.py.eval-exec",
+		Category:    "security",
+		Severity:    review.SeverityError,
+		Scope:       "python",
+		Title:       "Python eval/exec code execution",
+		Description: "Flags built-in eval() and exec() calls in added Python code outside comments.",
+	},
+	{
+		ID:          "builtin.py.tarfile-extractall",
+		Category:    "security",
+		Severity:    review.SeverityError,
+		Scope:       "python",
+		Title:       "Python archive extractall path traversal",
+		Description: "Flags Python extractall() calls that can write archive members outside the destination directory.",
+	},
+	{
+		ID:          "builtin.sql.add-column-not-null",
+		Category:    "database",
+		Severity:    review.SeverityWarning,
+		Scope:       "sql",
+		Title:       "SQL ADD COLUMN NOT NULL without default",
+		Description: "Flags single-line ALTER TABLE ADD COLUMN NOT NULL statements missing a DEFAULT in migration up sections.",
+	},
+	{
+		ID:          "builtin.docker.env-secret",
+		Category:    "secret",
+		Severity:    review.SeverityError,
+		Scope:       "dockerfile",
+		Title:       "Dockerfile literal secret ARG or ENV",
+		Description: "Flags Dockerfile ENV/ARG secret or token names assigned non-placeholder literal values.",
+	},
+	{
+		ID:          "builtin.docker.add-remote",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "dockerfile",
+		Title:       "Dockerfile ADD from remote URL",
+		Description: "Flags ADD http:// or https:// instructions that fetch remote content without checksum verification.",
+	},
+	{
+		ID:          "builtin.gha.pull-request-target-checkout",
+		Category:    "security",
+		Severity:    review.SeverityError,
+		Scope:       "workflow",
+		Title:       "GitHub Actions pull_request_target PR checkout",
+		Description: "Flags workflows triggered by pull_request_target that check out the untrusted pull request head ref.",
+	},
+	{
+		ID:          "builtin.k8s.host-namespace",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "k8s",
+		Title:       "Kubernetes host namespace enabled",
+		Description: "Flags hostNetwork, hostPID, or hostIPC set to true in non-workflow YAML manifests.",
+	},
+	{
+		ID:          "builtin.k8s.host-path",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "k8s",
+		Title:       "Kubernetes hostPath volume",
+		Description: "Flags hostPath volume mounts in non-workflow YAML manifests.",
+	},
+	{
+		ID:          "builtin.js.postmessage-wildcard",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "js-ts",
+		Title:       "JS/TS postMessage wildcard target origin",
+		Description: `Flags postMessage calls with a wildcard "*" targetOrigin that leak messages to any frame origin.`,
+	},
+	{
+		ID:          "builtin.js.weak-hash",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "js-ts",
+		Title:       "JS/TS weak hash algorithm",
+		Description: `Flags crypto createHash("md5") and createHash("sha1") calls that use broken hash algorithms.`,
+	},
+	{
+		ID:          "builtin.rust.shell-command",
+		Category:    "security",
+		Severity:    review.SeverityWarning,
+		Scope:       "rust",
+		Title:       "Rust shell command invocation",
+		Description: `Flags std::process::Command::new("sh"/"bash") shell invocations outside test files.`,
 	},
 }
 

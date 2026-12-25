@@ -108,185 +108,351 @@ func parseGoSnippet(body string, wrapFunc bool) (*token.FileSet, *ast.File, bool
 		src = "package diffotter_hunk\nfunc _() {\n" + body + "}\n"
 	}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "snippet.go", src, 0)
+	f, err := parser.ParseFile(fset, "snippet.go", src, parser.SkipObjectResolution)
 	if err != nil {
 		return nil, nil, false
 	}
 	return fset, f, true
 }
 
-func inspectGoAST(fset *token.FileSet, file *ast.File, lineMap map[int]int, isTest bool) []astCandidate {
-	var out []astCandidate
-	mapLine := func(pos token.Pos) int {
-		p := fset.Position(pos)
-		if realLine, ok := lineMap[p.Line]; ok {
-			return realLine
-		}
-		return 0
-	}
+type goASTWalker struct {
+	fset        *token.FileSet
+	lineMap     map[int]int
+	isTest      bool
+	out         *[]astCandidate
+	loopDepth   int
+	hasCtxParam bool
+}
 
-	var walk func(n ast.Node, loopDepth int, hasCtxParam bool)
-	walk = func(n ast.Node, loopDepth int, hasCtxParam bool) {
-		if n == nil {
-			return
+func (w *goASTWalker) mapLine(pos token.Pos) int {
+	p := w.fset.Position(pos)
+	if realLine, ok := w.lineMap[p.Line]; ok {
+		return realLine
+	}
+	return 0
+}
+
+func (w *goASTWalker) Visit(n ast.Node) ast.Visitor {
+	if n == nil {
+		return nil
+	}
+	switch node := n.(type) {
+	case *ast.FuncDecl:
+		if node.Body != nil {
+			checkUncheckedRowsErr(node.Body, w.mapLine, w.out)
+			checkUncheckedDeferredClose(node.Body, w.mapLine, w.out)
+			child := *w
+			child.loopDepth = 0
+			child.hasCtxParam = funcHasContextParam(node.Type)
+			ast.Walk(&child, node.Body)
+		}
+		return nil
+	case *ast.FuncLit:
+		// A defer or time.After inside an anonymous function runs per call,
+		// not across the enclosing loop.
+		if node.Body != nil {
+			checkUncheckedRowsErr(node.Body, w.mapLine, w.out)
+			checkUncheckedDeferredClose(node.Body, w.mapLine, w.out)
+			child := *w
+			child.loopDepth = 0
+			child.hasCtxParam = funcHasContextParam(node.Type)
+			ast.Walk(&child, node.Body)
+		}
+		return nil
+	case *ast.ForStmt:
+		if node.Body != nil {
+			child := *w
+			child.loopDepth++
+			ast.Walk(&child, node.Body)
+		}
+		return nil
+	case *ast.RangeStmt:
+		if node.Body != nil {
+			child := *w
+			child.loopDepth++
+			ast.Walk(&child, node.Body)
+		}
+		return nil
+	case *ast.DeferStmt:
+		if w.loopDepth > 0 {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "correctness",
+					message:  "defer inside loop delays cleanup until the enclosing function returns.",
+				})
+			}
+		}
+	case *ast.IfStmt:
+		if isEmptyErrBranch(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "correctness",
+					message:  "Empty `if err != nil` branch swallows the error silently.",
+				})
+			}
+		}
+	case *ast.CompositeLit:
+		if !w.isTest && isHTTPClientWithoutTimeout(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "reliability",
+					message:  "http.Client literal omits Timeout; requests can hang indefinitely.",
+				})
+			}
+		}
+	case *ast.SelectorExpr:
+		if !w.isTest && isWeakTLSVersion(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "Weak TLS MinVersion (SSLv3/TLS 1.0/TLS 1.1) allows downgrade attacks; use tls.VersionTLS12 or newer.",
+				})
+			}
+		}
+		if !w.isTest && isHTTPDefaultClientSelector(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "reliability",
+					message:  "http.DefaultClient has no timeout; use an explicit http.Client with a Timeout.",
+				})
+			}
+		}
+	case *ast.CallExpr:
+		if sqlCallDynamicQuery(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityError,
+					category: "security",
+					message:  "SQL query is constructed via string concatenation or fmt.Sprintf; use parameterized arguments.",
+				})
+			}
+		}
+		if execShellConcat(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityError,
+					category: "security",
+					message:  "exec.Command invokes a shell with a dynamically concatenated command string; pass direct binary arguments.",
+				})
+			}
+		}
+		if !w.isTest && isHTTPListenNoTimeout(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "reliability",
+					message:  "http.ListenAndServe uses no ReadHeaderTimeout/ReadTimeout; prefer an explicit http.Server.",
+				})
+			}
+		}
+		if !w.isTest && isHTTPDefaultClientCall(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "reliability",
+					message:  "http.DefaultClient has no timeout; use an explicit http.Client with a Timeout.",
+				})
+			}
+		}
+		if !w.isTest && isTemplateUnsafeConversion(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "template.HTML/JS conversion bypasses contextual escaping; sanitize untrusted input first.",
+				})
+			}
+		}
+		if !w.isTest && w.hasCtxParam && isContextBackgroundCall(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "correctness",
+					message:  "context.Background() or context.TODO() used inside a function that already receives a context.Context; propagate the caller context.",
+				})
+			}
+		}
+		if !w.isTest && w.loopDepth > 0 && isTimeAfterCall(node) {
+			if line := w.mapLine(node.Pos()); line > 0 {
+				*w.out = append(*w.out, astCandidate{
+					line:     line,
+					severity: review.SeverityWarning,
+					category: "reliability",
+					message:  "time.After() inside loop leaks timers until they fire; reuse a time.NewTimer instead.",
+				})
+			}
+		}
+	}
+	return w
+}
+
+func isHTTPDefaultClientSelector(sel *ast.SelectorExpr) bool {
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "http" && sel.Sel.Name == "DefaultClient"
+}
+
+func isHTTPDefaultClientCall(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "http" {
+		return false
+	}
+	switch sel.Sel.Name {
+	case "Get", "Post", "PostForm", "Head":
+		return true
+	}
+	return false
+}
+
+func isTemplateUnsafeConversion(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "template" {
+		return false
+	}
+	return sel.Sel.Name == "HTML" || sel.Sel.Name == "JS"
+}
+
+func closeCallIdent(call *ast.CallExpr) string {
+	if call == nil {
+		return ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Close" {
+		return ""
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return id.Name
+}
+
+func isWriteOpenCall(expr ast.Expr) string {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "os" {
+		return ""
+	}
+	if sel.Sel.Name == "Create" || sel.Sel.Name == "CreateTemp" {
+		return sel.Sel.Name
+	}
+	return ""
+}
+
+// checkUncheckedDeferredClose flags defer f.Close() when f came from
+// os.Create/CreateTemp in the same function and no explicit Close call checks
+// its error.
+func checkUncheckedDeferredClose(body *ast.BlockStmt, mapLine func(token.Pos) int, out *[]astCandidate) {
+	writeIdents := map[string]bool{}
+	hasDefer := false
+	hasCreate := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
 		}
 		switch node := n.(type) {
-		case *ast.FuncDecl:
-			fnHasCtx := funcHasContextParam(node.Type)
-			if node.Body != nil {
-				checkUncheckedRowsErr(node.Body, mapLine, &out)
-				ast.Inspect(node.Body, func(child ast.Node) bool {
-					if child == node.Body {
-						return true
-					}
-					walk(child, 0, fnHasCtx)
-					return false
-				})
+		case *ast.AssignStmt:
+			if len(node.Lhs) >= 1 && len(node.Rhs) == 1 {
+				if id, ok := node.Lhs[0].(*ast.Ident); ok && isWriteOpenCall(node.Rhs[0]) != "" {
+					writeIdents[id.Name] = true
+					hasCreate = true
+				}
 			}
-			return
-		case *ast.FuncLit:
-			// A defer or time.After inside an anonymous function runs per call,
-			// not across the enclosing loop.
-			litHasCtx := funcHasContextParam(node.Type)
-			if node.Body != nil {
-				checkUncheckedRowsErr(node.Body, mapLine, &out)
-				ast.Inspect(node.Body, func(child ast.Node) bool {
-					if child == node.Body {
-						return true
-					}
-					walk(child, 0, litHasCtx)
-					return false
-				})
-			}
-			return
-		case *ast.ForStmt:
-			if node.Body != nil {
-				ast.Inspect(node.Body, func(child ast.Node) bool {
-					if child == node.Body {
-						return true
-					}
-					walk(child, loopDepth+1, hasCtxParam)
-					return false
-				})
-			}
-			return
-		case *ast.RangeStmt:
-			if node.Body != nil {
-				ast.Inspect(node.Body, func(child ast.Node) bool {
-					if child == node.Body {
-						return true
-					}
-					walk(child, loopDepth+1, hasCtxParam)
-					return false
-				})
-			}
-			return
 		case *ast.DeferStmt:
-			if loopDepth > 0 {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityWarning,
-						category: "correctness",
-						message:  "defer inside loop delays cleanup until the enclosing function returns.",
-					})
-				}
+			if closeCallIdent(node.Call) != "" {
+				hasDefer = true
 			}
-		case *ast.IfStmt:
-			if isEmptyErrBranch(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityWarning,
-						category: "correctness",
-						message:  "Empty `if err != nil` branch swallows the error silently.",
-					})
-				}
-			}
-		case *ast.CompositeLit:
-			if !isTest && isHTTPClientWithoutTimeout(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityWarning,
-						category: "reliability",
-						message:  "http.Client literal omits Timeout; requests can hang indefinitely.",
-					})
-				}
-			}
-		case *ast.SelectorExpr:
-			if !isTest && isWeakTLSVersion(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityWarning,
-						category: "security",
-						message:  "Weak TLS MinVersion (SSLv3/TLS 1.0/TLS 1.1) allows downgrade attacks; use tls.VersionTLS12 or newer.",
-					})
-				}
+		}
+		return true
+	})
+	if !hasCreate || !hasDefer {
+		return
+	}
+	deferCalls := map[*ast.CallExpr]string{}
+	checked := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.DeferStmt:
+			if id := closeCallIdent(node.Call); id != "" && writeIdents[id] {
+				deferCalls[node.Call] = id
 			}
 		case *ast.CallExpr:
-			if sqlCallDynamicQuery(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityError,
-						category: "security",
-						message:  "SQL query is constructed via string concatenation or fmt.Sprintf; use parameterized arguments.",
-					})
-				}
-			}
-			if execShellConcat(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityError,
-						category: "security",
-						message:  "exec.Command invokes a shell with a dynamically concatenated command string; pass direct binary arguments.",
-					})
-				}
-			}
-			if !isTest && isHTTPListenNoTimeout(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityWarning,
-						category: "reliability",
-						message:  "http.ListenAndServe uses no ReadHeaderTimeout/ReadTimeout; prefer an explicit http.Server.",
-					})
-				}
-			}
-			if !isTest && hasCtxParam && isContextBackgroundCall(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityWarning,
-						category: "correctness",
-						message:  "context.Background() or context.TODO() used inside a function that already receives a context.Context; propagate the caller context.",
-					})
-				}
-			}
-			if !isTest && loopDepth > 0 && isTimeAfterCall(node) {
-				if line := mapLine(node.Pos()); line > 0 {
-					out = append(out, astCandidate{
-						line:     line,
-						severity: review.SeverityWarning,
-						category: "reliability",
-						message:  "time.After() inside loop leaks timers until they fire; reuse a time.NewTimer instead.",
-					})
+			if id := closeCallIdent(node); id != "" && writeIdents[id] {
+				if _, isDefer := deferCalls[node]; !isDefer {
+					checked[id] = true
 				}
 			}
 		}
-
-		ast.Inspect(n, func(child ast.Node) bool {
-			if child == n {
-				return true
-			}
-			walk(child, loopDepth, hasCtxParam)
+		return true
+	})
+	reported := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
 			return false
-		})
+		}
+		ds, ok := n.(*ast.DeferStmt)
+		if !ok {
+			return true
+		}
+		id, ok := deferCalls[ds.Call]
+		if !ok || checked[id] || reported[id] {
+			return true
+		}
+		reported[id] = true
+		if line := mapLine(ds.Pos()); line > 0 {
+			*out = append(*out, astCandidate{
+				line:     line,
+				severity: review.SeverityWarning,
+				category: "correctness",
+				message:  fmt.Sprintf("deferred %s.Close() ignores write-path errors; close explicitly and check the error.", id),
+			})
+		}
+		return true
+	})
+}
+
+func inspectGoAST(fset *token.FileSet, file *ast.File, lineMap map[int]int, isTest bool) []astCandidate {
+	var out []astCandidate
+	w := &goASTWalker{
+		fset:    fset,
+		lineMap: lineMap,
+		isTest:  isTest,
+		out:     &out,
 	}
-	walk(file, 0, false)
+	ast.Walk(w, file)
 	return out
 }
 
@@ -325,6 +491,32 @@ func isTimeAfterCall(call *ast.CallExpr) bool {
 }
 
 func checkUncheckedRowsErr(body *ast.BlockStmt, mapLine func(token.Pos) int, out *[]astCandidate) {
+	// Zero-alloc pre-check: skip map allocation when no for <ident>.Next() exists.
+	hasNextLoop := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if hasNextLoop {
+			return false
+		}
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		forStmt, ok := n.(*ast.ForStmt)
+		if !ok {
+			return true
+		}
+		if call, ok := forStmt.Cond.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Next" {
+				if _, ok := sel.X.(*ast.Ident); ok {
+					hasNextLoop = true
+					return false
+				}
+			}
+		}
+		return true
+	})
+	if !hasNextLoop {
+		return
+	}
 	checked := map[string]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)

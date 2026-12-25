@@ -188,15 +188,19 @@ func ProviderPatchIssue(patchBytes []byte) string {
 // configured pre-merge check results; an incomplete snapshot or run never
 // reports low risk or clean checks.
 func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
-	r := runReview(ctx, snap, opts)
-	facts := prereview.FactsFromSnapshot(snap, r, opts.PRTitle, opts.PRBody, opts.LinkedIssueCount, opts.HasPRMetadata)
+	var parsed []patch.File
+	if len(snap.Patch) > 0 {
+		parsed = patch.Parse(snap.Patch)
+	}
+	r := runReviewWithParsed(ctx, snap, parsed, opts)
+	facts := prereview.FactsFromParsed(parsed, snap.Complete, snap.IncompleteReasons, r.State, r.Coverage, r.Findings, r.IncompleteReasons, opts.PRTitle, opts.PRBody, opts.LinkedIssueCount, opts.HasPRMetadata)
 	risk := prereview.EvaluateRisk(facts)
 	r.MergeRisk = &risk
 	if opts.Policy != nil && opts.Policy.PreMergeChecks != nil {
 		r.PreMergeChecks = prereview.EvaluateChecks(opts.Policy.PreMergeChecks, facts)
 	}
 	stack := changestack.Compute(ctx, changestack.Input{
-		Parsed:            patch.Parse(snap.Patch),
+		Parsed:            parsed,
 		FindingCounts:     findingCountsByPath(r.Findings),
 		Complete:          snap.Complete && r.State == review.StateCompleted,
 		IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), r.IncompleteReasons...),
@@ -205,7 +209,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	r.ChangeStack = &stack
 	if opts.Policy != nil && opts.Policy.FinishingTouches != nil && opts.Policy.FinishingTouches.Enabled {
 		r.FinishingTouches = recipes.Generate(recipes.Input{
-			Parsed:            patch.Parse(snap.Patch),
+			Parsed:            parsed,
 			Findings:          r.Findings,
 			Docstrings:        r.Docstrings,
 			Complete:          snap.Complete && r.State == review.StateCompleted,
@@ -232,9 +236,10 @@ func findingCountsByPath(findings []review.Finding) map[string]int {
 	return counts
 }
 
-// runReview is the deterministic review engine proper. Run wraps it with
-// the additive merge-risk and pre-merge check evaluation.
-func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
+// runReviewWithParsed is the deterministic review engine proper. Run wraps it
+// with the additive merge-risk and pre-merge check evaluation while reusing the
+// single parsed patch slice.
+func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []patch.File, opts Options) review.Result {
 	providerID := ""
 	if opts.Provider != nil {
 		providerID = opts.Provider.ID()
@@ -277,7 +282,6 @@ func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) revie
 	}
 
 	r.Coverage = snapshotCoverage(snap)
-	parsed := patch.Parse(snap.Patch)
 	validator := newAnchorValidator(snap, parsed)
 
 	detFindings, detIssues := deterministicFindings(parsed, validator)

@@ -7,44 +7,84 @@
       "id": "clean-go-simple",
       "kind": "clean",
       "description": "Simple clean Go change adding a comment; no actionable findings expected.",
-      "labels": ["maintainability"],
+      "labels": [
+        "maintainability"
+      ],
       "patchFile": "patches/clean-go-simple.patch",
       "files": [
-        { "path": "internal/synthetic/clean.go", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "internal/synthetic/clean.go",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
         "state": "completed",
         "verdict": "clean",
         "findings": [],
-        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+        "absentCategories": [
+          "secret",
+          "security",
+          "debug-leftover",
+          "merge-conflict",
+          "correctness",
+          "database",
+          "supply-chain",
+          "reliability"
+        ]
       }
     },
     {
       "id": "clean-docs-only",
       "kind": "generated",
       "description": "Documentation-only Markdown change; no code impact, no findings expected.",
-      "labels": ["maintainability"],
+      "labels": [
+        "maintainability"
+      ],
       "patchFile": "patches/clean-docs-only.patch",
       "files": [
-        { "path": "docs/synthetic/guide.md", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "docs/synthetic/guide.md",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
         "state": "completed",
         "verdict": "clean",
         "findings": [],
-        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+        "absentCategories": [
+          "secret",
+          "security",
+          "debug-leftover",
+          "merge-conflict",
+          "correctness",
+          "database",
+          "supply-chain",
+          "reliability"
+        ]
       }
     },
     {
       "id": "bug-debug-leftover-js",
       "kind": "bug",
       "description": "JavaScript debugger statement left in added code; deterministic debug-leftover check must fire.",
-      "labels": ["maintainability", "functional_correctness"],
+      "labels": [
+        "maintainability",
+        "functional_correctness"
+      ],
       "patchFile": "patches/bug-debug-leftover-js.patch",
       "files": [
-        { "path": "web/synthetic/debug.js", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "web/synthetic/debug.js",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -59,7 +99,9 @@
             "startLine": 3,
             "endLine": 3,
             "messageContains": "Debugger statement",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ]
       }
@@ -68,10 +110,17 @@
       "id": "bug-tls-bypass-go",
       "kind": "bug",
       "description": "Go TLS configuration with InsecureSkipVerify: true; deterministic TLS-bypass check must fire.",
-      "labels": ["security"],
+      "labels": [
+        "security"
+      ],
       "patchFile": "patches/bug-tls-bypass-go.patch",
       "files": [
-        { "path": "internal/synthetic/tls.go", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "internal/synthetic/tls.go",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -86,7 +135,9 @@
             "startLine": 6,
             "endLine": 6,
             "messageContains": "TLS verification is disabled",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ]
       }
@@ -95,10 +146,18 @@
       "id": "bug-python-bare-except",
       "kind": "bug",
       "description": "Python bare except clause; deterministic bare-except check must fire.",
-      "labels": ["functional_correctness", "stability_availability"],
+      "labels": [
+        "functional_correctness",
+        "stability_availability"
+      ],
       "patchFile": "patches/bug-python-bare-except.patch",
       "files": [
-        { "path": "scripts/synthetic/handler.py", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "scripts/synthetic/handler.py",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -113,7 +172,9 @@
             "startLine": 4,
             "endLine": 4,
             "messageContains": "Bare `except:`",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ]
       }
@@ -122,10 +183,18 @@
       "id": "bug-secret-synthetic",
       "kind": "bug",
       "description": "Synthetic all-zero AWS-style key literal; deterministic secret check must fire on clearly fake value.",
-      "labels": ["security", "data_integrity"],
+      "labels": [
+        "security",
+        "data_integrity"
+      ],
       "patchFile": "patches/bug-secret-synthetic.patch",
       "files": [
-        { "path": "internal/synthetic/credentials.go", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "internal/synthetic/credentials.go",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -140,7 +209,9 @@
             "startLine": 3,
             "endLine": 3,
             "messageContains": "AWS access key",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ]
       }
@@ -149,10 +220,17 @@
       "id": "bug-js-eval",
       "kind": "bug",
       "description": "JavaScript eval() execution sink; deterministic JS code-injection check must fire.",
-      "labels": ["security"],
+      "labels": [
+        "security"
+      ],
       "patchFile": "patches/bug-js-eval.patch",
       "files": [
-        { "path": "web/synthetic/eval.js", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "web/synthetic/eval.js",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -167,7 +245,9 @@
             "startLine": 2,
             "endLine": 2,
             "messageContains": "eval()",
-            "labels": ["moderate"]
+            "labels": [
+              "moderate"
+            ]
           }
         ]
       }
@@ -176,10 +256,17 @@
       "id": "bug-sql-drop-table",
       "kind": "bug",
       "description": "SQL migration with DROP TABLE without IF EXISTS; deterministic destructive-migration check must fire.",
-      "labels": ["data_integrity"],
+      "labels": [
+        "data_integrity"
+      ],
       "patchFile": "patches/bug-sql-drop-table.patch",
       "files": [
-        { "path": "migrations/synthetic/0001_drop.sql", "status": "added", "added": 3, "deleted": 0 }
+        {
+          "path": "migrations/synthetic/0001_drop.sql",
+          "status": "added",
+          "added": 3,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -194,7 +281,9 @@
             "startLine": 2,
             "endLine": 2,
             "messageContains": "DROP TABLE",
-            "labels": ["moderate"]
+            "labels": [
+              "moderate"
+            ]
           }
         ]
       }
@@ -203,10 +292,18 @@
       "id": "bug-dockerfile-latest",
       "kind": "bug",
       "description": "Dockerfile with mutable :latest base image; deterministic Dockerfile hardening check must fire.",
-      "labels": ["security", "stability_availability"],
+      "labels": [
+        "security",
+        "stability_availability"
+      ],
       "patchFile": "patches/bug-dockerfile-latest.patch",
       "files": [
-        { "path": "deploy/synthetic/Dockerfile", "status": "added", "added": 4, "deleted": 0 }
+        {
+          "path": "deploy/synthetic/Dockerfile",
+          "status": "added",
+          "added": 4,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -221,7 +318,9 @@
             "startLine": 1,
             "endLine": 1,
             "messageContains": ":latest",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ]
       }
@@ -230,13 +329,35 @@
       "id": "noisy-large-diff",
       "kind": "noisy",
       "description": "Large multi-file diff with one embedded debug leftover; engine must find the real issue without false positives on the clean files.",
-      "labels": ["maintainability"],
+      "labels": [
+        "maintainability"
+      ],
       "patchFile": "patches/noisy-large-diff.patch",
       "files": [
-        { "path": "internal/synthetic/noisy/a.go", "status": "modified", "added": 4, "deleted": 1 },
-        { "path": "internal/synthetic/noisy/b.go", "status": "modified", "added": 4, "deleted": 1 },
-        { "path": "internal/synthetic/noisy/c.go", "status": "modified", "added": 4, "deleted": 1 },
-        { "path": "web/synthetic/noisy/ui.js", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "internal/synthetic/noisy/a.go",
+          "status": "modified",
+          "added": 4,
+          "deleted": 1
+        },
+        {
+          "path": "internal/synthetic/noisy/b.go",
+          "status": "modified",
+          "added": 4,
+          "deleted": 1
+        },
+        {
+          "path": "internal/synthetic/noisy/c.go",
+          "status": "modified",
+          "added": 4,
+          "deleted": 1
+        },
+        {
+          "path": "web/synthetic/noisy/ui.js",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -251,37 +372,67 @@
             "startLine": 3,
             "endLine": 3,
             "messageContains": "Debugger statement",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ],
-        "absentCategories": ["secret", "merge-conflict", "database", "supply-chain"]
+        "absentCategories": [
+          "secret",
+          "merge-conflict",
+          "database",
+          "supply-chain"
+        ]
       }
     },
     {
       "id": "generated-test-file",
       "kind": "generated",
       "description": "Test-file-only Go change; no actionable findings expected from test additions.",
-      "labels": ["maintainability"],
+      "labels": [
+        "maintainability"
+      ],
       "patchFile": "patches/generated-test-file.patch",
       "files": [
-        { "path": "internal/synthetic/calc_test.go", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "internal/synthetic/calc_test.go",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
         "state": "completed",
         "verdict": "clean",
         "findings": [],
-        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+        "absentCategories": [
+          "secret",
+          "security",
+          "debug-leftover",
+          "merge-conflict",
+          "correctness",
+          "database",
+          "supply-chain",
+          "reliability"
+        ]
       }
     },
     {
       "id": "duplicate-engine-internal",
       "kind": "duplicate",
       "description": "Same debug pattern on two distinct lines; both must be reported as separate findings (dedup must not over-collapse distinct anchors).",
-      "labels": ["maintainability"],
+      "labels": [
+        "maintainability"
+      ],
       "patchFile": "patches/duplicate-engine-internal.patch",
       "files": [
-        { "path": "web/synthetic/dup.js", "status": "modified", "added": 2, "deleted": 0 }
+        {
+          "path": "web/synthetic/dup.js",
+          "status": "modified",
+          "added": 2,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -296,7 +447,9 @@
             "startLine": 2,
             "endLine": 2,
             "messageContains": "Debugger statement",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           },
           {
             "severity": "warning",
@@ -306,7 +459,9 @@
             "startLine": 6,
             "endLine": 6,
             "messageContains": "Debugger statement",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ]
       }
@@ -315,11 +470,18 @@
       "id": "duplicate-sarif-merge",
       "kind": "duplicate",
       "description": "SARIF input with two duplicate results (error + warning) matching an engine finding; merge must collapse to one finding with the stricter severity.",
-      "labels": ["maintainability"],
+      "labels": [
+        "maintainability"
+      ],
       "patchFile": "patches/duplicate-sarif-merge.patch",
       "sarifFile": "sarif/duplicate-sarif-merge.sarif",
       "files": [
-        { "path": "web/synthetic/sarif_dup.js", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "web/synthetic/sarif_dup.js",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
@@ -334,7 +496,9 @@
             "startLine": 2,
             "endLine": 2,
             "messageContains": "Debugger statement",
-            "labels": ["quick_win"]
+            "labels": [
+              "quick_win"
+            ]
           }
         ]
       }
@@ -343,51 +507,703 @@
       "id": "regression-clean-after-fix",
       "kind": "regression",
       "description": "Regression guard: previously fixed defect pattern (unguarded division) now has a zero-check; must stay clean.",
-      "labels": ["functional_correctness", "stability_availability"],
+      "labels": [
+        "functional_correctness",
+        "stability_availability"
+      ],
       "patchFile": "patches/regression-clean-after-fix.patch",
       "files": [
-        { "path": "internal/synthetic/regression.go", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "internal/synthetic/regression.go",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
         "state": "completed",
         "verdict": "clean",
         "findings": [],
-        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+        "absentCategories": [
+          "secret",
+          "security",
+          "debug-leftover",
+          "merge-conflict",
+          "correctness",
+          "database",
+          "supply-chain",
+          "reliability"
+        ]
       }
     },
     {
       "id": "unsupported-php",
       "kind": "unsupported",
       "description": "PHP change with no deterministic language-specific analyzer coverage; must be reported as not_analysed, never claimed as analyzed and clean.",
-      "labels": ["maintainability"],
+      "labels": [
+        "maintainability"
+      ],
       "patchFile": "patches/unsupported-php.patch",
       "files": [
-        { "path": "src/synthetic/legacy.php", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "src/synthetic/legacy.php",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": true,
       "expected": {
         "state": "completed",
         "verdict": "clean",
         "findings": [],
-        "notAnalysedExtensions": [".php"]
+        "notAnalysedExtensions": [
+          ".php"
+        ]
       }
     },
     {
       "id": "incomplete-snapshot",
       "kind": "incomplete",
       "description": "Intentionally incomplete snapshot (capture interrupted); must report state=incomplete, verdict=unknown, never clean.",
-      "labels": ["stability_availability"],
+      "labels": [
+        "stability_availability"
+      ],
       "patchFile": "patches/incomplete-snapshot.patch",
       "files": [
-        { "path": "internal/synthetic/incomplete.go", "status": "modified", "added": 1, "deleted": 0 }
+        {
+          "path": "internal/synthetic/incomplete.go",
+          "status": "modified",
+          "added": 1,
+          "deleted": 0
+        }
       ],
       "complete": false,
-      "incompleteReasons": ["synthetic capture interrupted before patch completion"],
+      "incompleteReasons": [
+        "synthetic capture interrupted before patch completion"
+      ],
       "expected": {
         "state": "incomplete",
         "verdict": "unknown",
         "findings": []
+      }
+    },
+    {
+      "id": "bug-hardcoded-session-secret",
+      "kind": "bug",
+      "description": "Hardcoded JWT signing secret literal; deterministic secret check must fire.",
+      "labels": [
+        "security",
+        "data_integrity"
+      ],
+      "patchFile": "patches/bug-hardcoded-session-secret.patch",
+      "files": [
+        {
+          "path": "internal/synthetic/session.go",
+          "status": "added",
+          "added": 2,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "secret",
+            "path": "internal/synthetic/session.go",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "Hardcoded session",
+            "labels": [
+              "quick_win"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-go-default-client",
+      "kind": "bug",
+      "description": "Go http.Get uses the package default client with no timeout.",
+      "labels": [
+        "stability_availability"
+      ],
+      "patchFile": "patches/bug-go-default-client.patch",
+      "files": [
+        {
+          "path": "internal/synthetic/client.go",
+          "status": "added",
+          "added": 3,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "reliability",
+            "path": "internal/synthetic/client.go",
+            "side": "new",
+            "startLine": 3,
+            "endLine": 3,
+            "messageContains": "http.DefaultClient",
+            "labels": [
+              "quick_win"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-go-template-html",
+      "kind": "bug",
+      "description": "Go template.HTML conversion bypasses contextual escaping.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-go-template-html.patch",
+      "files": [
+        {
+          "path": "internal/synthetic/render.go",
+          "status": "added",
+          "added": 5,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "internal/synthetic/render.go",
+            "side": "new",
+            "startLine": 4,
+            "endLine": 4,
+            "messageContains": "template.HTML/JS",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-go-defer-close-write",
+      "kind": "bug",
+      "description": "Go defer f.Close() ignores write-path Close errors.",
+      "labels": [
+        "data_integrity"
+      ],
+      "patchFile": "patches/bug-go-defer-close-write.patch",
+      "files": [
+        {
+          "path": "internal/synthetic/write.go",
+          "status": "added",
+          "added": 11,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "correctness",
+            "path": "internal/synthetic/write.go",
+            "side": "new",
+            "startLine": 8,
+            "endLine": 8,
+            "messageContains": "deferred f.Close()",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-py-eval-exec",
+      "kind": "bug",
+      "description": "Python eval() executes dynamic code.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-py-eval-exec.patch",
+      "files": [
+        {
+          "path": "scripts/synthetic/eval_exec.py",
+          "status": "added",
+          "added": 2,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "security",
+            "path": "scripts/synthetic/eval_exec.py",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "Python eval()",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-py-extractall",
+      "kind": "bug",
+      "description": "Python extractall() extracts archive members without path checks.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-py-extractall.patch",
+      "files": [
+        {
+          "path": "scripts/synthetic/unpack.py",
+          "status": "added",
+          "added": 5,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "security",
+            "path": "scripts/synthetic/unpack.py",
+            "side": "new",
+            "startLine": 5,
+            "endLine": 5,
+            "messageContains": "extractall()",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-sql-add-column-not-null",
+      "kind": "bug",
+      "description": "SQL ADD COLUMN NOT NULL without DEFAULT fails on existing rows.",
+      "labels": [
+        "data_integrity",
+        "stability_availability"
+      ],
+      "patchFile": "patches/bug-sql-add-column-not-null.patch",
+      "files": [
+        {
+          "path": "migrations/synthetic/0002_add_role.sql",
+          "status": "added",
+          "added": 4,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "database",
+            "path": "migrations/synthetic/0002_add_role.sql",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "ADD COLUMN NOT NULL",
+            "labels": [
+              "quick_win"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-docker-env-secret",
+      "kind": "bug",
+      "description": "Dockerfile ENV literal secret value.",
+      "labels": [
+        "security",
+        "data_integrity"
+      ],
+      "patchFile": "patches/bug-docker-env-secret.patch",
+      "files": [
+        {
+          "path": "deploy/synthetic/secret.Dockerfile",
+          "status": "added",
+          "added": 2,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "secret",
+            "path": "deploy/synthetic/secret.Dockerfile",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "literal secret",
+            "labels": [
+              "quick_win"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-docker-add-remote",
+      "kind": "bug",
+      "description": "Dockerfile ADD fetches remote URL without checksum verification.",
+      "labels": [
+        "security",
+        "stability_availability"
+      ],
+      "patchFile": "patches/bug-docker-add-remote.patch",
+      "files": [
+        {
+          "path": "deploy/synthetic/remote.Dockerfile",
+          "status": "added",
+          "added": 2,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "deploy/synthetic/remote.Dockerfile",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "remote URL",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-gha-pr-target",
+      "kind": "bug",
+      "description": "pull_request_target workflow checks out untrusted pull request head code.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-gha-pr-target.patch",
+      "files": [
+        {
+          "path": ".github/workflows/synthetic-pr-target.yml",
+          "status": "added",
+          "added": 9,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "security",
+            "path": ".github/workflows/synthetic-pr-target.yml",
+            "side": "new",
+            "startLine": 9,
+            "endLine": 9,
+            "messageContains": "pull_request_target workflow",
+            "labels": [
+              "high_effort"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-k8s-host-namespace",
+      "kind": "bug",
+      "description": "Kubernetes pod enables hostNetwork.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-k8s-host-namespace.patch",
+      "files": [
+        {
+          "path": "deploy/synthetic/hostns.yaml",
+          "status": "added",
+          "added": 4,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "deploy/synthetic/hostns.yaml",
+            "side": "new",
+            "startLine": 4,
+            "endLine": 4,
+            "messageContains": "host namespace",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-k8s-host-path",
+      "kind": "bug",
+      "description": "Kubernetes pod mounts a hostPath volume.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-k8s-host-path.patch",
+      "files": [
+        {
+          "path": "deploy/synthetic/hostpath.yaml",
+          "status": "added",
+          "added": 7,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "deploy/synthetic/hostpath.yaml",
+            "side": "new",
+            "startLine": 6,
+            "endLine": 6,
+            "messageContains": "hostPath volume",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-js-postmessage",
+      "kind": "bug",
+      "description": "postMessage uses wildcard targetOrigin.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-js-postmessage.patch",
+      "files": [
+        {
+          "path": "web/synthetic/postmessage.ts",
+          "status": "added",
+          "added": 3,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "web/synthetic/postmessage.ts",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "wildcard target origin",
+            "labels": [
+              "quick_win"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-js-weak-hash",
+      "kind": "bug",
+      "description": "JS createHash uses weak md5 algorithm.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-js-weak-hash.patch",
+      "files": [
+        {
+          "path": "web/synthetic/hash.ts",
+          "status": "added",
+          "added": 2,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "web/synthetic/hash.ts",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "Weak hash algorithm",
+            "labels": [
+              "quick_win"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-rust-shell-command",
+      "kind": "bug",
+      "description": "Rust Command::new invokes a shell.",
+      "labels": [
+        "security"
+      ],
+      "patchFile": "patches/bug-rust-shell-command.patch",
+      "files": [
+        {
+          "path": "src/synthetic/shell.rs",
+          "status": "added",
+          "added": 2,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "src/synthetic/shell.rs",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "Rust Command::new",
+            "labels": [
+              "moderate"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "clean-false-positive-traps",
+      "kind": "clean",
+      "description": "Cross-language false-positive traps: comments, placeholders, safe alternatives, SQL down blocks, and pinned actions.",
+      "labels": [
+        "maintainability"
+      ],
+      "patchFile": "patches/clean-false-positive-traps.patch",
+      "files": [
+        {
+          "path": "internal/synthetic/trap_go.go",
+          "status": "added",
+          "added": 3,
+          "deleted": 0
+        },
+        {
+          "path": "scripts/synthetic/trap_py.py",
+          "status": "added",
+          "added": 5,
+          "deleted": 0
+        },
+        {
+          "path": "migrations/synthetic/trap_safe.sql",
+          "status": "added",
+          "added": 4,
+          "deleted": 0
+        },
+        {
+          "path": ".github/workflows/trap.yml",
+          "status": "added",
+          "added": 8,
+          "deleted": 0
+        },
+        {
+          "path": "deploy/synthetic/trap.Dockerfile",
+          "status": "added",
+          "added": 5,
+          "deleted": 0
+        },
+        {
+          "path": "deploy/k8s/synthetic/trap.yaml",
+          "status": "added",
+          "added": 7,
+          "deleted": 0
+        },
+        {
+          "path": "web/synthetic/trap.ts",
+          "status": "added",
+          "added": 2,
+          "deleted": 0
+        },
+        {
+          "path": "internal/synthetic/trap_session.go",
+          "status": "added",
+          "added": 3,
+          "deleted": 0
+        }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "clean",
+        "findings": [],
+        "absentCategories": [
+          "secret",
+          "security",
+          "correctness",
+          "reliability",
+          "database",
+          "supply-chain"
+        ]
       }
     }
   ]

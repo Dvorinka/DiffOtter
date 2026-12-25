@@ -1,0 +1,15 @@
+diff --git a/internal/synthetic/write.go b/internal/synthetic/write.go
+--- /dev/null
++++ b/internal/synthetic/write.go
+@@ -0,0 +1,11 @@
++package synthetic
++import "os"
++func Write(path string, data []byte) error {
++	f, err := os.Create(path)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	_, err = f.Write(data)
++	return err
++}

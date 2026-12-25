@@ -105,6 +105,146 @@ var rules = []rule{
 			return &out, true
 		},
 	},
+	{
+		id:      "world-writable",
+		title:   "Tighten world-writable permission",
+		summary: "Replace the 0777 permission literal with 0755 so other users cannot modify the file.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "World-writable") && reWorldWritable.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			if !reWorldWritable.MatchString(lineText) {
+				return nil, false
+			}
+			out := reWorldWritable.ReplaceAllStringFunc(lineText, func(match string) string {
+				if match == "0o777" {
+					return "0o755"
+				}
+				return "0755"
+			})
+			return &out, true
+		},
+	},
+	{
+		id:      "k8s-privileged",
+		title:   "Disable privileged container settings",
+		summary: "Set privileged/allowPrivilegeEscalation to false.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "privileged or allowPrivilegeEscalation") && reK8sTrue.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			if !reK8sTrue.MatchString(lineText) {
+				return nil, false
+			}
+			out := reK8sTrue.ReplaceAllString(lineText, "${1}false")
+			return &out, true
+		},
+	},
+	{
+		id:      "gha-write-all",
+		title:   "Restrict workflow permissions",
+		summary: "Replace permissions: write-all with read-all and grant only needed scopes explicitly.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "write-all") && reGHAWriteAllLine.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			if !reGHAWriteAllLine.MatchString(lineText) {
+				return nil, false
+			}
+			out := reGHAWriteAllLine.ReplaceAllString(lineText, "${1}read-all")
+			return &out, true
+		},
+	},
+	{
+		id:      "py-yaml-safe-load",
+		title:   "Use yaml.safe_load",
+		summary: "Replace yaml.load() with yaml.safe_load() to avoid arbitrary object construction.",
+		match: func(category, message, lineText string) bool {
+			if category != "security" || !strings.Contains(message, "yaml.load") {
+				return false
+			}
+			return strings.Contains(lineText, "yaml.load") && !strings.Contains(lineText, "Loader") && rePyYAMLLoad.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			if strings.Contains(lineText, "Loader") || !rePyYAMLLoad.MatchString(lineText) {
+				return nil, false
+			}
+			out := rePyYAMLLoad.ReplaceAllString(lineText, "yaml.safe_load(")
+			return &out, true
+		},
+	},
+	{
+		id:      "go-tls-min-version",
+		title:   "Raise Go TLS minimum version",
+		summary: "Replace weak TLS MinVersion constants with tls.VersionTLS12.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "Weak TLS MinVersion") && reGoWeakTLS.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			if !reGoWeakTLS.MatchString(lineText) {
+				return nil, false
+			}
+			out := reGoWeakTLS.ReplaceAllString(lineText, "tls.VersionTLS12")
+			return &out, true
+		},
+	},
+	{
+		id:      "js-postmessage-origin",
+		title:   "Use an explicit postMessage target origin",
+		summary: "Replace the wildcard targetOrigin with window.location.origin.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "postMessage uses a wildcard target origin") &&
+				(rePostMessageDouble.MatchString(lineText) || rePostMessageSingle.MatchString(lineText))
+		},
+		replace: func(lineText string) (*string, bool) {
+			switch {
+			case rePostMessageDouble.MatchString(lineText):
+				out := rePostMessageDouble.ReplaceAllString(lineText, `${1}window.location.origin${2}`)
+				return &out, true
+			case rePostMessageSingle.MatchString(lineText):
+				out := rePostMessageSingle.ReplaceAllString(lineText, `${1}window.location.origin${2}`)
+				return &out, true
+			}
+			return nil, false
+		},
+	},
+	{
+		id:      "js-weak-hash",
+		title:   "Use SHA-256 for hashing",
+		summary: "Replace md5/sha1 in createHash() with sha256.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "Weak hash algorithm") && reJSWeakHashLine.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			if !reJSWeakHashLine.MatchString(lineText) {
+				return nil, false
+			}
+			out := reJSWeakHashLine.ReplaceAllString(lineText, "${1}sha256${2}")
+			return &out, true
+		},
+	},
+	{
+		id:      "sql-drop-if-exists",
+		title:   "Make DROP TABLE idempotent",
+		summary: "Add IF EXISTS to DROP TABLE so a missing table does not abort the migration.",
+		match: func(category, message, lineText string) bool {
+			if category != "database" || !strings.Contains(message, "DROP TABLE without IF EXISTS") {
+				return false
+			}
+			return reSQLDropTable.MatchString(lineText) && !strings.Contains(strings.ToUpper(lineText), "IF EXISTS")
+		},
+		replace: func(lineText string) (*string, bool) {
+			if strings.Contains(strings.ToUpper(lineText), "IF EXISTS") {
+				return nil, false
+			}
+			loc := reSQLDropTable.FindStringSubmatchIndex(lineText)
+			if loc == nil {
+				return nil, false
+			}
+			out := lineText[:loc[1]] + "IF EXISTS " + lineText[loc[1]:]
+			return &out, true
+		},
+	},
 }
 
 var (
@@ -112,6 +252,15 @@ var (
 	reRejectUnauthorized = regexp.MustCompile(`\brejectUnauthorized\s*:\s*false\b`)
 	rePyVerifyFalse      = regexp.MustCompile(`\bverify\s*=\s*False\b`)
 	rePyBareExcept       = regexp.MustCompile(`^(\s*)except\s*:\s*(?:#.*)?$`)
+	reWorldWritable      = regexp.MustCompile(`\b(?:0o?777)\b`)
+	reK8sTrue            = regexp.MustCompile(`(\b(?:privileged|allowPrivilegeEscalation)\s*:\s*)true\b`)
+	reGHAWriteAllLine    = regexp.MustCompile(`(?i)^(\s*permissions\s*:\s*)write-all\b`)
+	rePyYAMLLoad         = regexp.MustCompile(`\byaml\.load\s*\(`)
+	reGoWeakTLS          = regexp.MustCompile(`\btls\.Version(?:SSL30|TLS10|TLS11)\b`)
+	rePostMessageDouble  = regexp.MustCompile(`(postMessage\s*\(.*,\s*)"\*"(\s*\))`)
+	rePostMessageSingle  = regexp.MustCompile(`(postMessage\s*\(.*,\s*)'\*'(\s*\))`)
+	reJSWeakHashLine     = regexp.MustCompile(`(createHash\s*\(\s*["'])(?:md5|sha1)(["']\s*\))`)
+	reSQLDropTable       = regexp.MustCompile(`(?i)^\s*DROP\s+TABLE\s+`)
 )
 
 // Generate produces validated suggestions for the given findings against the

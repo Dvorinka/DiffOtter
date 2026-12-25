@@ -36,7 +36,96 @@ var (
 	rePyBareExcept      = regexp.MustCompile(`^\s*except\s*:\s*(?:#.*)?$`)
 	reCORSWildcard      = regexp.MustCompile(`(?i)access-control-allow-origin['"\s:=,]+\*`)
 	reCORSCredsTrue     = regexp.MustCompile(`(?i)access-control-allow-credentials['"\s:=,]+true`)
+	reGHAPRTargetRef    = regexp.MustCompile(`(?i)\bref\s*:\s*.*\bgithub\.(?:event\.pull_request\.head\.(?:sha|ref)|head_ref)\b`)
+	reDockerEnvSecret   = regexp.MustCompile(`(?i)^\s*(?:ENV|ARG)\s+([A-Za-z0-9_]+)\s*(?:=|\s)\s*["']?([^\s"']+)`)
+	reDockerAddRemote   = regexp.MustCompile(`(?i)^\s*ADD\s+https?://`)
+	reSQLAddColumnNN    = regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+.*\bADD\s+COLUMN\b.*\bNOT\s+NULL\b`)
+	reJSPostMessageStar = regexp.MustCompile(`\bpostMessage\s*\(.*,\s*["']\*["']\s*\)`)
+	reJSWeakHash        = regexp.MustCompile(`\bcreateHash\s*\(\s*["'](md5|sha1)["']\s*\)`)
+	reRustShellCommand  = regexp.MustCompile(`\bCommand::new\s*\(\s*["'](?:/bin/)?(?:sh|bash)["']\s*\)`)
+	rePyEvalExec        = regexp.MustCompile(`\b(eval|exec)\s*\(`)
+	rePyExtractAll      = regexp.MustCompile(`\bextractall\s*\(`)
+	reK8sHostNamespace  = regexp.MustCompile(`^\s*(?:hostNetwork|hostPID|hostIPC)\s*:\s*true\b`)
+	reK8sHostPath       = regexp.MustCompile(`^\s*(?:-\s*)?hostPath\s*:`)
 )
+
+func dockerEnvSecretLiteral(text string) string {
+	if !containsASCIIFold(text, "env") && !containsASCIIFold(text, "arg") {
+		return ""
+	}
+	m := reDockerEnvSecret.FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	name := strings.ToUpper(m[1])
+	if !strings.Contains(name, "SECRET") && !strings.Contains(name, "TOKEN") && !strings.Contains(name, "PASSWORD") &&
+		!strings.Contains(name, "PASSWD") && !strings.Contains(name, "API_KEY") && !strings.Contains(name, "PRIVATE_KEY") {
+		return ""
+	}
+	value := strings.ToLower(m[2])
+	if len(value) < 6 {
+		return ""
+	}
+	for _, placeholder := range []string{"$", "${", "<", "placeholder", "changeme", "change-me", "example", "dummy", "redacted", "xxx", "replace", "your"} {
+		if strings.Contains(value, placeholder) {
+			return ""
+		}
+	}
+	return "Dockerfile ENV/ARG contains a literal secret value; pass it at build or run time instead."
+}
+
+func pythonEvalExecCall(text string) string {
+	if !strings.Contains(text, "eval") && !strings.Contains(text, "exec") {
+		return ""
+	}
+	if strings.HasPrefix(strings.TrimSpace(text), "def ") {
+		return ""
+	}
+	for _, loc := range rePyEvalExec.FindAllStringSubmatchIndex(text, -1) {
+		if loc[0] > 0 && text[loc[0]-1] == '.' {
+			continue
+		}
+		name := text[loc[2]:loc[3]]
+		return "Python " + name + "() executes dynamic code; replace with a safe parser or explicit dispatch."
+	}
+	return ""
+}
+
+// containsASCIIFold reports whether s contains lowercase ASCII needle without allocating.
+func containsASCIIFold(s, needleLower string) bool {
+	n := len(needleLower)
+	if n == 0 {
+		return true
+	}
+	if len(s) < n {
+		return false
+	}
+	first := needleLower[0]
+	for i := 0; i <= len(s)-n; i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			cj := s[i+j]
+			if cj >= 'A' && cj <= 'Z' {
+				cj += 'a' - 'A'
+			}
+			if cj != needleLower[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
 
 func filePatchFindings(file patch.File) []astCandidate {
 	if file.Path == "" || len(file.Added) == 0 {
@@ -49,6 +138,21 @@ func filePatchFindings(file patch.File) []astCandidate {
 
 	switch {
 	case strings.Contains(lowerPath, ".github/workflows/") && (ext == ".yml" || ext == ".yaml"):
+		hasPRTarget := false
+		for _, hunk := range file.Hunks {
+			for _, hl := range hunk.Lines {
+				if hl.Kind == "delete" {
+					continue
+				}
+				trimmed := strings.TrimSpace(hl.Text)
+				if strings.HasPrefix(trimmed, "#") {
+					continue
+				}
+				if strings.Contains(trimmed, "pull_request_target") {
+					hasPRTarget = true
+				}
+			}
+		}
 		for _, line := range file.Added {
 			if reGHAUnpinned.MatchString(line.Text) {
 				out = append(out, astCandidate{
@@ -74,6 +178,14 @@ func filePatchFindings(file patch.File) []astCandidate {
 					message:  "Workflow grants permissions: write-all; restrict to least-privilege explicit scopes.",
 				})
 			}
+			if hasPRTarget && containsASCIIFold(line.Text, "ref") && strings.Contains(line.Text, "${{") && reGHAPRTargetRef.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityError,
+					category: "security",
+					message:  "pull_request_target workflow checks out untrusted pull request head code; do not check out PR code with target-repository secrets.",
+				})
+			}
 		}
 	case !strings.Contains(lowerPath, ".github/workflows/") && (ext == ".yml" || ext == ".yaml"):
 		for _, line := range file.Added {
@@ -87,6 +199,22 @@ func filePatchFindings(file patch.File) []astCandidate {
 					severity: review.SeverityWarning,
 					category: "security",
 					message:  "Container manifest enables privileged or allowPrivilegeEscalation; drop unnecessary privileges.",
+				})
+			}
+			if (strings.Contains(line.Text, "hostNetwork") || strings.Contains(line.Text, "hostPID") || strings.Contains(line.Text, "hostIPC")) && reK8sHostNamespace.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "Container manifest enables a host namespace (hostNetwork/hostPID/hostIPC); keep workloads isolated.",
+				})
+			}
+			if strings.Contains(line.Text, "hostPath") && reK8sHostPath.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "hostPath volume mounts a host filesystem path into the pod; avoid host access.",
 				})
 			}
 		}
@@ -113,6 +241,22 @@ func filePatchFindings(file patch.File) []astCandidate {
 					severity: review.SeverityWarning,
 					category: "security",
 					message:  "Remote script piped directly into a shell; download and verify checksum before running.",
+				})
+			}
+			if msg := dockerEnvSecretLiteral(line.Text); msg != "" {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityError,
+					category: "secret",
+					message:  msg,
+				})
+			}
+			if containsASCIIFold(line.Text, "add http") && reDockerAddRemote.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "Dockerfile ADD fetches a remote URL without checksum verification; use a verified COPY.",
 				})
 			}
 		}
@@ -159,6 +303,13 @@ func filePatchFindings(file patch.File) []astCandidate {
 						category: "database",
 						message:  "DELETE/UPDATE statement lacks a WHERE clause on this line; verify row scoping.",
 					})
+				case containsASCIIFold(trimmed, "add column") && containsASCIIFold(trimmed, "not null") && !containsASCIIFold(trimmed, "default") && reSQLAddColumnNN.MatchString(trimmed):
+					out = append(out, astCandidate{
+						line:     hl.NewLine,
+						severity: review.SeverityWarning,
+						category: "database",
+						message:  "ALTER TABLE ADD COLUMN NOT NULL lacks a DEFAULT; existing rows make the migration fail.",
+					})
 				}
 			}
 		}
@@ -204,6 +355,20 @@ func filePatchFindings(file patch.File) []astCandidate {
 					category: "security",
 					message:  "SQL query constructed with template literal interpolation; use parameterized queries.",
 				})
+			case strings.Contains(line.Text, "postMessage") && reJSPostMessageStar.MatchString(line.Text):
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "postMessage uses a wildcard target origin; pass an explicit origin.",
+				})
+			case strings.Contains(line.Text, "createHash") && reJSWeakHash.MatchString(line.Text):
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "Weak hash algorithm (md5/sha1) in createHash(); use sha256 or stronger.",
+				})
 			}
 		}
 	case ext == ".rs" && !strings.HasSuffix(lowerPath, "_test.rs"):
@@ -218,6 +383,14 @@ func filePatchFindings(file patch.File) []astCandidate {
 					severity: review.SeverityError,
 					category: "security",
 					message:  "SQL query built with format! interpolation; use bound query parameters instead.",
+				})
+			}
+			if strings.Contains(line.Text, "Command::new") && reRustShellCommand.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "security",
+					message:  "Rust Command::new invokes a shell (sh/bash); pass the program and arguments directly.",
 				})
 			}
 		}
@@ -257,6 +430,22 @@ func filePatchFindings(file patch.File) []astCandidate {
 					message:  "Bare `except:` catches KeyboardInterrupt and SystemExit; catch a specific exception type.",
 				})
 			}
+			if msg := pythonEvalExecCall(line.Text); msg != "" {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityError,
+					category: "security",
+					message:  msg,
+				})
+			}
+			if strings.Contains(line.Text, "extractall") && !strings.Contains(line.Text, "filter=") && rePyExtractAll.MatchString(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityError,
+					category: "security",
+					message:  "extractall() extracts archive members without path validation; verify member paths first.",
+				})
+			}
 		}
 	}
 
@@ -265,7 +454,7 @@ func filePatchFindings(file patch.File) []astCandidate {
 		hasCreds := false
 		wildcardLine := 0
 		for _, hl := range hunk.Lines {
-			if hl.Kind == "delete" {
+			if hl.Kind == "delete" || !containsASCIIFold(hl.Text, "access-control-allow-") {
 				continue
 			}
 			if reCORSCredsTrue.MatchString(hl.Text) {

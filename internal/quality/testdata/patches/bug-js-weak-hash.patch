@@ -1,0 +1,6 @@
+diff --git a/web/synthetic/hash.ts b/web/synthetic/hash.ts
+--- /dev/null
++++ b/web/synthetic/hash.ts
+@@ -0,0 +1,2 @@
++import { createHash } from "node:crypto"
++export const digest = (v: string) => createHash("md5").update(v).digest("hex")

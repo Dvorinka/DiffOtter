@@ -2,7 +2,9 @@ package engine
 
 import (
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -10,34 +12,44 @@ import (
 )
 
 type credentialPattern struct {
-	name string
-	re   *regexp.Regexp
+	name  string
+	hintA string
+	hintB string
+	re    *regexp.Regexp
 }
 
 var credentialPatterns = []credentialPattern{
 	{
-		name: "GitHub token",
-		re:   regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`),
+		name:  "GitHub token",
+		hintA: "gh",
+		hintB: "github_pat_",
+		re:    regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`),
 	},
 	{
-		name: "AWS access key ID",
-		re:   regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
+		name:  "AWS access key ID",
+		hintA: "AKIA",
+		hintB: "ASIA",
+		re:    regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
 	},
 	{
-		name: "Google API key",
-		re:   regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
+		name:  "Google API key",
+		hintA: "AIza",
+		re:    regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
 	},
 	{
-		name: "Slack token",
-		re:   regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`),
+		name:  "Slack token",
+		hintA: "xox",
+		re:    regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`),
 	},
 	{
-		name: "Stripe live secret key",
-		re:   regexp.MustCompile(`\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b`),
+		name:  "Stripe live secret key",
+		hintA: "_live_",
+		re:    regexp.MustCompile(`\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b`),
 	},
 	{
-		name: "API key",
-		re:   regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b`),
+		name:  "API key",
+		hintA: "sk-",
+		re:    regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b`),
 	},
 }
 
@@ -119,63 +131,101 @@ func (v *anchorValidator) valid(anchor review.Evidence) bool {
 	return false
 }
 
-func deterministicFindings(parsed []patch.File, validator *anchorValidator) ([]review.Finding, []string) {
-	findings := make([]review.Finding, 0)
-	var issues []string
-	seen := map[string]struct{}{}
+type fileCheckOutput struct {
+	findings []review.Finding
+	issues   []string
+}
 
-	for _, file := range parsed {
-		if file.Path == "" {
-			continue
-		}
-		for _, line := range file.Added {
-			checks := deterministicLineChecks(line.Text)
-			for _, check := range checks {
-				anchor := review.Evidence{
-					Path:      file.Path,
-					Side:      review.SideNew,
-					StartLine: line.Number,
-					EndLine:   line.Number,
-				}
-				if !validator.valid(anchor) {
-					issues = appendReason(issues, "local check evidence could not be anchored in the snapshot")
-					continue
-				}
-				finding := review.Finding{
-					Severity: check.severity,
-					Category: check.category,
-					Message:  check.message,
-					Evidence: []review.Evidence{anchor},
-				}
-				finding.ID = findingID("local_", finding)
-				signature := findingSignature(finding)
-				if _, duplicate := seen[signature]; duplicate {
-					continue
-				}
-				seen[signature] = struct{}{}
-				findings = append(findings, finding)
-			}
-		}
-
-		// File-aware and Go AST analyzers anchored strictly to added lines.
-		extra := append(goASTFindings(file), filePatchFindings(file)...)
-		for _, cand := range extra {
+func analyzeSingleFile(file patch.File, validator *anchorValidator) fileCheckOutput {
+	var out fileCheckOutput
+	if file.Path == "" {
+		return out
+	}
+	for _, line := range file.Added {
+		checks := deterministicLineChecks(line.Text)
+		for _, check := range checks {
 			anchor := review.Evidence{
 				Path:      file.Path,
 				Side:      review.SideNew,
-				StartLine: cand.line,
-				EndLine:   cand.line,
+				StartLine: line.Number,
+				EndLine:   line.Number,
 			}
 			if !validator.valid(anchor) {
+				out.issues = appendReason(out.issues, "local check evidence could not be anchored in the snapshot")
 				continue
 			}
 			finding := review.Finding{
-				Severity: cand.severity,
-				Category: cand.category,
-				Message:  cand.message,
+				Severity: check.severity,
+				Category: check.category,
+				Message:  check.message,
 				Evidence: []review.Evidence{anchor},
 			}
 			finding.ID = findingID("local_", finding)
+			out.findings = append(out.findings, finding)
+		}
+	}
+
+	// File-aware and Go AST analyzers anchored strictly to added lines.
+	extra := append(goASTFindings(file), filePatchFindings(file)...)
+	for _, cand := range extra {
+		anchor := review.Evidence{
+			Path:      file.Path,
+			Side:      review.SideNew,
+			StartLine: cand.line,
+			EndLine:   cand.line,
+		}
+		if !validator.valid(anchor) {
+			continue
+		}
+		finding := review.Finding{
+			Severity: cand.severity,
+			Category: cand.category,
+			Message:  cand.message,
+			Evidence: []review.Evidence{anchor},
+		}
+		finding.ID = findingID("local_", finding)
+		out.findings = append(out.findings, finding)
+	}
+	return out
+}
+
+func deterministicFindings(parsed []patch.File, validator *anchorValidator) ([]review.Finding, []string) {
+	perFile := make([]fileCheckOutput, len(parsed))
+	workers := runtime.GOMAXPROCS(0)
+	if len(parsed) >= 8 && workers > 1 {
+		if workers > len(parsed) {
+			workers = len(parsed)
+		}
+		ch := make(chan int, len(parsed))
+		for i := range parsed {
+			ch <- i
+		}
+		close(ch)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for i := range ch {
+					perFile[i] = analyzeSingleFile(parsed[i], validator)
+				}
+			}()
+		}
+		wg.Wait()
+	} else {
+		for i := range parsed {
+			perFile[i] = analyzeSingleFile(parsed[i], validator)
+		}
+	}
+
+	findings := make([]review.Finding, 0)
+	var issues []string
+	seen := map[string]struct{}{}
+	for i := range perFile {
+		for _, issue := range perFile[i].issues {
+			issues = appendReason(issues, issue)
+		}
+		for _, finding := range perFile[i].findings {
 			signature := findingSignature(finding)
 			if _, duplicate := seen[signature]; duplicate {
 				continue
@@ -195,7 +245,7 @@ type lineCheck struct {
 }
 
 func deterministicLineChecks(text string) []lineCheck {
-	checks := make([]lineCheck, 0, len(builtinAnalyzerRegistry))
+	var checks []lineCheck
 	for _, spec := range builtinAnalyzerRegistry {
 		if msg := spec.detect(text); msg != "" {
 			checks = append(checks, lineCheck{
@@ -209,6 +259,14 @@ func deterministicLineChecks(text string) []lineCheck {
 }
 
 func hasConflictMarker(text string) bool {
+	if len(text) < 7 {
+		return false
+	}
+	switch text[0] {
+	case '<', '|', '>':
+	default:
+		return false
+	}
 	for _, marker := range []string{"<<<<<<<", "|||||||", ">>>>>>>"} {
 		if strings.HasPrefix(text, marker) && (len(text) == len(marker) || text[len(marker)] == ' ') {
 			return true
@@ -222,6 +280,9 @@ func detectCredential(text string) string {
 		return "Private key material was added."
 	}
 	for _, pattern := range credentialPatterns {
+		if !strings.Contains(text, pattern.hintA) && (pattern.hintB == "" || !strings.Contains(text, pattern.hintB)) {
+			continue
+		}
 		if pattern.re.MatchString(text) {
 			return "Possible " + pattern.name + " credential was added."
 		}

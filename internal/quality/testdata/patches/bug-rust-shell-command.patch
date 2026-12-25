@@ -1,0 +1,6 @@
+diff --git a/src/synthetic/shell.rs b/src/synthetic/shell.rs
+--- /dev/null
++++ b/src/synthetic/shell.rs
+@@ -0,0 +1,2 @@
++use std::process::Command;
++pub fn run() { Command::new("sh"); }

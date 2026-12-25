@@ -1,0 +1,11 @@
+diff --git a/deploy/synthetic/hostpath.yaml b/deploy/synthetic/hostpath.yaml
+--- /dev/null
++++ b/deploy/synthetic/hostpath.yaml
+@@ -0,0 +1,7 @@
++apiVersion: v1
++kind: Pod
++spec:
++  volumes:
++    - name: host
++      hostPath:
++        path: /var/run

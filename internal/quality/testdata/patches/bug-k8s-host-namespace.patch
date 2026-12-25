@@ -1,0 +1,8 @@
+diff --git a/deploy/synthetic/hostns.yaml b/deploy/synthetic/hostns.yaml
+--- /dev/null
++++ b/deploy/synthetic/hostns.yaml
+@@ -0,0 +1,4 @@
++apiVersion: v1
++kind: Pod
++spec:
++  hostNetwork: true

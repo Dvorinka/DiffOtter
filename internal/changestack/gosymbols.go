@@ -119,7 +119,13 @@ type hunkNewSide struct {
 }
 
 func newSideOf(h *patch.Hunk) hunkNewSide {
-	ns := hunkNewSide{lineMap: map[int]int{}, addedSet: map[int]bool{}}
+	capN := len(h.Lines)
+	ns := hunkNewSide{
+		lines:    make([]string, 0, capN),
+		kinds:    make([]string, 0, capN),
+		lineMap:  make(map[int]int, capN),
+		addedSet: make(map[int]bool, capN),
+	}
 	for _, hl := range h.Lines {
 		if hl.Kind == "delete" || hl.NewLine <= 0 {
 			continue
@@ -207,12 +213,15 @@ func extractHunkSymbols(path string, h *patch.Hunk) ([]review.ChangeGoSymbol, *r
 		if err != nil {
 			continue
 		}
-		lineMap := map[int]int{}
-		for synth, real := range ns.lineMap {
-			if synth > len(kept) {
-				continue
+		lineMap := ns.lineMap
+		if attempt.shift != 0 || attempt.trim != 0 {
+			lineMap = make(map[int]int, len(kept))
+			for synth, real := range ns.lineMap {
+				if synth > len(kept) {
+					continue
+				}
+				lineMap[synth+attempt.shift] = real
 			}
-			lineMap[synth+attempt.shift] = real
 		}
 		syms := collectASTSymbols(fset, f, lineMap, ns.addedSet, path)
 		return syms, nil
