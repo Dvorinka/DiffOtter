@@ -119,6 +119,11 @@ type Result struct {
 	// Empty when no checks are configured; an incomplete run reports every
 	// configured check as unknown, never pass.
 	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	// ChangeStack is the additive deterministic change-stack and impact
+	// view computed from the captured snapshot facts. It groups every
+	// changed file into ordered review layers and reports bounded impact
+	// analysis; unsupported or unavailable analyses are explicit.
+	ChangeStack *ChangeStack `json:"changeStack,omitempty"`
 }
 
 // UnanchoredFinding records one external result that could not be anchored to
@@ -453,6 +458,9 @@ func Validate(r Result) error {
 			add("preMergeChecks has duplicate id %q", check.ID)
 		}
 		seenCheckIDs[check.ID] = struct{}{}
+	}
+	if err := ValidateChangeStack(r.ChangeStack); err != nil {
+		add("%v", err)
 	}
 
 	return errors.Join(problems...)

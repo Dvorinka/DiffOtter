@@ -76,7 +76,7 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 			findingByPath[a.path]++
 		}
 	}
-	sum := engine.SummarizeSnapshot(string(snap.ID), complete, parsed, sumFindings)
+	sum := engine.SummarizeSnapshot(string(snap.ID), complete, snap.IncompleteReasons, parsed, sumFindings)
 
 	// Inline comments follow findings order; disabled findings omit comments.
 	var comments []forge.PullReviewComment

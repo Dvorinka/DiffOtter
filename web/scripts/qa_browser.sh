@@ -539,6 +539,83 @@ fi
 check_no_overflow desk-prereview-desktop-dark
 $AB screenshot "$OUT_DIR/desk-prereview-desktop-dark.png"
 
+# Change stack navigator and Explain Change (R30-12 deterministic demo seed)
+# Ensure the stack tab is open (the segmented control toggles, so click only when closed).
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"change-stack-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-stack\"]'); if (t) { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB wait 250 >/dev/null
+$AB wait '[data-testid="change-stack-panel"]' >/dev/null
+$AB wait 250 >/dev/null
+STACK_LAYERS_OK="$($AB eval "(() => { const tabs = document.querySelectorAll('[role=\"tab\"][data-testid^=\"change-stack-layer-\"]'); if (tabs.length < 2) return false; const withCounts = [...tabs].every((t) => /\\d/.test(t.textContent || '')); return withCounts; })()")"
+echo "change_stack_layers: $STACK_LAYERS_OK"
+if [[ "$STACK_LAYERS_OK" != "true" ]]; then
+  echo "FAIL: change stack layer tabs with counts not rendered" >&2
+  exit 1
+fi
+STACK_FILES_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid^=\"change-stack-layer-panel-\"]'); if (!panel) return false; const files = panel.querySelectorAll('[data-testid^=\"change-stack-file-\"]'); const summary = panel.querySelector('[data-testid^=\"change-stack-layer-summary-\"]'); return files.length >= 1 && !!summary && (summary.textContent || '').length > 10; })()")"
+echo "change_stack_layer_files: $STACK_FILES_OK"
+if [[ "$STACK_FILES_OK" != "true" ]]; then
+  echo "FAIL: change stack layer panel must show walkthrough summary and files" >&2
+  exit 1
+fi
+# Keyboard: arrow keys move the layer tab selection (async: wait for React re-render).
+STACK_KEYBOARD_OK="$($AB eval "(async () => { const tabs = [...document.querySelectorAll('[role=\"tab\"][data-testid^=\"change-stack-layer-\"]')]; if (tabs.length < 2) return false; const before = document.querySelector('[role=\"tab\"][aria-selected=\"true\"]'); if (!before) return false; const idx = tabs.indexOf(before); before.focus(); before.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 150)); const selected = document.querySelector('[role=\"tab\"][aria-selected=\"true\"]'); return !!selected && selected === tabs[(idx + 1) % tabs.length]; })()")"
+echo "change_stack_keyboard: $STACK_KEYBOARD_OK"
+if [[ "$STACK_KEYBOARD_OK" != "true" ]]; then
+  echo "FAIL: arrow-key navigation must move the change stack layer selection" >&2
+  exit 1
+fi
+STACK_IMPACT_OK="$($AB eval "(() => { const go = document.querySelector('[data-testid=\"change-stack-impact-go\"]'); const dep = document.querySelector('[data-testid=\"change-stack-impact-dependents\"]'); const blast = document.querySelector('[data-testid=\"change-stack-impact-blast\"]'); if (!go || !dep || !blast) return false; return (dep.textContent || '').includes('not_analysed'); })()")"
+echo "change_stack_impact: $STACK_IMPACT_OK"
+if [[ "$STACK_IMPACT_OK" != "true" ]]; then
+  echo "FAIL: impact rows missing or direct dependents not explicitly not_analysed" >&2
+  exit 1
+fi
+# Ensure the Explain Change panel is closed, then open it via the button.
+$AB eval "(() => { const b = document.querySelector('[data-testid=\"explain-change-btn\"]'); if (b && b.getAttribute('aria-expanded') === 'true') b.click(); return true; })()" >/dev/null
+$AB wait 200 >/dev/null
+$AB eval "document.querySelector('[data-testid=\"explain-change-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="explain-change-btn"]' >/dev/null
+$AB wait '[data-testid="explain-change-panel"]' >/dev/null
+EXPLAIN_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid=\"explain-change-panel\"]'); if (!panel) return false; const lines = panel.querySelectorAll('[data-testid^=\"explain-change-line-\"]'); if (lines.length < 3) return false; const text = panel.textContent || ''; return text.includes('Explain Change') && (text.includes('layer') || text.includes('Layer')); })()")"
+echo "explain_change_panel: $EXPLAIN_OK"
+if [[ "$EXPLAIN_OK" != "true" ]]; then
+  echo "FAIL: Explain Change panel must render grounded lines" >&2
+  exit 1
+fi
+check_no_overflow desk-changestack-desktop-dark
+check_axe desk-changestack-desktop-dark
+$AB screenshot "$OUT_DIR/desk-changestack-desktop-dark.png"
+
+# Mobile 390px: the about sheet carries the same stack pane; no overflow, axe clean.
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+# The sheet shares the walkthrough tab state with the desktop pane; open the
+# stack tab only when the sheet does not already show the stack panel.
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"change-stack-panel\"]'); if (panel) return true; const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-stack\"]'); if (t) t.click(); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="change-stack-panel"]' >/dev/null
+check_no_overflow desk-changestack-mobile-dark
+check_axe desk-changestack-mobile-dark
+$AB screenshot "$OUT_DIR/desk-changestack-mobile-dark.png"
+# Light theme pass on mobile.
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow desk-changestack-mobile-light
+check_axe desk-changestack-mobile-light
+$AB screenshot "$OUT_DIR/desk-changestack-mobile-light.png"
+ensure_theme dark
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
+# Close the sheet and restore the summary tab for the following steps.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 250 >/dev/null
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (!t) return true; if (t.getAttribute('aria-pressed') !== 'true') { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB wait 200 >/dev/null
+
 # Opening a finding scrolls smoothly; settle at the top so the click does not chase a moving button.
 $AB wait 700 >/dev/null
 $AB eval "document.querySelector('[data-testid=\"publish-preview-btn\"]').scrollIntoView({ behavior: 'instant', block: 'center' })" >/dev/null

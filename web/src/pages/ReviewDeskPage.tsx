@@ -22,6 +22,7 @@ import { Dialog, DialogDescription, DialogHeader, DialogTitle, SheetContent } fr
 import { Alert, Input, SelectField, Skeleton, Textarea } from "@/components/ui/primitives";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChangeFlowDiagram } from "@/components/ChangeFlowDiagram";
+import { ChangeStackPane } from "@/components/ChangeStackPane";
 import { Current, CurrentLegend, PatchGlyph, RiverBank } from "@/components/Current";
 import { Deck, type Decision } from "@/components/Deck";
 import { DiffViewer } from "@/components/DiffViewer";
@@ -98,7 +99,9 @@ export function ReviewDeskPage({
   const [summary, setSummary] = useState<SnapshotSummaryResponse | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [walkthroughTab, setWalkthroughTab] = useState<"summary" | "flow" | null>(null);
+  const [walkthroughTab, setWalkthroughTab] = useState<"summary" | "flow" | "stack" | null>(null);
+  const [stackLayer, setStackLayer] = useState<string>("");
+  const [explainOpen, setExplainOpen] = useState(false);
   const [subsystemFilter, setSubsystemFilter] = useState<string>("");
   const [runs, setRuns] = useState<Run[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string>("");
@@ -1580,6 +1583,14 @@ export function ReviewDeskPage({
                 else selectFile(path);
               }}
             />
+          ) : walkthroughTab === "stack" ? (
+            <ChangeStackPane
+              stack={summary.changeStack}
+              selectedLayer={stackLayer}
+              onSelectLayer={setStackLayer}
+              explainOpen={explainOpen}
+              onToggleExplain={() => setExplainOpen((v) => !v)}
+            />
           ) : walkthroughTab === "summary" ? (
             <div className="flex flex-col gap-4">
               <div className="panel grid gap-x-10 gap-y-5 p-4 md:grid-cols-[3fr_2fr]">
@@ -1611,6 +1622,7 @@ export function ReviewDeskPage({
               options={[
                 { value: "summary", label: "What changed", testId: "walkthrough-tab-summary" },
                 { value: "flow", label: "Change flow", testId: "walkthrough-tab-flow" },
+                { value: "stack", label: "Change stack", testId: "walkthrough-tab-stack" },
               ]}
             />
   );

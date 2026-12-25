@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Dvorinka/DiffOtter/internal/changestack"
 	"github.com/Dvorinka/DiffOtter/internal/docstrings"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
@@ -188,7 +189,28 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	if opts.Policy != nil && opts.Policy.PreMergeChecks != nil {
 		r.PreMergeChecks = prereview.EvaluateChecks(opts.Policy.PreMergeChecks, facts)
 	}
+	stack := changestack.Compute(ctx, changestack.Input{
+		Parsed:            patch.Parse(snap.Patch),
+		FindingCounts:     findingCountsByPath(r.Findings),
+		Complete:          snap.Complete && r.State == review.StateCompleted,
+		IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), r.IncompleteReasons...),
+		RepoRoot:          snap.RepoRoot,
+	})
+	r.ChangeStack = &stack
 	return r
+}
+
+// findingCountsByPath counts active findings per first-evidence path for the
+// change-stack layer aggregates.
+func findingCountsByPath(findings []review.Finding) map[string]int {
+	counts := make(map[string]int, len(findings))
+	for _, f := range findings {
+		if len(f.Evidence) == 0 || f.Evidence[0].Path == "" {
+			continue
+		}
+		counts[f.Evidence[0].Path]++
+	}
+	return counts
 }
 
 // runReview is the deterministic review engine proper. Run wraps it with

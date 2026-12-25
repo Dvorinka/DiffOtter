@@ -124,7 +124,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 		}
 	}
 
-	sum := engine.SummarizeSnapshot(string(snap.ID), complete, parsed, sumFindings)
+	sum := engine.SummarizeSnapshot(string(snap.ID), complete, snap.IncompleteReasons, parsed, sumFindings)
 
 	// Per-file walkthrough rows, sorted by path.
 	type fileRow struct {

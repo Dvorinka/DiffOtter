@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/changestack"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/handoff"
@@ -1060,7 +1061,7 @@ func (s *Server) handleGetSnapshotSummary(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
-	sum := engine.SummarizeSnapshot(string(snap.ID), snap.Complete, parsed, sumFindings)
+	sum := engine.SummarizeSnapshot(string(snap.ID), snap.Complete, snap.IncompleteReasons, parsed, sumFindings)
 	signals := make([]RiskSignalDTO, 0, len(sum.RiskSignals))
 	for _, sig := range sum.RiskSignals {
 		signals = append(signals, RiskSignalDTO{
@@ -1180,6 +1181,7 @@ func (s *Server) handleGetSnapshotSummary(w http.ResponseWriter, r *http.Request
 		PriorReviewedFiles: priorFiles,
 		MergeRisk:          mergeRisk,
 		PreMergeChecks:     premergeChecks,
+		ChangeStack:        sum.ChangeStack,
 	})
 }
 
@@ -1841,7 +1843,7 @@ func (s *Server) handleReviewPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		sumFindings = append(sumFindings, engine.SummaryFinding{Severity: sf.Finding.Severity, Category: sf.Finding.Category, Path: p, Suppressed: true})
 	}
-	engSummary := engine.SummarizeSnapshot(result.RunID, true, parsed, sumFindings)
+	engSummary := engine.SummarizeSnapshot(result.RunID, true, nil, parsed, sumFindings)
 	signals := make([]RiskSignalDTO, 0, len(engSummary.RiskSignals))
 	for _, sig := range engSummary.RiskSignals {
 		signals = append(signals, RiskSignalDTO{Kind: sig.Kind, Severity: sig.Severity, Title: sig.Title, Detail: sig.Detail})
@@ -1881,6 +1883,7 @@ func (s *Server) handleReviewPatch(w http.ResponseWriter, r *http.Request) {
 			TotalDeleted:       engSummary.TotalDeleted,
 			Walkthrough:        engSummary.Walkthrough,
 			PriorReviewedFiles: []PriorReviewedFile{},
+			ChangeStack:        engSummary.ChangeStack,
 		},
 		Result:   result,
 		SARIF:    string(sarifBytes),
@@ -1972,6 +1975,26 @@ func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
 		} else {
 			res.Findings = append(res.Findings, rf)
 		}
+	}
+	// The change stack is recomputed from the stored snapshot and findings
+	// with the shared deterministic function; it is not persisted, so the
+	// export always reflects the exact stored facts. A stored snapshot
+	// carries no local checkout root, so direct dependents are not_analysed.
+	{
+		counts := make(map[string]int, len(res.Findings))
+		for _, f := range res.Findings {
+			if len(f.Evidence) > 0 && f.Evidence[0].Path != "" {
+				counts[f.Evidence[0].Path]++
+			}
+		}
+		stack := changestack.Compute(r.Context(), changestack.Input{
+			Parsed:            patch.Parse(snap.Patch),
+			FindingCounts:     counts,
+			Complete:          snap.Complete && run.State == review.StateCompleted,
+			IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), run.IncompleteReasons...),
+			RepoRoot:          "",
+		})
+		res.ChangeStack = &stack
 	}
 	safeID := strings.Map(func(c rune) rune {
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {

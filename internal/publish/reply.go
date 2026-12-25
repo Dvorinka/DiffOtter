@@ -275,7 +275,7 @@ func renderSummarizeFacts(run *store.Run, snap *store.Snapshot, findings []*stor
 		return a.f.ID < b.f.ID
 	})
 
-	sum := engine.SummarizeSnapshot(string(snap.ID), complete, parsed, sumFindings)
+	sum := engine.SummarizeSnapshot(string(snap.ID), complete, snap.IncompleteReasons, parsed, sumFindings)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "- State: %s | Verdict: %s | Policy: %s", run.State, run.Verdict, review.MDEscape(run.PolicyRevision))

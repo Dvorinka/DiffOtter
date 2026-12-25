@@ -2149,6 +2149,14 @@ export interface paths {
          *     exact head, and runs with no accepted findings (400/409). The bundle is
          *     bounded (256 KiB, 100 findings) and contains no raw unrelated source,
          *     secrets, or tokens. DiffOtter never runs an agent or applies a patch.
+         *     The `json` format emits the schema version 1 review result contract,
+         *     including the additive `changeStack` (see ChangeStack): the deterministic
+         *     change-stack and impact view recomputed from the stored snapshot and
+         *     findings with the shared engine function. It is not persisted on the
+         *     stored run resource; direct dependents are `not_analysed` there because
+         *     a stored snapshot carries no local checkout root. The `markdown` and
+         *     `prompt` formats render bounded change-stack sections from the same
+         *     recomputed data.
          */
         get: {
             parameters: {
@@ -3251,6 +3259,194 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description Additive deterministic change-stack and impact view computed only from captured snapshot facts (parsed patch, findings, completeness) and, for local reviews with a repository root, a bounded local scan. No timestamps, randomness, network or model. Unsupported or unavailable analyses are reported as not_analysed with explicit reasons; nothing is invented. */
+        ChangeStack: {
+            /** @description Ordered review layers grouping every changed file exactly once. Only non-empty layers are present, in fixed order. */
+            layers: components["schemas"]["ChangeLayer"][];
+            impact: components["schemas"]["ChangeImpact"];
+            /** @description Deterministic grounded explain lines with citations to file paths and changed line anchors where available. */
+            explain?: components["schemas"]["ChangeExplainLine"][];
+            /** @description Code languages seen in the diff with no symbol-level analyzer, with explicit reasons. */
+            unsupported?: components["schemas"]["ChangeUnsupported"][];
+            /** @description True only when the snapshot and run are complete. An incomplete stack describes captured facts only. */
+            complete: boolean;
+            incompleteReasons?: string[];
+            /** @description True when any explicit cap stopped part of the analysis. */
+            truncated?: boolean;
+            truncationReasons?: string[];
+        };
+        ChangeLayer: {
+            /** @enum {string} */
+            id: "data" | "api" | "ui" | "runtime" | "tests" | "docs";
+            title: string;
+            order: number;
+            /** @description Deterministic per-layer walkthrough text. */
+            summary: string;
+            files: components["schemas"]["ChangeLayerFile"][];
+            fileCount: number;
+            added: number;
+            deleted: number;
+            findingCount: number;
+            /** @description True when the layer had more files than listed. */
+            truncated?: boolean;
+        };
+        ChangeLayerFile: {
+            path: string;
+            /** @enum {string} */
+            status: "added" | "modified" | "deleted" | "renamed";
+            added: number;
+            deleted: number;
+            findingCount: number;
+            test?: boolean;
+            sensitive?: boolean;
+            migration?: boolean;
+            binary?: boolean;
+        };
+        ChangeImpact: {
+            goSymbols: components["schemas"]["ChangeGoSymbolImpact"];
+            apiOperations: components["schemas"]["ChangeAPIOperationImpact"];
+            migrations: components["schemas"]["ChangeMigrationImpact"];
+            configSecurity: components["schemas"]["ChangeConfigSecurityImpact"];
+            blastRadius: components["schemas"]["ChangeBlastRadius"];
+            directDependents: components["schemas"]["ChangeDirectDependents"];
+        };
+        ChangeGoSymbolImpact: {
+            /** @enum {string} */
+            status: "ok" | "partial" | "not_analysed";
+            reason?: string;
+            symbols?: components["schemas"]["ChangeGoSymbol"][];
+            unparseable?: components["schemas"]["ChangeUnparseableHunk"][];
+            filesScanned: number;
+            /** @description Deleted Go files have no new-side hunks; removed declarations are not enumerated. */
+            deletedFilesSkipped?: number;
+            truncated?: boolean;
+        };
+        ChangeGoSymbol: {
+            path: string;
+            name: string;
+            /** @enum {string} */
+            kind: "func" | "method" | "type" | "var" | "const";
+            exported: boolean;
+            /** @description New-side line of the added declaration. */
+            line: number;
+            receiver?: string;
+            /**
+             * @description ast when the hunk parsed as Go; pattern when only declaration patterns matched on an unparseable hunk.
+             * @enum {string}
+             */
+            source: "ast" | "pattern";
+        };
+        ChangeUnparseableHunk: {
+            path: string;
+            /** @description Bounded hunk header when visible. */
+            hunk?: string;
+            reason: string;
+        };
+        ChangeAPIOperationImpact: {
+            /** @enum {string} */
+            status: "ok" | "partial" | "not_analysed";
+            reason?: string;
+            specFiles?: string[];
+            operations?: components["schemas"]["ChangeAPIOperation"][];
+            unparseable?: components["schemas"]["ChangeUnparseableHunk"][];
+            truncated?: boolean;
+        };
+        ChangeAPIOperation: {
+            specFile: string;
+            /** @example get */
+            method: string;
+            /** @example /v1/snapshots/{id}/summary */
+            operationPath: string;
+            /**
+             * @description modified when the operation key is visible on both diff sides.
+             * @enum {string}
+             */
+            change: "added" | "removed" | "modified";
+            line?: number;
+        };
+        ChangeMigrationImpact: {
+            /** @enum {string} */
+            status: "ok" | "partial" | "not_analysed";
+            reason?: string;
+            paths?: string[];
+            count: number;
+        };
+        ChangeConfigSecurityImpact: {
+            /** @enum {string} */
+            status: "ok" | "partial" | "not_analysed";
+            configPaths?: string[];
+            securityPaths?: string[];
+            workflowPaths?: string[];
+        };
+        /** @description Bounded dependency and security blast-radius summary. Counts and bounded text only; nothing is invented. */
+        ChangeBlastRadius: {
+            /** @enum {string} */
+            status: "ok" | "partial" | "not_analysed";
+            summary: string;
+            dependencyFiles?: components["schemas"]["ChangeDependencyFile"][];
+            dependencyFileCount: number;
+            securitySensitiveCount: number;
+            workflowCount: number;
+        };
+        ChangeDependencyFile: {
+            path: string;
+            /** @enum {string} */
+            kind: "go_mod" | "go_sum" | "npm_manifest" | "lockfile" | "other_manifest" | "dockerfile" | "workflow";
+        };
+        /** @description Direct dependents where local analysis is available. When no local checkout exists the status is not_analysed with a reason; dependents are never invented. */
+        ChangeDirectDependents: {
+            /** @enum {string} */
+            status: "ok" | "partial" | "not_analysed";
+            reason?: string;
+            /** @enum {string} */
+            goStatus: "ok" | "partial" | "not_analysed";
+            goReason?: string;
+            goDependents?: components["schemas"]["ChangeGoDependent"][];
+            /** @enum {string} */
+            apiStatus: "ok" | "partial" | "not_analysed";
+            apiReason?: string;
+            apiConsumers?: components["schemas"]["ChangeAPIConsumer"][];
+            filesScanned: number;
+            /** Format: int64 */
+            bytesScanned: number;
+            truncated?: boolean;
+            caps: components["schemas"]["ChangeScanCaps"];
+        };
+        ChangeScanCaps: {
+            maxFiles: number;
+            /** Format: int64 */
+            maxBytes: number;
+        };
+        ChangeGoDependent: {
+            /** @description Repository-relative importing file. */
+            file: string;
+            /** @description Repository-relative importing package directory. */
+            package: string;
+            /** @description Changed Go package import path. */
+            imports: string;
+        };
+        ChangeAPIConsumer: {
+            file: string;
+            line: number;
+            operationPath: string;
+            /** @description Bounded matched line text. */
+            evidence: string;
+        };
+        ChangeExplainLine: {
+            text: string;
+            citations?: components["schemas"]["ChangeCitation"][];
+        };
+        ChangeCitation: {
+            path: string;
+            /** @description Changed line anchor when visible. */
+            line?: number;
+        };
+        ChangeUnsupported: {
+            /** @example .py */
+            language: string;
+            files: number;
+            reason: string;
+        };
         ChecksRerunRequest: {
             /** @description Optional validated policy document whose preMergeChecks section configures the recomputed checks. When absent no checks are configured. */
             policyJson?: string;
@@ -3680,6 +3876,7 @@ export interface components {
             priorReviewedFiles: components["schemas"]["PriorReviewedFile"][];
             mergeRisk?: components["schemas"]["MergeRisk"];
             preMergeChecks?: components["schemas"]["PreMergeCheckResult"][];
+            changeStack?: components["schemas"]["ChangeStack"];
         };
         NamedCount: {
             name: string;

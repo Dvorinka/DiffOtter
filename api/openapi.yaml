@@ -1224,6 +1224,14 @@ paths:
         exact head, and runs with no accepted findings (400/409). The bundle is
         bounded (256 KiB, 100 findings) and contains no raw unrelated source,
         secrets, or tokens. DiffOtter never runs an agent or applies a patch.
+        The `json` format emits the schema version 1 review result contract,
+        including the additive `changeStack` (see ChangeStack): the deterministic
+        change-stack and impact view recomputed from the stored snapshot and
+        findings with the shared engine function. It is not persisted on the
+        stored run resource; direct dependents are `not_analysed` there because
+        a stored snapshot carries no local checkout root. The `markdown` and
+        `prompt` formats render bounded change-stack sections from the same
+        recomputed data.
       parameters:
         - $ref: '#/components/parameters/WorkspaceID'
         - in: path
@@ -2295,6 +2303,393 @@ components:
           type: string
           format: date-time
 
+    ChangeStack:
+      type: object
+      description: Additive deterministic change-stack and impact view computed only from captured snapshot facts (parsed patch, findings, completeness) and, for local reviews with a repository root, a bounded local scan. No timestamps, randomness, network or model. Unsupported or unavailable analyses are reported as not_analysed with explicit reasons; nothing is invented.
+      required: [layers, impact, complete]
+      properties:
+        layers:
+          type: array
+          description: Ordered review layers grouping every changed file exactly once. Only non-empty layers are present, in fixed order.
+          items:
+            $ref: '#/components/schemas/ChangeLayer'
+        impact:
+          $ref: '#/components/schemas/ChangeImpact'
+        explain:
+          type: array
+          description: Deterministic grounded explain lines with citations to file paths and changed line anchors where available.
+          items:
+            $ref: '#/components/schemas/ChangeExplainLine'
+        unsupported:
+          type: array
+          description: Code languages seen in the diff with no symbol-level analyzer, with explicit reasons.
+          items:
+            $ref: '#/components/schemas/ChangeUnsupported'
+        complete:
+          type: boolean
+          description: True only when the snapshot and run are complete. An incomplete stack describes captured facts only.
+        incompleteReasons:
+          type: array
+          items:
+            type: string
+        truncated:
+          type: boolean
+          description: True when any explicit cap stopped part of the analysis.
+        truncationReasons:
+          type: array
+          items:
+            type: string
+
+    ChangeLayer:
+      type: object
+      required: [id, title, order, summary, files, fileCount, added, deleted, findingCount]
+      properties:
+        id:
+          type: string
+          enum: [data, api, ui, runtime, tests, docs]
+        title:
+          type: string
+        order:
+          type: integer
+        summary:
+          type: string
+          description: Deterministic per-layer walkthrough text.
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeLayerFile'
+        fileCount:
+          type: integer
+        added:
+          type: integer
+        deleted:
+          type: integer
+        findingCount:
+          type: integer
+        truncated:
+          type: boolean
+          description: True when the layer had more files than listed.
+
+    ChangeLayerFile:
+      type: object
+      required: [path, status, added, deleted, findingCount]
+      properties:
+        path:
+          type: string
+        status:
+          type: string
+          enum: [added, modified, deleted, renamed]
+        added:
+          type: integer
+        deleted:
+          type: integer
+        findingCount:
+          type: integer
+        test:
+          type: boolean
+        sensitive:
+          type: boolean
+        migration:
+          type: boolean
+        binary:
+          type: boolean
+
+    ChangeImpact:
+      type: object
+      required: [goSymbols, apiOperations, migrations, configSecurity, blastRadius, directDependents]
+      properties:
+        goSymbols:
+          $ref: '#/components/schemas/ChangeGoSymbolImpact'
+        apiOperations:
+          $ref: '#/components/schemas/ChangeAPIOperationImpact'
+        migrations:
+          $ref: '#/components/schemas/ChangeMigrationImpact'
+        configSecurity:
+          $ref: '#/components/schemas/ChangeConfigSecurityImpact'
+        blastRadius:
+          $ref: '#/components/schemas/ChangeBlastRadius'
+        directDependents:
+          $ref: '#/components/schemas/ChangeDirectDependents'
+
+    ChangeGoSymbolImpact:
+      type: object
+      required: [status, filesScanned]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        symbols:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeGoSymbol'
+        unparseable:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeUnparseableHunk'
+        filesScanned:
+          type: integer
+        deletedFilesSkipped:
+          type: integer
+          description: Deleted Go files have no new-side hunks; removed declarations are not enumerated.
+        truncated:
+          type: boolean
+
+    ChangeGoSymbol:
+      type: object
+      required: [path, name, kind, exported, line, source]
+      properties:
+        path:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [func, method, type, var, const]
+        exported:
+          type: boolean
+        line:
+          type: integer
+          description: New-side line of the added declaration.
+        receiver:
+          type: string
+        source:
+          type: string
+          enum: [ast, pattern]
+          description: ast when the hunk parsed as Go; pattern when only declaration patterns matched on an unparseable hunk.
+
+    ChangeUnparseableHunk:
+      type: object
+      required: [path, reason]
+      properties:
+        path:
+          type: string
+        hunk:
+          type: string
+          description: Bounded hunk header when visible.
+        reason:
+          type: string
+
+    ChangeAPIOperationImpact:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        specFiles:
+          type: array
+          items:
+            type: string
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeAPIOperation'
+        unparseable:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeUnparseableHunk'
+        truncated:
+          type: boolean
+
+    ChangeAPIOperation:
+      type: object
+      required: [specFile, method, operationPath, change]
+      properties:
+        specFile:
+          type: string
+        method:
+          type: string
+          example: get
+        operationPath:
+          type: string
+          example: /v1/snapshots/{id}/summary
+        change:
+          type: string
+          enum: [added, removed, modified]
+          description: modified when the operation key is visible on both diff sides.
+        line:
+          type: integer
+
+    ChangeMigrationImpact:
+      type: object
+      required: [status, count]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        paths:
+          type: array
+          items:
+            type: string
+        count:
+          type: integer
+
+    ChangeConfigSecurityImpact:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        configPaths:
+          type: array
+          items:
+            type: string
+        securityPaths:
+          type: array
+          items:
+            type: string
+        workflowPaths:
+          type: array
+          items:
+            type: string
+
+    ChangeBlastRadius:
+      type: object
+      description: Bounded dependency and security blast-radius summary. Counts and bounded text only; nothing is invented.
+      required: [status, summary, dependencyFileCount, securitySensitiveCount, workflowCount]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        summary:
+          type: string
+        dependencyFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeDependencyFile'
+        dependencyFileCount:
+          type: integer
+        securitySensitiveCount:
+          type: integer
+        workflowCount:
+          type: integer
+
+    ChangeDependencyFile:
+      type: object
+      required: [path, kind]
+      properties:
+        path:
+          type: string
+        kind:
+          type: string
+          enum: [go_mod, go_sum, npm_manifest, lockfile, other_manifest, dockerfile, workflow]
+
+    ChangeDirectDependents:
+      type: object
+      description: Direct dependents where local analysis is available. When no local checkout exists the status is not_analysed with a reason; dependents are never invented.
+      required: [status, goStatus, apiStatus, filesScanned, bytesScanned, caps]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        goStatus:
+          type: string
+          enum: [ok, partial, not_analysed]
+        goReason:
+          type: string
+        goDependents:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeGoDependent'
+        apiStatus:
+          type: string
+          enum: [ok, partial, not_analysed]
+        apiReason:
+          type: string
+        apiConsumers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeAPIConsumer'
+        filesScanned:
+          type: integer
+        bytesScanned:
+          type: integer
+          format: int64
+        truncated:
+          type: boolean
+        caps:
+          $ref: '#/components/schemas/ChangeScanCaps'
+
+    ChangeScanCaps:
+      type: object
+      required: [maxFiles, maxBytes]
+      properties:
+        maxFiles:
+          type: integer
+        maxBytes:
+          type: integer
+          format: int64
+
+    ChangeGoDependent:
+      type: object
+      required: [file, package, imports]
+      properties:
+        file:
+          type: string
+          description: Repository-relative importing file.
+        package:
+          type: string
+          description: Repository-relative importing package directory.
+        imports:
+          type: string
+          description: Changed Go package import path.
+
+    ChangeAPIConsumer:
+      type: object
+      required: [file, line, operationPath, evidence]
+      properties:
+        file:
+          type: string
+        line:
+          type: integer
+        operationPath:
+          type: string
+        evidence:
+          type: string
+          description: Bounded matched line text.
+
+    ChangeExplainLine:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeCitation'
+
+    ChangeCitation:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+        line:
+          type: integer
+          description: Changed line anchor when visible.
+
+    ChangeUnsupported:
+      type: object
+      required: [language, files, reason]
+      properties:
+        language:
+          type: string
+          example: .py
+        files:
+          type: integer
+        reason:
+          type: string
+
     ChecksRerunRequest:
       type: object
       properties:
@@ -3169,6 +3564,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreMergeCheckResult'
+        changeStack:
+          $ref: '#/components/schemas/ChangeStack'
 
     NamedCount:
       type: object

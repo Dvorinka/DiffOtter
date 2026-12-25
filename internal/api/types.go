@@ -657,6 +657,11 @@ type SnapshotSummaryResponse struct {
 	// PreMergeChecks carries the latest stored run's evaluated checks with
 	// ignore information merged in.
 	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	// ChangeStack is the additive deterministic change-stack and impact
+	// view computed by the shared engine function from the stored snapshot
+	// and findings. Direct dependents are not_analysed because a stored
+	// snapshot carries no local checkout root. Never fabricated.
+	ChangeStack *review.ChangeStack `json:"changeStack,omitempty"`
 }
 
 type RiskSignalDTO struct {
