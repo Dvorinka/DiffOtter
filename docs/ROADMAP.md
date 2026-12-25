@@ -59,6 +59,15 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 49 | [R40-06](COMPLETION.md#r40-06-riverbed-diff-mobile-clustering-and-workbench-craft) | Done | R40-03, R40-05 | Riverbed diff & Workbench craft: `RiverBank` mobile patch clustering, hunk keyboard nav (`}`/`{`), clean-tree Staged/Base switcher, Workbench live policy-diff comparison, batch triage |
 | 50 | [R40-07](COMPLETION.md#r40-07-post-v200-and-r40-browser-qa-coverage-lock-in) | Done | R40-04, R40-06 | Browser QA & E2E coverage lock-in across all post-v2.0.0 and R40 UI/API surfaces (1440/390/320 light/dark, full `axe-core` matrix) |
 | 51 | [R40-08](COMPLETION.md#r40-08-cross-model-adversarial-audit-and-full-verification-gate) | Done | R40-01..R40-07 | Cross-model adversarial security, performance & release-readiness audit with full verification suite and 0 blockers |
+| 52 | [R41-01](COMPLETION.md#r41-01-land-r40-safely-and-audit-its-release-hygiene) | Queued | - | R40 committed/pushed/PR opened; deletions, migration 0029 locking, gitleaks allowlist and superseded branch audited with evidence |
+| 53 | [R41-02](COMPLETION.md#r41-02-correctness-and-hygiene-audit) | Queued | - | TODO/FIXME and skipped-test audit, desloppify real-cause fixes, dead code removed |
+| 54 | [R41-03](COMPLETION.md#r41-03-forge-and-webhook-adapter-hardening) | Queued | - | Signature, replay, redirect/private-address and token-redaction tests and fixes across all five forge adapters |
+| 55 | [R41-04](COMPLETION.md#r41-04-prompt-injection-boundary) | Queued | - | Hostile-diff fixtures prove no policy change, config leak or publish trigger through model output |
+| 56 | [R41-05](COMPLETION.md#r41-05-performance-engine-large-pr-desk-and-queue-workers) | Queued | - | Engine, large-PR Review Desk and queue worker performance measured before/after against 50% target |
+| 57 | [R41-06](COMPLETION.md#r41-06-keyboard-first-review-desk-triage-and-evidence) | Queued | - | Keyboard-first triage and one-key finding why/evidence in Review Desk with browser QA |
+| 58 | [R41-07](COMPLETION.md#r41-07-what-changed-since-i-last-looked-between-pushes) | Queued | - | Bounded snapshot-to-snapshot "what changed since last look" API and Review Desk view |
+| 59 | [R41-08](COMPLETION.md#r41-08-split-remaining-large-files-where-touched) | Queued | - | `types.go` and `handlers.go` split by resource where already touched, contracts unchanged |
+| 60 | [R41-09](COMPLETION.md#r41-09-external-dependencies-and-zero-egress-proof) | Queued | - | Single external dependency page, default install needs only Postgres, zero-egress test in CI |
 
 ### External gates
 

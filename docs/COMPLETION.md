@@ -455,6 +455,100 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 
 **Closes:** all matrix checks exit 0 with 0 skips and 0 unresolved security/correctness findings.
 
+### R41-01 Land R40 safely and audit its release hygiene
+
+**Problem.** The R40 work existed only as uncommitted changes; deleted build assets, migration 0029 index locking, the gitleaks allowlist change and an older superseded branch need evidence before relying on them.
+
+**Work.**
+1. Commit the R40 work in logical groups, push a feature branch and open a PR; do not discard files that were not understood.
+2. Prove each deleted file is a replaced hashed bundle (unreferenced by `index.html` and represented by a new asset) or real dead code.
+3. Check migration `0029_delivery_claim_indexes.sql` on a populated database, measure whether index creation blocks writes, and report the result honestly.
+4. Confirm the `.gitleaks.toml` change allowlists only exact synthetic fixture values in the fixture paths, and run `gitleaks` on the tree.
+5. Compare `feat/mira-native-local-command` (`dd70730`) read-only with merged PR #7 and report anything still missing.
+
+**Closes:** branch committed and pushed, PR opened, evidence recorded in [HANDOFF.md](HANDOFF.md), `just check` and `gitleaks` pass.
+
+### R41-02 Correctness and hygiene audit
+
+**Problem.** TODO/FIXME markers, environment-gated skipped tests and the `desloppify` objective/strict score gap need real review rather than blanket suppression.
+
+**Work.**
+1. Classify every TODO/FIXME hit and every skipped test; fix real leftovers and justify fixture/environment-gated ones with the command that exercises them.
+2. Run `desloppify` and inspect the findings behind the score gap; fix real dead code, duplication and structural issues instead of chasing the number.
+3. Remove any dead code or fake/sample data shown as real found by the audit.
+
+**Closes:** every marker and skip has an explicit reason or fix, real desloppify findings are resolved, `just check` and `just test-db` pass with zero unexercised skips.
+
+### R41-03 Forge and webhook adapter hardening
+
+**Problem.** GitHub, GitLab, Bitbucket, Azure DevOps and Forgejo webhook/forge adapters handle untrusted input; signature checks, replay, redirects to private addresses and token redaction need adversarial tests.
+
+**Work.**
+1. Add/extend tests for every adapter proving constant-time signature or token verification, replay behavior, bounded bodies, redirect refusal/private-address refusal for outbound requests and token redaction in logs, errors and exports.
+2. Fix any adapter that follows redirects, leaks credentials across hosts, accepts stale/duplicate deliveries incorrectly or emits token material.
+
+**Closes:** adapter test matrix passes for all five forges and no token or private-host leak path remains.
+
+### R41-04 Prompt-injection boundary
+
+**Problem.** Diff and related-context text reaches an optional LLM provider; a hostile diff must not change policy, leak configuration or trigger publishing.
+
+**Work.**
+1. Add adversarial fixtures (instructions in code comments, filenames, issue context and related-repo files) proving the provider path keeps data delimited and untrusted, cannot alter policy or publishing gates, and never includes secrets in prompts.
+2. Add deterministic regression tests for the rendering/sanitizing boundary and document the guarantee.
+
+**Closes:** hostile-diff tests pass; no config leak, policy change or automatic publish is reachable through model output.
+
+### R41-05 Performance: engine, large PR desk and queue workers
+
+**Problem.** The engine runs at ~20 MB/s while the parser alone reaches ~660 MB/s; a 5k+ line PR should open quickly and scroll smoothly; 4 queue workers only give ~2.4x of one.
+
+**Work.**
+1. Capture baseline profiles/measurements on the default branch before changing each path.
+2. Profile the engine run loop and remove the measured overhead; target 50% lower time per operation on the same workload (report the real number if it misses).
+3. Measure Review Desk first-file time, scroll smoothness and memory on a large generated PR; add virtualisation/bounded rendering if missing, with before/after numbers.
+4. Measure 1/2/4-worker throughput with `scripts/scale_bench.sh` and remove the measured contention; report the scaling curve.
+
+**Closes:** before/after measurements for all three paths, `just bench`, `just web-check`, and a scale run showing the real scaling result.
+
+### R41-06 Keyboard-first Review Desk triage and evidence
+
+**Problem.** Review Desk is the product: triage order, keyboard flow and "why was this finding raised" with its evidence should be one key away.
+
+**Work.**
+1. Review the existing shortcuts and finding details; add a direct keyboard path to open the selected finding's why/evidence and keep focus/escape behavior correct.
+2. Make the order of work explicit in the desk header/panes and verify desktop and phone layouts.
+
+**Closes:** keyboard and screen-reader QA assertions in `qa_browser.sh`, visual inspection at 1440/390 light/dark, no axe serious/critical findings.
+
+### R41-07 "What changed since I last looked" between pushes
+
+**Problem.** Reviewers cannot see what changed between two pushes of the same PR using stored snapshots.
+
+**Work.**
+1. Add an API/store comparison from an earlier snapshot to the latest for one repository and PR, bounded and deterministic, with explicit unavailable/incomplete states and tests.
+2. Surface it in the Review Desk with a clear label, evidence anchors and keyboard access.
+
+**Closes:** API and UI tests, browser QA, OpenAPI/TS sync and docs.
+
+### R41-08 Split remaining large files where touched
+
+**Problem.** `internal/api/types.go` (1,752 lines) and `internal/api/handlers.go` (1,474 lines) remain large monoliths.
+
+**Work.** Split by resource only where already working in those files, preserving every exported symbol, route and schema contract. Keep the change behavior-neutral.
+
+**Closes:** `just check`, `just web-check`, API tests unchanged and no new file unreasonably large.
+
+### R41-09 External dependencies and zero-egress proof
+
+**Problem.** Operators need one accurate page listing every external dependency, and the default install must need nothing beyond its database with zero egress.
+
+**Work.**
+1. Maintain one accurate page with required/optional status, data leaving the machine, failure behavior and how to disable/replace each dependency, including local-command provider staying in-house and Postgres only required for server mode.
+2. Add a test proving the default installation makes zero outbound calls with no optional provider/forge/scanner configured.
+
+**Closes:** docs sync passes, the zero-egress test runs in CI, and the external dependency page matches the code.
+
 ## Definition of finished
 
 The agent's work is finished when every row marked Ready or Queued in the [roadmap](ROADMAP.md#remaining-execution-order) is Done with evidence, `just check`, `just test-db`, `just web-check`, `just qa-browser`, `just qa-local` and `just backup-drill` pass on one checkout with no skips, and the only open rows are External with their missing operator action listed. Report that state plainly. Do not call the product fully promoted while an external gate is open.
