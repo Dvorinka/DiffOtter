@@ -16,6 +16,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/docstrings"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/prereview"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
@@ -104,6 +105,15 @@ type Options struct {
 	// SARIFInput is optional untrusted external SARIF 2.1.0 data to parse and
 	// anchor to visible diff lines. DiffOtter never executes tools named in it.
 	SARIFInput []byte
+	// PRTitle, PRBody and LinkedIssueCount optionally attach bounded pull
+	// request metadata for deterministic merge-risk and pre-merge check
+	// evaluation. HasPRMetadata distinguishes a fetched pull request from a
+	// local run without PR metadata. Like IssueContext these fields are
+	// excluded from RunID derivation when empty.
+	PRTitle          string
+	PRBody           string
+	LinkedIssueCount int
+	HasPRMetadata    bool
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -165,9 +175,25 @@ func ProviderPatchIssue(patchBytes []byte) string {
 	return Budgets{}.PatchIssue(patchBytes)
 }
 
-// RunReview analyzes a snapshot and always returns a contract-valid result.
+// Run analyzes a snapshot and always returns a contract-valid result.
 // A non-completed state carries verdict unknown and explicit reasons.
+// The result carries the additive deterministic merge-risk rating and any
+// configured pre-merge check results; an incomplete snapshot or run never
+// reports low risk or clean checks.
 func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
+	r := runReview(ctx, snap, opts)
+	facts := prereview.FactsFromSnapshot(snap, r, opts.PRTitle, opts.PRBody, opts.LinkedIssueCount, opts.HasPRMetadata)
+	risk := prereview.EvaluateRisk(facts)
+	r.MergeRisk = &risk
+	if opts.Policy != nil && opts.Policy.PreMergeChecks != nil {
+		r.PreMergeChecks = prereview.EvaluateChecks(opts.Policy.PreMergeChecks, facts)
+	}
+	return r
+}
+
+// runReview is the deterministic review engine proper. Run wraps it with
+// the additive merge-risk and pre-merge check evaluation.
+func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
 	providerID := ""
 	if opts.Provider != nil {
 		providerID = opts.Provider.ID()

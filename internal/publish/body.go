@@ -24,6 +24,7 @@ const (
 	maxSkippedRows     = 50
 	maxSubsystemRows   = 10
 	maxInlineComments  = 50
+	maxPreMergeRows    = 50
 )
 
 const truncationNote = "\n\n[DiffOtter: output truncated at the deterministic size bound.]"
@@ -214,6 +215,20 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	} else {
 		b.WriteString("- Risk: not assessed (incomplete snapshot or run)\n")
 	}
+	if run.MergeRisk != nil {
+		// The additive structured merge-risk rating persisted for the run.
+		// Incomplete runs store at least Level 4 High with an explicit
+		// reason, so this line never reads as low risk for them.
+		fmt.Fprintf(&b, "- Merge risk: Level %d (%s) (score %d)", run.MergeRisk.Level, review.MDEscape(run.MergeRisk.LevelName), run.MergeRisk.Score)
+		if len(run.MergeRisk.Reasons) > 0 {
+			reasons := make([]string, 0, len(run.MergeRisk.Reasons))
+			for _, reason := range run.MergeRisk.Reasons {
+				reasons = append(reasons, review.MDEscape(reason))
+			}
+			fmt.Fprintf(&b, ": %s", strings.Join(reasons, "; "))
+		}
+		b.WriteString("\n")
+	}
 	fmt.Fprintf(&b, "- Changes: %d file(s) (+%d / -%d), %d code file(s), %d test file(s)\n",
 		len(rows), sum.TotalAdded, sum.TotalDeleted, sum.CodeFilesChanged, sum.TestFilesChanged)
 	if len(sum.Subsystems) == 0 {
@@ -300,6 +315,25 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	}
 	if gaps == 0 {
 		b.WriteString("- No test gaps detected from the stored snapshot and coverage facts.\n")
+	}
+
+	if len(run.PreMergeChecks) > 0 {
+		b.WriteString("\n## Pre-merge checks\n")
+		listed := 0
+		for _, c := range run.PreMergeChecks {
+			if listed >= maxPreMergeRows {
+				break
+			}
+			listed++
+			fmt.Fprintf(&b, "- [%s] %s (mode %s): %s", review.MDEscape(c.Status), review.MDEscape(c.Title), review.MDEscape(c.Mode), review.MDEscape(c.Detail))
+			if c.Ignored != nil {
+				fmt.Fprintf(&b, " (ignored by %s: %s)", review.MDEscape(c.Ignored.Actor), review.MDEscape(c.Ignored.Reason))
+			}
+			b.WriteString("\n")
+		}
+		if len(run.PreMergeChecks) > listed {
+			fmt.Fprintf(&b, "- ... and %d more check(s) not listed (row bound %d).\n", len(run.PreMergeChecks)-listed, maxPreMergeRows)
+		}
 	}
 
 	b.WriteString("\n## Findings\n")

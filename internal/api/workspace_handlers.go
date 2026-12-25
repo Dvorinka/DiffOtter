@@ -21,6 +21,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/pilot"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/prereview"
 	"github.com/Dvorinka/DiffOtter/internal/publish"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
@@ -381,7 +382,7 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if snap.Complete {
 		result := runDeterministicOnSnapshot(r.Context(), snap, string(run.ID), effPolicy, effSource)
 		findings := resultToStoreFindings(run.ID, result)
-		if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, findings); err != nil {
+		if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, findings); err != nil {
 			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("complete rerun: %v", err)))
 			return
 		}
@@ -436,9 +437,13 @@ func runDeterministicOnSnapshot(ctx context.Context, snap *store.Snapshot, runID
 		})
 	}
 	return engine.Run(ctx, engineSnap, engine.Options{
-		RunID:        runID,
-		Policy:       pol,
-		PolicySource: policySource,
+		RunID:            runID,
+		Policy:           pol,
+		PolicySource:     policySource,
+		PRTitle:          snap.PRTitle,
+		PRBody:           snap.PRBody,
+		LinkedIssueCount: len(snap.IssueContext),
+		HasPRMetadata:    snap.PullRequestNumber > 0,
 	})
 }
 
@@ -1034,9 +1039,12 @@ func (s *Server) handleGetSnapshotSummary(w http.ResponseWriter, r *http.Request
 	parsed := patch.Parse(snap.Patch)
 	runs, _ := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
 	var sumFindings []engine.SummaryFinding
+	var latest *store.Run
+	var latestStored []*store.Finding
 	if len(runs) > 0 {
-		latest := runs[len(runs)-1]
+		latest = runs[len(runs)-1]
 		if stored, err := s.store.ListFindings(r.Context(), latest.ID); err == nil {
+			latestStored = stored
 			sumFindings = make([]engine.SummaryFinding, 0, len(stored))
 			for _, f := range stored {
 				p := ""
@@ -1112,6 +1120,52 @@ func (s *Server) handleGetSnapshotSummary(w http.ResponseWriter, r *http.Request
 	}
 	sort.Slice(priorFiles, func(i, j int) bool { return priorFiles[i].Path < priorFiles[j].Path })
 
+	// Merge risk and pre-merge checks: use the latest stored run's results
+	// when present; otherwise derive the deterministic default from the
+	// stored snapshot and findings. Nothing is fabricated: an incomplete
+	// snapshot never rates low risk.
+	var mergeRisk *review.MergeRisk
+	var premergeChecks []PreMergeCheckResult
+	if latest != nil {
+		if latest.MergeRisk != nil {
+			risk := *latest.MergeRisk
+			risk.Reasons = append([]string(nil), latest.MergeRisk.Reasons...)
+			mergeRisk = &risk
+		}
+		premergeChecks = toAPIPreMergeChecks(r.Context(), s.store, latest)
+	}
+	if mergeRisk == nil {
+		state := review.StateCompleted
+		if !snap.Complete {
+			state = review.StateIncomplete
+		}
+		var coverage review.Coverage
+		var runReasons []string
+		if latest != nil {
+			state = latest.State
+			runReasons = latest.IncompleteReasons
+			if latest.Coverage != nil {
+				coverage = *latest.Coverage
+			}
+		}
+		reviewFindings := make([]review.Finding, 0, len(latestStored))
+		for _, f := range latestStored {
+			if f.Suppressed {
+				continue
+			}
+			reviewFindings = append(reviewFindings, review.Finding{
+				ID:       string(f.ID),
+				Severity: f.Severity,
+				Category: f.Category,
+				Message:  f.Message,
+				Evidence: f.Evidence,
+			})
+		}
+		facts := prereview.FactsFromParts(snap.Patch, snap.Complete, snap.IncompleteReasons, state, coverage, reviewFindings, runReasons, snap.PRTitle, snap.PRBody, len(snap.IssueContext), snap.PullRequestNumber > 0)
+		risk := prereview.EvaluateRisk(facts)
+		mergeRisk = &risk
+	}
+
 	writeJSON(w, http.StatusOK, SnapshotSummaryResponse{
 		SnapshotID:         sum.SnapshotID,
 		RiskLevel:          sum.RiskLevel,
@@ -1124,6 +1178,8 @@ func (s *Server) handleGetSnapshotSummary(w http.ResponseWriter, r *http.Request
 		TotalDeleted:       sum.TotalDeleted,
 		Walkthrough:        sum.Walkthrough,
 		PriorReviewedFiles: priorFiles,
+		MergeRisk:          mergeRisk,
+		PreMergeChecks:     premergeChecks,
 	})
 }
 
@@ -1889,6 +1945,14 @@ func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(run.Docstrings) > 0 {
 		res.Docstrings = append([]review.DocstringSuggestion(nil), run.Docstrings...)
+	}
+	if run.MergeRisk != nil {
+		risk := *run.MergeRisk
+		risk.Reasons = append([]string(nil), run.MergeRisk.Reasons...)
+		res.MergeRisk = &risk
+	}
+	if len(run.PreMergeChecks) > 0 {
+		res.PreMergeChecks = mergeStoredCheckIgnores(r.Context(), s.store, run, run.PreMergeChecks)
 	}
 	for _, f := range stored {
 		rf := review.Finding{

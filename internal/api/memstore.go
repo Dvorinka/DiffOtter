@@ -41,6 +41,7 @@ type MemStore struct {
 	scimMembers     map[store.ID]map[store.ID]struct{}
 	deliveries      []*store.Delivery
 	auditEvents     []*store.AuditEvent
+	checkIgnores    map[store.ID]map[string]*store.PreMergeCheckIgnore
 	localEnabled    bool
 	localOpts       snapshot.Options
 	localPolicyPath string
@@ -64,6 +65,7 @@ func NewMemStore() *MemStore {
 		memberships:   map[store.ID][]*store.Membership{},
 		scimGroups:    map[store.ID]*store.SCIMGroup{},
 		scimMembers:   map[store.ID]map[store.ID]struct{}{},
+		checkIgnores:  map[store.ID]map[string]*store.PreMergeCheckIgnore{},
 	}
 }
 
@@ -373,11 +375,17 @@ func (m *MemStore) CreateRun(_ context.Context, r *store.Run) error {
 		return err
 	}
 	cp := *r
+	cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+	if r.MergeRisk != nil {
+		riskCopy := *r.MergeRisk
+		riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
+		cp.MergeRisk = &riskCopy
+	}
 	m.runs[r.ID] = &cp
 	return nil
 }
 
-func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, findings []*store.Finding) error {
+func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, findings []*store.Finding) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.runs[runID]
@@ -392,6 +400,14 @@ func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.S
 	r.IncompleteReasons = append([]string(nil), incompleteReasons...)
 	r.Unanchored = append([]review.UnanchoredFinding(nil), unanchored...)
 	r.Docstrings = append([]review.DocstringSuggestion(nil), docstrings...)
+	if mergeRisk != nil {
+		riskCopy := *mergeRisk
+		riskCopy.Reasons = append([]string(nil), mergeRisk.Reasons...)
+		r.MergeRisk = &riskCopy
+	} else {
+		r.MergeRisk = nil
+	}
+	r.PreMergeChecks = clonePreMergeChecks(premergeChecks)
 	r.CompletedAt = &now
 	for id, f := range m.findings {
 		if f.RunID == runID {
@@ -428,7 +444,92 @@ func (m *MemStore) GetRun(_ context.Context, id store.ID) (*store.Run, error) {
 	cp.IncompleteReasons = append([]string(nil), r.IncompleteReasons...)
 	cp.Unanchored = append([]review.UnanchoredFinding(nil), r.Unanchored...)
 	cp.Docstrings = append([]review.DocstringSuggestion(nil), r.Docstrings...)
+	cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+	if r.MergeRisk != nil {
+		riskCopy := *r.MergeRisk
+		riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
+		cp.MergeRisk = &riskCopy
+	}
 	return &cp, nil
+}
+
+// clonePreMergeChecks deep-copies stored pre-merge check results so callers
+// can never mutate MemStore state through a returned slice.
+func clonePreMergeChecks(checks []review.PreMergeCheckResult) []review.PreMergeCheckResult {
+	if len(checks) == 0 {
+		return nil
+	}
+	out := make([]review.PreMergeCheckResult, len(checks))
+	for i, c := range checks {
+		out[i] = c
+		out[i].Evidence = append([]string(nil), c.Evidence...)
+		if c.Ignored != nil {
+			ig := *c.Ignored
+			out[i].Ignored = &ig
+		}
+	}
+	return out
+}
+
+// UpdateRunPreReview persists recomputed deterministic merge-risk and
+// pre-merge check results for an existing run without touching findings,
+// state or verdict.
+func (m *MemStore) UpdateRunPreReview(_ context.Context, runID store.ID, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runs[runID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if mergeRisk != nil {
+		riskCopy := *mergeRisk
+		riskCopy.Reasons = append([]string(nil), mergeRisk.Reasons...)
+		r.MergeRisk = &riskCopy
+	} else {
+		r.MergeRisk = nil
+	}
+	r.PreMergeChecks = clonePreMergeChecks(premergeChecks)
+	return nil
+}
+
+// IgnorePreMergeCheck upserts one durable ignore per run/check with the
+// verified actor and returns the stored record.
+func (m *MemStore) IgnorePreMergeCheck(ctx context.Context, ignore *store.PreMergeCheckIgnore) (*store.PreMergeCheckIgnore, error) {
+	if err := ignore.Validate(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.runs[ignore.RunID]; !ok {
+		return nil, store.ErrNotFound
+	}
+	byCheck, ok := m.checkIgnores[ignore.RunID]
+	if !ok {
+		byCheck = map[string]*store.PreMergeCheckIgnore{}
+		m.checkIgnores[ignore.RunID] = byCheck
+	}
+	now := time.Now().UTC()
+	stored := *ignore
+	stored.ActorID = store.ActorIDFromContext(ctx)
+	stored.CreatedAt = now
+	byCheck[ignore.CheckID] = &stored
+	cp := stored
+	return &cp, nil
+}
+
+// ListPreMergeCheckIgnores returns the durable ignores recorded for one
+// run, ordered by check ID.
+func (m *MemStore) ListPreMergeCheckIgnores(_ context.Context, runID store.ID) ([]*store.PreMergeCheckIgnore, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	byCheck := m.checkIgnores[runID]
+	out := make([]*store.PreMergeCheckIgnore, 0, len(byCheck))
+	for _, ig := range byCheck {
+		cp := *ig
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CheckID < out[j].CheckID })
+	return out, nil
 }
 
 func (m *MemStore) ListRunsBySnapshot(_ context.Context, snapshotID store.ID) ([]*store.Run, error) {
@@ -440,6 +541,12 @@ func (m *MemStore) ListRunsBySnapshot(_ context.Context, snapshotID store.ID) ([
 			cp := *r
 			cp.CompletedAt = cloneTimePtr(r.CompletedAt)
 			cp.IncompleteReasons = append([]string(nil), r.IncompleteReasons...)
+			cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+			if r.MergeRisk != nil {
+				riskCopy := *r.MergeRisk
+				riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
+				cp.MergeRisk = &riskCopy
+			}
 			out = append(out, &cp)
 		}
 	}
@@ -1368,7 +1475,15 @@ func NewDemoStore() *MemStore {
 		"failOn": "warning",
 		"suppressions": [
 			{"category": "secret", "path": "docs/fixtures/*.md", "reason": "synthetic documentation fixture"}
-		]
+		],
+		"preMergeChecks": {
+			"checks": [
+				{"id": "pr_title", "kind": "pr_title", "mode": "warning", "pattern": "fix:*", "minLength": 8},
+				{"id": "linked_issue", "kind": "linked_issue", "mode": "error"},
+				{"id": "tests_updated", "kind": "tests_updated", "mode": "warning"},
+				{"id": "changelog", "kind": "changelog_docs", "mode": "off", "companionPaths": ["CHANGELOG*", "docs/*"]}
+			]
+		}
 	}`))
 	pr42RunID := store.ID("run_pr42_latest")
 	pr42Result := runDeterministicOnSnapshot(context.Background(), pr42Snap, string(pr42RunID), demoPolicy, ".diffotter.json")
@@ -1381,6 +1496,8 @@ func NewDemoStore() *MemStore {
 		State:          pr42Result.State,
 		Verdict:        pr42Result.Verdict,
 		Coverage:       &pr42Cov,
+		MergeRisk:      pr42Result.MergeRisk,
+		PreMergeChecks: pr42Result.PreMergeChecks,
 		Usage: &store.RunUsage{
 			Basis:             "deterministic-local",
 			UsageKnown:        true,
@@ -1394,6 +1511,17 @@ func NewDemoStore() *MemStore {
 		f.ID = store.ID(fmt.Sprintf("f_pr42_%02d", i+1))
 		f.CreatedAt = now.Add(-3*time.Minute - 42*time.Second)
 		m.findings[f.ID] = f
+	}
+	// Seed one durable demo ignore so the Review Desk shows ignored check
+	// info. The check keeps its evaluated status; it is never a pass.
+	m.checkIgnores[pr42RunID] = map[string]*store.PreMergeCheckIgnore{
+		"tests_updated": {
+			RunID:     pr42RunID,
+			CheckID:   "tests_updated",
+			Actor:     "operator",
+			Reason:    "demo: test update tracked in a follow-up pull request",
+			CreatedAt: now.Add(-2 * time.Minute),
+		},
 	}
 	// Seed one extra anchored correctness warning to show multi-category triage.
 	m.findings["f_pr42_extra"] = &store.Finding{

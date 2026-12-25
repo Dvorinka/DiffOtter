@@ -1518,6 +1518,98 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /v1/runs/{runId}/checks/rerun:
+    post:
+      summary: Recompute deterministic merge risk and pre-merge checks for a stored run
+      tags: [workspace]
+      description: |
+        Operate capability. Recomputes the deterministic merge-risk rating and
+        the configured pre-merge checks from stored snapshot and run facts.
+        The optional policyJson body supplies a validated policy document whose
+        preMergeChecks section configures the recomputed checks; when absent no
+        checks are configured. Never publishes, merges or executes anything.
+        Records a checks.rerun audit event.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChecksRerunRequest'
+      responses:
+        '200':
+          description: Updated run with recomputed merge risk and checks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecksRerunResponse'
+        '400':
+          description: Invalid policyJson or request body
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Run not found or out of scope
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/runs/{runId}/checks/{checkId}/ignore:
+    post:
+      summary: Record a durable ignore for one stored pre-merge check result
+      tags: [workspace]
+      description: |
+        Operate capability. Requires a bounded non-empty reason and a check
+        that exists in the stored results. The actor is the verified principal
+        from the auth context, never a request-body value. One ignore per
+        run/check is upserted. An ignored check keeps its original status and
+        is never converted to pass. Records a checks.ignore audit event.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: checkId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckIgnoreRequest'
+      responses:
+        '200':
+          description: Updated checks with the ignore merged in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckIgnoreResponse'
+        '400':
+          description: Missing, empty or oversized reason
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Run or check not found, or out of scope
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /v1/audit-events:
     get:
       summary: List append-only operational audit events
@@ -2117,6 +2209,13 @@ components:
           description: Opt-in deterministic Go docstring suggestions for changed functions; human review only, never applied automatically.
           items:
             $ref: '#/components/schemas/DocstringSuggestion'
+        mergeRisk:
+          $ref: '#/components/schemas/MergeRisk'
+        preMergeChecks:
+          type: array
+          description: Evaluated configured pre-merge checks with any durable ignore merged in. An ignored check keeps its status; it is never converted to pass.
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
         createdAt:
           type: string
           format: date-time
@@ -2129,6 +2228,113 @@ components:
         suppressedCount:
           type: integer
           example: 0
+
+    MergeRisk:
+      type: object
+      description: Additive deterministic merge-risk rating (Level 1 Minimal to Level 5 Critical) with explainable reasons. An incomplete snapshot or run never reports below Level 4 High.
+      required: [level, levelName, score]
+      properties:
+        level:
+          type: integer
+          minimum: 1
+          maximum: 5
+          example: 3
+        levelName:
+          type: string
+          enum: [Minimal, Low, Moderate, High, Critical]
+          example: Moderate
+        score:
+          type: integer
+          example: 5
+        reasons:
+          type: array
+          items:
+            type: string
+
+    PreMergeCheckResult:
+      type: object
+      required: [id, title, kind, mode, status, detail]
+      properties:
+        id:
+          type: string
+          example: tests_updated
+        title:
+          type: string
+          example: Tests updated
+        kind:
+          type: string
+          enum: [pr_title, pr_description, linked_issue, tests_updated, changelog_docs, migration_safety, security_sensitive, custom_paths]
+        mode:
+          type: string
+          enum: [off, warning, error]
+        status:
+          type: string
+          enum: [pass, warning, error, skipped, unknown, not_applicable]
+        detail:
+          type: string
+        evidence:
+          type: array
+          items:
+            type: string
+        ignored:
+          $ref: '#/components/schemas/PreMergeCheckIgnore'
+
+    PreMergeCheckIgnore:
+      type: object
+      description: Durable human ignore recorded for one check result with the verified actor. The check keeps its original status.
+      required: [reason, actor, createdAt]
+      properties:
+        reason:
+          type: string
+          maxLength: 2000
+        actor:
+          type: string
+        actorId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ChecksRerunRequest:
+      type: object
+      properties:
+        policyJson:
+          type: string
+          description: Optional validated policy document whose preMergeChecks section configures the recomputed checks. When absent no checks are configured.
+
+    ChecksRerunResponse:
+      type: object
+      required: [run]
+      properties:
+        run:
+          $ref: '#/components/schemas/Run'
+        mergeRisk:
+          $ref: '#/components/schemas/MergeRisk'
+        preMergeChecks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
+
+    CheckIgnoreRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Required bounded reason. The actor always comes from the verified auth context, never this body.
+
+    CheckIgnoreResponse:
+      type: object
+      required: [preMergeChecks]
+      properties:
+        check:
+          $ref: '#/components/schemas/PreMergeCheckResult'
+        preMergeChecks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
 
     UnanchoredFinding:
       type: object
@@ -2957,6 +3163,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PriorReviewedFile'
+        mergeRisk:
+          $ref: '#/components/schemas/MergeRisk'
+        preMergeChecks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
 
     NamedCount:
       type: object

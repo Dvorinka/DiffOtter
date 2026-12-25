@@ -144,6 +144,8 @@ func (s *Server) routeTable() []apiRoute {
 		{"DELETE /v1/repos/{owner}/{repo}/data", capabilityOperate, false, s.handleDeleteRepositoryData},
 		{"PATCH /v1/policy/learnings/{ruleId}", capabilityOperate, false, s.handleUpdateLearnedRule},
 		{"POST /v1/runs/{runId}/publish", capabilityOperate, false, s.handlePublishRun},
+		{"POST /v1/runs/{runId}/checks/rerun", capabilityOperate, false, s.handleRerunChecks},
+		{"POST /v1/runs/{runId}/checks/{checkId}/ignore", capabilityOperate, false, s.handleIgnoreCheck},
 		{"POST /v1/local/refresh", capabilityOperate, false, s.handleLocalRefresh},
 	}
 }

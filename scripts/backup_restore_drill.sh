@@ -55,8 +55,8 @@ INSERT INTO repositories (id, workspace_id, installation_id, provider_repository
 VALUES ('r_drill', 'w_drill', 1, '777', 'drill-org', 'api', 'drill-org/api', 'selected', 'active');
 INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_author, base_ref, head_ref, mode, base, head, patch_digest, complete)
 VALUES ('s_drill', 'r_drill', 1, 'Drill PR', 'alice', 'main', 'feat/drill', 'base', repeat('1', 40), repeat('2', 40), 'sha256:drill', true);
-INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict)
-VALUES ('run_drill', 's_drill', 'local-review-v1', 'built-in', 'completed', 'needs_attention');
+INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, merge_risk, premerge_checks)
+VALUES ('run_drill', 's_drill', 'local-review-v1', 'built-in', 'completed', 'needs_attention', '{"level":3,"levelName":"Moderate","score":4,"reasons":["drill reason"]}'::jsonb, '[{"id":"tests_updated","title":"Tests updated","kind":"tests_updated","mode":"warning","status":"pass","detail":"drill check"}]'::jsonb);
 INSERT INTO findings (id, run_id, severity, category, message, evidence, disposition, version)
 VALUES ('f_drill', 'run_drill', 'warning', 'security', 'drill finding', '[{"path":"a.go","side":"new","startLine":1,"endLine":1}]'::jsonb, 'accepted', 2);
 INSERT INTO finding_audits (id, finding_id, actor, previous_disposition, new_disposition, note)
@@ -69,6 +69,8 @@ INSERT INTO audit_events (id, workspace_id, principal_id, principal_name, action
 VALUES ('ae_drill', 'w_drill', 'p_drill', 'alice', 'retention.export', 'repository', 'r_drill', 'success', '{"format":"json"}'::jsonb);
 INSERT INTO command_replies (id, forge, repository_id, pull_number, comment_id, head_sha, command, finding_id, outcome, state, reply_body, idempotency_key, last_error, created_at, updated_at)
 VALUES ('cr_drill', 'github', 'r_drill', 1, 55, repeat('2', 40), 'explain', 'f_drill', 'answered', 'previewed', 'DiffOtter explain drill reply', 'github:cmd:55:drill:explain:f_drill', 'skipped: global publishing opt-in is disabled', now(), now());
+INSERT INTO premerge_check_ignores (run_id, check_id, actor, reason)
+VALUES ('run_drill', 'tests_updated', 'alice', 'drill ignore reason');
 SQL
 
 # Dump and restore into second disposable database.
@@ -86,8 +88,8 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "23" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 23" >&2
+if [[ "$MIGRATIONS" != "24" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 24" >&2
   exit 1
 fi
 RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"

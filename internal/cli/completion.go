@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes version completion help"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks version completion help"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -119,6 +119,13 @@ _diffotter() {
     release-notes)
       COMPREPLY=( $(compgen -W "--from --to --repo --dsn --config --format --help" -- "${cur}") )
       ;;
+    checks)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "rerun ignore help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--run --check --reason --policy --dsn --config --format --help" -- "${cur}") )
+      fi
+      ;;
     completion)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
       ;;
@@ -159,6 +166,7 @@ _diffotter() {
     'handoff:Export or verify a supervised handoff bundle'
     'impact:Report change impact between two local Git refs'
     'release-notes:Write deterministic release notes between two tags'
+    'checks:Rerun merge risk and pre-merge checks, or ignore a check'
     'version:Print version and schema compatibility'
     'completion:Generate shell completion scripts'
     'help:Show command help'
@@ -227,6 +235,13 @@ _diffotter() {
     release-notes)
       _arguments '--from[from tag]:tag:' '--to[to tag]:tag:' '--repo[local checkout path]:dir:_files' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text markdown json)' '--help'
       ;;
+    checks)
+      if (( CURRENT == 3 )); then
+        _values 'checks subcommand' rerun ignore
+      else
+        _arguments '--run[run id]:run:' '--check[check id]:check:' '--reason[ignore reason]:reason:' '--policy[policy file]:file:_files' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--help'
+      fi
+      ;;
     *)
       _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--help'
       ;;
@@ -236,7 +251,7 @@ compdef _diffotter diffotter
 `
 
 const fishCompletionScript = `# fish completion for diffotter
-set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes version completion help
+set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks version completion help
 
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
@@ -262,6 +277,7 @@ complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a statu
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a handoff -d "Export or verify a supervised handoff bundle"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a impact -d "Report change impact between two local Git refs"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a release-notes -d "Write deterministic release notes between two tags"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a checks -d "Rerun merge risk and pre-merge checks, or ignore a check"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a version -d "Print version info"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a completion -d "Generate shell completion script"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a help -d "Show command help"
@@ -295,6 +311,14 @@ complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l repo -d 
 complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l dsn -d "Postgres DSN"
 complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l format -a "text markdown json"
+complete -c diffotter -f -n "__fish_seen_subcommand_from checks" -a "rerun ignore"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l run -d "Run id"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l check -d "Check id"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l reason -d "Ignore reason"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l policy -d "Policy file"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l format -a "text json"
 complete -c diffotter -n "__fish_seen_subcommand_from deliveries" -l dsn -d "Postgres DSN"
 complete -c diffotter -n "__fish_seen_subcommand_from deliveries" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from usage" -l dsn -d "Postgres DSN"

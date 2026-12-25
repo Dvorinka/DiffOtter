@@ -240,7 +240,16 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.MergeRisk {
 		b.WriteString("\n## Merge risk\n")
-		if complete {
+		if run.MergeRisk != nil {
+			fmt.Fprintf(&b, "- Level: %d (%s) (score %d)\n", run.MergeRisk.Level, review.MDEscape(run.MergeRisk.LevelName), run.MergeRisk.Score)
+			if len(run.MergeRisk.Reasons) > 0 {
+				reasons := make([]string, 0, len(run.MergeRisk.Reasons))
+				for _, reason := range run.MergeRisk.Reasons {
+					reasons = append(reasons, review.MDEscape(reason))
+				}
+				fmt.Fprintf(&b, "- Reasons: %s\n", strings.Join(reasons, "; "))
+			}
+		} else if complete {
 			fmt.Fprintf(&b, "- Level: %s (score %d)\n", review.MDEscape(sum.RiskLevel), sum.RiskScore)
 			if len(sum.RiskSignals) > 0 {
 				reasons := make([]string, 0, len(sum.RiskSignals))
@@ -256,7 +265,25 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.PreMergeChecks {
 		b.WriteString("\n## Pre-merge checks\n")
-		b.WriteString("- No configured pre-merge checks for this run.\n")
+		if len(run.PreMergeChecks) > 0 {
+			listed := 0
+			for _, c := range run.PreMergeChecks {
+				if listed >= maxPreMergeRows {
+					break
+				}
+				listed++
+				fmt.Fprintf(&b, "- [%s] %s (mode %s): %s", review.MDEscape(c.Status), review.MDEscape(c.Title), review.MDEscape(c.Mode), review.MDEscape(c.Detail))
+				if c.Ignored != nil {
+					fmt.Fprintf(&b, " (ignored by %s: %s)", review.MDEscape(c.Ignored.Actor), review.MDEscape(c.Ignored.Reason))
+				}
+				b.WriteString("\n")
+			}
+			if len(run.PreMergeChecks) > listed {
+				fmt.Fprintf(&b, "- ... and %d more check(s) not listed (row bound %d).\n", len(run.PreMergeChecks)-listed, maxPreMergeRows)
+			}
+		} else {
+			b.WriteString("- No configured pre-merge checks for this run.\n")
+		}
 	}
 
 	if flags.Coverage {

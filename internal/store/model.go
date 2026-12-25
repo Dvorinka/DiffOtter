@@ -156,10 +156,13 @@ type IssueRef struct {
 
 // Snapshot is an immutable capture of one diff scope, tied to a repository.
 type Snapshot struct {
-	ID                ID            `json:"id"`
-	RepositoryID      ID            `json:"repositoryId"`
-	PullRequestNumber int64         `json:"pullRequestNumber,omitempty"`
-	PRTitle           string        `json:"prTitle,omitempty"`
+	ID                ID     `json:"id"`
+	RepositoryID      ID     `json:"repositoryId"`
+	PullRequestNumber int64  `json:"pullRequestNumber,omitempty"`
+	PRTitle           string `json:"prTitle,omitempty"`
+	// PRBody is the bounded pull request description captured from the
+	// forge, used for deterministic pre-merge check evaluation and reruns.
+	PRBody            string        `json:"prBody,omitempty"`
 	PRAuthor          string        `json:"prAuthor,omitempty"`
 	PRURL             string        `json:"prUrl,omitempty"`
 	BaseRef           string        `json:"baseRef,omitempty"`
@@ -271,9 +274,14 @@ type Run struct {
 	IncompleteReasons []string                     `json:"incompleteReasons,omitempty"`
 	Unanchored        []review.UnanchoredFinding   `json:"unanchored,omitempty"`
 	Docstrings        []review.DocstringSuggestion `json:"docstrings,omitempty"`
-	Usage             *RunUsage                    `json:"usage,omitempty"`
-	CreatedAt         time.Time                    `json:"createdAt"`
-	CompletedAt       *time.Time                   `json:"completedAt,omitempty"`
+	// MergeRisk is the additive deterministic merge-risk rating persisted
+	// for the run. Nil for runs stored before migration 0024.
+	MergeRisk *review.MergeRisk `json:"mergeRisk,omitempty"`
+	// PreMergeChecks carries the evaluated configured pre-merge checks.
+	PreMergeChecks []review.PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	Usage          *RunUsage                    `json:"usage,omitempty"`
+	CreatedAt      time.Time                    `json:"createdAt"`
+	CompletedAt    *time.Time                   `json:"completedAt,omitempty"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are
@@ -568,6 +576,38 @@ var (
 	ErrClaimLost = errors.New("store: delivery claim lost")
 )
 
+// PreMergeCheckIgnore records a durable human ignore of one stored
+// pre-merge check result. The actor is the verified principal from the
+// auth context, never a request-body value. One ignore per run/check is
+// upserted; an ignored check keeps its original status and is never
+// converted to pass.
+type PreMergeCheckIgnore struct {
+	RunID     ID        `json:"runId"`
+	CheckID   string    `json:"checkId"`
+	Actor     string    `json:"actor"`
+	ActorID   ID        `json:"actorId,omitempty"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// Validate ensures the ignore fields are populated and bounded.
+func (i *PreMergeCheckIgnore) Validate() error {
+	if strings.TrimSpace(string(i.RunID)) == "" {
+		return ErrInvalidInput
+	}
+	if strings.TrimSpace(i.CheckID) == "" {
+		return ErrInvalidInput
+	}
+	if strings.TrimSpace(i.Actor) == "" {
+		return ErrInvalidInput
+	}
+	reason := strings.TrimSpace(i.Reason)
+	if reason == "" || len(reason) > review.MaxPreMergeIgnoreReasonBytes {
+		return ErrInvalidInput
+	}
+	return nil
+}
+
 // Store is the persistence interface for the 0.2 GitHub shadow service. A
 // Postgres implementation satisfies this interface using pgx; no Postgres
 // dependency is imported here so the package compiles offline.
@@ -646,9 +686,21 @@ type Store interface {
 	UpdateRunState(ctx Context, id ID, state review.State, verdict review.Verdict) error
 	// CompleteRun atomically replaces the run's findings and moves it out of
 	// pending with its coverage and incomplete reasons. Re-executing a
-	// pending run replaces findings instead of duplicating them.
-	CompleteRun(ctx Context, runID ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, findings []*Finding) error
+	// pending run replaces findings instead of duplicating them. MergeRisk
+	// and PreMergeChecks persist the additive deterministic pre-review
+	// results computed by the engine.
+	CompleteRun(ctx Context, runID ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, findings []*Finding) error
 	UpdateRunUsage(ctx Context, runID ID, usage *RunUsage) error
+	// UpdateRunPreReview persists recomputed deterministic merge-risk and
+	// pre-merge check results for an existing run (safe rerun). It never
+	// touches findings, state or verdict.
+	UpdateRunPreReview(ctx Context, runID ID, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult) error
+	// IgnorePreMergeCheck upserts one durable ignore per run/check with the
+	// verified actor and returns the stored record.
+	IgnorePreMergeCheck(ctx Context, ignore *PreMergeCheckIgnore) (*PreMergeCheckIgnore, error)
+	// ListPreMergeCheckIgnores returns the durable ignores recorded for one
+	// run, ordered by check ID.
+	ListPreMergeCheckIgnores(ctx Context, runID ID) ([]*PreMergeCheckIgnore, error)
 
 	// Findings
 	RecordFinding(ctx Context, f *Finding) error

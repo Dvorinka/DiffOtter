@@ -48,7 +48,7 @@ func TestRunDocstringsPersistAndRestore(t *testing.T) {
 		Docstring: "// Add documents the function with signature: func Add(a, b int) int.",
 		Diff:      "--- a/calc.go\n+++ b/calc.go\n@@ -1,2 +1,3 @@\n package calc\n+// Add documents the function with signature: func Add(a, b int) int.\n func Add(a, b int) int {\n",
 	}}
-	if err := s.CompleteRun(ctx, run.ID, review.StateCompleted, review.VerdictClean, review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, docstrings, nil); err != nil {
+	if err := s.CompleteRun(ctx, run.ID, review.StateCompleted, review.VerdictClean, review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, docstrings, nil, nil, nil); err != nil {
 		t.Fatalf("CompleteRun docstrings: %v", err)
 	}
 	stored, err := s.GetRun(ctx, run.ID)

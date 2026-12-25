@@ -148,6 +148,10 @@ export function ReviewDeskPage({
   const [previewPolicyJSON, setPreviewPolicyJSON] = useState("");
   const [publishingMode, setPublishingMode] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [checksBusy, setChecksBusy] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [confirmRerun, setConfirmRerun] = useState(false);
+  const [ignoreReasons, setIgnoreReasons] = useState<Record<string, string>>({});
 
   const revisionMeta = useMemo(
     () => allRevisions.find((r) => r.snapshotId === snapshotId),
@@ -228,6 +232,44 @@ export function ReviewDeskPage({
   const activeRun = useMemo(
     () => runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null,
     [runs, selectedRunId],
+  );
+
+  const handleRerunChecks = useCallback(async () => {
+    if (!activeRun) return;
+    setChecksBusy(true);
+    setCheckError(null);
+    try {
+      await api.rerunRunChecks(activeRun.id, workspace);
+      setConfirmRerun(false);
+      await loadSnapshot(true);
+    } catch (err) {
+      setCheckError(err instanceof Error ? err.message : "Failed to re-run checks");
+    } finally {
+      setChecksBusy(false);
+    }
+  }, [activeRun, workspace, loadSnapshot]);
+
+  const handleIgnoreCheck = useCallback(
+    async (checkId: string) => {
+      if (!activeRun) return;
+      const reason = (ignoreReasons[checkId] ?? "").trim();
+      if (!reason) {
+        setCheckError("A reason is required to ignore a check.");
+        return;
+      }
+      setChecksBusy(true);
+      setCheckError(null);
+      try {
+        await api.ignoreRunCheck(activeRun.id, checkId, reason, workspace);
+        setIgnoreReasons((prev) => ({ ...prev, [checkId]: "" }));
+        await loadSnapshot(true);
+      } catch (err) {
+        setCheckError(err instanceof Error ? err.message : "Failed to ignore check");
+      } finally {
+        setChecksBusy(false);
+      }
+    },
+    [activeRun, workspace, ignoreReasons, loadSnapshot],
   );
 
   // Auto-poll silently while the active run is still pending and the tab is visible.
@@ -1402,6 +1444,121 @@ export function ReviewDeskPage({
 
   const dockSlot = document.getElementById("dock");
 
+  const preReviewPane =
+    !summary ? null : (
+      <section
+        className="panel flex flex-col gap-3 p-4"
+        aria-label="Merge risk and pre-merge checks"
+        data-testid="pre-review-panel"
+      >
+        <h3 className="text-sm font-semibold text-ink">Merge risk</h3>
+        {summary.mergeRisk ? (
+          <div className="flex flex-col gap-1 text-[13px]">
+            <p className="font-medium text-ink" data-testid="merge-risk-level">
+              Level {summary.mergeRisk.level} ({summary.mergeRisk.levelName}), score {summary.mergeRisk.score}
+            </p>
+            <ul className="flex flex-col gap-0.5 text-ink-muted">
+              {(summary.mergeRisk.reasons ?? []).map((reason, i) => (
+                <li key={i}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="text-[13px] text-ink-muted">No stored merge-risk rating for this snapshot yet.</p>
+        )}
+        <h3 className="text-sm font-semibold text-ink">Pre-merge checks</h3>
+        {(summary.preMergeChecks ?? []).length === 0 ? (
+          <p className="text-[13px] text-ink-muted" data-testid="pre-merge-checks-empty">
+            No configured pre-merge checks for this run.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2" data-testid="pre-merge-checks">
+            {(summary.preMergeChecks ?? []).map((check) => (
+              <li
+                key={check.id}
+                className="flex flex-col gap-1.5 rounded-lg border border-line p-2.5"
+                data-testid={`pre-merge-check-${check.id}`}
+              >
+                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="font-semibold text-ink">{check.title}</span>
+                  <span className="text-ink-muted">
+                    [{check.status}] mode {check.mode}
+                  </span>
+                  {check.ignored ? (
+                    <span className="text-ink-muted" data-testid={`pre-merge-check-${check.id}-ignored`}>
+                      (ignored by {check.ignored.actor}: {check.ignored.reason})
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-[13px] text-ink-muted">{check.detail}</p>
+                {canOperate && activeRun && !check.ignored ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      aria-label={`Ignore reason for ${check.title}`}
+                      value={ignoreReasons[check.id] ?? ""}
+                      onChange={(e) =>
+                        setIgnoreReasons((prev) => ({ ...prev, [check.id]: e.target.value }))
+                      }
+                      placeholder="Reason for ignoring this check"
+                      className="max-w-sm"
+                      data-testid={`ignore-reason-${check.id}`}
+                    />
+                    <Button
+                      type="button"
+                      disabled={checksBusy || !(ignoreReasons[check.id] ?? "").trim()}
+                      onClick={() => void handleIgnoreCheck(check.id)}
+                      data-testid={`ignore-check-${check.id}`}
+                    >
+                      Ignore check
+                    </Button>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canOperate && activeRun ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {confirmRerun ? (
+              <>
+                <Button
+                  type="button"
+                  disabled={checksBusy}
+                  onClick={() => void handleRerunChecks()}
+                  data-testid="confirm-rerun-checks"
+                >
+                  Confirm re-run
+                </Button>
+                <Button type="button" onClick={() => setConfirmRerun(false)} data-testid="cancel-rerun-checks">
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                disabled={checksBusy}
+                onClick={() => setConfirmRerun(true)}
+                data-testid="rerun-checks"
+              >
+                Re-run checks
+              </Button>
+            )}
+            <span className="text-[12px] text-ink-muted">
+              Recomputes deterministic risk and checks from stored facts. Never publishes or merges.
+            </span>
+          </div>
+        ) : null}
+        {checkError ? (
+          <p role="alert" className="text-[13px] text-danger" data-testid="checks-error">
+            {checkError}
+          </p>
+        ) : null}
+        <div aria-live="polite" className="sr-only">
+          {checksBusy ? "Updating merge risk and pre-merge checks" : ""}
+        </div>
+      </section>
+    );
+
   const walkthroughPane =
     !summary ? null : walkthroughTab === "flow" ? (
             <ChangeFlowDiagram
@@ -1424,22 +1581,25 @@ export function ReviewDeskPage({
               }}
             />
           ) : walkthroughTab === "summary" ? (
-            <div className="panel grid gap-x-10 gap-y-5 p-4 md:grid-cols-[3fr_2fr]">
-              <div className="flex max-w-[72ch] flex-col gap-1.5">
-                {summary.walkthrough.map((text, i) => (
-                  <p key={i} className="text-sm text-ink-muted">{text}</p>
-                ))}
-              </div>
-              {summary.riskSignals.length > 0 ? (
-                <dl className="flex flex-col gap-2 text-[13px]">
-                  {summary.riskSignals.map((sig) => (
-                    <div key={sig.kind}>
-                      <dt className="font-semibold text-ink">{sig.title}</dt>
-                      <dd className="text-ink-muted">{sig.detail}</dd>
-                    </div>
+            <div className="flex flex-col gap-4">
+              <div className="panel grid gap-x-10 gap-y-5 p-4 md:grid-cols-[3fr_2fr]">
+                <div className="flex max-w-[72ch] flex-col gap-1.5">
+                  {summary.walkthrough.map((text, i) => (
+                    <p key={i} className="text-sm text-ink-muted">{text}</p>
                   ))}
-                </dl>
-              ) : null}
+                </div>
+                {summary.riskSignals.length > 0 ? (
+                  <dl className="flex flex-col gap-2 text-[13px]">
+                    {summary.riskSignals.map((sig) => (
+                      <div key={sig.kind}>
+                        <dt className="font-semibold text-ink">{sig.title}</dt>
+                        <dd className="text-ink-muted">{sig.detail}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
+              </div>
+              {preReviewPane}
             </div>
           ) : null;
 

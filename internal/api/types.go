@@ -278,11 +278,17 @@ type Run struct {
 	IncompleteReasons []string                     `json:"incompleteReasons,omitempty"`
 	Unanchored        []review.UnanchoredFinding   `json:"unanchored,omitempty"`
 	Docstrings        []review.DocstringSuggestion `json:"docstrings,omitempty"`
-	Usage             *RunUsage                    `json:"usage,omitempty"`
-	CreatedAt         time.Time                    `json:"createdAt"`
-	CompletedAt       *time.Time                   `json:"completedAt,omitempty"`
-	FindingsCount     int                          `json:"findingsCount"`
-	SuppressedCount   int                          `json:"suppressedCount"`
+	// MergeRisk is the additive deterministic merge-risk rating persisted
+	// for the run. Nil for runs stored before migration 0024.
+	MergeRisk *review.MergeRisk `json:"mergeRisk,omitempty"`
+	// PreMergeChecks carries the evaluated configured pre-merge checks with
+	// any durable ignore information merged in.
+	PreMergeChecks  []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	Usage           *RunUsage             `json:"usage,omitempty"`
+	CreatedAt       time.Time             `json:"createdAt"`
+	CompletedAt     *time.Time            `json:"completedAt,omitempty"`
+	FindingsCount   int                   `json:"findingsCount"`
+	SuppressedCount int                   `json:"suppressedCount"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are
@@ -305,6 +311,59 @@ type RunPage struct {
 	Runs       []*Run `json:"runs"`
 	Count      int    `json:"count"`
 	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+// PreMergeCheckResult is one evaluated pre-merge check on the API wire,
+// with any durable ignore information merged in. An ignored check keeps its
+// original status; it is never converted to pass.
+type PreMergeCheckResult struct {
+	ID       string               `json:"id"`
+	Title    string               `json:"title"`
+	Kind     string               `json:"kind"`
+	Mode     string               `json:"mode"`
+	Status   string               `json:"status"`
+	Detail   string               `json:"detail"`
+	Evidence []string             `json:"evidence,omitempty"`
+	Ignored  *PreMergeCheckIgnore `json:"ignored,omitempty"`
+}
+
+// PreMergeCheckIgnore is the durable human ignore recorded for one check
+// result, with the verified actor that recorded it.
+type PreMergeCheckIgnore struct {
+	Reason    string    `json:"reason"`
+	Actor     string    `json:"actor"`
+	ActorID   string    `json:"actorId,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// ChecksRerunRequest is the optional body for the check rerun endpoint.
+// PolicyJson optionally supplies a validated policy document whose
+// preMergeChecks section configures the recomputed checks; when absent no
+// checks are configured.
+type ChecksRerunRequest struct {
+	PolicyJson string `json:"policyJson,omitempty"`
+}
+
+// ChecksRerunResponse returns the updated run with its recomputed
+// deterministic merge risk and pre-merge checks.
+type ChecksRerunResponse struct {
+	Run            *Run                  `json:"run"`
+	MergeRisk      *review.MergeRisk     `json:"mergeRisk,omitempty"`
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+}
+
+// CheckIgnoreRequest is the body for the check ignore endpoint. Reason is
+// required and bounded; the actor always comes from the verified auth
+// context, never this body.
+type CheckIgnoreRequest struct {
+	Reason string `json:"reason"`
+}
+
+// CheckIgnoreResponse returns the ignored check and the full updated check
+// list with ignore information merged in.
+type CheckIgnoreResponse struct {
+	Check          *PreMergeCheckResult  `json:"check,omitempty"`
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks"`
 }
 
 // Coverage accounts for every file seen in a snapshot.
@@ -591,6 +650,13 @@ type SnapshotSummaryResponse struct {
 	TotalDeleted       int                 `json:"totalDeleted"`
 	Walkthrough        []string            `json:"walkthrough"`
 	PriorReviewedFiles []PriorReviewedFile `json:"priorReviewedFiles"`
+	// MergeRisk is the latest stored run's deterministic merge-risk rating
+	// when present, otherwise the deterministic default derived from the
+	// snapshot and findings. Never fabricated.
+	MergeRisk *review.MergeRisk `json:"mergeRisk,omitempty"`
+	// PreMergeChecks carries the latest stored run's evaluated checks with
+	// ignore information merged in.
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
 }
 
 type RiskSignalDTO struct {

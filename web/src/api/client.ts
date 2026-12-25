@@ -35,6 +35,10 @@ export type AnalyzerInfo = components["schemas"]["AnalyzerInfo"];
 export type AnalyzerList = components["schemas"]["AnalyzerList"];
 export type PolicyValidateResponse = components["schemas"]["PolicyValidateResponse"];
 export type SnapshotSummaryResponse = components["schemas"]["SnapshotSummaryResponse"];
+export type MergeRisk = components["schemas"]["MergeRisk"];
+export type PreMergeCheckResult = components["schemas"]["PreMergeCheckResult"];
+export type ChecksRerunResponse = components["schemas"]["ChecksRerunResponse"];
+export type CheckIgnoreResponse = components["schemas"]["CheckIgnoreResponse"];
 export type PriorReviewedFile = components["schemas"]["PriorReviewedFile"];
 export type WorkspaceDigest = components["schemas"]["WorkspaceDigest"];
 export type LearnedRule = components["schemas"]["LearnedRule"];
@@ -364,6 +368,16 @@ export const api = {
   listPublishIntents: (runId: string, workspace?: string) =>
     request<PublishIntentList>(
       withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish-intents`, { workspace }),
+    ),
+  rerunRunChecks: (runId: string, workspace?: string, policyJson?: string) =>
+    request<ChecksRerunResponse>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/checks/rerun`, { workspace }),
+      { method: "POST", body: JSON.stringify(policyJson?.trim() ? { policyJson } : {}) },
+    ),
+  ignoreRunCheck: (runId: string, checkId: string, reason: string, workspace?: string) =>
+    request<CheckIgnoreResponse>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/checks/${encodeURIComponent(checkId)}/ignore`, { workspace }),
+      { method: "POST", body: JSON.stringify({ reason }) },
     ),
   listAnalyzers: () => request<AnalyzerList>("/v1/policy/analyzers"),
   validatePolicy: (body: { policyJson: string; testCategory?: string; testPath?: string }) =>

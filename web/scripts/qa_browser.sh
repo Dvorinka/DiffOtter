@@ -505,6 +505,40 @@ $AB eval "(() => { const el = document.querySelector('[data-testid^=\"flow-file-
 $AB wait 200 >/dev/null
 echo "desk_change_flow: OK"
 
+# Merge risk and pre-merge checks panel (R30-11 deterministic demo seed)
+# The flow-file click above scrolls the diff container, so bring the tab bar back into view first.
+$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-summary\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="walkthrough-tab-summary"]' >/dev/null
+$AB wait '[data-testid="pre-review-panel"]' >/dev/null
+$AB wait 250 >/dev/null
+MERGE_RISK_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"merge-risk-level\"]'); if (!el) return false; return /Level [1-5] \(/.test(el.textContent || ''); })()")"
+echo "merge_risk_level: $MERGE_RISK_OK"
+if [[ "$MERGE_RISK_OK" != "true" ]]; then
+  echo "FAIL: merge risk Level N (name) not rendered in Review Desk" >&2
+  exit 1
+fi
+CHECKS_OK="$($AB eval "(() => { const items = document.querySelectorAll('li[data-testid^=\"pre-merge-check-\"]'); if (items.length < 3) return false; const t = document.querySelector('[data-testid=\"pre-review-panel\"]')?.textContent || ''; return t.includes('Pre-merge checks') && t.includes('mode'); })()")"
+echo "pre_merge_checks_list: $CHECKS_OK"
+if [[ "$CHECKS_OK" != "true" ]]; then
+  echo "FAIL: pre-merge checks list with mode/status not rendered" >&2
+  exit 1
+fi
+IGNORED_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"pre-merge-check-tests_updated-ignored\"]'); return !!el && (el.textContent || '').includes('ignored by'); })()")"
+echo "pre_merge_check_ignored_info: $IGNORED_OK"
+if [[ "$IGNORED_OK" != "true" ]]; then
+  echo "FAIL: seeded ignored check info not rendered (status must be kept, never pass)" >&2
+  exit 1
+fi
+RERUN_BTN_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"rerun-checks\"]'); return !!el; })()")"
+echo "rerun_checks_control: $RERUN_BTN_OK"
+if [[ "$RERUN_BTN_OK" != "true" ]]; then
+  echo "FAIL: rerun checks control missing for operate caller" >&2
+  exit 1
+fi
+check_no_overflow desk-prereview-desktop-dark
+$AB screenshot "$OUT_DIR/desk-prereview-desktop-dark.png"
+
 # Opening a finding scrolls smoothly; settle at the top so the click does not chase a moving button.
 $AB wait 700 >/dev/null
 $AB eval "document.querySelector('[data-testid=\"publish-preview-btn\"]').scrollIntoView({ behavior: 'instant', block: 'center' })" >/dev/null

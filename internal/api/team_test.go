@@ -94,6 +94,8 @@ func TestRoutePolicyTableCapabilities(t *testing.T) {
 		"DELETE /v1/repos/{owner}/{repo}/data":                capabilityOperate,
 		"PATCH /v1/policy/learnings/{ruleId}":                 capabilityOperate,
 		"POST /v1/runs/{runId}/publish":                       capabilityOperate,
+		"POST /v1/runs/{runId}/checks/rerun":                  capabilityOperate,
+		"POST /v1/runs/{runId}/checks/{checkId}/ignore":       capabilityOperate,
 		"POST /v1/local/refresh":                              capabilityOperate,
 		"POST /v1/admin/retention/prune":                      capabilityOperate,
 		"GET /v1/audit-events":                                capabilityOperate,

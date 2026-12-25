@@ -255,6 +255,19 @@ func firstNonEmpty(values ...string) string {
 	return "unknown"
 }
 
+// maxStoredPRBodyBytes bounds the pull request description persisted on a
+// snapshot for deterministic pre-merge check evaluation and reruns.
+const maxStoredPRBodyBytes = 64 * 1024
+
+// boundedPRBody caps a fetched pull request body at the stored bound so an
+// oversized forge response can never blow up snapshot rows.
+func boundedPRBody(body string) string {
+	if len(body) > maxStoredPRBodyBytes {
+		return body[:maxStoredPRBodyBytes]
+	}
+	return body
+}
+
 // missingRequiredPermission reports the first required permission that is
 // not recorded as read/write, or perms=unknown when no permissions are
 // recorded. GitHub requires metadata, contents and pull_requests; GitLab
@@ -596,6 +609,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 	patchFetched := false
 	var issueCtx []store.IssueRef
 	prTitle := event.PullRequest.Title
+	prBody := ""
 	prAuthor := event.PullRequest.Author
 	prURL := event.PullRequest.HTMLURL
 	baseRef := event.PullRequest.BaseRef
@@ -616,6 +630,9 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 		default:
 			if pull.Title != "" {
 				prTitle = pull.Title
+			}
+			if pull.Body != "" {
+				prBody = boundedPRBody(pull.Body)
 			}
 			if pull.Author != "" {
 				prAuthor = pull.Author
@@ -668,6 +685,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			RepositoryID:      repo.ID,
 			PullRequestNumber: int64(event.PullRequest.Number),
 			PRTitle:           prTitle,
+			PRBody:            prBody,
 			PRAuthor:          prAuthor,
 			PRURL:             prURL,
 			BaseRef:           baseRef,
@@ -710,6 +728,10 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 		}
 		if prTitle != "" && snap.PRTitle == "" {
 			snap.PRTitle = prTitle
+			dirty = true
+		}
+		if prBody != "" && snap.PRBody == "" {
+			snap.PRBody = prBody
 			dirty = true
 		}
 		if prAuthor != "" && snap.PRAuthor == "" {
@@ -757,7 +779,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 	if fetchErr != nil {
 		if errors.Is(fetchErr, forge.ErrPatchUnavailable) || errors.Is(fetchErr, forge.ErrPatchTooLarge) {
 			if run.State == review.StatePending {
-				if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil); err != nil {
+				if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil); err != nil {
 					return reviewOutcome{}, fmt.Errorf("complete run incomplete: %w", err)
 				}
 			}
@@ -768,7 +790,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			}, nil
 		}
 		if attempt >= workerMaxAttempts && run.State == review.StatePending {
-			if err := w.store.CompleteRun(ctx, run.ID, review.StateFailed, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil); err != nil {
+			if err := w.store.CompleteRun(ctx, run.ID, review.StateFailed, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil); err != nil {
 				return reviewOutcome{}, fmt.Errorf("complete run failed: %w", err)
 			}
 		}
@@ -856,6 +878,7 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 			RepositoryID:      repo.ID,
 			PullRequestNumber: int64(event.IssueNumber),
 			PRTitle:           pull.Title,
+			PRBody:            boundedPRBody(pull.Body),
 			PRAuthor:          pull.Author,
 			PRURL:             pull.HTMLURL,
 			BaseRef:           pull.BaseRef,
@@ -880,6 +903,9 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 		}
 	} else {
 		snap.PRTitle = firstNonEmpty(pull.Title, snap.PRTitle)
+		if snap.PRBody == "" && pull.Body != "" {
+			snap.PRBody = boundedPRBody(pull.Body)
+		}
 		snap.PRAuthor = firstNonEmpty(pull.Author, snap.PRAuthor)
 		snap.PRURL = firstNonEmpty(pull.HTMLURL, snap.PRURL)
 		snap.BaseRef = firstNonEmpty(pull.BaseRef, snap.BaseRef)
@@ -1352,13 +1378,17 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	effPolicy, effSource := effectivePolicyWithLearnedRules(ctx, w.store, repo.WorkspaceID, repo.ID, w.policy, w.policySource)
 	related := w.fetchRelatedContext(ctx, repo, inst, effPolicy)
 	result := engine.Run(ctx, engineSnap, engine.Options{
-		RunID:          string(run.ID),
-		Provider:       w.provider,
-		Policy:         effPolicy,
-		PolicySource:   effSource,
-		IssueContext:   toEngineIssueContext(snap.IssueContext),
-		RelatedContext: related.items,
-		SARIFInput:     w.sarifInput,
+		RunID:            string(run.ID),
+		Provider:         w.provider,
+		Policy:           effPolicy,
+		PolicySource:     effSource,
+		IssueContext:     toEngineIssueContext(snap.IssueContext),
+		RelatedContext:   related.items,
+		SARIFInput:       w.sarifInput,
+		PRTitle:          snap.PRTitle,
+		PRBody:           snap.PRBody,
+		LinkedIssueCount: len(snap.IssueContext),
+		HasPRMetadata:    snap.PullRequestNumber > 0,
 	})
 	// Record what the policy requested in run coverage: fetched files carry
 	// bytes and digest, skipped files carry the refusal reason. Raw related
@@ -1400,7 +1430,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			SuppressionReason: sf.Reason,
 		})
 	}
-	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, findings); err != nil {
+	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, findings); err != nil {
 		return "", false, fmt.Errorf("complete run: %w", err)
 	}
 	if result.Usage != nil && w.provider != nil {

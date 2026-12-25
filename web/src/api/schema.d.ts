@@ -2685,6 +2685,156 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{runId}/checks/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recompute deterministic merge risk and pre-merge checks for a stored run
+         * @description Operate capability. Recomputes the deterministic merge-risk rating and
+         *     the configured pre-merge checks from stored snapshot and run facts.
+         *     The optional policyJson body supplies a validated policy document whose
+         *     preMergeChecks section configures the recomputed checks; when absent no
+         *     checks are configured. Never publishes, merges or executes anything.
+         *     Records a checks.rerun audit event.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    runId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ChecksRerunRequest"];
+                };
+            };
+            responses: {
+                /** @description Updated run with recomputed merge risk and checks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChecksRerunResponse"];
+                    };
+                };
+                /** @description Invalid policyJson or request body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Run not found or out of scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/checks/{checkId}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a durable ignore for one stored pre-merge check result
+         * @description Operate capability. Requires a bounded non-empty reason and a check
+         *     that exists in the stored results. The actor is the verified principal
+         *     from the auth context, never a request-body value. One ignore per
+         *     run/check is upserted. An ignored check keeps its original status and
+         *     is never converted to pass. Records a checks.ignore audit event.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    runId: string;
+                    checkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CheckIgnoreRequest"];
+                };
+            };
+            responses: {
+                /** @description Updated checks with the ignore merged in */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CheckIgnoreResponse"];
+                    };
+                };
+                /** @description Missing, empty or oversized reason */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Run or check not found, or out of scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-events": {
         parameters: {
             query?: never;
@@ -3053,6 +3203,9 @@ export interface components {
             unanchored?: components["schemas"]["UnanchoredFinding"][];
             /** @description Opt-in deterministic Go docstring suggestions for changed functions; human review only, never applied automatically. */
             docstrings?: components["schemas"]["DocstringSuggestion"][];
+            mergeRisk?: components["schemas"]["MergeRisk"];
+            /** @description Evaluated configured pre-merge checks with any durable ignore merged in. An ignored check keeps its status; it is never converted to pass. */
+            preMergeChecks?: components["schemas"]["PreMergeCheckResult"][];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -3061,6 +3214,59 @@ export interface components {
             findingsCount?: number;
             /** @example 0 */
             suppressedCount?: number;
+        };
+        /** @description Additive deterministic merge-risk rating (Level 1 Minimal to Level 5 Critical) with explainable reasons. An incomplete snapshot or run never reports below Level 4 High. */
+        MergeRisk: {
+            /** @example 3 */
+            level: number;
+            /**
+             * @example Moderate
+             * @enum {string}
+             */
+            levelName: "Minimal" | "Low" | "Moderate" | "High" | "Critical";
+            /** @example 5 */
+            score: number;
+            reasons?: string[];
+        };
+        PreMergeCheckResult: {
+            /** @example tests_updated */
+            id: string;
+            /** @example Tests updated */
+            title: string;
+            /** @enum {string} */
+            kind: "pr_title" | "pr_description" | "linked_issue" | "tests_updated" | "changelog_docs" | "migration_safety" | "security_sensitive" | "custom_paths";
+            /** @enum {string} */
+            mode: "off" | "warning" | "error";
+            /** @enum {string} */
+            status: "pass" | "warning" | "error" | "skipped" | "unknown" | "not_applicable";
+            detail: string;
+            evidence?: string[];
+            ignored?: components["schemas"]["PreMergeCheckIgnore"];
+        };
+        /** @description Durable human ignore recorded for one check result with the verified actor. The check keeps its original status. */
+        PreMergeCheckIgnore: {
+            reason: string;
+            actor: string;
+            actorId?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ChecksRerunRequest: {
+            /** @description Optional validated policy document whose preMergeChecks section configures the recomputed checks. When absent no checks are configured. */
+            policyJson?: string;
+        };
+        ChecksRerunResponse: {
+            run: components["schemas"]["Run"];
+            mergeRisk?: components["schemas"]["MergeRisk"];
+            preMergeChecks?: components["schemas"]["PreMergeCheckResult"][];
+        };
+        CheckIgnoreRequest: {
+            /** @description Required bounded reason. The actor always comes from the verified auth context, never this body. */
+            reason: string;
+        };
+        CheckIgnoreResponse: {
+            check?: components["schemas"]["PreMergeCheckResult"];
+            preMergeChecks: components["schemas"]["PreMergeCheckResult"][];
         };
         UnanchoredFinding: {
             /** @example sarif:gosec:G101 */
@@ -3472,6 +3678,8 @@ export interface components {
             totalDeleted: number;
             walkthrough: string[];
             priorReviewedFiles: components["schemas"]["PriorReviewedFile"][];
+            mergeRisk?: components["schemas"]["MergeRisk"];
+            preMergeChecks?: components["schemas"]["PreMergeCheckResult"][];
         };
         NamedCount: {
             name: string;

@@ -377,6 +377,14 @@ Exit codes: 0 notes written, 1 a Git or store operation failed, 2 invalid input 
 
 `diffotter deliveries retry <delivery-id> --dsn <dsn>` moves one `dead` delivery to `pending`, resets its attempt counter to zero, and clears its claim, retry time, and last error so the next worker pass claims it as attempt one. It refuses any other state (`pending`, `claimed`, or `done`) and reports a missing delivery. Success prints `delivery <id> state=pending attempts=0`. Exit 0 means requeued, 1 means not found, not dead, or a store failure, and 2 means invalid input or configuration.
 
+### Merge risk and pre-merge checks
+
+`diffotter checks rerun --run <run-id> [--policy <path>] [--dsn <dsn>] [--format text|json]` recomputes the deterministic merge-risk rating (Level 1 Minimal to Level 5 Critical with reasons) and the configured pre-merge checks for one stored run from stored snapshot and run facts. `--policy` optionally supplies a `.diffotter.json` policy file whose `preMergeChecks` section configures the recomputed checks; when absent no checks are configured. It never publishes, merges or executes anything, and records a `checks.rerun` audit event.
+
+`diffotter checks ignore --run <run-id> --check <check-id> --reason <text> [--dsn <dsn>] [--format text|json]` records a durable ignore for one stored check result. `--reason` is required and bounded (1..2000 bytes); the check must exist in the stored results. The actor is the CLI operator (never a flag value), one ignore per run/check is upserted, a `checks.ignore` audit event is recorded, and the ignored check keeps its original status - it is never converted to pass.
+
+Both subcommands accept `--config <path>` as a DSN fallback, write machine-readable JSON to stdout with `--format json`, and use exit codes 0 ok, 1 store or output failure, 2 invalid input or configuration. Every `diffotter review` output format (text, JSON, Markdown, prompt) also renders the additive `mergeRisk` rating and any configured `preMergeChecks` results when present; results without them render exactly as before.
+
 Review result validation, parser behavior, and machine-output invariants are in [Architecture](ARCHITECTURE.md#implemented-result-contract). The local review engine and provider boundary are also documented there.
 
 ## Output compatibility and future requirements

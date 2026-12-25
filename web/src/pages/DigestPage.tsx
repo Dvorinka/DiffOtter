@@ -287,7 +287,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
                   <span>{lastTrendDay}</span>
                 </div>
               </div>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Daily trend table">
                 <table className="w-full min-w-[820px] border-collapse text-left text-[13px]" data-testid="digest-trends-table">
                   <caption className="sr-only">Daily workspace review trend by UTC day</caption>
                   <thead>

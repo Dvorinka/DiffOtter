@@ -37,6 +37,7 @@ type ReadStore interface {
 	ListRunsBySnapshot(ctx context.Context, snapshotID store.ID) ([]*store.Run, error)
 	GetFinding(ctx context.Context, id store.ID) (*store.Finding, error)
 	ListFindings(ctx context.Context, runID store.ID) ([]*store.Finding, error)
+	ListPreMergeCheckIgnores(ctx context.Context, runID store.ID) ([]*store.PreMergeCheckIgnore, error)
 }
 
 // WorkspaceStore extends ReadStore with human review workspace mutations
@@ -45,7 +46,9 @@ type ReadStore interface {
 type WorkspaceStore interface {
 	ReadStore
 	CreateRun(ctx context.Context, r *store.Run) error
-	CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, findings []*store.Finding) error
+	CompleteRun(ctx context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, findings []*store.Finding) error
+	UpdateRunPreReview(ctx context.Context, runID store.ID, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult) error
+	IgnorePreMergeCheck(ctx context.Context, ignore *store.PreMergeCheckIgnore) (*store.PreMergeCheckIgnore, error)
 	UpdateFindingDisposition(ctx context.Context, id store.ID, expectedVersion int, disposition, note, actor string) (*store.Finding, error)
 	ListFindingAudits(ctx context.Context, findingID store.ID) ([]*store.FindingAudit, error)
 	UpsertFileReview(ctx context.Context, fr *store.FileReview) (*store.FileReview, error)

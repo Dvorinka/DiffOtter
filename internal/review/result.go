@@ -111,6 +111,14 @@ type Result struct {
 	// changed functions. They are review data only; DiffOtter never edits,
 	// commits or pushes them.
 	Docstrings []DocstringSuggestion `json:"docstrings,omitempty"`
+	// MergeRisk is the additive deterministic merge-risk rating (Level 1
+	// Minimal to Level 5 Critical) with explainable reasons. An incomplete
+	// snapshot or run never reports below Level 4 High.
+	MergeRisk *MergeRisk `json:"mergeRisk,omitempty"`
+	// PreMergeChecks carries the evaluated configured pre-merge checks.
+	// Empty when no checks are configured; an incomplete run reports every
+	// configured check as unknown, never pass.
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
 }
 
 // UnanchoredFinding records one external result that could not be anchored to
@@ -429,6 +437,22 @@ func Validate(r Result) error {
 		if u.StartLine > 0 && u.EndLine > 0 && u.EndLine < u.StartLine {
 			add("%s.endLine %d is before startLine %d", prefix, u.EndLine, u.StartLine)
 		}
+	}
+	if err := ValidateMergeRisk(r.MergeRisk); err != nil {
+		add("%v", err)
+	}
+	if len(r.PreMergeChecks) > MaxPreMergeChecks {
+		add("preMergeChecks has %d entries (limit %d)", len(r.PreMergeChecks), MaxPreMergeChecks)
+	}
+	seenCheckIDs := make(map[string]struct{}, len(r.PreMergeChecks))
+	for i, check := range r.PreMergeChecks {
+		if err := ValidatePreMergeCheckResult(check); err != nil {
+			add("preMergeChecks[%d]: %v", i, err)
+		}
+		if _, dup := seenCheckIDs[check.ID]; dup {
+			add("preMergeChecks has duplicate id %q", check.ID)
+		}
+		seenCheckIDs[check.ID] = struct{}{}
 	}
 
 	return errors.Join(problems...)

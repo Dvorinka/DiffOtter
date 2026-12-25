@@ -941,6 +941,12 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		CreatedAt:         run.CreatedAt,
 		CompletedAt:       run.CompletedAt,
 	}
+	if run.MergeRisk != nil {
+		risk := *run.MergeRisk
+		risk.Reasons = append([]string(nil), run.MergeRisk.Reasons...)
+		out.MergeRisk = &risk
+	}
+	out.PreMergeChecks = toAPIPreMergeChecks(ctx, st, run)
 	if run.Usage != nil {
 		out.Usage = &RunUsage{
 			Provider:          run.Usage.Provider,
@@ -970,6 +976,72 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		}
 	}
 	return out, nil
+}
+
+// toAPIPreMergeChecks maps stored pre-merge check results to the API wire
+// type and merges any durable ignore recorded for the run. An ignored check
+// keeps its original status; it is never converted to pass.
+func toAPIPreMergeChecks(ctx context.Context, st ReadStore, run *store.Run) []PreMergeCheckResult {
+	if len(run.PreMergeChecks) == 0 {
+		return nil
+	}
+	ignoreByCheck := map[string]*store.PreMergeCheckIgnore{}
+	if ignores, err := st.ListPreMergeCheckIgnores(ctx, run.ID); err == nil {
+		for _, ig := range ignores {
+			ignoreByCheck[ig.CheckID] = ig
+		}
+	}
+	out := make([]PreMergeCheckResult, 0, len(run.PreMergeChecks))
+	for _, c := range run.PreMergeChecks {
+		api := PreMergeCheckResult{
+			ID:       c.ID,
+			Title:    c.Title,
+			Kind:     c.Kind,
+			Mode:     c.Mode,
+			Status:   c.Status,
+			Detail:   c.Detail,
+			Evidence: append([]string(nil), c.Evidence...),
+		}
+		if ig, ok := ignoreByCheck[c.ID]; ok {
+			api.Ignored = &PreMergeCheckIgnore{
+				Reason:    ig.Reason,
+				Actor:     ig.Actor,
+				ActorID:   string(ig.ActorID),
+				CreatedAt: ig.CreatedAt,
+			}
+		}
+		out = append(out, api)
+	}
+	return out
+}
+
+// mergeStoredCheckIgnores merges durable ignores into review-typed check
+// results (used by export rendering) without changing any status.
+func mergeStoredCheckIgnores(ctx context.Context, st ReadStore, run *store.Run, checks []review.PreMergeCheckResult) []review.PreMergeCheckResult {
+	if len(checks) == 0 {
+		return nil
+	}
+	ignores, err := st.ListPreMergeCheckIgnores(ctx, run.ID)
+	if err != nil || len(ignores) == 0 {
+		return checks
+	}
+	ignoreByCheck := map[string]*store.PreMergeCheckIgnore{}
+	for _, ig := range ignores {
+		ignoreByCheck[ig.CheckID] = ig
+	}
+	out := make([]review.PreMergeCheckResult, len(checks))
+	for i, c := range checks {
+		out[i] = c
+		if ig, ok := ignoreByCheck[c.ID]; ok {
+			out[i].Ignored = &review.PreMergeCheckIgnore{
+				Reason:    ig.Reason,
+				Actor:     ig.Actor,
+				ActorID:   string(ig.ActorID),
+				CreatedAt: ig.CreatedAt,
+			}
+		}
+	}
+	return out
 }
 
 // toAPIFinding builds an api.Finding from a store finding.
