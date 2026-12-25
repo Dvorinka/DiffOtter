@@ -339,6 +339,24 @@ func TestDoctorSupportModelChecksAndEgress(t *testing.T) {
 		t.Fatalf("doctor clean: code=%d stderr=%q out=%q", code, errOut, out)
 	}
 
+	// Default Setup UI save sets supportZdr:true with no support model configured;
+	// non-egress modifiers must not fail doctor --offline.
+	zdrTrue := true
+	defaultCfgPath := filepath.Join(t.TempDir(), "default-setup.json")
+	if err := configstore.Write(defaultCfgPath, configstore.Config{
+		SupportZDR:          &zdrTrue,
+		SupportProviderOnly: []string{"typesafe/zdr"},
+		SupportAllowPrivate: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIFFOTTER_CONFIG", defaultCfgPath)
+	code, out, errOut = runCLI(t, repo, "doctor", "--offline")
+	if code != 0 || errOut != "" || !strings.Contains(out, "[ok] egress:") || !strings.Contains(out, "[ok] support-model: not configured") {
+		t.Fatalf("doctor default setup modifiers: code=%d stderr=%q out=%q", code, errOut, out)
+	}
+	t.Setenv("DIFFOTTER_CONFIG", filepath.Join(t.TempDir(), "absent.json"))
+
 	// Configured support flips egress without sending a request or leaking secret.
 	secret := "doctor-support-secret"
 	t.Setenv("DIFFOTTER_SUPPORT_PROVIDER", "jev")

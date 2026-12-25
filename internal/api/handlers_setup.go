@@ -326,17 +326,34 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 	} else if cfgErr != nil && (strings.Contains(cfgErr.Error(), "supportUrl") || strings.Contains(cfgErr.Error(), "supportProvider")) {
 		add("support-model", "fail", cfgErr.Error())
 	} else {
-		endpoint := eff.SupportURL
-		model := eff.SupportModel
-		if strings.EqualFold(eff.SupportProvider, "jev") {
+		provider := strings.ToLower(strings.TrimSpace(eff.SupportProvider))
+		endpoint := strings.TrimSpace(eff.SupportURL)
+		model := strings.TrimSpace(eff.SupportModel)
+		if strings.EqualFold(model, "jev") {
+			provider = "jev"
+			model = ""
+		}
+		var reqErr string
+		switch provider {
+		case "jev":
 			if endpoint == "" {
 				endpoint = jev.DefaultEndpoint
 			}
 			if model == "" {
 				model = jev.DefaultModel
 			}
+		case "decisions", "":
+			if endpoint == "" {
+				reqErr = "support endpoint is required: set supportUrl or DIFFOTTER_SUPPORT_URL"
+			} else if model == "" {
+				reqErr = "support model is required: set supportModel or DIFFOTTER_SUPPORT_MODEL"
+			}
+		default:
+			reqErr = fmt.Sprintf("unsupported support provider %q (want jev or decisions)", eff.SupportProvider)
 		}
-		if _, err := jev.NewClient(jev.Config{
+		if reqErr != "" {
+			add("support-model", "fail", reqErr)
+		} else if _, err := jev.NewClient(jev.Config{
 			Endpoint:         endpoint,
 			Model:            model,
 			APIKey:           eff.SupportAPIKey,

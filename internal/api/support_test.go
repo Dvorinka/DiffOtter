@@ -195,6 +195,60 @@ func TestSetupSupportFieldsRedactionValidationAndOfflineVerify(t *testing.T) {
 	if !foundSupportFail {
 		t.Fatalf("expected support-model fail with provider_not_allowed, got %+v", vr)
 	}
+
+	// Explicit decisions provider without supportModel must fail instead of defaulting to OpenRouter.
+	resp, _ = doAPIJSON(t, http.MethodPost, ts.URL+"/v1/setup", map[string]any{
+		"providerUrl":         "http://127.0.0.1:11434/v1/chat/completions",
+		"providerModel":       "qwen2.5-coder:32b",
+		"fallbackModels":      []string{},
+		"fallbackProviderUrl": "",
+		"supportProvider":     "decisions",
+		"supportUrl":          "http://127.0.0.1:9999/decisions",
+		"supportModel":        "",
+		"supportProviderOnly": []string{},
+		"autoPublishMode":     "off",
+	})
+	requireStatus(t, resp, 200)
+	resp, raw = doAPIJSON(t, http.MethodPost, ts.URL+"/v1/setup/verify", nil)
+	requireStatus(t, resp, 200)
+	vr = setupVerifyResponse{}
+	_ = json.Unmarshal(raw, &vr)
+	foundMissingModel := false
+	for _, c := range vr.Checks {
+		if c.Name == "support-model" && c.Status == "fail" && strings.Contains(c.Detail, "support model is required") {
+			foundMissingModel = true
+		}
+	}
+	if !foundMissingModel {
+		t.Fatalf("expected support-model fail for missing decisions model, got %+v", vr)
+	}
+
+	// Shorthand supportModel="jev" expands to the default OpenRouter Jev endpoint and model.
+	resp, _ = doAPIJSON(t, http.MethodPost, ts.URL+"/v1/setup", map[string]any{
+		"providerUrl":         "http://127.0.0.1:11434/v1/chat/completions",
+		"providerModel":       "qwen2.5-coder:32b",
+		"fallbackModels":      []string{},
+		"fallbackProviderUrl": "",
+		"supportProvider":     "",
+		"supportUrl":          "",
+		"supportModel":        "jev",
+		"supportProviderOnly": []string{},
+		"autoPublishMode":     "off",
+	})
+	requireStatus(t, resp, 200)
+	resp, raw = doAPIJSON(t, http.MethodPost, ts.URL+"/v1/setup/verify", nil)
+	requireStatus(t, resp, 200)
+	vr = setupVerifyResponse{}
+	_ = json.Unmarshal(raw, &vr)
+	foundShorthandOK := false
+	for _, c := range vr.Checks {
+		if c.Name == "support-model" && c.Status == "ok" {
+			foundShorthandOK = true
+		}
+	}
+	if !foundShorthandOK {
+		t.Fatalf("expected support-model ok for jev shorthand, got %+v", vr)
+	}
 }
 
 func TestDemoSupportSeedServedInAPIAndExports(t *testing.T) {
