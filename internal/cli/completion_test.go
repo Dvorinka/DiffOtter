@@ -23,6 +23,12 @@ func TestCompletionScriptsAndInvalidInput(t *testing.T) {
 			if !strings.Contains(out.String(), tc.want) || !strings.Contains(out.String(), "retention") {
 				t.Fatalf("completion %s missing expected content: %s", tc.shell, out.String())
 			}
+			if !strings.Contains(out.String(), "local-command") || !strings.Contains(out.String(), "local-command-timeout") || !strings.Contains(out.String(), "sarif-in") {
+				t.Fatalf("completion %s missing local-command/sarif-in flags: %s", tc.shell, out.String())
+			}
+			if strings.Contains(strings.ToLower(out.String()), "mi"+"ra") {
+				t.Fatalf("completion %s still mentions removed provider: %s", tc.shell, out.String())
+			}
 		})
 	}
 

@@ -33,7 +33,7 @@ _diffotter() {
 
   case "${cmd}" in
     review)
-      COMPREPLY=( $(compgen -W "--working-tree --staged --base --pr --api-url --workspace --rerun --format --fail-on --config --model --mira --mira-command --mira-timeout --provider-url --fallback-model --fallback-provider-url --allow-private-http --provider-timeout --max-patch-bytes --max-findings --quiet -q --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "--working-tree --staged --base --pr --api-url --workspace --rerun --format --fail-on --config --sarif-in --model --local-command --local-command-timeout --provider-url --fallback-model --fallback-provider-url --allow-private-http --provider-timeout --max-patch-bytes --max-findings --quiet -q --help" -- "${cur}") )
       ;;
     diff)
       COMPREPLY=( $(compgen -W "--staged --base --help" -- "${cur}") )
@@ -64,7 +64,7 @@ _diffotter() {
       COMPREPLY=( $(compgen -W "serve --store --dsn --config --auto-migrate --addr --max-bytes --help" -- "${cur}") )
       ;;
     worker)
-      COMPREPLY=( $(compgen -W "--store --dsn --config --auto-migrate --watch --poll-interval --policy --max-patch-bytes --model --mira --mira-command --mira-timeout --provider-url --provider-timeout --allow-private-http --fallback-model --fallback-provider-url --publish-enabled --auto-publish-mode --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "--store --dsn --config --auto-migrate --watch --poll-interval --policy --sarif-in --max-patch-bytes --model --local-command --local-command-timeout --provider-url --provider-timeout --allow-private-http --fallback-model --fallback-provider-url --publish-enabled --auto-publish-mode --help" -- "${cur}") )
       ;;
     snapshots|installations|migrate)
       COMPREPLY=( $(compgen -W "--dsn --config --format --help" -- "${cur}") )
@@ -231,7 +231,10 @@ _diffotter() {
       fi
       ;;
     review)
-      _arguments '--working-tree' '--staged' '--base[base ref]:ref:' '--pr[pull request URL or owner/repo#n]:pr:' '--api-url[API URL]:url:' '--workspace[workspace]:ws:' '--rerun' '--format[output format]:format:(text json markdown sarif prompt)' '--fail-on[threshold]:sev:(none info warning error)' '--config[config path]:file:_files' '--model[provider model]:model:' '--mira' '--quiet' '-q' '--help'
+      _arguments '--working-tree' '--staged' '--base[base ref]:ref:' '--pr[pull request URL or owner/repo#n]:pr:' '--api-url[API URL]:url:' '--workspace[workspace]:ws:' '--rerun' '--format[output format]:format:(text json markdown sarif prompt)' '--fail-on[threshold]:sev:(none info warning error)' '--config[config path]:file:_files' '--sarif-in[external SARIF 2.1.0 file]:file:_files' '--model[provider model]:model:' '--local-command[local review command]:cmd:' '--local-command-timeout[local command timeout]:duration:' '--quiet' '-q' '--help'
+      ;;
+    worker)
+      _arguments '--store[delivery store dir]:dir:_files' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--auto-migrate' '--watch' '--poll-interval[poll interval]:duration:' '--policy[policy file]:file:_files' '--sarif-in[external SARIF 2.1.0 file]:file:_files' '--max-patch-bytes[max patch bytes]:bytes:' '--model[provider model]:model:' '--local-command[local review command]:cmd:' '--local-command-timeout[local command timeout]:duration:' '--provider-url[provider endpoint]:url:' '--provider-timeout[provider timeout]:duration:' '--allow-private-http' '--fallback-model[fallback model list]:models:' '--fallback-provider-url[fallback provider endpoint]:url:' '--publish-enabled' '--auto-publish-mode[auto publish mode]:mode:' '--help'
       ;;
     audit)
       if (( CURRENT == 3 )); then
@@ -456,7 +459,13 @@ complete -c diffotter -f -n "__fish_seen_subcommand_from api" -a "serve"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l format -a "text json markdown sarif prompt"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l fail-on -a "none info warning error"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l pr -d "PR URL or owner/repo#number"
+complete -c diffotter -n "__fish_seen_subcommand_from review" -l sarif-in -d "External SARIF 2.1.0 file"
+complete -c diffotter -n "__fish_seen_subcommand_from review" -l local-command -d "Local review command"
+complete -c diffotter -n "__fish_seen_subcommand_from review" -l local-command-timeout -d "Local command timeout"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l quiet -s q -d "Suppress non-error notices"
+complete -c diffotter -n "__fish_seen_subcommand_from worker" -l sarif-in -d "External SARIF 2.1.0 file"
+complete -c diffotter -n "__fish_seen_subcommand_from worker" -l local-command -d "Local review command"
+complete -c diffotter -n "__fish_seen_subcommand_from worker" -l local-command-timeout -d "Local command timeout"
 `
 
 func runCompletion(args []string, stdout, stderr io.Writer) int {

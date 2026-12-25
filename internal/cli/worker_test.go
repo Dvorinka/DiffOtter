@@ -4,9 +4,39 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/github"
 )
+
+func TestParseWorkerLocalCommandConfig(t *testing.T) {
+	var stderr strings.Builder
+	cfg, code := parseWorkerConfig([]string{"--dsn", "postgres://x", "--local-command", "custom-review --json", "--local-command-timeout", "15s"}, &stderr)
+	if code != 0 || cfg == nil {
+		t.Fatalf("parse worker local-command flags: code=%d stderr=%s", code, stderr.String())
+	}
+	if cfg.LocalCommand != "custom-review --json" || cfg.LocalCommandTimeout != 15*time.Second {
+		t.Fatalf("unexpected local command config: %+v", cfg)
+	}
+	if cfg.Model != "" {
+		t.Fatalf("local command config inherited model %q", cfg.Model)
+	}
+
+	stderr.Reset()
+	if cfg, code := parseWorkerConfig([]string{"--dsn", "postgres://x", "--local-command", "cmd", "--model", "m"}, &stderr); cfg != nil || code != 2 {
+		t.Fatalf("expected exit 2 for local command plus model, got cfg=%+v code=%d", cfg, code)
+	}
+
+	stderr.Reset()
+	if p, err := workerProvider(cfgOrLocal(t), &stderr); err != nil || p == nil || !strings.Contains(stderr.String(), "provider requests: local-command:") {
+		t.Fatalf("workerProvider local command: p=%v err=%v stderr=%q", p, err, stderr.String())
+	}
+}
+
+func cfgOrLocal(t *testing.T) *workerConfig {
+	t.Helper()
+	return &workerConfig{LocalCommand: "custom-review --json", LocalCommandTimeout: 10 * time.Second}
+}
 
 func TestWorkerCommandInputAndHelp(t *testing.T) {
 	dir := t.TempDir()
@@ -22,6 +52,12 @@ func TestWorkerCommandInputAndHelp(t *testing.T) {
 		{"empty dsn", []string{"worker", "--dsn="}, 2, "--store or --dsn is required", false},
 		{"store and dsn", []string{"worker", "--store", dir, "--dsn", "host=x"}, 2, "--store and --dsn are mutually exclusive", false},
 		{"model requires dsn", []string{"worker", "--store", dir, "--model", "m"}, 2, "--model requires --dsn", false},
+		{"empty local command", []string{"worker", "--store", dir, "--local-command="}, 2, "--local-command requires a non-empty command", false},
+		{"local command timeout requires command", []string{"worker", "--store", dir, "--local-command-timeout", "5s"}, 2, "--local-command-timeout requires --local-command", false},
+		{"local command timeout zero", []string{"worker", "--dsn", "host=x", "--local-command", "cat", "--local-command-timeout", "0s"}, 2, "--local-command-timeout must be positive", false},
+		{"local command timeout negative", []string{"worker", "--dsn", "host=x", "--local-command", "cat", "--local-command-timeout", "-1s"}, 2, "--local-command-timeout must be positive", false},
+		{"local command requires dsn", []string{"worker", "--store", dir, "--local-command", "cat"}, 2, "--local-command requires --dsn", false},
+		{"local command and model", []string{"worker", "--dsn", "host=x", "--model", "m", "--local-command", "cat"}, 2, "--local-command and --model are mutually exclusive", false},
 		{"zero provider timeout", []string{"worker", "--dsn", "host=x", "--provider-timeout", "0"}, 2, "--provider-timeout must be positive", false},
 		{"extra argument", []string{"worker", "--store", dir, "extra"}, 2, "unexpected argument", false},
 		{"bad flag", []string{"worker", "--nope"}, 2, "flag provided but not defined", false},

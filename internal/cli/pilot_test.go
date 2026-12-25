@@ -251,11 +251,11 @@ func TestPilotPairGroupsByCaseAndMarksPaired(t *testing.T) {
 	}`)
 
 	diffLedger := filepath.Join(workspace, "diffotter.jsonl")
-	miraLedger := filepath.Join(workspace, "mira.jsonl")
-	for _, engine := range []string{"diffotter", "mira"} {
+	baselineLedger := filepath.Join(workspace, "baseline.jsonl")
+	for _, engine := range []string{"diffotter", "baseline"} {
 		ledger := diffLedger
-		if engine == "mira" {
-			ledger = miraLedger
+		if engine == "baseline" {
+			ledger = baselineLedger
 		}
 		code, out, errOut := runCLI(t, workspace, "eval", "--manifest", manifest, "--format", "json",
 			"--engine", engine, "--ledger", ledger)
@@ -264,7 +264,7 @@ func TestPilotPairGroupsByCaseAndMarksPaired(t *testing.T) {
 		}
 	}
 
-	code, out, errOut := runCLI(t, workspace, "pilot", "pair", "--format", "json", diffLedger, miraLedger)
+	code, out, errOut := runCLI(t, workspace, "pilot", "pair", "--format", "json", diffLedger, baselineLedger)
 	if code != 0 || errOut != "" {
 		t.Fatalf("pair: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
@@ -403,7 +403,7 @@ func TestWriteLedgerPreservesAdjudicationOnRewrite(t *testing.T) {
 
 	// Adding a different engine must not clobber the existing row or its notes.
 	other := existing
-	other.Engine = "mira"
+	other.Engine = "baseline"
 	other.Decision = pilotDecision{Matched: 0}
 	if err := writeLedger(ledger, []pilotRow{other}); err != nil {
 		t.Fatalf("add engine ledger: %v", err)

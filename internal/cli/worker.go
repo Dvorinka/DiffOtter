@@ -20,7 +20,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/forgejo"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/gitlab"
-	"github.com/Dvorinka/DiffOtter/internal/mira"
+	"github.com/Dvorinka/DiffOtter/internal/localcommand"
 	"github.com/Dvorinka/DiffOtter/internal/outbox"
 	"github.com/Dvorinka/DiffOtter/internal/parcelot"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
@@ -77,9 +77,10 @@ func printWorkerUsage(w io.Writer) {
 		"or _FILE, or DIFFOTTER_GITHUB_TOKEN), the current pull request state is",
 		"rechecked and its bounded patch fetched read-only. --model (or",
 		"DIFFOTTER_PROVIDER_MODEL) additionally runs the configured provider",
-		"--mira runs the local Mira review adapter instead (mutually exclusive with --model).",
 		"(--provider-url or DIFFOTTER_PROVIDER_URL, key from",
-		"DIFFOTTER_PROVIDER_API_KEY) on fetched patches. Optional --allow-private-http,",
+		"DIFFOTTER_PROVIDER_API_KEY) on fetched patches; --local-command <cmd> runs an",
+		"operator-configured local review command instead (mutually exclusive with",
+		"--model). Optional --allow-private-http,",
 		"--fallback-model, and --fallback-provider-url configure private-LAN HTTP and",
 		"fallback chains. --sarif-in <path> ingests external SARIF 2.1.0 results",
 		"read-only (bounded, no tools executed) when forming review runs.",
@@ -103,9 +104,8 @@ type workerConfig struct {
 	SARIFPath           string
 	MaxPatchBytes       int64
 	Model               string
-	Mira                bool
-	MiraCommand         string
-	MiraTimeout         time.Duration
+	LocalCommand        string
+	LocalCommandTimeout time.Duration
 	ProviderURL         string
 	ProviderTimeout     time.Duration
 	AllowPrivateHTTP    bool
@@ -510,22 +510,24 @@ func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries [
 }
 
 func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error) {
-	if cfg.Model == "" && !cfg.Mira {
+	if cfg.Model == "" && cfg.LocalCommand == "" {
 		return nil, nil
 	}
-	if cfg.Model != "" && cfg.Mira {
-		write(stderr, "diffotter: --mira and --model are mutually exclusive")
-		return nil, errors.New("mira and model are mutually exclusive")
+	if cfg.Model != "" && cfg.LocalCommand != "" {
+		write(stderr, "diffotter: --local-command and --model are mutually exclusive")
+		return nil, errors.New("local-command and model are mutually exclusive")
 	}
-	if cfg.Mira {
-		timeout := cfg.MiraTimeout
+	if cfg.LocalCommand != "" {
+		timeout := cfg.LocalCommandTimeout
 		if timeout <= 0 {
-			timeout = mira.DefaultTimeout
+			timeout = localcommand.DefaultTimeout
 		}
-		return mira.New(mira.Config{
-			Command: cfg.MiraCommand,
+		lc := localcommand.New(localcommand.Config{
+			Command: cfg.LocalCommand,
 			Timeout: timeout,
-		}), nil
+		})
+		printf(stderr, "diffotter: provider requests: %s (timeout %v); sends snapshot identifiers and patches\n", lc.ID(), timeout)
+		return lc, nil
 	}
 	endpoint := strings.TrimSpace(cfg.ProviderURL)
 	if endpoint == "" {
@@ -597,9 +599,8 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	sarifIn := fs.String("sarif-in", "", "")
 	maxPatchBytes := fs.Int64("max-patch-bytes", github.DefaultMaxWebhookBytes, "")
 	model := fs.String("model", "", "")
-	mira := fs.Bool("mira", false, "")
-	miraCommand := fs.String("mira-command", "", "")
-	miraTimeout := fs.Duration("mira-timeout", 0, "")
+	localCommand := fs.String("local-command", "", "")
+	localCommandTimeout := fs.Duration("local-command-timeout", 0, "")
 	providerURL := fs.String("provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
 	allowPrivateHTTP := fs.Bool("allow-private-http", false, "")
@@ -646,15 +647,32 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		return nil, 2
 	}
 	modelValue := strings.TrimSpace(*model)
-	if !setFlags["model"] && dsnValue != "" && !*mira {
+	localCommandValue := strings.TrimSpace(*localCommand)
+	if !setFlags["model"] && dsnValue != "" && localCommandValue == "" {
 		modelValue = opCfg.ProviderModel
+	}
+	if setFlags["local-command"] && localCommandValue == "" {
+		write(stderr, "diffotter: --local-command requires a non-empty command")
+		return nil, 2
+	}
+	if setFlags["local-command-timeout"] && !setFlags["local-command"] {
+		write(stderr, "diffotter: --local-command-timeout requires --local-command")
+		return nil, 2
+	}
+	if setFlags["local-command-timeout"] && *localCommandTimeout <= 0 {
+		write(stderr, "diffotter: --local-command-timeout must be positive")
+		return nil, 2
+	}
+	if modelValue != "" && localCommandValue != "" {
+		write(stderr, "diffotter: --local-command and --model are mutually exclusive")
+		return nil, 2
 	}
 	if modelValue != "" && dsnValue == "" {
 		write(stderr, "diffotter: --model requires --dsn")
 		return nil, 2
 	}
-	if *mira && dsnValue == "" {
-		write(stderr, "diffotter: --mira requires --dsn")
+	if localCommandValue != "" && dsnValue == "" {
+		write(stderr, "diffotter: --local-command requires --dsn")
 		return nil, 2
 	}
 	if *watch && dsnValue == "" {
@@ -714,9 +732,8 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		SARIFPath:           sarifPath,
 		MaxPatchBytes:       *maxPatchBytes,
 		Model:               modelValue,
-		Mira:                *mira,
-		MiraCommand:         strings.TrimSpace(*miraCommand),
-		MiraTimeout:         *miraTimeout,
+		LocalCommand:        localCommandValue,
+		LocalCommandTimeout: *localCommandTimeout,
 		ProviderURL:         strings.TrimSpace(*providerURL),
 		ProviderTimeout:     *providerTimeout,
 		AllowPrivateHTTP:    allowPriv,

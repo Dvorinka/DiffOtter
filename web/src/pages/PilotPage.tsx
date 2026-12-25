@@ -63,9 +63,9 @@ const DEMO_DIFFOTTER_LEDGER = [
   }),
 ].join("\n");
 
-const DEMO_MIRA_LEDGER = [
+const DEMO_BASELINE_LEDGER = [
   JSON.stringify({
-    schemaVersion: 1, kind: "pilot-ledger-row", caseId: "pr-42-tls", engine: "mira", buildSha: "mira-shadow", manifestDigest: "sha256:demo",
+    schemaVersion: 1, kind: "pilot-ledger-row", caseId: "pr-42-tls", engine: "baseline", buildSha: "baseline-shadow", manifestDigest: "sha256:demo",
     case: { repo: "octo/payments-api", mode: "base", base: "b111", head: "h222", patchDigest: "sha256:p1", expectedFindings: 2 },
     engineInput: { scope: "offline", permissions: "none" },
     result: { state: "completed", verdict: "needs_attention", coverageFilesSeen: 3, coverageFilesAnalyzed: 3, suppressed: 0, evidenceRefs: [] },
@@ -82,7 +82,7 @@ const DEMO_MIRA_LEDGER = [
     },
   }),
   JSON.stringify({
-    schemaVersion: 1, kind: "pilot-ledger-row", caseId: "pr-43-sql", engine: "mira", buildSha: "mira-shadow", manifestDigest: "sha256:demo",
+    schemaVersion: 1, kind: "pilot-ledger-row", caseId: "pr-43-sql", engine: "baseline", buildSha: "baseline-shadow", manifestDigest: "sha256:demo",
     case: { repo: "octo/payments-api", mode: "base", base: "b333", head: "h444", patchDigest: "sha256:p2", expectedFindings: 1 },
     engineInput: { scope: "offline", permissions: "none" },
     result: { state: "completed", verdict: "clean", coverageFilesSeen: 1, coverageFilesAnalyzed: 1, suppressed: 0, evidenceRefs: [] },
@@ -104,18 +104,18 @@ const CLI_RECIPES = [
   },
   {
     title: "Compare two ledgers",
-    cmd: "diffotter pilot compare --format text .cache/diffotter.jsonl .cache/mira.jsonl",
+    cmd: "diffotter pilot compare --format text .cache/diffotter.jsonl .cache/baseline.jsonl",
   },
   {
     title: "Record why two inputs differ",
-    cmd: 'diffotter pilot annotate --ledger .cache/mira.jsonl --case pr-42 --engine mira --input-difference "different patch truncation"',
+    cmd: 'diffotter pilot annotate --ledger .cache/baseline.jsonl --case pr-42 --engine baseline --input-difference "different patch truncation"',
   },
 ];
 
 export function PilotPage({ demo, onJumpToState }: PilotPageProps): React.ReactElement {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [ledgerA, setLedgerA] = useState(DEMO_DIFFOTTER_LEDGER);
-  const [ledgerB, setLedgerB] = useState(DEMO_MIRA_LEDGER);
+  const [ledgerB, setLedgerB] = useState(DEMO_BASELINE_LEDGER);
   const [report, setReport] = useState<PilotCompareReport | null>(null);
   const [compareErr, setCompareErr] = useState<string | null>(null);
   const [comparing, setComparing] = useState(false);
@@ -127,7 +127,7 @@ export function PilotPage({ demo, onJumpToState }: PilotPageProps): React.ReactE
     try {
       const res = await api.comparePilotLedgers([
         { name: "diffotter.jsonl", content: ledgerA },
-        { name: "mira.jsonl", content: ledgerB },
+        { name: "baseline.jsonl", content: ledgerB },
       ]);
       setReport(res);
     } catch (err) {
@@ -143,7 +143,7 @@ export function PilotPage({ demo, onJumpToState }: PilotPageProps): React.ReactE
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const usingExample = ledgerA === DEMO_DIFFOTTER_LEDGER && ledgerB === DEMO_MIRA_LEDGER;
+  const usingExample = ledgerA === DEMO_DIFFOTTER_LEDGER && ledgerB === DEMO_BASELINE_LEDGER;
   const agreement = report
     ? [
         { name: "Same finding, same words", count: report.summary.matchedAllExact, fill: "var(--ok)" },
@@ -173,7 +173,7 @@ export function PilotPage({ demo, onJumpToState }: PilotPageProps): React.ReactE
 
       <section className="panel overflow-hidden">
         <PanelHead
-          title="DiffOtter and Mira"
+          title="DiffOtter and Baseline"
           hint={usingExample ? "Showing a made-up example. Paste your own ledgers to compare real runs." : "Comparing the ledgers you pasted."}
         >
           <div className="flex items-center gap-2">
@@ -192,7 +192,7 @@ export function PilotPage({ demo, onJumpToState }: PilotPageProps): React.ReactE
             {(
               [
                 ["DiffOtter ledger, JSONL", ledgerA, setLedgerA],
-                ["Mira ledger, JSONL", ledgerB, setLedgerB],
+                ["Baseline ledger, JSONL", ledgerB, setLedgerB],
               ] as const
             ).map(([label, value, set]) => (
               <label key={label} className="flex min-w-0 flex-col gap-1.5 text-[13px] font-medium text-ink">

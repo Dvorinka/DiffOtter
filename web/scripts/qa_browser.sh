@@ -1615,6 +1615,12 @@ $AB click '[data-testid="nav-pilot"]' >/dev/null
 $AB wait '[data-testid="pilot-page"]' >/dev/null
 $AB wait '[data-testid="pilot-compare-report"]' >/dev/null
 $AB wait 300 >/dev/null
+PILOT_BASELINE_CHECK="$($AB eval "(() => { const txt = document.body.innerText || ''; return txt.includes('DiffOtter and Baseline') && !/\bmira\b/i.test(txt); })()")"
+echo "pilot_baseline_copy: $PILOT_BASELINE_CHECK"
+if [[ "$PILOT_BASELINE_CHECK" != "true" ]]; then
+  echo "FAIL: pilot page missing DiffOtter and Baseline or still mentions legacy engine name" >&2
+  exit 1
+fi
 check_no_overflow pilot-desktop-light
 $AB screenshot --full "$OUT_DIR/pilot-desktop-light.png"
 
