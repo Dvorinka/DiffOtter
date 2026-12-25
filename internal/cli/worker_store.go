@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/azuredevops"
 	"github.com/Dvorinka/DiffOtter/internal/bitbucket"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
@@ -185,6 +186,34 @@ func bitbucketClientFromConfig(cfg configstore.Config, maxPatchBytes int64) (*bi
 	}, nil
 }
 
+// azureDevOpsClientFromConfig builds an Azure DevOps REST API client from
+// operator config. Both DIFFOTTER_AZUREDEVOPS_API_URL (organization or
+// collection root) and DIFFOTTER_AZUREDEVOPS_TOKEN (read-only PAT) are
+// required for API access; otherwise nil keeps shadow ingress working.
+func azureDevOpsClientFromConfig(cfg configstore.Config, maxPatchBytes int64) (*azuredevops.Client, error) {
+	if err := configstore.Validate(cfg); err != nil {
+		return nil, err
+	}
+	baseURL := strings.TrimSpace(cfg.AzureDevOpsAPIBaseURL)
+	if baseURL == "" {
+		baseURL = strings.TrimSpace(os.Getenv("DIFFOTTER_AZUREDEVOPS_API_URL"))
+	}
+	token := strings.TrimSpace(cfg.AzureDevOpsToken)
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("DIFFOTTER_AZUREDEVOPS_TOKEN"))
+	}
+	if baseURL == "" || token == "" {
+		return nil, nil
+	}
+	return &azuredevops.Client{
+		BaseURL:       baseURL,
+		MaxPatchBytes: maxPatchBytes,
+		Token: func(context.Context, int64) (string, error) {
+			return token, nil
+		},
+	}, nil
+}
+
 func (w *postgresWorker) ensureWorkspace(ctx context.Context) (*store.Workspace, error) {
 	workspaces, err := w.store.ListWorkspaces(ctx)
 	if err != nil {
@@ -247,6 +276,10 @@ func missingRequiredPermission(permissions map[string]string) string {
 			forgeName = forge.Forgejo
 			break
 		}
+		if k == "git" {
+			forgeName = forge.AzureDevOps
+			break
+		}
 		if k == "pullrequest" || k == "read" {
 			forgeName = forge.Bitbucket
 			break
@@ -273,6 +306,15 @@ func missingRequiredPermission(permissions map[string]string) string {
 			}
 		}
 		return "perms=missing:repository"
+	}
+	if forgeName == forge.AzureDevOps {
+		for _, name := range []string{"git", "code"} {
+			value := permissions[name]
+			if value == "read" || value == "write" {
+				return ""
+			}
+		}
+		return "perms=missing:git"
 	}
 	if forgeName == forge.Bitbucket {
 		// Bitbucket Cloud access tokens carry scopes like "pullrequest:read"
@@ -307,7 +349,7 @@ func (w *postgresWorker) reviewTarget(ctx context.Context, event *forge.PullRequ
 	inst, err := w.store.GetInstallation(ctx, event.InstallationID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			if forgeName == forge.GitLab || forgeName == forge.Forgejo || forgeName == forge.Bitbucket {
+			if forgeName == forge.GitLab || forgeName == forge.Forgejo || forgeName == forge.Bitbucket || forgeName == forge.AzureDevOps {
 				inst, err = w.autoRegisterForgeProject(ctx, event, forgeName)
 				if err != nil {
 					return nil, nil, "", false, err
@@ -323,7 +365,7 @@ func (w *postgresWorker) reviewTarget(ctx context.Context, event *forge.PullRequ
 	repo, err := w.store.GetRepositoryByProvider(ctx, event.InstallationID, providerID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			if forgeName == forge.GitLab || forgeName == forge.Forgejo || forgeName == forge.Bitbucket {
+			if forgeName == forge.GitLab || forgeName == forge.Forgejo || forgeName == forge.Bitbucket || forgeName == forge.AzureDevOps {
 				repo, err = w.autoRegisterForgeRepository(ctx, inst, event, forgeName)
 				if err != nil {
 					return nil, nil, "", false, err
@@ -382,6 +424,13 @@ func (w *postgresWorker) autoRegisterForgeProject(ctx context.Context, event *fo
 			"read":        "read",
 		}
 		accountType = "Workspace"
+	}
+	if forgeName == forge.AzureDevOps {
+		permissions = map[string]string{
+			"git":  "read",
+			"work": "read",
+		}
+		accountType = "Organization"
 	}
 	inst := &store.Installation{
 		ID:                  event.InstallationID,
@@ -477,7 +526,9 @@ func (w *postgresWorker) fetchLinkedIssues(ctx context.Context, inst *store.Inst
 						// Bitbucket Cloud uses pullrequest/repository/read scopes.
 						if perm := inst.Permissions["pullrequest"]; perm != "read" && perm != "write" {
 							if perm := inst.Permissions["read"]; perm != "read" && perm != "write" {
-								return nil
+								if perm := inst.Permissions["git"]; perm != "read" && perm != "write" {
+									return nil
+								}
 							}
 						}
 					}

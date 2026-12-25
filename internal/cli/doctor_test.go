@@ -241,6 +241,7 @@ func TestDoctorOfflineFailsOnConfiguredEgress(t *testing.T) {
 		{"gitlab token", [2]string{"DIFFOTTER_GITLAB_TOKEN", "glpat-secret"}, "GitLab token set"},
 		{"forgejo api override", [2]string{"DIFFOTTER_FORGEJO_API_URL", "https://forgejo.example.com"}, "Forgejo API base URL override configured"},
 		{"bitbucket token", [2]string{"DIFFOTTER_BITBUCKET_TOKEN", "bb-secret"}, "Bitbucket token set"},
+		{"azuredevops token", [2]string{"DIFFOTTER_AZUREDEVOPS_TOKEN", "az-secret"}, "Azure DevOps token set"},
 		{"oidc issuer", [2]string{"DIFFOTTER_OIDC_ISSUER", "https://idp.example.com"}, "OIDC issuer or client configured"},
 		{"publishing", [2]string{"DIFFOTTER_PUBLISH_ENABLED", "true"}, "publishing enabled"},
 		{"auto publish", [2]string{"DIFFOTTER_AUTO_PUBLISH_MODE", "advisory_check"}, "worker auto-publish enabled"},

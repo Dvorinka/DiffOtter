@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/azuredevops"
 	"github.com/Dvorinka/DiffOtter/internal/bitbucket"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
@@ -165,6 +166,11 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			printf(stderr, "diffotter: %v\n", bbClientErr)
 			return 2
 		}
+		azClient, azClientErr := azureDevOpsClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
+		if azClientErr != nil {
+			printf(stderr, "diffotter: %v\n", azClientErr)
+			return 2
+		}
 		forges := map[string]forge.Forge{}
 		if ghClient != nil {
 			forges[forge.GitHub] = ghClient
@@ -177,6 +183,9 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		}
 		if bbClient != nil {
 			forges[forge.Bitbucket] = bbClient
+		}
+		if azClient != nil {
+			forges[forge.AzureDevOps] = azClient
 		}
 		provider, providerErr := workerProvider(cfg, stderr)
 		if providerErr != nil {
@@ -526,6 +535,9 @@ func planDelivery(worker *postgresWorker, d *forge.Delivery) (*forge.Plan, error
 	}
 	if d.Forge == forge.Bitbucket {
 		return bitbucket.PlanDelivery(d)
+	}
+	if d.Forge == forge.AzureDevOps {
+		return azuredevops.PlanDelivery(d)
 	}
 	return github.PlanDelivery(d)
 }

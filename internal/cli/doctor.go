@@ -328,6 +328,8 @@ func doctorEgressFindings(cfg configstore.Config, dsnOverride string) []string {
 	add(cfg.ForgejoAPIBaseURL != "", "Forgejo API base URL override configured")
 	add(cfg.BitbucketToken != "", "Bitbucket token set")
 	add(cfg.BitbucketAPIBaseURL != "", "Bitbucket API base URL override configured")
+	add(cfg.AzureDevOpsToken != "", "Azure DevOps token set")
+	add(cfg.AzureDevOpsAPIBaseURL != "", "Azure DevOps API base URL override configured")
 	add(cfg.OIDCIssuer != "" || cfg.OIDCClientID != "", "OIDC issuer or client configured")
 	add(cfg.PublishEnabled, "publishing enabled")
 	add(cfg.AutoPublishMode != "" && cfg.AutoPublishMode != "off", "worker auto-publish enabled")

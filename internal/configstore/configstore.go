@@ -64,6 +64,10 @@ type Config struct {
 	BitbucketWebhookSecret string `json:"bitbucketWebhookSecret,omitempty"`
 	BitbucketAPIBaseURL    string `json:"bitbucketApiBaseUrl,omitempty"`
 	BitbucketToken         string `json:"bitbucketToken,omitempty"`
+	// Azure DevOps
+	AzureDevOpsWebhookSecret string `json:"azureDevOpsWebhookSecret,omitempty"`
+	AzureDevOpsAPIBaseURL    string `json:"azureDevOpsApiBaseUrl,omitempty"`
+	AzureDevOpsToken         string `json:"azureDevOpsToken,omitempty"`
 	// Database & API
 	DSN        string `json:"dsn,omitempty"`
 	APIToken   string `json:"apiToken,omitempty"`
@@ -85,40 +89,44 @@ type Config struct {
 
 // SecretStatus reports whether each secret field is populated without exposing values.
 type SecretStatus struct {
-	ProviderAPIKeySet         bool `json:"providerApiKeySet"`
-	FallbackAPIKeySet         bool `json:"fallbackProviderApiKeySet"`
-	GitHubAppPrivateKeySet    bool `json:"githubAppPrivateKeySet"`
-	GitHubWebhookSecretSet    bool `json:"githubWebhookSecretSet"`
-	GitLabWebhookSecretSet    bool `json:"gitlabWebhookSecretSet"`
-	GitLabTokenSet            bool `json:"gitlabTokenSet"`
-	ForgejoWebhookSecretSet   bool `json:"forgejoWebhookSecretSet"`
-	ForgejoTokenSet           bool `json:"forgejoTokenSet"`
-	BitbucketWebhookSecretSet bool `json:"bitbucketWebhookSecretSet"`
-	BitbucketTokenSet         bool `json:"bitbucketTokenSet"`
-	APITokenSet               bool `json:"apiTokenSet"`
-	SCIMTokenSet              bool `json:"-"`
-	DSNSet                    bool `json:"dsnSet"`
-	OIDCClientSecretSet       bool `json:"oidcClientSecretSet"`
-	OIDCSessionSecretSet      bool `json:"oidcSessionSecretSet"`
+	ProviderAPIKeySet           bool `json:"providerApiKeySet"`
+	FallbackAPIKeySet           bool `json:"fallbackProviderApiKeySet"`
+	GitHubAppPrivateKeySet      bool `json:"githubAppPrivateKeySet"`
+	GitHubWebhookSecretSet      bool `json:"githubWebhookSecretSet"`
+	GitLabWebhookSecretSet      bool `json:"gitlabWebhookSecretSet"`
+	GitLabTokenSet              bool `json:"gitlabTokenSet"`
+	ForgejoWebhookSecretSet     bool `json:"forgejoWebhookSecretSet"`
+	ForgejoTokenSet             bool `json:"forgejoTokenSet"`
+	BitbucketWebhookSecretSet   bool `json:"bitbucketWebhookSecretSet"`
+	BitbucketTokenSet           bool `json:"bitbucketTokenSet"`
+	AzureDevOpsWebhookSecretSet bool `json:"azureDevOpsWebhookSecretSet"`
+	AzureDevOpsTokenSet         bool `json:"azureDevOpsTokenSet"`
+	APITokenSet                 bool `json:"apiTokenSet"`
+	SCIMTokenSet                bool `json:"-"`
+	DSNSet                      bool `json:"dsnSet"`
+	OIDCClientSecretSet         bool `json:"oidcClientSecretSet"`
+	OIDCSessionSecretSet        bool `json:"oidcSessionSecretSet"`
 }
 
 // ClearSecrets marks secret fields to explicitly remove during MergeUpdate.
 type ClearSecrets struct {
-	ProviderAPIKey         bool `json:"providerApiKey,omitempty"`
-	FallbackAPIKey         bool `json:"fallbackProviderApiKey,omitempty"`
-	GitHubAppPrivateKey    bool `json:"githubAppPrivateKey,omitempty"`
-	GitHubWebhookSecret    bool `json:"githubWebhookSecret,omitempty"`
-	GitLabWebhookSecret    bool `json:"gitlabWebhookSecret,omitempty"`
-	GitLabToken            bool `json:"gitlabToken,omitempty"`
-	ForgejoWebhookSecret   bool `json:"forgejoWebhookSecret,omitempty"`
-	ForgejoToken           bool `json:"forgejoToken,omitempty"`
-	BitbucketWebhookSecret bool `json:"bitbucketWebhookSecret,omitempty"`
-	BitbucketToken         bool `json:"bitbucketToken,omitempty"`
-	APIToken               bool `json:"apiToken,omitempty"`
-	SCIMToken              bool `json:"-"`
-	DSN                    bool `json:"dsn,omitempty"`
-	OIDCClientSecret       bool `json:"oidcClientSecret,omitempty"`
-	OIDCSessionSecret      bool `json:"oidcSessionSecret,omitempty"`
+	ProviderAPIKey           bool `json:"providerApiKey,omitempty"`
+	FallbackAPIKey           bool `json:"fallbackProviderApiKey,omitempty"`
+	GitHubAppPrivateKey      bool `json:"githubAppPrivateKey,omitempty"`
+	GitHubWebhookSecret      bool `json:"githubWebhookSecret,omitempty"`
+	GitLabWebhookSecret      bool `json:"gitlabWebhookSecret,omitempty"`
+	GitLabToken              bool `json:"gitlabToken,omitempty"`
+	ForgejoWebhookSecret     bool `json:"forgejoWebhookSecret,omitempty"`
+	ForgejoToken             bool `json:"forgejoToken,omitempty"`
+	BitbucketWebhookSecret   bool `json:"bitbucketWebhookSecret,omitempty"`
+	BitbucketToken           bool `json:"bitbucketToken,omitempty"`
+	AzureDevOpsWebhookSecret bool `json:"azureDevOpsWebhookSecret,omitempty"`
+	AzureDevOpsToken         bool `json:"azureDevOpsToken,omitempty"`
+	APIToken                 bool `json:"apiToken,omitempty"`
+	SCIMToken                bool `json:"-"`
+	DSN                      bool `json:"dsn,omitempty"`
+	OIDCClientSecret         bool `json:"oidcClientSecret,omitempty"`
+	OIDCSessionSecret        bool `json:"oidcSessionSecret,omitempty"`
 }
 
 var (
@@ -218,6 +226,12 @@ func Redacted(cfg Config) Config {
 	if out.BitbucketToken != "" {
 		out.BitbucketToken = RedactedPlaceholder
 	}
+	if out.AzureDevOpsWebhookSecret != "" {
+		out.AzureDevOpsWebhookSecret = RedactedPlaceholder
+	}
+	if out.AzureDevOpsToken != "" {
+		out.AzureDevOpsToken = RedactedPlaceholder
+	}
 	if out.APIToken != "" {
 		out.APIToken = RedactedPlaceholder
 	}
@@ -239,19 +253,21 @@ func Redacted(cfg Config) Config {
 // StatusOf reports presence of each secret field without revealing contents.
 func StatusOf(cfg Config) SecretStatus {
 	return SecretStatus{
-		ProviderAPIKeySet:         strings.TrimSpace(cfg.ProviderAPIKey) != "",
-		FallbackAPIKeySet:         strings.TrimSpace(cfg.FallbackAPIKey) != "",
-		GitHubAppPrivateKeySet:    strings.TrimSpace(cfg.GitHubAppPrivateKey) != "",
-		GitHubWebhookSecretSet:    strings.TrimSpace(cfg.GitHubWebhookSecret) != "",
-		GitLabWebhookSecretSet:    strings.TrimSpace(cfg.GitLabWebhookSecret) != "",
-		GitLabTokenSet:            strings.TrimSpace(cfg.GitLabToken) != "",
-		ForgejoWebhookSecretSet:   strings.TrimSpace(cfg.ForgejoWebhookSecret) != "",
-		ForgejoTokenSet:           strings.TrimSpace(cfg.ForgejoToken) != "",
-		BitbucketWebhookSecretSet: strings.TrimSpace(cfg.BitbucketWebhookSecret) != "",
-		BitbucketTokenSet:         strings.TrimSpace(cfg.BitbucketToken) != "",
-		APITokenSet:               strings.TrimSpace(cfg.APIToken) != "",
-		SCIMTokenSet:              strings.TrimSpace(cfg.SCIMToken) != "",
-		DSNSet:                    strings.TrimSpace(cfg.DSN) != "",
+		ProviderAPIKeySet:           strings.TrimSpace(cfg.ProviderAPIKey) != "",
+		FallbackAPIKeySet:           strings.TrimSpace(cfg.FallbackAPIKey) != "",
+		GitHubAppPrivateKeySet:      strings.TrimSpace(cfg.GitHubAppPrivateKey) != "",
+		GitHubWebhookSecretSet:      strings.TrimSpace(cfg.GitHubWebhookSecret) != "",
+		GitLabWebhookSecretSet:      strings.TrimSpace(cfg.GitLabWebhookSecret) != "",
+		GitLabTokenSet:              strings.TrimSpace(cfg.GitLabToken) != "",
+		ForgejoWebhookSecretSet:     strings.TrimSpace(cfg.ForgejoWebhookSecret) != "",
+		ForgejoTokenSet:             strings.TrimSpace(cfg.ForgejoToken) != "",
+		BitbucketWebhookSecretSet:   strings.TrimSpace(cfg.BitbucketWebhookSecret) != "",
+		BitbucketTokenSet:           strings.TrimSpace(cfg.BitbucketToken) != "",
+		AzureDevOpsWebhookSecretSet: strings.TrimSpace(cfg.AzureDevOpsWebhookSecret) != "",
+		AzureDevOpsTokenSet:         strings.TrimSpace(cfg.AzureDevOpsToken) != "",
+		APITokenSet:                 strings.TrimSpace(cfg.APIToken) != "",
+		SCIMTokenSet:                strings.TrimSpace(cfg.SCIMToken) != "",
+		DSNSet:                      strings.TrimSpace(cfg.DSN) != "",
 
 		OIDCClientSecretSet:  strings.TrimSpace(cfg.OIDCClientSecret) != "",
 		OIDCSessionSecretSet: strings.TrimSpace(cfg.OIDCSessionSecret) != "",
@@ -282,6 +298,7 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	out.GitLabAPIBaseURL = strings.TrimSpace(incoming.GitLabAPIBaseURL)
 	out.ForgejoAPIBaseURL = strings.TrimSpace(incoming.ForgejoAPIBaseURL)
 	out.BitbucketAPIBaseURL = strings.TrimSpace(incoming.BitbucketAPIBaseURL)
+	out.AzureDevOpsAPIBaseURL = strings.TrimSpace(incoming.AzureDevOpsAPIBaseURL)
 	out.APIBaseURL = strings.TrimSpace(incoming.APIBaseURL)
 	out.OIDCIssuer = strings.TrimSpace(incoming.OIDCIssuer)
 	out.OIDCClientID = strings.TrimSpace(incoming.OIDCClientID)
@@ -313,6 +330,8 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	out.ForgejoToken = mergeSecret(existing.ForgejoToken, incoming.ForgejoToken, clear.ForgejoToken)
 	out.BitbucketWebhookSecret = mergeSecret(existing.BitbucketWebhookSecret, incoming.BitbucketWebhookSecret, clear.BitbucketWebhookSecret)
 	out.BitbucketToken = mergeSecret(existing.BitbucketToken, incoming.BitbucketToken, clear.BitbucketToken)
+	out.AzureDevOpsWebhookSecret = mergeSecret(existing.AzureDevOpsWebhookSecret, incoming.AzureDevOpsWebhookSecret, clear.AzureDevOpsWebhookSecret)
+	out.AzureDevOpsToken = mergeSecret(existing.AzureDevOpsToken, incoming.AzureDevOpsToken, clear.AzureDevOpsToken)
 	out.APIToken = mergeSecret(existing.APIToken, incoming.APIToken, clear.APIToken)
 	out.SCIMToken = mergeSecret(existing.SCIMToken, incoming.SCIMToken, clear.SCIMToken)
 	out.OIDCClientSecret = mergeSecret(existing.OIDCClientSecret, incoming.OIDCClientSecret, clear.OIDCClientSecret)
@@ -368,6 +387,10 @@ func ResolveEnv(fileCfg Config) Config {
 	out.BitbucketWebhookSecret = firstNonEmpty(os.Getenv("DIFFOTTER_BITBUCKET_WEBHOOK_SECRET"), fileCfg.BitbucketWebhookSecret)
 	out.BitbucketAPIBaseURL = firstNonEmpty(os.Getenv("DIFFOTTER_BITBUCKET_API_URL"), fileCfg.BitbucketAPIBaseURL)
 	out.BitbucketToken = firstNonEmpty(os.Getenv("DIFFOTTER_BITBUCKET_TOKEN"), fileCfg.BitbucketToken)
+
+	out.AzureDevOpsWebhookSecret = firstNonEmpty(os.Getenv("DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET"), fileCfg.AzureDevOpsWebhookSecret)
+	out.AzureDevOpsAPIBaseURL = firstNonEmpty(os.Getenv("DIFFOTTER_AZUREDEVOPS_API_URL"), fileCfg.AzureDevOpsAPIBaseURL)
+	out.AzureDevOpsToken = firstNonEmpty(os.Getenv("DIFFOTTER_AZUREDEVOPS_TOKEN"), fileCfg.AzureDevOpsToken)
 
 	out.DSN = firstNonEmpty(os.Getenv("DIFFOTTER_DSN"), fileCfg.DSN)
 	out.APIToken = firstNonEmpty(os.Getenv("DIFFOTTER_API_TOKEN"), fileCfg.APIToken)
@@ -435,6 +458,11 @@ func Validate(cfg Config) error {
 	}
 	if strings.TrimSpace(cfg.BitbucketAPIBaseURL) != "" {
 		if err := validateEndpointURL("bitbucketApiBaseUrl", cfg.BitbucketAPIBaseURL, false); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(cfg.AzureDevOpsAPIBaseURL) != "" {
+		if err := validateEndpointURL("azureDevOpsApiBaseUrl", cfg.AzureDevOpsAPIBaseURL, false); err != nil {
 			return err
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/azuredevops"
 	"github.com/Dvorinka/DiffOtter/internal/bitbucket"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/gitlab"
@@ -258,7 +260,7 @@ func TestServeWebhookMountsGitLabEndpoint(t *testing.T) {
 	defer cancel()
 	var stderr bytes.Buffer
 	done := make(chan int, 1)
-	go func() { done <- serveWebhookWithReady(ctx, ln, ghHandler, glHandler, nil, nil, nil, &stderr) }()
+	go func() { done <- serveWebhookWithReady(ctx, ln, ghHandler, glHandler, nil, nil, nil, nil, &stderr) }()
 	body := []byte(`{"object_kind":"merge_request","project":{"id":7,"path_with_namespace":"group/project"},"object_attributes":{"iid":1,"state":"opened","action":"open","source_branch":"f","target_branch":"m","last_commit":{"id":"2222222222222222222222222222222222222222"}}}`)
 	req, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/v1/hooks/gitlab", bytes.NewReader(body))
 	if err != nil {
@@ -319,7 +321,7 @@ func TestServeWebhookMountsBitbucketEndpoint(t *testing.T) {
 	defer cancel()
 	var stderr bytes.Buffer
 	done := make(chan int, 1)
-	go func() { done <- serveWebhookWithReady(ctx, ln, ghHandler, nil, nil, bbHandler, nil, &stderr) }()
+	go func() { done <- serveWebhookWithReady(ctx, ln, ghHandler, nil, nil, bbHandler, nil, nil, &stderr) }()
 	body := []byte(`{"repository":{"uuid":"{12345678-1234-1234-1234-123456789abc}","full_name":"workspace/repo"},"pullrequest":{"id":1,"title":"T","state":"OPEN","source":{"branch":{"name":"f"},"commit":{"hash":"2222222222222222222222222222222222222222"}},"destination":{"branch":{"name":"m"},"commit":{"hash":"1111111111111111111111111111111111111111"}}}}`)
 	mac := hmac.New(sha256.New, []byte("bitbucket-secret"))
 	_, _ = mac.Write(body)
@@ -348,5 +350,71 @@ func TestServeWebhookMountsBitbucketEndpoint(t *testing.T) {
 	list, err := fileStore.List(context.Background())
 	if err != nil || len(list) != 1 || list[0].Forge != "bitbucket" {
 		t.Fatalf("stored Bitbucket delivery = %+v, err=%v", list, err)
+	}
+}
+
+func TestWebhookServeConfigAcceptsAzureDevOpsSecretOnly(t *testing.T) {
+	t.Setenv("DIFFOTTER_CONFIG", t.TempDir()+"/config.json")
+	for _, key := range []string{
+		"DIFFOTTER_GITHUB_WEBHOOK_SECRET", "DIFFOTTER_GITLAB_WEBHOOK_SECRET",
+		"DIFFOTTER_FORGEJO_WEBHOOK_SECRET", "DIFFOTTER_BITBUCKET_WEBHOOK_SECRET",
+	} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET", "azure-secret")
+	var stderr bytes.Buffer
+	cfg, code := parseWebhookServeConfig([]string{"--store", t.TempDir()}, &stderr)
+	if code != 0 || cfg == nil {
+		t.Fatalf("parseWebhookServeConfig code=%d stderr=%q", code, stderr.String())
+	}
+	if string(cfg.AzureDevOpsSecret) != "azure-secret" || len(cfg.Secret) != 0 {
+		t.Fatalf("secrets = github=%q azure=%q", cfg.Secret, cfg.AzureDevOpsSecret)
+	}
+}
+
+func TestServeWebhookMountsAzureDevOpsEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	fileStore, err := github.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	var stderr bytes.Buffer
+	azHandler := &azuredevops.Handler{Secret: []byte("azure-secret"), Store: fileStore}
+	go func() { done <- serveWebhookWithReady(ctx, ln, nil, nil, nil, nil, azHandler, nil, &stderr) }()
+	body := []byte(`{"id":"az-evt-mount-1","eventType":"git.pullrequest.created","resource":{"pullRequestId":1}}`)
+	req, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/v1/hooks/azuredevops", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("user:azure-secret")))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("Azure DevOps endpoint status = %d, want 202", resp.StatusCode)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("webhook serve exit code = %d stderr=%q", code, stderr.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("webhook serve did not stop")
+	}
+	// Durable store recorded the Azure DevOps forge.
+	list, err := fileStore.List(context.Background())
+	if err != nil || len(list) != 1 || list[0].Forge != "azuredevops" {
+		t.Fatalf("stored Azure DevOps delivery = %+v err=%v", list, err)
 	}
 }

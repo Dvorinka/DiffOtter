@@ -20,6 +20,9 @@ const Forgejo = "forgejo"
 // Bitbucket is the forge identifier for Bitbucket Cloud.
 const Bitbucket = "bitbucket"
 
+// AzureDevOps is the forge identifier for Azure DevOps Repositories.
+const AzureDevOps = "azuredevops"
+
 // Errors shared across forge adapters and the worker boundary.
 var (
 	// ErrPatchTooLarge means a normalized patch would exceed its size cap.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/api"
+	"github.com/Dvorinka/DiffOtter/internal/azuredevops"
 	"github.com/Dvorinka/DiffOtter/internal/bitbucket"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/forgejo"
@@ -31,7 +32,7 @@ func printWebhookUsage(w io.Writer) {
 		"Usage: diffotter webhook <command> [options]",
 		"",
 		"Commands:",
-		"  serve  Run the GitHub, GitLab, Forgejo and Bitbucket Cloud webhook ingress endpoints",
+		"  serve  Run the GitHub, GitLab, Forgejo, Bitbucket Cloud and Azure DevOps webhook ingress endpoints",
 		"",
 		`Run "diffotter webhook serve --help" for command options.`,
 	)
@@ -41,11 +42,12 @@ func printWebhookServeUsage(w io.Writer) {
 	write(w,
 		"Usage: diffotter webhook serve (--store <dir> | --dsn <dsn>) [--addr 127.0.0.1:8787] [--max-bytes 10485760]",
 		"",
-		"Run the webhook ingress on POST /v1/hooks/github, /v1/hooks/gitlab, /v1/hooks/forgejo and /v1/hooks/bitbucket.",
+		"Run the webhook ingress on POST /v1/hooks/github, /v1/hooks/gitlab, /v1/hooks/forgejo, /v1/hooks/bitbucket and /v1/hooks/azuredevops.",
 		"GitHub deliveries are verified with DIFFOTTER_GITHUB_WEBHOOK_SECRET (HMAC-SHA256);",
 		"GitLab deliveries are verified with DIFFOTTER_GITLAB_WEBHOOK_SECRET (X-Gitlab-Token);",
 		"Forgejo deliveries are verified with DIFFOTTER_FORGEJO_WEBHOOK_SECRET (HMAC-SHA256);",
-		"Bitbucket Cloud deliveries are verified with DIFFOTTER_BITBUCKET_WEBHOOK_SECRET (HMAC-SHA256, X-Hub-Signature).",
+		"Bitbucket Cloud deliveries are verified with DIFFOTTER_BITBUCKET_WEBHOOK_SECRET (HMAC-SHA256, X-Hub-Signature);",
+		"Azure DevOps deliveries are verified with DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET (Basic auth and/or HMAC-SHA256).",
 		"Deliveries are recorded durably in the store directory or Postgres database before",
 		"acknowledgement. No forge API calls are made.",
 		"Exit codes: 0 clean shutdown, 1 listen or serve failure, 2 invalid input or configuration.",
@@ -53,15 +55,16 @@ func printWebhookServeUsage(w io.Writer) {
 }
 
 type webhookServeConfig struct {
-	Addr            string
-	StoreDir        string
-	DSN             string
-	AutoMigrate     bool
-	MaxBytes        int64
-	Secret          []byte
-	GitLabSecret    []byte
-	ForgejoSecret   []byte
-	BitbucketSecret []byte
+	Addr              string
+	StoreDir          string
+	DSN               string
+	AutoMigrate       bool
+	MaxBytes          int64
+	Secret            []byte
+	GitLabSecret      []byte
+	ForgejoSecret     []byte
+	BitbucketSecret   []byte
+	AzureDevOpsSecret []byte
 }
 
 func runWebhook(args []string, stdout, stderr io.Writer) int {
@@ -96,6 +99,7 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 	var gitlabDeliveryStore gitlab.DeliveryStore
 	var forgejoDeliveryStore forgejo.DeliveryStore
 	var bitbucketDeliveryStore bitbucket.DeliveryStore
+	var azureDevOpsDeliveryStore azuredevops.DeliveryStore
 	var readyFn func(context.Context) error
 	storeLabel := cfg.StoreDir
 	if cfg.DSN != "" {
@@ -115,6 +119,7 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 		gitlabDeliveryStore = postgresDeliveryStore{store: pgStore, forge: store.ForgeGitLab}
 		forgejoDeliveryStore = postgresDeliveryStore{store: pgStore, forge: store.ForgeForgejo}
 		bitbucketDeliveryStore = postgresDeliveryStore{store: pgStore, forge: store.ForgeBitbucket}
+		azureDevOpsDeliveryStore = postgresDeliveryStore{store: pgStore, forge: store.ForgeAzureDevOps}
 		readyFn = func(ctx context.Context) error {
 			stats, err := pgStore.DBStats(ctx)
 			if err != nil {
@@ -136,6 +141,7 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 		gitlabDeliveryStore = fileStore
 		forgejoDeliveryStore = fileStore
 		bitbucketDeliveryStore = fileStore
+		azureDevOpsDeliveryStore = fileStore
 		readyFn = func(context.Context) error {
 			if _, err := os.Stat(cfg.StoreDir); err != nil {
 				return errors.New("store directory unavailable")
@@ -152,14 +158,15 @@ func runWebhookServe(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	printf(
 		stderr,
-		"diffotter: webhook ingress listening on http://%s/v1/hooks/github, /v1/hooks/gitlab, /v1/hooks/forgejo and /v1/hooks/bitbucket (store %s, max body %d bytes)\n",
+		"diffotter: webhook ingress listening on http://%s/v1/hooks/github, /v1/hooks/gitlab, /v1/hooks/forgejo, /v1/hooks/bitbucket and /v1/hooks/azuredevops (store %s, max body %d bytes)\n",
 		ln.Addr().String(), storeLabel, cfg.MaxBytes,
 	)
 	handler := &github.Handler{Secret: cfg.Secret, MaxBytes: cfg.MaxBytes, Store: deliveryStore}
 	gitlabHandler := &gitlab.Handler{Secret: cfg.GitLabSecret, MaxBytes: cfg.MaxBytes, Store: gitlabDeliveryStore}
 	forgejoHandler := &forgejo.Handler{Secret: cfg.ForgejoSecret, MaxBytes: cfg.MaxBytes, Store: forgejoDeliveryStore}
 	bitbucketHandler := &bitbucket.Handler{Secret: cfg.BitbucketSecret, MaxBytes: cfg.MaxBytes, Store: bitbucketDeliveryStore}
-	return serveWebhookWithReady(ctx, ln, handler, gitlabHandler, forgejoHandler, bitbucketHandler, readyFn, stderr)
+	azureDevOpsHandler := &azuredevops.Handler{Secret: cfg.AzureDevOpsSecret, MaxBytes: cfg.MaxBytes, Store: azureDevOpsDeliveryStore}
+	return serveWebhookWithReady(ctx, ln, handler, gitlabHandler, forgejoHandler, bitbucketHandler, azureDevOpsHandler, readyFn, stderr)
 }
 
 func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConfig, int) {
@@ -214,30 +221,34 @@ func parseWebhookServeConfig(args []string, stderr io.Writer) (*webhookServeConf
 	gitlabSecret := opCfg.GitLabWebhookSecret
 	forgejoSecret := opCfg.ForgejoWebhookSecret
 	bitbucketSecret := opCfg.BitbucketWebhookSecret
-	if secret == "" && gitlabSecret == "" && forgejoSecret == "" && bitbucketSecret == "" {
-		printf(stderr, "diffotter: %s, DIFFOTTER_GITLAB_WEBHOOK_SECRET, DIFFOTTER_FORGEJO_WEBHOOK_SECRET or DIFFOTTER_BITBUCKET_WEBHOOK_SECRET is required (or configure via diffotter setup)\n", webhookWebhookSecretEnv)
+	azureDevOpsSecret := opCfg.AzureDevOpsWebhookSecret
+	if secret == "" && gitlabSecret == "" && forgejoSecret == "" && bitbucketSecret == "" && azureDevOpsSecret == "" {
+		printf(stderr, "diffotter: %s, DIFFOTTER_GITLAB_WEBHOOK_SECRET, DIFFOTTER_FORGEJO_WEBHOOK_SECRET, DIFFOTTER_BITBUCKET_WEBHOOK_SECRET or DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET is required (or configure via diffotter setup)\n", webhookWebhookSecretEnv)
 		return nil, 2
 	}
 	return &webhookServeConfig{
-		Addr:            addrValue,
-		StoreDir:        storeValue,
-		DSN:             dsnValue,
-		AutoMigrate:     *autoMigrate,
-		MaxBytes:        *maxBytes,
-		Secret:          []byte(secret),
-		GitLabSecret:    []byte(gitlabSecret),
-		ForgejoSecret:   []byte(forgejoSecret),
-		BitbucketSecret: []byte(bitbucketSecret),
+		Addr:              addrValue,
+		StoreDir:          storeValue,
+		DSN:               dsnValue,
+		AutoMigrate:       *autoMigrate,
+		MaxBytes:          *maxBytes,
+		Secret:            []byte(secret),
+		GitLabSecret:      []byte(gitlabSecret),
+		ForgejoSecret:     []byte(forgejoSecret),
+		BitbucketSecret:   []byte(bitbucketSecret),
+		AzureDevOpsSecret: []byte(azureDevOpsSecret),
 	}, 0
 }
 
 func serveWebhook(ctx context.Context, ln net.Listener, handler http.Handler, stderr io.Writer) int {
-	return serveWebhookWithReady(ctx, ln, handler, nil, nil, nil, nil, stderr)
+	return serveWebhookWithReady(ctx, ln, handler, nil, nil, nil, nil, nil, stderr)
 }
 
-func serveWebhookWithReady(ctx context.Context, ln net.Listener, handler http.Handler, gitlabHandler http.Handler, forgejoHandler http.Handler, bitbucketHandler http.Handler, readyFn func(context.Context) error, stderr io.Writer) int {
+func serveWebhookWithReady(ctx context.Context, ln net.Listener, handler http.Handler, gitlabHandler http.Handler, forgejoHandler http.Handler, bitbucketHandler http.Handler, azureDevOpsHandler http.Handler, readyFn func(context.Context) error, stderr io.Writer) int {
 	mux := http.NewServeMux()
-	mux.Handle("/v1/hooks/github", handler)
+	if handler != nil {
+		mux.Handle("/v1/hooks/github", handler)
+	}
 	if gitlabHandler != nil {
 		mux.Handle("/v1/hooks/gitlab", gitlabHandler)
 	}
@@ -246,6 +257,9 @@ func serveWebhookWithReady(ctx context.Context, ln net.Listener, handler http.Ha
 	}
 	if bitbucketHandler != nil {
 		mux.Handle("/v1/hooks/bitbucket", bitbucketHandler)
+	}
+	if azureDevOpsHandler != nil {
+		mux.Handle("/v1/hooks/azuredevops", azureDevOpsHandler)
 	}
 	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

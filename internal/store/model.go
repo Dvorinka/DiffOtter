@@ -33,6 +33,9 @@ const ForgeForgejo = "forgejo"
 // ForgeBitbucket is the forge identifier used by Bitbucket Cloud records.
 const ForgeBitbucket = "bitbucket"
 
+// ForgeAzureDevOps is the forge identifier used by Azure DevOps records.
+const ForgeAzureDevOps = "azuredevops"
+
 // NewID returns a new collision-resistant ID prefixed with prefix.
 func NewID(prefix string) ID {
 	var b [8]byte

@@ -1,6 +1,6 @@
 # Community adapter guide
 
-This guide explains how to add a new forge adapter (GitHub, GitLab, Forgejo and Bitbucket Cloud are the existing examples) or a new review provider adapter to DiffOtter, what tests a contribution must include, and how the live verification gate works.
+This guide explains how to add a new forge adapter (GitHub, GitLab, Forgejo, Bitbucket Cloud and Azure DevOps are the existing examples) or a new review provider adapter to DiffOtter, what tests a contribution must include, and how the live verification gate works.
 
 Read [AGENTS.md](../AGENTS.md), the [working contract](COMPLETION.md#working-contract) and the [project map](PROJECT_MAP.md) first. The compiled example referenced throughout this guide lives in [internal/exampleadapter](../internal/exampleadapter/exampleadapter.go).
 
@@ -57,7 +57,7 @@ Implement it with GET requests only. Validate every path with `forge.ValidateFil
 
 ### Shared types and errors
 
-Reuse the shared types instead of redefining them: `Delivery`, `Repository`, `PullRequest`, `PullRequestEvent`, `InstallationEvent`, `InstallationRepositoriesEvent`, `RepositoryEvent`, `IssueCommentEvent`, `Plan`, `Action` constants, `PullState`, `IssueSummary`, `PublishGate`, `PullReviewComment`, `PublishOutcome`, `StatusError`, and the shared errors (`ErrPatchTooLarge`, `ErrPatchUnavailable`, `ErrPullChanged`, `ErrUnexpectedStatus`, `ErrMalformedResponse`, `ErrInvalidEventPayload`, `ErrPublishDisabled`, `ErrMissingWritePermission`, `ErrHeadSuperseded`, `ErrWriteOutcomeUnknown`). Existing adapters alias them in a [forge.go](../internal/forgejo/forge.go) file so callers use one set of types. Add a forge identifier constant next to `forge.GitHub`, `forge.GitLab`, `forge.Forgejo` and `forge.Bitbucket`.
+Reuse the shared types instead of redefining them: `Delivery`, `Repository`, `PullRequest`, `PullRequestEvent`, `InstallationEvent`, `InstallationRepositoriesEvent`, `RepositoryEvent`, `IssueCommentEvent`, `Plan`, `Action` constants, `PullState`, `IssueSummary`, `PublishGate`, `PullReviewComment`, `PublishOutcome`, `StatusError`, and the shared errors (`ErrPatchTooLarge`, `ErrPatchUnavailable`, `ErrPullChanged`, `ErrUnexpectedStatus`, `ErrMalformedResponse`, `ErrInvalidEventPayload`, `ErrPublishDisabled`, `ErrMissingWritePermission`, `ErrHeadSuperseded`, `ErrWriteOutcomeUnknown`). Existing adapters alias them in a [forge.go](../internal/forgejo/forge.go) file so callers use one set of types. Add a forge identifier constant next to `forge.GitHub`, `forge.GitLab`, `forge.Forgejo`, `forge.Bitbucket` and `forge.AzureDevOps`.
 
 ### Conventional package layout
 
@@ -152,7 +152,7 @@ Every adapter pull request must include tests that prove the following, using lo
 
 - Before coding against an external API, read its current official documentation and link the exact page in the adapter code or in this guide's table below. Record the tested API version (for example the GitHub `2022-11-28` version header).
 - Fixtures are synthetic payloads you construct yourself, shaped after the documented schema. Record where each shape came from in the test file header.
-- Existing reference links: GitHub [webhook events](https://docs.github.com/en/webhooks/webhook-events-and-payloads) and [REST API](https://docs.github.com/en/rest); GitLab [webhooks](https://docs.gitlab.com/ee/user/project/integrations/webhooks.html) and [API](https://docs.gitlab.com/ee/api/api_resources.html); Forgejo [webhooks](https://forgejo.org/docs/latest/user/webhooks/) and [API](https://forgejo.org/docs/latest/user/api/usage/); Bitbucket Cloud [event payloads](https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/) and [pull request API](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/).
+- Existing reference links: GitHub [webhook events](https://docs.github.com/en/webhooks/webhook-events-and-payloads) and [REST API](https://docs.github.com/en/rest); GitLab [webhooks](https://docs.gitlab.com/ee/user/project/integrations/webhooks.html) and [API](https://docs.gitlab.com/ee/api/api_resources.html); Forgejo [webhooks](https://forgejo.org/docs/latest/user/webhooks/) and [API](https://forgejo.org/docs/latest/user/api/usage/); Bitbucket Cloud [event payloads](https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/) and [pull request API](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/); Azure DevOps [service hook events](https://learn.microsoft.com/azure/devops/service-hooks/events) and [pull request API](https://learn.microsoft.com/rest/api/azure/devops/git/pull-requests) (tested API version 7.1, fixture-only).
 
 ## Live verification gate
 

@@ -31,7 +31,7 @@
 - **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
 - **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication.
 
-**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is published. Pin the explicit release tag or digest rather than GitHub or GHCR `latest` until the next signed stable release replaces the earlier `v1.0.0-signed` alias. Current source on the active development line completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-07` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
+**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is published. Pin the explicit release tag or digest rather than GitHub or GHCR `latest` until the next signed stable release replaces the earlier `v1.0.0-signed` alias. Current source on the active development line completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-08` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
 
 ## Open-source CodeRabbit alternative
 
@@ -48,12 +48,12 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | Digest trends | **Shipped (R30-06):** bounded `from`/`to` workspace digest range filter, daily run/finding/disposition/coverage/skipped trends shared by Postgres and fallback, accessible Digest UI chart/table, empty states, no per-person rankings |
 | Docstring suggestions | **Shipped (R30-07):** opt-in Go AST deterministic docstring templates as validated insertion diff hunks in JSON/text/Markdown/prompt/export output, persisted in migration 0023; human approval only, no file edits/commits |
 | Built-in static analysis | **Shipped:** 28 offline deterministic, Go AST, workflow, Dockerfile, Kubernetes, SQL, JS/TS, Rust, Python, and HTTP checks; SARIF 2.1.0 export and CI threshold exits |
-| Multi-forge shadow coverage | **Shipped (fixture-proven):** GitHub and GitHub Enterprise Server (`/api/v3`), GitLab (gitlab.com and self-managed), Forgejo, and Bitbucket Cloud behind `internal/forge`. Live account checks remain external |
+| Multi-forge shadow coverage | **Shipped (fixture-proven):** GitHub and GitHub Enterprise Server (`/api/v3`), GitLab (gitlab.com and self-managed), Forgejo, Bitbucket Cloud, and Azure DevOps Repositories behind `internal/forge`. Live account checks remain external |
 | Policy, learnings, and issue context | **Shipped:** strict v1 policy, hierarchy waterfall, presets, dispositions, opt-in learned rules, bounded same-repo issue context, and opt-in cross-repo context (R11-08) |
 | Team access, SSO, SCIM, and audit | **Shipped:** opt-in team mode with scoped `read`/`review`/`operate` principals, OIDC PKCE S256 SSO (R20-01), isolated SCIM 2.0 provisioning (R20-02), and append-only operator audit log (R20-03) |
 | Cost, handoff, impact, and air-gap | **Shipped:** local editor links (R11-06), usage/cost JSON & formula-neutralised CSV export (R11-07), tamper-evident supervised handoff bundles (R11-09), `diffotter impact` & `release-notes` (R20-06), `doctor --offline`, offline installer, and per-workspace retention (R20-04) |
 | Scale and Kubernetes | **Shipped (local kind & bench):** 1/2/4-worker 1,000-delivery benchmark and plain `deploy/k8s/` manifests verified on local kind (R20-05) |
-| Next on roadmap (R30-08..R30-21) | **Queued:** Azure DevOps, output/template customization, auto-config, merge risk & pre-merge checks, change stack, security posture, local verify scenarios, finishing-touch recipes, grounded Q&A UI, Parcelot/webhook bridge, settings studio, triage queue, local MCP server, and review-quality calibration |
+| Next on roadmap (R30-09..R30-21) | **Queued:** output/template customization, auto-config, merge risk & pre-merge checks, change stack, security posture, local verify scenarios, finishing-touch recipes, grounded Q&A UI, Parcelot/webhook bridge, settings studio, triage queue, local MCP server, and review-quality calibration |
 
 Auto-merge, automatic approvals, a generic cloud coding runtime, hosted billing, and individual developer rankings remain outside scope.
 
@@ -140,7 +140,7 @@ Self-hosted Postgres, multi-forge worker, team mode, and operations commands:
 ```sh
 bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0021)
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN"                        # API + embedded Review Desk (--auto-migrate optional)
-bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket
+bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket, Azure DevOps
 bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
 bin/diffotter deliveries retry <delivery-id> --dsn "$DIFFOTTER_DSN"   # requeue a dead delivery
 bin/diffotter doctor --offline                                        # fail if any outbound egress is configured
@@ -228,7 +228,7 @@ bash scripts/render_showcase.sh
 | [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
 | [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0021`), OIDC/SCIM/audit, air-gap, and Kubernetes |
-| [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, and Bitbucket webhooks, permissions, and gated publishing |
+| [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
 | [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or open-weight provider adapter (`internal/exampleadapter`) |
 | [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md), [Completion](docs/COMPLETION.md) | Ordered execution queue, current status, and acceptance briefs |
 | [Evaluation](docs/EVALUATION.md) & [Competitors](docs/COMPETITORS.md) | Offline eval manifests, pilot harness, and CodeRabbit parity inventory |

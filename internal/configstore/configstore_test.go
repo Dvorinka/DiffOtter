@@ -528,3 +528,49 @@ func TestOIDCConfigFieldsValidationAndSecrets(t *testing.T) {
 		t.Fatalf("ResolveEnv OIDC fields = %+v", resolved)
 	}
 }
+
+func TestAzureDevOpsConfigFieldsValidationAndSecrets(t *testing.T) {
+	for _, valid := range []string{
+		"https://dev.azure.com/org",
+		"https://tfs.example.test/tfs/Collection",
+		"http://127.0.0.1:8080/org",
+	} {
+		if err := Validate(Config{AzureDevOpsAPIBaseURL: valid}); err != nil {
+			t.Fatalf("Validate(AzureDevOpsAPIBaseURL=%q) unexpected error: %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{
+		"http://dev.azure.com/org",
+		"https://dev.azure.com/org?x=1",
+		"https://user:pass@dev.azure.com/org",
+		"ftp://dev.azure.com/org",
+	} {
+		if err := Validate(Config{AzureDevOpsAPIBaseURL: invalid}); err == nil {
+			t.Fatalf("Validate(AzureDevOpsAPIBaseURL=%q) unexpectedly succeeded", invalid)
+		}
+	}
+	cfg := Config{AzureDevOpsWebhookSecret: "az-wh", AzureDevOpsToken: "az-pat", AzureDevOpsAPIBaseURL: "https://dev.azure.com/org"}
+	red := Redacted(cfg)
+	if red.AzureDevOpsWebhookSecret != RedactedPlaceholder || red.AzureDevOpsToken != RedactedPlaceholder || red.AzureDevOpsAPIBaseURL != cfg.AzureDevOpsAPIBaseURL {
+		t.Fatalf("Redacted Azure DevOps fields = %+v", red)
+	}
+	status := StatusOf(cfg)
+	if !status.AzureDevOpsWebhookSecretSet || !status.AzureDevOpsTokenSet {
+		t.Fatalf("StatusOf Azure DevOps flags = %+v", status)
+	}
+	merged := MergeUpdate(cfg, Config{AzureDevOpsWebhookSecret: "", AzureDevOpsToken: RedactedPlaceholder}, ClearSecrets{})
+	if merged.AzureDevOpsWebhookSecret != "az-wh" || merged.AzureDevOpsToken != "az-pat" {
+		t.Fatalf("MergeUpdate wiped Azure DevOps secrets: %+v", merged)
+	}
+	cleared := MergeUpdate(cfg, Config{}, ClearSecrets{AzureDevOpsWebhookSecret: true, AzureDevOpsToken: true})
+	if cleared.AzureDevOpsWebhookSecret != "" || cleared.AzureDevOpsToken != "" {
+		t.Fatalf("ClearSecrets did not clear Azure DevOps secrets: %+v", cleared)
+	}
+	t.Setenv("DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET", "env-wh")
+	t.Setenv("DIFFOTTER_AZUREDEVOPS_API_URL", "https://env.example.test/org")
+	t.Setenv("DIFFOTTER_AZUREDEVOPS_TOKEN", "env-token")
+	resolved := ResolveEnv(cfg)
+	if resolved.AzureDevOpsWebhookSecret != "env-wh" || resolved.AzureDevOpsAPIBaseURL != "https://env.example.test/org" || resolved.AzureDevOpsToken != "env-token" {
+		t.Fatalf("ResolveEnv Azure DevOps fields = %+v", resolved)
+	}
+}

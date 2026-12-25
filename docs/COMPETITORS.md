@@ -43,7 +43,7 @@ DiffOtter positions as the open-source, self-hosted alternative to CodeRabbit. K
 | Built-in static analysis | 28 deterministic offline checks across ten scopes; SARIF 2.1.0 export | 40-59+ integrated linters/SAST tools |
 | Policy and learnings | Strict v1 policy, hierarchy waterfall, standard/strict presets, reviewer dispositions, opt-in learned rules | CodeRabbit YAML config, path instructions, risk rules, learnings |
 | PR commands | Shipped (R05-02 + R30-03): `/diffotter` and `@diffotter` commands (`review`, `rerun`, `explain`, `summarize`, `why`) answering deterministically from stored evidence for the exact current head | Agentic chat commands and summarize/review/fix workflows |
-| Multi-forge shadow | GitHub/GHES, GitLab/gitlab.com/self-managed, Forgejo, Bitbucket Cloud fixture-proven and shadow-safe | GitHub, GitLab, Bitbucket, Azure DevOps |
+| Multi-forge shadow | GitHub/GHES, GitLab/gitlab.com/self-managed, Forgejo, Bitbucket Cloud, Azure DevOps Repositories fixture-proven and shadow-safe | GitHub, GitLab, Bitbucket, Azure DevOps |
 | Human-applied fix suggestions | Shipped (R30-01): opt-in (`suggestions.enabled`) deterministic line-anchored unified diff hunks, human-applied only, persisted in migration 0020 | Committable suggestions and autofix workflows |
 | Docstring suggestions | Shipped (R30-07): opt-in deterministic Go AST docstring templates as diff hunks in JSON/text/Markdown/prompt/export output, persisted in migration 0023; human-applied only | Docstring generation and pre-merge docstring checks |
 | Summary/walkthrough publishing | Shipped (R30-02): shared `publish.BuildReviewBody` renders byte-identical preview and live review bodies with one marker; publishing remains gated off | Published PR summary and reviews |
