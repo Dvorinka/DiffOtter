@@ -7,13 +7,15 @@ ignore:
   - LAST_OUT
   - LAST_ERR
   - LAST_STATUS
-  # Tool path overrides and benchmark DSN for dev-only scripts, not runtime
+  # External tool path overrides and benchmark DSN for dev-only scripts, not runtime
   # application configuration.
   - DIFFOTTER_BENCH_DSN
   - DIFFOTTER_BENCH_PG_BIN
   - DOCKER
   - KIND
   - KUBECTL
+  # External model identifier (OpenRouter Jev model id), not a repository file path.
+  - typesafe/jev-1.14
   # Dev-only showcase renderer overrides in scripts/render_showcase.sh and scripts/showcase/*.mjs.
   - AUTH_URL
   - CHROME_BIN

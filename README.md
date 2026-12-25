@@ -26,8 +26,8 @@
 
 ## Why DiffOtter
 
-- **100% open source, permanently free:** Apache-2.0 licensed, self-hosted, and local-first. Zero paid tiers, zero per-seat SaaS lock-in, and zero required cloud APIs. Optional model review runs against your own local or self-hosted open-weight HTTP endpoint (Ollama, vLLM, or llama.cpp).
-- **Zero outbound egress by default:** Local capture, review, Patch Workbench, and `ui --local`/`--demo` make zero external requests. Every outbound integration (forge APIs, model endpoints, OIDC, publishing) is opt-in, unset by default, and audited by `diffotter doctor --offline` and `GET /v1/system/sovereignty` (`SovereigntyPanel` in Setup and Settings Studio).
+- **100% open source, permanently free:** Apache-2.0 licensed, self-hosted, and local-first. Zero paid tiers, zero per-seat SaaS lock-in, and zero required cloud APIs. Optional primary model review works with any operator-configured OpenAI-compatible endpoint, including local or self-hosted open-weight servers (Ollama, vLLM, llama.cpp), a self-hosted proxy, or OpenRouter with your own credentials. An optional advisory-only supporting decision model can use OpenRouter Jev/TypeSafe (`typesafe/jev-1.14`) or any Decisions-compatible endpoint; its assessments never suppress findings, change severity, or change verdicts. Automated tests and CI stay 100% offline/loopback with synthetic fixtures.
+- **Zero outbound egress by default:** Local capture, review, Patch Workbench, and `ui --local`/`--demo` make zero external requests. Every outbound integration (forge APIs, model endpoints, the supporting decision model, OIDC, publishing) is opt-in, unset by default, and audited by `diffotter doctor --offline` and `GET /v1/system/sovereignty` (`SovereigntyPanel` in Setup and Settings Studio).
 - **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
 - **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication.
 
@@ -68,6 +68,7 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | Local-first workflows and streaming (R40) | **Shipped:** marker-delimited idempotent `diffotter hook install\|uninstall\|status` offline pre-commit/pre-push hooks (foreign hooks refused unless `--force`); corrupt local state `.bak` quarantine and redacted persistence errors; stdlib workspace-scoped SSE `GET /v1/events/stream` with exponential-backoff fallback and opt-in local checkout auto-refresh (Postgres LISTEN/NOTIFY bridges worker events); atomic single-query Postgres delivery claim CTE + partial claim indexes + PR-scoped snapshot metadata index (migration 0029) |
 | Deeper offline review (R40) | **Shipped:** 43 native analyzers, 11 deterministic fix-suggestion rules verified with `git apply --check`, 32-case synthetic quality corpus, Riverbed batch triage with audit, policy-diff Workbench comparison, clean-tree Staged/Base switcher, hunk keyboard navigation and clustered RiverBank marks |
 | Review continuity and hardening (R41) | **Shipped:** bounded snapshot-to-snapshot "since last look" comparison API and Review Desk panel (file/line deltas plus new and gone findings, explicit unavailable states); keyboard `w` "Why this finding" evidence card; redirect-refusing forge/App/setup/API clients; prompt-marker defusal for hostile diffs; concurrent migration 0029 indexes; large-file line-bounded Review Desk previews (400-line preview, 5k-line first file 1,676 -> 525 ms); buffered worker notifications (11 -> 7 SQL statements per delivery); resource-split API types/handlers; complete external dependency inventory with no-Postgres local zero-egress proof |
+| Supporting decision model (optional, advisory only; R41-10) | **Shipped:** `/v1/decisions` client in [internal/jev](internal/jev) for OpenRouter Jev (`typesafe/jev-1.14`) or custom Decisions-compatible endpoints; prompt-injection-defused bounded finding excerpts, batch size 6, max 24 findings, 1 MiB response cap, redirect refusal, strict ZDR default on OpenRouter, provider allowlist fail-closed before any HTTP call, host-isolated key reuse, TTL cache that never caches refusals, guaranteed categorical redacted errors; exact OpenRouter `usage.cost` USD persisted to run usage; migration 0030 `findings.support` / `runs.support_summary`; API/OpenAPI/TS, Setup panel, Review Desk advisory badges and details, doctor/setup/completions/env/docker-compose coverage. Assessments never suppress findings, change severity, or change verdicts; deterministic review and publishing defaults are unchanged |
 | Review quality corpus and calibration | **Shipped (R30-21):** offline embedded synthetic corpus (32 cases) and deterministic `diffotter quality report --gate` with 12 regression gates, explicit denominators, honest token-cost unknown and separate measured latency; synthetic fixture evidence, not a live quality claim |
 
 Auto-merge, automatic approvals, a generic cloud coding runtime, hosted billing, and individual developer rankings remain outside scope.
@@ -117,7 +118,7 @@ Below desktop width, DiffOtter switches to a bottom action dock, drag-along rive
 
 ### Protected workspace landing and guided setup
 
-When bearer auth or OIDC SSO is enabled, the entry screen presents an interactive Inbox / Review Desk / Proof preview alongside sign-in. Guided Setup configures local/self-hosted open-weight models, forge credentials, Postgres DSN, live verification, and retention hygiene through one secret-preserving config file.
+When bearer auth or OIDC SSO is enabled, the entry screen presents an interactive Inbox / Review Desk / Proof preview alongside sign-in. Guided Setup configures an OpenAI-compatible primary provider (Ollama, vLLM, llama.cpp, a self-hosted proxy, or OpenRouter with your own credentials), an optional advisory-only supporting decision model (OpenRouter Jev `typesafe/jev-1.14` or a custom Decisions-compatible endpoint), forge credentials, Postgres DSN, live verification, and retention hygiene through one secret-preserving config file.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-landing-setup-dark.png">
@@ -184,7 +185,7 @@ bin/diffotter ui --demo --listen 127.0.0.1:8080                                 
 Self-hosted Postgres, multi-forge worker, team mode, and operations commands:
 
 ```sh
-bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0029)
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0030)
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN"                        # API + embedded Review Desk (--auto-migrate optional)
 bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket, Azure DevOps
 bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
@@ -209,6 +210,19 @@ bin/diffotter principal grant alice --workspace shadow --capability review --dsn
 bin/diffotter principal link alice --oidc-issuer "$ISSUER" --oidc-subject "$SUB" --dsn "$DIFFOTTER_DSN"
 bin/diffotter completion bash                                         # bash, zsh, or fish shell completions
 ```
+
+Primary provider and optional supporting decision model (both opt-in; unset means zero egress):
+
+```sh
+# Any operator-configured OpenAI-compatible endpoint (Ollama, vLLM, llama.cpp, proxy, or OpenRouter)
+bin/diffotter review --model qwen2.5-coder:32b --provider-url http://127.0.0.1:11434/v1/chat/completions
+# Optional advisory supporting decision model: shorthand jev expands to typesafe/jev-1.14 + OpenRouter Decisions
+bin/diffotter review --support-model jev
+# Or a custom Decisions-compatible endpoint and model
+bin/diffotter review --support-model typesafe/jev-1.14 --support-url https://openrouter.ai/api/v1/decisions
+```
+
+Supporting assessments are advisory only: they never suppress findings, change severity, or change the verdict. OpenRouter requests default to strict ZDR routing, respect `DIFFOTTER_SUPPORT_PROVIDER_ONLY`, refuse redirects, send only bounded finding excerpts with prompt markers defused, and record exact provider-reported USD cost (`usage.cost`) when present. See [CLI](docs/CLI.md#review-provider-and-output) and [Operations](docs/OPERATIONS.md#egress-inventory) for the full contract.
 
 ## Native offline analyzers (43 checks)
 
@@ -282,7 +296,7 @@ bash scripts/render_showcase.sh
 | [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0029`), OIDC/SCIM/audit, air-gap, and Kubernetes |
 | [MCP server](docs/MCP.md) | Local read-only stdio MCP server tools, bounds, and client configuration for T3 Code/Claude/Codex |
 | [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
-| [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or open-weight provider adapter (`internal/exampleadapter`) |
+| [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or provider adapter (`internal/exampleadapter`) |
 | [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md), [Completion](docs/COMPLETION.md) | Ordered execution queue, current status, and acceptance briefs |
 | [Evaluation](docs/EVALUATION.md) & [Competitors](docs/COMPETITORS.md) | Offline eval manifests, pilot harness, and CodeRabbit parity inventory |
 | [Contributing](CONTRIBUTING.md) & [Code of Conduct](CODE_OF_CONDUCT.md) | Development workflow, verification gates, and community standards |
