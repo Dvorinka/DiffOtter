@@ -39,8 +39,8 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 29 | [R30-07](COMPLETION.md#r30-07-docstring-generation) | Done | 1-6 | Opt-in reviewable docstring suggestions, human-applied only |
 | 30 | [R30-08](COMPLETION.md#r30-08-azure-devops-shadow-adapter) | Done | R11-05 | Fixture-proven Azure DevOps shadow adapter |
 | 31 | [R30-09](COMPLETION.md#r30-09-review-output-customization) | Done | R30-05 | Quiet/Chill/Assertive profiles, tone, sections and PR message templates |
-| 32 | [R30-10](COMPLETION.md#r30-10-auto-customization-and-effective-config) | Ready | R30-09 | Detected guideline/profile suggestions and source-attributed config preview |
-| 33 | [R30-11](COMPLETION.md#r30-11-merge-risk-and-pre-merge-checks) | Queued | R30-05 | Deterministic risk score and configurable warning/error checks |
+| 32 | [R30-10](COMPLETION.md#r30-10-auto-customization-and-effective-config) | Done | R30-09 | Detected guideline/profile suggestions and source-attributed config preview |
+| 33 | [R30-11](COMPLETION.md#r30-11-merge-risk-and-pre-merge-checks) | Ready | R30-05 | Deterministic risk score and configurable warning/error checks |
 | 34 | [R30-12](COMPLETION.md#r30-12-change-stack-and-impact-view) | Queued | R30-02 | Layered walkthrough, dependency impact and security blast radius |
 | 35 | [R30-13](COMPLETION.md#r30-13-codebase-security-posture-dashboard) | Queued | R30-06 | Severity and coverage posture with dependency/SARIF inputs, no person ranking |
 | 36 | [R30-14](COMPLETION.md#r30-14-local-verification-scenarios) | Queued | R30-12 | Opt-in configured command scenarios with bounded evidence, human-run only |

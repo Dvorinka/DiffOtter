@@ -822,6 +822,78 @@ type PolicyValidateResponse struct {
 	Match             *PolicyMatchResult `json:"match,omitempty"`
 }
 
+// PolicySuggestionSetting is one suggested policy setting with its source,
+// explanation, and merge status against the existing policy.
+type PolicySuggestionSetting struct {
+	Setting       string `json:"setting"`
+	Value         string `json:"value"`
+	Status        string `json:"status"`
+	ExistingValue string `json:"existingValue,omitempty"`
+	Source        string `json:"source"`
+	Explanation   string `json:"explanation"`
+}
+
+// PolicyGuidelineFile describes one detected guideline file. Content is
+// never echoed: only path, size, status, refusal reason, and digest.
+type PolicyGuidelineFile struct {
+	Path   string `json:"path"`
+	Bytes  int    `json:"bytes"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	Digest string `json:"digest,omitempty"`
+}
+
+// PolicyLanguageShare counts files per detected language.
+type PolicyLanguageShare struct {
+	Language string `json:"language"`
+	Files    int    `json:"files"`
+}
+
+// PolicySuggestionsResponse is the read-only suggestion preview returned by
+// GET /v1/policy/suggestions. It is only served in local mode to loopback
+// callers; other modes receive a 409 problem.
+type PolicySuggestionsResponse struct {
+	Available                  bool                      `json:"available"`
+	UnavailableReason          string                    `json:"unavailableReason,omitempty"`
+	SuggestedProfile           string                    `json:"suggestedProfile"`
+	ProfileReason              string                    `json:"profileReason"`
+	Settings                   []PolicySuggestionSetting `json:"settings"`
+	Languages                  []PolicyLanguageShare     `json:"languages"`
+	HasTests                   bool                      `json:"hasTests"`
+	HasCI                      bool                      `json:"hasCI"`
+	TestFrameworks             []string                  `json:"testFrameworks"`
+	CISystems                  []string                  `json:"ciSystems"`
+	GuidelineFiles             []PolicyGuidelineFile     `json:"guidelineFiles"`
+	GuidelineFilesSkipped      int                       `json:"guidelineFilesSkipped"`
+	ScanTruncated              bool                      `json:"scanTruncated"`
+	ExistingPolicyPath         string                    `json:"existingPolicyPath,omitempty"`
+	ExistingPolicyError        string                    `json:"existingPolicyError,omitempty"`
+	MergedPolicyJSON           string                    `json:"mergedPolicyJson,omitempty"`
+	NoOp                       bool                      `json:"noOp"`
+	EffectiveProfile           string                    `json:"effectiveProfile"`
+	EffectiveProfileSource     string                    `json:"effectiveProfileSource"`
+	EffectiveFailOn            string                    `json:"effectiveFailOn"`
+	EffectiveFailOnSource      string                    `json:"effectiveFailOnSource"`
+	EffectiveMinSeverity       string                    `json:"effectiveMinSeverity"`
+	EffectiveMinSeveritySource string                    `json:"effectiveMinSeveritySource"`
+	Layers                     []PolicyLayerSummaryDTO   `json:"layers"`
+}
+
+// PolicySuggestionsApplyRequest confirms an apply of the suggestion preview.
+type PolicySuggestionsApplyRequest struct {
+	Confirm bool `json:"confirm"`
+}
+
+// PolicySuggestionsApplyResponse reports the result of
+// POST /v1/policy/suggestions/apply.
+type PolicySuggestionsApplyResponse struct {
+	Applied          bool   `json:"applied"`
+	NoOp             bool   `json:"noOp"`
+	PolicyPath       string `json:"policyPath,omitempty"`
+	PolicyRevision   string `json:"policyRevision,omitempty"`
+	MergedPolicyJSON string `json:"mergedPolicyJson,omitempty"`
+}
+
 // ServerMeta describes the running API instance mode and safety boundaries.
 type ServerMeta struct {
 	Mode                   string   `json:"mode"` // "postgres", "demo", or "local"

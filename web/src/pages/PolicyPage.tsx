@@ -2,9 +2,11 @@ import React, { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import {
   api,
+  ApiProblemError,
   type AnalyzerInfo,
   type LearnedRule,
   type PolicyExplainResponse,
+  type PolicySuggestionsResponse,
   type PolicyValidateResponse,
 } from "@/api/client";
 import { PageHead, PanelHead, Segmented } from "@/components/Page";
@@ -81,6 +83,12 @@ export function PolicyPage({ workspace, onNotify, canOperate = true }: PolicyPag
   const [rules, setRules] = useState<LearnedRule[]>([]);
   const [updatingRule, setUpdatingRule] = useState<string | null>(null);
 
+  const [suggestions, setSuggestions] = useState<PolicySuggestionsResponse | null>(null);
+  const [suggestionsError, setSuggestionsError] = useState<string>("");
+  const [suggestionsLoading, setSuggestionsLoading] = useState(true);
+  const [applyConfirmed, setApplyConfirmed] = useState(false);
+  const [applying, setApplying] = useState(false);
+
   useEffect(() => {
     void api.listAnalyzers().then((res) => setAnalyzers(res.analyzers)).catch(() => setAnalyzers([]));
   }, []);
@@ -140,9 +148,45 @@ export function PolicyPage({ workspace, onNotify, canOperate = true }: PolicyPag
     }
   }
 
+  async function loadSuggestions() {
+    setSuggestionsLoading(true);
+    setSuggestionsError("");
+    try {
+      const res = await api.getPolicySuggestions();
+      setSuggestions(res);
+    } catch (err) {
+      setSuggestions(null);
+      setSuggestionsError(
+        err instanceof ApiProblemError
+          ? err.detail
+          : err instanceof Error
+            ? err.message
+            : "Suggestion preview is unavailable.",
+      );
+    } finally {
+      setSuggestionsLoading(false);
+    }
+  }
+
+  async function runApplySuggestions() {
+    if (!canOperate || !applyConfirmed) return;
+    setApplying(true);
+    try {
+      const res = await api.applyPolicySuggestions(true);
+      onNotify(`Applied .diffotter.json (${res.policyRevision ?? "written"})`, "ok");
+      setApplyConfirmed(false);
+      await loadSuggestions();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to apply suggestions", "error");
+    } finally {
+      setApplying(false);
+    }
+  }
+
   useEffect(() => {
     void runValidation();
     void runExplain();
+    void loadSuggestions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -169,9 +213,12 @@ export function PolicyPage({ workspace, onNotify, canOperate = true }: PolicyPag
         <section className="panel overflow-hidden">
           <Tabs defaultValue="validate">
             <div className="border-b border-line p-3">
-              <TabsList className="max-sm:grid max-sm:grid-cols-3">
+              <TabsList className="max-sm:grid max-sm:grid-cols-4">
                 <TabsTrigger value="validate">Check<span className="max-sm:hidden">a policy</span></TabsTrigger>
                 <TabsTrigger value="hierarchy" data-testid="policy-tab-hierarchy"><span className="max-sm:hidden">Which layer wins</span><span className="sm:hidden">Layers</span></TabsTrigger>
+                <TabsTrigger value="suggestions" data-testid="policy-tab-suggestions">
+                  Suggest<span className="max-sm:hidden">ions</span>
+                </TabsTrigger>
                 <TabsTrigger value="learnings" data-testid="policy-tab-learnings">
                   Learned<span className="max-sm:hidden">rules</span> ({rules.length})
                 </TabsTrigger>
@@ -329,6 +376,144 @@ export function PolicyPage({ workspace, onNotify, canOperate = true }: PolicyPag
                         ))}
                       </ul>
                     </div>
+                  )}
+                </div>
+              ) : null}
+            </TabsContent>
+
+            <TabsContent value="suggestions" className="flex flex-col gap-4 p-4 sm:p-5">
+              <p className="max-w-[68ch] text-sm text-ink-muted">
+                DiffOtter inspects this checkout read-only and suggests a profile, path instructions, and
+                settings from the observed layout. Nothing is written until you confirm apply; existing
+                explicit settings always win.
+              </p>
+
+              {suggestionsError ? (
+                <Alert variant="danger" data-testid="policy-suggestions-unavailable">
+                  <p className="font-semibold">Suggestion preview is unavailable</p>
+                  <p className="text-[13px]">{suggestionsError}</p>
+                </Alert>
+              ) : null}
+              {suggestionsLoading && !suggestionsError ? (
+                <p className="text-sm text-ink-muted" aria-live="polite">Inspecting repository...</p>
+              ) : null}
+
+              {suggestions && !suggestionsError ? (
+                <div className="flex flex-col gap-4" data-testid="policy-suggestions-result" aria-live="polite">
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink">Observed layout</h3>
+                    <p className="text-[13px] text-ink-muted" data-testid="policy-suggestions-observed">
+                      Languages:{" "}
+                      {suggestions.languages.length > 0
+                        ? suggestions.languages.map((l) => `${l.language} (${l.files})`).join(", ")
+                        : "none detected"}
+                      {" | "}Tests: {suggestions.hasTests ? `yes (${suggestions.testFrameworks.join(", ") || "detected"})` : "no"}
+                      {" | "}CI: {suggestions.hasCI ? `yes (${suggestions.ciSystems.join(", ")})` : "no"}
+                      {suggestions.scanTruncated ? " | scan truncated at the entry cap" : ""}
+                    </p>
+                  </div>
+
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink">
+                      Suggested profile: <span className="font-mono" data-testid="policy-suggestions-profile">{suggestions.suggestedProfile}</span>
+                    </h3>
+                    <p className="text-[13px] text-ink-muted">{suggestions.profileReason}</p>
+                  </div>
+
+                  {suggestions.settings.length > 0 ? (
+                    <ul className="divide-y divide-line" data-testid="policy-suggestions-settings">
+                      {suggestions.settings.map((s) => (
+                        <li key={s.setting} className="flex flex-col gap-0.5 py-2.5">
+                          <p className="break-all font-mono text-[12.5px] text-ink">
+                            {s.setting} = {s.value}{" "}
+                            <span className="font-sans text-[12px] text-ink-subtle">
+                              [{s.status === "kept-existing" ? "kept: existing value wins" : s.status === "already-present" ? "already present" : "would be added"}]
+                            </span>
+                          </p>
+                          {s.existingValue ? (
+                            <p className="text-[13px] text-ink-muted">Existing value kept: {s.existingValue}</p>
+                          ) : null}
+                          <p className="text-[13px] text-ink-muted">Source: {s.source}</p>
+                          <p className="text-[13px] text-ink-subtle">{s.explanation}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  {suggestions.guidelineFiles.length > 0 ? (
+                    <div>
+                      <h3 className="text-sm font-semibold text-ink">Guideline files</h3>
+                      <ul className="divide-y divide-line" data-testid="policy-suggestions-guidelines">
+                        {suggestions.guidelineFiles.map((gf) => (
+                          <li key={gf.path} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2 text-[13px]">
+                            <span className="break-all font-mono text-[12.5px] text-ink">{gf.path}</span>
+                            <span className={gf.status === "ok" ? "text-ink-muted" : "text-ink-subtle"}>
+                              {gf.status === "ok"
+                                ? `ok, ${gf.bytes} bytes, digest ${gf.digest}`
+                                : gf.reason ?? "refused"}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {suggestions.guidelineFilesSkipped > 0 ? (
+                        <p className="pt-1 text-[13px] text-ink-subtle">
+                          {suggestions.guidelineFilesSkipped} more not read (guideline file cap)
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {suggestions.existingPolicyError ? (
+                    <Alert variant="danger">
+                      <p className="font-semibold">Existing policy is invalid</p>
+                      <p className="break-words font-mono text-xs">{suggestions.existingPolicyError}</p>
+                      <p className="text-[13px]">Fix .diffotter.json before applying suggestions.</p>
+                    </Alert>
+                  ) : null}
+
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink">Merged policy preview (not written)</h3>
+                    <pre
+                      data-testid="policy-suggestions-merged"
+                      className="max-h-64 overflow-auto rounded-[10px] border border-line bg-surface-inset p-3 font-mono text-xs text-ink"
+                    >{suggestions.mergedPolicyJson}</pre>
+                    <p className="pt-1 text-[13px] text-ink-muted" data-testid="policy-suggestions-effective">
+                      Effective now: profile {suggestions.effectiveProfile || "none"} (source {suggestions.effectiveProfileSource}),
+                      failOn {suggestions.effectiveFailOn} (source {suggestions.effectiveFailOnSource}),
+                      minSeverity {suggestions.effectiveMinSeverity} (source {suggestions.effectiveMinSeveritySource})
+                    </p>
+                  </div>
+
+                  {suggestions.noOp ? (
+                    <p className="text-sm text-ink-muted" data-testid="policy-suggestions-noop">
+                      Policy already matches the suggestions; nothing to apply.
+                    </p>
+                  ) : canOperate && !suggestions.existingPolicyError ? (
+                    <div className="flex flex-col gap-2 rounded-[10px] border border-line p-3">
+                      <label className="flex cursor-pointer items-start gap-2 text-[13px] text-ink">
+                        <input
+                          type="checkbox"
+                          data-testid="policy-apply-confirm"
+                          checked={applyConfirmed}
+                          onChange={(e) => setApplyConfirmed(e.target.checked)}
+                          className="mt-0.5 size-4 accent-ink"
+                        />
+                        <span>
+                          I understand this writes <span className="font-mono">.diffotter.json</span> in the
+                          local checkout. Existing explicit settings are kept.
+                        </span>
+                      </label>
+                      <Button
+                        className="self-start"
+                        data-testid="policy-apply-btn"
+                        disabled={!applyConfirmed || applying}
+                        onClick={() => void runApplySuggestions()}
+                      >
+                        {applying ? "Applying" : "Apply suggestions"}
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-ink-subtle">Read-only</p>
                   )}
                 </div>
               ) : null}

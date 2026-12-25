@@ -686,6 +686,18 @@ if [[ "$POLICY_EXPLAIN" != *"Profile: chill"* || "$POLICY_EXPLAIN" != *"source: 
 fi
 $AB screenshot "$OUT_DIR/policy-hierarchy-desktop-dark.png"
 
+# Suggestions tab: demo mode never reads the filesystem, so the panel must
+# show a clear unavailable state (the real flow is unit/API tested in local mode).
+$AB click '[data-testid="policy-tab-suggestions"]' >/dev/null
+$AB wait '[data-testid="policy-suggestions-unavailable"]' >/dev/null
+$AB wait 200 >/dev/null
+POLICY_SUGGEST="$($AB eval "document.querySelector('[data-testid=\"policy-suggestions-unavailable\"]')?.innerText || ''")"
+if [[ "$POLICY_SUGGEST" != *"unavailable"* || "$POLICY_SUGGEST" != *"local mode"* ]]; then
+  echo "FAIL: policy suggestions unavailable state = $POLICY_SUGGEST" >&2
+  exit 1
+fi
+$AB screenshot "$OUT_DIR/policy-suggestions-desktop-dark.png"
+
 $AB click '[data-testid="policy-tab-learnings"]' >/dev/null
 $AB wait '[data-testid="learned-rules-list"]' >/dev/null
 $AB click '[data-testid="approve-rule-lr_demo_1"]' >/dev/null

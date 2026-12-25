@@ -1793,6 +1793,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/policy/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview deterministic policy suggestions for the local checkout
+         * @description Read-only repository inspection that suggests a profile, path instructions, and settings from observed layout. Available only in local mode (diffotter ui --local) to loopback callers; demo, postgres, and team modes never read the filesystem and receive 409. The preview never writes configuration.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Suggestion preview with per-setting sources and the merged policy */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicySuggestionsResponse"];
+                    };
+                };
+                409: components["responses"]["Conflict"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policy/suggestions/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply suggested policy to the local checkout .diffotter.json
+         * @description Writes the merged policy atomically after validating it. Requires explicit confirmation (confirm: true) and is available only in local mode to loopback callers with the operate capability. Records an audit event. Existing explicit policy settings always win over suggestions.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PolicySuggestionsApplyRequest"];
+                };
+            };
+            responses: {
+                /** @description Apply result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicySuggestionsApplyResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policy/learnings": {
         parameters: {
             query?: never;
@@ -3594,6 +3679,64 @@ export interface components {
             layers: components["schemas"]["PolicyLayerSummary"][];
             effectiveSuppressions: components["schemas"]["PolicyRuleProv"][];
             errors: string[];
+        };
+        PolicySuggestionSetting: {
+            setting: string;
+            value: string;
+            /** @description suggested, kept-existing, or already-present */
+            status: string;
+            existingValue?: string;
+            source: string;
+            explanation: string;
+        };
+        PolicyGuidelineFile: {
+            path: string;
+            bytes: number;
+            /** @description ok or refused */
+            status: string;
+            reason?: string;
+            digest?: string;
+        };
+        PolicyLanguageShare: {
+            language: string;
+            files: number;
+        };
+        PolicySuggestionsResponse: {
+            available: boolean;
+            unavailableReason?: string;
+            suggestedProfile: string;
+            profileReason: string;
+            settings: components["schemas"]["PolicySuggestionSetting"][];
+            languages: components["schemas"]["PolicyLanguageShare"][];
+            hasTests: boolean;
+            hasCI: boolean;
+            testFrameworks: string[];
+            ciSystems: string[];
+            guidelineFiles: components["schemas"]["PolicyGuidelineFile"][];
+            guidelineFilesSkipped: number;
+            scanTruncated: boolean;
+            existingPolicyPath?: string;
+            existingPolicyError?: string;
+            mergedPolicyJson?: string;
+            noOp: boolean;
+            effectiveProfile: string;
+            effectiveProfileSource: string;
+            effectiveFailOn: string;
+            effectiveFailOnSource: string;
+            effectiveMinSeverity: string;
+            effectiveMinSeveritySource: string;
+            layers: components["schemas"]["PolicyLayerSummary"][];
+        };
+        PolicySuggestionsApplyRequest: {
+            /** @description Must be true; anything else is refused without writing */
+            confirm: boolean;
+        };
+        PolicySuggestionsApplyResponse: {
+            applied: boolean;
+            noOp: boolean;
+            policyPath?: string;
+            policyRevision?: string;
+            mergedPolicyJson?: string;
         };
         PilotLedgerInput: {
             name: string;

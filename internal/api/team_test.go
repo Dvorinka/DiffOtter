@@ -68,6 +68,8 @@ func TestRoutePolicyTableCapabilities(t *testing.T) {
 		"GET /v1/policy/analyzers":                            capabilityRead,
 		"POST /v1/policy/validate":                            capabilityRead,
 		"POST /v1/policy/explain":                             capabilityRead,
+		"GET /v1/policy/suggestions":                          capabilityRead,
+		"POST /v1/policy/suggestions/apply":                   capabilityOperate,
 		"GET /v1/policy/learnings":                            capabilityRead,
 		"GET /v1/workspace/digest":                            capabilityRead,
 		"GET /v1/workspace/usage":                             capabilityRead,

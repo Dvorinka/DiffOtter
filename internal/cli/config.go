@@ -17,11 +17,19 @@ import (
 func printConfigUsage(w io.Writer) {
 	write(w,
 		"Usage: diffotter config validate [--config <path>] [--format text|json]",
+		"       diffotter config suggest [--repo <path>] [--format text|json] [--apply --confirm]",
+		"       diffotter config explain [--repo <path>] [--format text|json]",
 		"",
 		"Validate the local review policy and report effective settings with sources.",
 		"Without --config, discovers .diffotter.json from the working directory up to",
 		"the repository root. Unrecognized or disallowed keys are reported as errors.",
-		"Exit codes: 0 valid, 2 invalid policy, missing file, or invalid input.",
+		"",
+		"suggest inspects the repository read-only and previews deterministic",
+		"suggestions (profile, path instructions, settings) with per-setting sources.",
+		"Nothing is written unless --apply is given together with --confirm (or --yes).",
+		"explain resolves the built-in and repository policy layers and reports the",
+		"effective profile, failOn, and minSeverity with their sources.",
+		"Exit codes: 0 success, 2 invalid policy, missing file, refused apply, or invalid input.",
 	)
 }
 
@@ -46,18 +54,30 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		printConfigUsage(stderr)
 		return 2
 	}
-	if args[0] != "validate" {
+	switch args[0] {
+	case "validate":
+		return runConfigValidate(args[1:], stdout, stderr)
+	case "suggest":
+		return runConfigSuggest(args[1:], stdout, stderr)
+	case "explain":
+		return runConfigExplain(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		printConfigUsage(stdout)
+		return 0
+	default:
 		printf(stderr, "diffotter: unknown config command %q\n", args[0])
 		printConfigUsage(stderr)
 		return 2
 	}
+}
 
+func runConfigValidate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("config validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { printConfigUsage(stderr) }
 	config := fs.String("config", "", "")
 	format := fs.String("format", "text", "")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}

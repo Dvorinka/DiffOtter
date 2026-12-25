@@ -43,9 +43,9 @@ _diffotter() {
       ;;
     config)
       if [[ ${COMP_CWORD} -eq 2 ]]; then
-        COMPREPLY=( $(compgen -W "validate help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "validate suggest explain help" -- "${cur}") )
       else
-        COMPREPLY=( $(compgen -W "--config --format --help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "--config --repo --format --apply --confirm --yes --help" -- "${cur}") )
       fi
       ;;
     doctor)
@@ -138,7 +138,7 @@ _diffotter() {
     'init:Create a starter .diffotter.json policy file'
     'diff:Write a unified diff for local changes'
     'review:Review local changes or a PR via API'
-    'config:Validate the local review policy'
+    'config:Validate, explain, or suggest the local review policy'
     'doctor:Check local Git, policy, DB, and provider setup'
     'setup:Configure or verify a DiffOtter instance'
     'eval:Run an offline evaluation manifest'
@@ -172,6 +172,13 @@ _diffotter() {
   case "$words[2]" in
     completion)
       _values 'shell' bash zsh fish
+      ;;
+    config)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' validate suggest explain
+      else
+        _arguments '--config[config path]:file:_files' '--repo[repository path]:dir:_files' '--format[format]:format:(text json)' '--apply' '--confirm' '--yes' '--help'
+      fi
       ;;
     review)
       _arguments '--working-tree' '--staged' '--base[base ref]:ref:' '--pr[pull request URL or owner/repo#n]:pr:' '--api-url[API URL]:url:' '--workspace[workspace]:ws:' '--rerun' '--format[output format]:format:(text json markdown sarif prompt)' '--fail-on[threshold]:sev:(none info warning error)' '--config[config path]:file:_files' '--model[provider model]:model:' '--mira' '--quiet' '-q' '--help'
@@ -234,7 +241,7 @@ set -l commands init diff review config doctor setup eval pilot webhook worker s
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a review -d "Review local changes or a PR via API"
-complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a config -d "Validate the local review policy"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a config -d "Validate, explain, or suggest the local review policy"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a doctor -d "Check Git, policy, DB, and provider setup"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a setup -d "Configure or verify a DiffOtter instance"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a eval -d "Run an offline evaluation manifest"
@@ -297,7 +304,12 @@ complete -c diffotter -n "__fish_seen_subcommand_from usage" -l from -d "Range s
 complete -c diffotter -n "__fish_seen_subcommand_from usage" -l to -d "Range end (RFC3339 or YYYY-MM-DD)"
 complete -c diffotter -n "__fish_seen_subcommand_from usage" -l format -a "json csv"
 complete -c diffotter -f -n "__fish_seen_subcommand_from pilot" -a "pair compare annotate"
-complete -c diffotter -f -n "__fish_seen_subcommand_from config" -a "validate"
+complete -c diffotter -f -n "__fish_seen_subcommand_from config" -a "validate suggest explain"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l repo -d "Repository path"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l apply -d "Apply suggestions (requires --confirm)"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l confirm -d "Confirm applying suggestions"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l yes -d "Confirm applying suggestions"
 complete -c diffotter -f -n "__fish_seen_subcommand_from webhook" -a "serve"
 complete -c diffotter -f -n "__fish_seen_subcommand_from api" -a "serve"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l format -a "text json markdown sarif prompt"

@@ -119,6 +119,8 @@ func (s *Server) routeTable() []apiRoute {
 		{"GET /v1/policy/analyzers", capabilityRead, false, s.handleListAnalyzers},
 		{"POST /v1/policy/validate", capabilityRead, false, s.handleValidatePolicy},
 		{"POST /v1/policy/explain", capabilityRead, false, s.handleExplainPolicy},
+		{"GET /v1/policy/suggestions", capabilityRead, false, s.handleGetPolicySuggestions},
+		{"POST /v1/policy/suggestions/apply", capabilityOperate, false, s.handleApplyPolicySuggestions},
 		{"GET /v1/policy/learnings", capabilityRead, false, s.handleListLearnedRules},
 		{"GET /v1/workspace/digest", capabilityRead, false, s.handleGetWorkspaceDigest},
 		{"GET /v1/workspace/usage", capabilityRead, false, s.handleGetWorkspaceUsage},

@@ -40,6 +40,10 @@ export type WorkspaceDigest = components["schemas"]["WorkspaceDigest"];
 export type LearnedRule = components["schemas"]["LearnedRule"];
 export type LearnedRuleList = components["schemas"]["LearnedRuleList"];
 export type PolicyExplainResponse = components["schemas"]["PolicyExplainResponse"];
+export type PolicySuggestionsResponse = components["schemas"]["PolicySuggestionsResponse"];
+export type PolicySuggestionsApplyResponse = components["schemas"]["PolicySuggestionsApplyResponse"];
+export type PolicySuggestionSetting = components["schemas"]["PolicySuggestionSetting"];
+export type PolicyGuidelineFile = components["schemas"]["PolicyGuidelineFile"];
 export type LocalRefreshResponse = components["schemas"]["LocalRefreshResponse"];
 export type PatchReviewResponse = components["schemas"]["PatchReviewResponse"];
 export type IssueRef = components["schemas"]["IssueRef"];
@@ -403,6 +407,12 @@ export const api = {
     request<PolicyExplainResponse>("/v1/policy/explain", {
       method: "POST",
       body: JSON.stringify({ layers }),
+    }),
+  getPolicySuggestions: () => request<PolicySuggestionsResponse>("/v1/policy/suggestions"),
+  applyPolicySuggestions: (confirm: boolean) =>
+    request<PolicySuggestionsApplyResponse>("/v1/policy/suggestions/apply", {
+      method: "POST",
+      body: JSON.stringify({ confirm }),
     }),
   comparePilotLedgers: (ledgers: Array<{ name: string; content: string }>) =>
     request<PilotCompareReport>("/v1/pilot/compare", {

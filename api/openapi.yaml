@@ -1042,6 +1042,54 @@ paths:
               schema:
                 $ref: '#/components/schemas/PolicyExplainResponse'
 
+  /v1/policy/suggestions:
+    get:
+      summary: Preview deterministic policy suggestions for the local checkout
+      description: >
+        Read-only repository inspection that suggests a profile, path
+        instructions, and settings from observed layout. Available only in
+        local mode (diffotter ui --local) to loopback callers; demo, postgres,
+        and team modes never read the filesystem and receive 409. The preview
+        never writes configuration.
+      tags: [workspace]
+      responses:
+        '200':
+          description: Suggestion preview with per-setting sources and the merged policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySuggestionsResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/policy/suggestions/apply:
+    post:
+      summary: Apply suggested policy to the local checkout .diffotter.json
+      description: >
+        Writes the merged policy atomically after validating it. Requires
+        explicit confirmation (confirm: true) and is available only in local
+        mode to loopback callers with the operate capability. Records an
+        audit event. Existing explicit policy settings always win over
+        suggestions.
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicySuggestionsApplyRequest'
+      responses:
+        '200':
+          description: Apply result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySuggestionsApplyResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /v1/policy/learnings:
     get:
       summary: List learned suppression rules in a workspace
@@ -3288,6 +3336,157 @@ components:
           type: array
           items:
             type: string
+
+    PolicySuggestionSetting:
+      type: object
+      required: [setting, value, status, source, explanation]
+      properties:
+        setting:
+          type: string
+        value:
+          type: string
+        status:
+          type: string
+          description: suggested, kept-existing, or already-present
+        existingValue:
+          type: string
+        source:
+          type: string
+        explanation:
+          type: string
+
+    PolicyGuidelineFile:
+      type: object
+      required: [path, bytes, status]
+      properties:
+        path:
+          type: string
+        bytes:
+          type: integer
+        status:
+          type: string
+          description: ok or refused
+        reason:
+          type: string
+        digest:
+          type: string
+
+    PolicyLanguageShare:
+      type: object
+      required: [language, files]
+      properties:
+        language:
+          type: string
+        files:
+          type: integer
+
+    PolicySuggestionsResponse:
+      type: object
+      required:
+        - available
+        - suggestedProfile
+        - profileReason
+        - settings
+        - languages
+        - hasTests
+        - hasCI
+        - testFrameworks
+        - ciSystems
+        - guidelineFiles
+        - guidelineFilesSkipped
+        - scanTruncated
+        - noOp
+        - effectiveProfile
+        - effectiveProfileSource
+        - effectiveFailOn
+        - effectiveFailOnSource
+        - effectiveMinSeverity
+        - effectiveMinSeveritySource
+        - layers
+      properties:
+        available:
+          type: boolean
+        unavailableReason:
+          type: string
+        suggestedProfile:
+          type: string
+        profileReason:
+          type: string
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicySuggestionSetting'
+        languages:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLanguageShare'
+        hasTests:
+          type: boolean
+        hasCI:
+          type: boolean
+        testFrameworks:
+          type: array
+          items:
+            type: string
+        ciSystems:
+          type: array
+          items:
+            type: string
+        guidelineFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyGuidelineFile'
+        guidelineFilesSkipped:
+          type: integer
+        scanTruncated:
+          type: boolean
+        existingPolicyPath:
+          type: string
+        existingPolicyError:
+          type: string
+        mergedPolicyJson:
+          type: string
+        noOp:
+          type: boolean
+        effectiveProfile:
+          type: string
+        effectiveProfileSource:
+          type: string
+        effectiveFailOn:
+          type: string
+        effectiveFailOnSource:
+          type: string
+        effectiveMinSeverity:
+          type: string
+        effectiveMinSeveritySource:
+          type: string
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLayerSummary'
+
+    PolicySuggestionsApplyRequest:
+      type: object
+      required: [confirm]
+      properties:
+        confirm:
+          type: boolean
+          description: Must be true; anything else is refused without writing
+
+    PolicySuggestionsApplyResponse:
+      type: object
+      required: [applied, noOp]
+      properties:
+        applied:
+          type: boolean
+        noOp:
+          type: boolean
+        policyPath:
+          type: string
+        policyRevision:
+          type: string
+        mergedPolicyJson:
+          type: string
 
     PilotLedgerInput:
       type: object

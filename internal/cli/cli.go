@@ -94,7 +94,7 @@ func printUsage(w io.Writer) {
 		"  init     Create a starter .diffotter.json policy file",
 		"  diff     Write a unified diff for local changes",
 		"  review   Review local changes and emit a versioned result",
-		"  config   Validate the local review policy",
+		"  config   Validate, explain, or suggest the local review policy",
 		"  doctor   Check local Git, policy, and provider setup",
 		"  setup    Verify provider, GitHub App, and database configuration end to end",
 		"  eval     Run an offline evaluation manifest of pinned local cases",
