@@ -140,7 +140,6 @@ func (s *Server) previousSnapshotForPR(ctx context.Context, current *store.Snaps
 				continue
 			}
 			if m.CreatedAt.Before(current.CreatedAt) || (m.CreatedAt.Equal(current.CreatedAt) && m.ID < current.ID) {
-				idx = -1
 				full, getErr := s.store.GetSnapshot(ctx, m.ID)
 				if getErr != nil {
 					return nil, false, getErr
