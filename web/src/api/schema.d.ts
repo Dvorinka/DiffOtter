@@ -4001,6 +4001,7 @@ export interface components {
             preMergeChecks?: components["schemas"]["PreMergeCheckResult"][];
             /** @description Opt-in named finishing-touch recipe results (deterministic reviewable patches or supervised agent prompts). Human approval only; never applied automatically. Empty when the policy section is absent or disabled. */
             finishingTouches?: components["schemas"]["FinishingTouchRecipe"][];
+            support?: components["schemas"]["SupportSummary"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -4009,6 +4010,57 @@ export interface components {
             findingsCount?: number;
             /** @example 0 */
             suppressedCount?: number;
+        };
+        /** @description Advisory-only assessment of one finding by an optional supporting decision model. It never suppresses findings, changes severity, or changes the verdict. */
+        FindingSupport: {
+            /** @example jev */
+            provider?: string;
+            /** @example typesafe/jev-1.14 */
+            model?: string;
+            /** @enum {string} */
+            status: "verified" | "abstained" | "skipped" | "unavailable";
+            /** @enum {string} */
+            assessment?: "actionable" | "likely_false_positive" | "needs_context";
+            confidence?: number;
+            probability?: number;
+            probabilities?: {
+                [key: string]: number;
+            };
+            /** @example low_confidence */
+            reason?: string;
+            /** @example true */
+            advisory: boolean;
+        };
+        /** @description Aggregate advisory-only supporting decision model summary. Unknown usage and cost stay explicit. */
+        SupportSummary: {
+            /** @example jev */
+            provider?: string;
+            /** @example typesafe/jev-1.14 */
+            model?: string;
+            /** @enum {string} */
+            status: "completed" | "partial" | "unavailable";
+            checkedCount: number;
+            verifiedCount: number;
+            actionableCount: number;
+            likelyFalsePositiveCount: number;
+            needsContextCount: number;
+            abstainedCount: number;
+            skippedCount: number;
+            unavailableCount: number;
+            /** Format: int64 */
+            inputTokens?: number;
+            /** Format: int64 */
+            outputTokens?: number;
+            /** Format: int64 */
+            totalTokens?: number;
+            usageKnown: boolean;
+            unknownUsageReason?: string;
+            costUsd?: number;
+            costKnown: boolean;
+            unknownCostReason?: string;
+            /** @example true */
+            advisoryOnly: boolean;
+            errors?: string[];
         };
         /** @description Additive deterministic merge-risk rating (Level 1 Minimal to Level 5 Critical) with explainable reasons. An incomplete snapshot or run never reports below Level 4 High. */
         MergeRisk: {
@@ -4440,6 +4492,7 @@ export interface components {
             message: string;
             evidence: components["schemas"]["Evidence"][];
             suggestions?: components["schemas"]["Suggestion"][];
+            support?: components["schemas"]["FindingSupport"];
             /** @example false */
             suppressed?: boolean;
             /**
@@ -5413,6 +5466,7 @@ export interface components {
         ClearSecrets: {
             providerApiKey?: boolean;
             fallbackProviderApiKey?: boolean;
+            supportApiKey?: boolean;
             githubAppPrivateKey?: boolean;
             githubWebhookSecret?: boolean;
             apiToken?: boolean;
@@ -5426,6 +5480,13 @@ export interface components {
             fallbackModels: string[];
             fallbackProviderUrl: string;
             fallbackProviderApiKey?: string;
+            supportProvider: string;
+            supportUrl: string;
+            supportModel: string;
+            supportApiKey?: string;
+            supportAllowPrivateHttp: boolean;
+            supportZdr: boolean;
+            supportProviderOnly: string[];
             githubAppId: string;
             githubAppPrivateKey?: string;
             githubWebhookSecret?: string;
@@ -5439,6 +5500,7 @@ export interface components {
             autoPublishMode: string;
             providerApiKeySet: boolean;
             fallbackProviderApiKeySet: boolean;
+            supportApiKeySet: boolean;
             githubAppPrivateKeySet: boolean;
             githubWebhookSecretSet: boolean;
             apiTokenSet: boolean;
@@ -5453,6 +5515,13 @@ export interface components {
             fallbackModels: string[];
             fallbackProviderUrl: string;
             fallbackProviderApiKey?: string;
+            supportProvider?: string;
+            supportUrl?: string;
+            supportModel?: string;
+            supportApiKey?: string;
+            supportAllowPrivateHttp?: boolean;
+            supportZdr?: boolean;
+            supportProviderOnly?: string[];
             githubAppId: string;
             githubAppPrivateKey?: string;
             githubWebhookSecret?: string;

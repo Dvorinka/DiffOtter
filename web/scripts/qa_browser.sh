@@ -534,7 +534,7 @@ if [[ "${RESTORED_COUNT:-0}" -lt 2 ]]; then
   exit 1
 fi
 
-$AB eval "document.querySelector('[data-testid=\"diff-wrap-toggle\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"diff-wrap-toggle\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="diff-wrap-toggle"]' >/dev/null
 $AB wait 150 >/dev/null
@@ -558,7 +558,7 @@ $AB wait 250 >/dev/null
 dismiss_toast
 
 # Verify Change Flow interactive SVG diagram in Review Desk
-$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-flow\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-flow\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="walkthrough-tab-flow"]' >/dev/null
 $AB wait '[data-testid="change-flow-diagram"]' >/dev/null
@@ -571,7 +571,7 @@ echo "desk_change_flow: OK"
 
 # Merge risk and pre-merge checks panel (R30-11 deterministic demo seed)
 # The flow-file click above scrolls the diff container, so bring the tab bar back into view first.
-$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-summary\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-summary\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="walkthrough-tab-summary"]' >/dev/null
 $AB wait '[data-testid="pre-review-panel"]' >/dev/null
@@ -606,7 +606,7 @@ $AB screenshot "$OUT_DIR/desk-prereview-desktop-dark.png"
 # Finishing-touch recipes panel (R30-15 deterministic demo seed)
 # The panel sits in the summary walkthrough tab, right after the pre-review panel.
 # The segmented tab control toggles, so click only when the summary pane is closed.
-$AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (t) { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (t) { t.scrollIntoView({ block: 'center', behavior: 'instant' }); t.click(); } return true; })()" >/dev/null
 $AB wait 250 >/dev/null
 $AB wait '[data-testid="finishing-touches-panel"]' >/dev/null
 $AB wait 250 >/dev/null
@@ -658,7 +658,7 @@ $AB screenshot "$OUT_DIR/desk-finishing-touches-desktop-dark.png"
 
 # Change stack navigator and Explain Change (R30-12 deterministic demo seed)
 # Ensure the stack tab is open (the segmented control toggles, so click only when closed).
-$AB eval "(() => { const panel = document.querySelector('[data-testid=\"change-stack-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-stack\"]'); if (t) { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"change-stack-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-stack\"]'); if (t) { t.scrollIntoView({ block: 'center', behavior: 'instant' }); t.click(); } return true; })()" >/dev/null
 $AB wait 250 >/dev/null
 $AB wait '[data-testid="change-stack-panel"]' >/dev/null
 $AB wait 250 >/dev/null
@@ -690,7 +690,7 @@ fi
 # Ensure the Explain Change panel is closed, then open it via the button.
 $AB eval "(() => { const b = document.querySelector('[data-testid=\"explain-change-btn\"]'); if (b && b.getAttribute('aria-expanded') === 'true') b.click(); return true; })()" >/dev/null
 $AB wait 200 >/dev/null
-$AB eval "document.querySelector('[data-testid=\"explain-change-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"explain-change-btn\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="explain-change-btn"]' >/dev/null
 $AB wait '[data-testid="explain-change-panel"]' >/dev/null
@@ -705,7 +705,7 @@ check_axe desk-changestack-desktop-dark
 $AB screenshot "$OUT_DIR/desk-changestack-desktop-dark.png"
 
 # R30-16: grounded Q&A ask drawer (desktop dark).
-$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="ask-open-btn"]' >/dev/null
 $AB wait '[data-testid="ask-drawer"]' >/dev/null
@@ -740,7 +740,7 @@ if [[ "$ASK_CIT_CLICK_OK" != '"true"' ]]; then
   exit 1
 fi
 # Reopen; a gibberish question is refused explicitly.
-$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="ask-open-btn"]' >/dev/null
 $AB wait '[data-testid="ask-drawer"]' >/dev/null
@@ -765,7 +765,7 @@ if [[ "$ASK_ESC_OK" != '"true"' ]]; then
   exit 1
 fi
 # Overflow + axe with the drawer open, desktop dark then light.
-$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="ask-open-btn"]' >/dev/null
 $AB wait '[data-testid="ask-drawer"]' >/dev/null
@@ -778,7 +778,7 @@ $AB press Escape >/dev/null 2>&1 || true
 $AB wait 300 >/dev/null
 ensure_theme light
 $AB wait 250 >/dev/null
-$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="ask-open-btn"]' >/dev/null
 $AB wait '[data-testid="ask-drawer"]' >/dev/null
@@ -904,7 +904,7 @@ $AB wait 250 >/dev/null
 # Close the sheet and restore the summary tab for the following steps.
 $AB press Escape >/dev/null 2>&1 || true
 $AB wait 250 >/dev/null
-$AB eval "(() => { const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (!t) return true; if (t.getAttribute('aria-pressed') !== 'true') { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (!t) return true; if (t.getAttribute('aria-pressed') !== 'true') { t.scrollIntoView({ block: 'center', behavior: 'instant' }); t.click(); } return true; })()" >/dev/null
 $AB wait 200 >/dev/null
 
 # Opening a finding scrolls smoothly; settle at the top so the click does not chase a moving button.
@@ -942,6 +942,107 @@ $AB screenshot "$OUT_DIR/publish-preview-desktop-dark.png"
 $AB press Escape >/dev/null
 $AB wait 180 >/dev/null
 
+# Supporting decision model: advisory-only UI on Setup and Review Desk.
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB open "${BASE_URL}/#/desk/snap_pr42_head?finding=f_pr42_extra" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait '[data-testid="finding-support"]' >/dev/null
+$AB wait 250 >/dev/null
+SUPPORT_WHY_OK="$($AB eval "(() => {
+  const why = document.querySelector('[data-testid=\"finding-why\"]');
+  const support = why?.querySelector('[data-testid=\"finding-support\"]');
+  const advisory = why?.querySelector('[data-testid=\"finding-support-advisory\"]');
+  const badge = why?.querySelector('[data-testid=\"finding-support-badge\"]');
+  const model = why?.querySelector('[data-testid=\"finding-support-model\"]');
+  return Boolean(
+    support &&
+    advisory &&
+    badge &&
+    model &&
+    (advisory.textContent || '').includes('Advisory only - does not suppress findings or change the verdict.') &&
+    (badge.textContent || '').trim() === 'Actionable' &&
+    (model.textContent || '').includes('typesafe/jev-1.14')
+  );
+})()")"
+echo "support_finding_why: $SUPPORT_WHY_OK"
+if [[ "$SUPPORT_WHY_OK" != "true" ]]; then
+  echo "FAIL: finding support advisory block missing inside finding-why" >&2
+  exit 1
+fi
+INLINE_SUPPORT_OK="$($AB eval "Boolean(document.querySelector('[data-testid=\"inline-finding-support-f_pr42_extra\"]'))")"
+echo "support_inline_pill: $INLINE_SUPPORT_OK"
+if [[ "$INLINE_SUPPORT_OK" != "true" ]]; then
+  echo "FAIL: inline advisory support pill missing on finding card" >&2
+  exit 1
+fi
+$AB eval "(() => { if (!document.querySelector('[data-testid=\"details-support\"]')) { document.querySelector('[data-testid=\"desk-details-toggle\"]')?.click(); } return true; })()" >/dev/null
+$AB wait '[data-testid="details-support"]' >/dev/null
+$AB wait 200 >/dev/null
+DETAILS_SUPPORT="$($AB eval "document.querySelector('[data-testid=\"details-support\"]')?.textContent?.trim() || ''")"
+echo "support_details_row: $DETAILS_SUPPORT"
+if [[ "$DETAILS_SUPPORT" != *"completed"* || "$DETAILS_SUPPORT" != *"1 checked"* || "$DETAILS_SUPPORT" != *"\$0.000420"* ]]; then
+  echo "FAIL: details support row missing status/counts/exact cost: $DETAILS_SUPPORT" >&2
+  exit 1
+fi
+check_no_overflow support-desk-desktop-light
+check_a11y support-desk-desktop-light
+check_axe support-desk-desktop-light
+$AB eval "(() => { const el = Array.from(document.querySelectorAll('[data-testid=\"finding-why\"]')).find((e) => e.getBoundingClientRect().width > 0); if (!el) return true; let p = el.parentElement; while (p) { const s = getComputedStyle(p); if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 4) { const r = el.getBoundingClientRect(), pr = p.getBoundingClientRect(); p.scrollTop += (r.top - pr.top) - Math.max(40, (p.clientHeight - r.height) / 2); } p = p.parentElement; } return true; })()" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/desk-finding-support-desktop-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow support-desk-desktop-dark
+check_axe support-desk-desktop-dark
+$AB eval "(() => { const el = Array.from(document.querySelectorAll('[data-testid=\"finding-why\"]')).find((e) => e.getBoundingClientRect().width > 0); if (!el) return true; let p = el.parentElement; while (p) { const s = getComputedStyle(p); if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 4) { const r = el.getBoundingClientRect(), pr = p.getBoundingClientRect(); p.scrollTop += (r.top - pr.top) - Math.max(40, (p.clientHeight - r.height) / 2); } p = p.parentElement; } return true; })()" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/desk-finding-support-desktop-dark.png"
+ensure_theme light
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB eval "document.querySelector('[data-testid=\"about-evidence\"]')?.click()" >/dev/null
+$AB wait '[data-testid="desk-sheet-evidence"] [data-testid="finding-support"]' >/dev/null
+$AB wait 200 >/dev/null
+check_no_overflow support-desk-mobile-light
+check_axe support-desk-mobile-light
+$AB eval "(() => { const el = Array.from(document.querySelectorAll('[data-testid=\"finding-why\"]')).find((e) => e.getBoundingClientRect().width > 0); if (!el) return true; let p = el.parentElement; while (p) { const s = getComputedStyle(p); if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 4) { const r = el.getBoundingClientRect(), pr = p.getBoundingClientRect(); p.scrollTop += (r.top - pr.top) - Math.max(40, (p.clientHeight - r.height) / 2); } p = p.parentElement; } return true; })()" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/desk-finding-support-mobile-light.png"
+$AB press Escape >/dev/null
+$AB wait 200 >/dev/null
+$AB open "${BASE_URL}/#/setup" >/dev/null
+$AB wait '[data-testid="setup-page"]' >/dev/null
+ensure_theme dark
+$AB wait 200 >/dev/null
+$AB open "${BASE_URL}/#/desk/snap_pr42_head?finding=f_pr42_extra" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB eval "document.querySelector('[data-testid=\"about-evidence\"]')?.click()" >/dev/null
+$AB wait '[data-testid="desk-sheet-evidence"] [data-testid="finding-support"]' >/dev/null
+$AB wait 200 >/dev/null
+check_no_overflow support-desk-mobile-dark
+check_axe support-desk-mobile-dark
+$AB eval "(() => { const el = Array.from(document.querySelectorAll('[data-testid=\"finding-why\"]')).find((e) => e.getBoundingClientRect().width > 0); if (!el) return true; let p = el.parentElement; while (p) { const s = getComputedStyle(p); if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 4) { const r = el.getBoundingClientRect(), pr = p.getBoundingClientRect(); p.scrollTop += (r.top - pr.top) - Math.max(40, (p.clientHeight - r.height) / 2); } p = p.parentElement; } return true; })()" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/desk-finding-support-mobile-dark.png"
+$AB press Escape >/dev/null
+$AB wait 200 >/dev/null
+$AB open "${BASE_URL}/#/setup" >/dev/null
+$AB wait '[data-testid="setup-page"]' >/dev/null
+ensure_theme light
+$AB wait 200 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB open "${BASE_URL}/#/desk/snap_pr42_head" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait 250 >/dev/null
+echo "support_desk_advisory_ui: OK"
+
+
 # Rerun check
 $AB click '[data-testid="rerun-btn"]' >/dev/null
 $AB wait 300 >/dev/null
@@ -978,7 +1079,7 @@ $AB wait 120 >/dev/null
 check_no_overflow workbench-desktop-dark
 $AB screenshot --full "$OUT_DIR/workbench-desktop-dark.png"
 
-$AB eval "document.querySelector('[data-testid=\"preset-infra\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"preset-infra\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="preset-infra"]' >/dev/null
 $AB wait '[data-testid="workbench-results"]' >/dev/null
@@ -1648,22 +1749,55 @@ $AB screenshot --full "$OUT_DIR/pilot-desktop-light.png"
 $AB click '[data-testid="nav-setup"]' >/dev/null
 $AB wait '[data-testid="setup-page"]' >/dev/null
 $AB wait 250 >/dev/null
-SETUP_BAD_PH="$($AB eval "(() => { const txt = (document.body.innerHTML || '').toLowerCase(); return txt.includes('openrouter') || txt.includes('claude-sonnet'); })()")"
+SETUP_BAD_PH="$($AB eval "(() => { const txt = (document.body.innerHTML || '').toLowerCase(); return txt.includes('claude-sonnet') || txt.includes('claude-3'); })()")"
 echo "setup_proprietary_placeholders: $SETUP_BAD_PH"
 if [[ "$SETUP_BAD_PH" != "false" ]]; then
   echo "FAIL: setup page still references proprietary provider placeholder" >&2
   exit 1
 fi
+$AB wait '[data-testid="setup-support-panel"]' >/dev/null
+SUPPORT_ZDR_DEFAULT="$($AB eval "document.querySelector('[data-testid=\"setup-support-zdr\"]')?.checked === true")"
+if [[ "$SUPPORT_ZDR_DEFAULT" != "true" ]]; then
+  echo "FAIL: support strict ZDR checkbox must default checked" >&2
+  exit 1
+fi
+$AB click '[data-testid="setup-provider-preset-ollama"]' >/dev/null
+PROVIDER_FILL_OK="$($AB eval "(() => { const url = document.querySelector('[data-testid=\"setup-provider-url\"]'); const model = document.querySelector('[data-testid=\"setup-provider-model\"]'); return Boolean(url && model && url.value === 'http://127.0.0.1:11434/v1/chat/completions' && model.value === 'qwen2.5-coder:32b'); })()")"
+echo "setup_provider_preset_fill: $PROVIDER_FILL_OK"
+if [[ "$PROVIDER_FILL_OK" != "true" ]]; then
+  echo "FAIL: Ollama provider quick-fill did not populate URL/model" >&2
+  exit 1
+fi
+$AB click '[data-testid="setup-support-preset-jev"]' >/dev/null
+SUPPORT_FILL_OK="$($AB eval "(() => { const url = document.querySelector('[data-testid=\"setup-support-url\"]'); const model = document.querySelector('[data-testid=\"setup-support-model\"]'); const panel = document.querySelector('[data-testid=\"setup-support-panel\"]'); return Boolean(url && model && panel && url.value === 'https://openrouter.ai/api/v1/decisions' && model.value === 'typesafe/jev-1.14' && (panel.textContent || '').includes('Advisory only')); })()")"
+echo "setup_support_quick_fill: $SUPPORT_FILL_OK"
+if [[ "$SUPPORT_FILL_OK" != "true" ]]; then
+  echo "FAIL: support model quick-fill did not populate URL/model or advisory note" >&2
+  exit 1
+fi
+if [[ -f "$DIFFOTTER_CONFIG" ]]; then
+  echo "FAIL: setup quick-fill unexpectedly saved the config file" >&2
+  exit 1
+fi
+echo "setup_support_quick_fill_not_saved: OK"
 check_no_overflow setup-desktop-light
 check_a11y setup
 $AB screenshot --full "$OUT_DIR/setup-desktop-light.png"
+$AB eval "document.querySelector('[data-testid=\"setup-support-panel\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/setup-support-desktop-light.png"
+$AB eval "window.scrollTo(0, 0)" >/dev/null
 $AB click '[data-testid="setup-verify"]' >/dev/null
 $AB wait '[data-testid="setup-result"]' >/dev/null
 echo "setup_verify: OK"
 ensure_theme dark
 $AB wait 250 >/dev/null
 check_no_overflow setup-desktop-dark
+check_axe setup-support-desktop-dark
 $AB screenshot --full "$OUT_DIR/setup-desktop-dark.png"
+$AB eval "document.querySelector('[data-testid=\"setup-support-panel\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/setup-support-desktop-dark.png"
 ensure_theme light
 
 # Empty Inbox Light
@@ -1703,7 +1837,7 @@ $AB screenshot --full "$OUT_DIR/inbox-mobile-dark.png"
 
 ensure_theme light
 $AB wait '[data-testid="revision-row-snap_pr42_head"]' >/dev/null
-$AB eval "document.querySelector('[data-testid=\"revision-row-snap_pr42_head\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"revision-row-snap_pr42_head\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
 $AB wait 200 >/dev/null
 $AB click '[data-testid="revision-row-snap_pr42_head"]' >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
@@ -1772,12 +1906,21 @@ $AB screenshot --full "$OUT_DIR/workbench-mobile-light.png"
 $AB open "${BASE_URL}/#/setup" >/dev/null
 $AB wait '[data-testid="setup-page"]' >/dev/null
 $AB wait 300 >/dev/null
+$AB wait '[data-testid="setup-support-panel"]' >/dev/null
+$AB click '[data-testid="setup-support-preset-jev"]' >/dev/null
 check_no_overflow setup-mobile-light
+check_axe setup-support-mobile-light
 $AB screenshot --full "$OUT_DIR/setup-mobile-light.png"
+$AB eval "document.querySelector('[data-testid=\"setup-support-panel\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/setup-support-mobile-light.png"
 ensure_theme dark
 $AB wait 250 >/dev/null
 check_no_overflow setup-mobile-dark
 $AB screenshot --full "$OUT_DIR/setup-mobile-dark.png"
+$AB eval "document.querySelector('[data-testid=\"setup-support-panel\"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB screenshot "$OUT_DIR/setup-support-mobile-dark.png"
 ensure_theme light
 
 # --- R40-01..R40-07: post-v2.0.0 and R40 demo surface lock-in ---

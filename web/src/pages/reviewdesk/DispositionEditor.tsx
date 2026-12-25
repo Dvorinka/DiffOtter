@@ -3,7 +3,52 @@ import type { Finding, FindingAudit } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { SelectField, Textarea } from "@/components/ui/primitives";
 import { getRemediationGuidance } from "@/lib/remediation";
+import { cn } from "@/lib/utils";
 import type { FindingDisposition } from "./helpers";
+
+type FindingSupportView = NonNullable<Finding["support"]>;
+
+function supportAssessmentLabel(support: FindingSupportView): string {
+  if (support.status === "verified") {
+    switch (support.assessment) {
+      case "actionable":
+        return "Actionable";
+      case "likely_false_positive":
+        return "Likely false positive";
+      case "needs_context":
+        return "Needs context";
+      default:
+        return "Verified";
+    }
+  }
+  switch (support.status) {
+    case "abstained":
+      return "Abstained";
+    case "skipped":
+      return "Skipped";
+    case "unavailable":
+      return "Unavailable";
+    default:
+      return support.status;
+  }
+}
+
+function supportBadgeTone(support: FindingSupportView): string {
+  if (support.status === "verified") {
+    switch (support.assessment) {
+      case "actionable":
+        return "border-seg-done/40 bg-seg-done/10 text-seg-done";
+      case "needs_context":
+        return "border-amber-brand/40 bg-amber-brand/10 text-amber-brand";
+      default:
+        return "border-line bg-surface text-ink";
+    }
+  }
+  if (support.status === "unavailable") {
+    return "border-danger/40 bg-danger/10 text-danger";
+  }
+  return "border-line bg-surface-inset text-ink-muted";
+}
 
 export interface DispositionEditorProps {
   selectedFinding: Finding;
@@ -74,6 +119,39 @@ export function DispositionEditor({
           <p className="mt-1.5 text-[12px] text-ink-muted">
             {selectedFinding.suggestions.length} suggested diff{selectedFinding.suggestions.length === 1 ? "" : "s"} available above; copy and apply manually.
           </p>
+        ) : null}
+        {selectedFinding.support ? (
+          <div className="mt-2 border-t border-line pt-2" data-testid="finding-support">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={cn(
+                  "rounded border px-1.5 py-0.5 text-[11px] font-semibold",
+                  supportBadgeTone(selectedFinding.support),
+                )}
+                data-testid="finding-support-badge"
+              >
+                {supportAssessmentLabel(selectedFinding.support)}
+              </span>
+              {selectedFinding.support.confidence !== undefined && selectedFinding.support.confidence > 0 ? (
+                <span className="text-[11.5px] tabular-nums text-ink-muted" data-testid="finding-support-confidence">
+                  {Math.round(selectedFinding.support.confidence * 100)}% confidence
+                </span>
+              ) : null}
+              {selectedFinding.support.model ? (
+                <span className="font-mono text-[11px] text-ink-subtle" data-testid="finding-support-model">
+                  {selectedFinding.support.model}
+                </span>
+              ) : null}
+              {selectedFinding.support.status !== "verified" && selectedFinding.support.reason ? (
+                <span className="text-[11.5px] text-ink-muted">
+                  reason <span className="font-mono" data-testid="finding-support-reason">{selectedFinding.support.reason}</span>
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-1 text-[11.5px] leading-snug text-ink-subtle" data-testid="finding-support-advisory">
+              Advisory only - does not suppress findings or change the verdict.
+            </p>
+          </div>
         ) : null}
       </section>
       <SelectField

@@ -24,6 +24,31 @@ interface InlineFindingCardProps {
   onQuickDisposition?: (findingId: string, disposition: TriageDisposition) => Promise<void>;
 }
 
+function supportPillLabel(support: NonNullable<Finding["support"]>): string {
+  let label: string = support.status;
+  if (support.status === "verified") {
+    label =
+      support.assessment === "likely_false_positive"
+        ? "Likely false positive"
+        : support.assessment === "needs_context"
+          ? "Needs context"
+          : support.assessment === "actionable"
+            ? "Actionable"
+            : "Verified";
+  } else if (support.status === "abstained") {
+    label = "Abstained";
+  } else if (support.status === "skipped") {
+    label = "Skipped";
+  } else if (support.status === "unavailable") {
+    label = "Unavailable";
+  }
+  const pct =
+    support.confidence !== undefined && support.confidence > 0
+      ? ` ${Math.round(support.confidence * 100)}%`
+      : "";
+  return `Support: ${label}${pct} (advisory)`;
+}
+
 function InlineFindingCard({
   file,
   finding: f,
@@ -70,6 +95,14 @@ function InlineFindingCard({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3.5 pt-3">
         <SeverityBadge severity={f.severity} />
         {!readOnly ? <DispositionBadge disposition={f.disposition} /> : null}
+        {f.support ? (
+          <span
+            data-testid={`inline-finding-support-${f.id}`}
+            className="rounded border border-line bg-surface-inset px-1.5 py-0.5 text-[10.5px] font-medium text-ink-muted"
+          >
+            {supportPillLabel(f.support)}
+          </span>
+        ) : null}
         <span className="ml-auto text-xs tabular-nums text-ink-subtle">
           {f.category}, {side} line {ev?.startLine}
           {ev && ev.endLine > ev.startLine ? ` to ${ev.endLine}` : ""}

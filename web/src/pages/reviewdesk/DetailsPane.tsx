@@ -68,6 +68,18 @@ export function DetailsPane({
           <dt className="text-ink-subtle">Cost</dt>
           <dd className="text-ink">{activeRun?.usage?.costKnown ? "Known" : "Not known"}</dd>
         </div>
+        {activeRun?.support ? (
+          <div>
+            <dt className="text-ink-subtle">Support</dt>
+            <dd className="text-ink" data-testid="details-support">
+              {activeRun.support.status}, {activeRun.support.checkedCount} checked (
+              {activeRun.support.verifiedCount} verified, {activeRun.support.abstainedCount} abstained) - cost{" "}
+              {activeRun.support.costKnown
+                ? `$${(activeRun.support.costUsd ?? 0).toFixed(6)}`
+                : "Not known"}
+            </dd>
+          </div>
+        ) : null}
       </dl>
       <div className="flex flex-wrap items-center gap-1.5">
         {activeRun ? (
