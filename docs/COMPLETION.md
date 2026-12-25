@@ -461,8 +461,8 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 
 **Work.**
 1. Commit the R40 work in logical groups, push a feature branch and open a PR; do not discard files that were not understood.
-2. Prove each deleted file is a replaced hashed bundle (unreferenced by `index.html` and represented by a new asset) or real dead code.
-3. Check migration `0029_delivery_claim_indexes.sql` on a populated database, measure whether index creation blocks writes, and report the result honestly.
+2. Prove each deleted file is a replaced hashed bundle (unreferenced by [index.html](../internal/webui/dist/index.html) and represented by a new asset) or real dead code.
+3. Check migration [0029](../internal/store/migrations/0029_delivery_claim_indexes.sql) on a populated database, measure whether index creation blocks writes, and report the result honestly.
 4. Confirm the `.gitleaks.toml` change allowlists only exact synthetic fixture values in the fixture paths, and run `gitleaks` on the tree.
 5. Compare `feat/mira-native-local-command` (`dd70730`) read-only with merged PR #7 and report anything still missing.
 
@@ -519,7 +519,7 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 1. Review the existing shortcuts and finding details; add a direct keyboard path to open the selected finding's why/evidence and keep focus/escape behavior correct.
 2. Make the order of work explicit in the desk header/panes and verify desktop and phone layouts.
 
-**Closes:** keyboard and screen-reader QA assertions in `qa_browser.sh`, visual inspection at 1440/390 light/dark, no axe serious/critical findings.
+**Closes:** keyboard and screen-reader QA assertions in [qa_browser.sh](../web/scripts/qa_browser.sh), visual inspection at 1440/390 light/dark, no axe serious/critical findings.
 
 ### R41-07 "What changed since I last looked" between pushes
 
