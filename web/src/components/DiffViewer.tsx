@@ -182,10 +182,13 @@ export function DiffViewer({
   );
   const isLargeCollapsed = totalHunkLines > LARGE_FILE_LINE_THRESHOLD && !expandedLargeFiles.has(file.path);
 
-  const visibleHunkIndices = useMemo(() => {
+  // Large files render a bounded preview: at most LARGE_FILE_PREVIEW_LINES
+  // lines across visible hunks, plus headers/footers for hunks with evidence
+  // so the full file is one explicit Show all action away.
+  const previewHunkLimits = useMemo(() => {
     if (!isLargeCollapsed) return null;
-    const keep = new Set<number>();
-    let shownLines = 0;
+    const limits = new Map<number, number>();
+    let remaining = LARGE_FILE_PREVIEW_LINES;
     file.hunks.forEach((h, idx) => {
       const hasAttachment =
         findings.some((f) => {
@@ -193,12 +196,14 @@ export function DiffViewer({
           return ev && ev.path === file.path && h.lines.some((l) => (ev.side === "old" ? l.oldLine : l.newLine) === ev.endLine);
         }) ||
         notes.some((n) => n.path === file.path && h.lines.some((l) => (n.side === "old" ? l.oldLine : l.newLine) === n.endLine));
-      if (hasAttachment || shownLines < LARGE_FILE_PREVIEW_LINES) {
-        keep.add(idx);
-        shownLines += h.lines.length;
+      if (!hasAttachment && remaining <= 0) return;
+      const limit = Math.max(0, Math.min(h.lines.length, remaining));
+      if (limit > 0 || hasAttachment) {
+        limits.set(idx, limit);
+        remaining -= limit;
       }
     });
-    return keep;
+    return limits;
   }, [file.hunks, file.path, findings, isLargeCollapsed, notes]);
 
   // Memoize hunk pairing and intraline diffs so typing/hovering never recomputes LCS.
@@ -445,7 +450,7 @@ export function DiffViewer({
               data-testid="large-file-guard"
             >
               <span>
-                Large diff ({plural(totalHunkLines, "line")}). Showing hunks with findings or notes plus the opening lines to keep scrolling responsive.
+                Large diff ({plural(totalHunkLines, "line")}). Showing the first {LARGE_FILE_PREVIEW_LINES} lines plus headers for hunks with findings or notes to keep opening and scrolling responsive.
               </span>
               <Button
                 type="button"
@@ -465,7 +470,7 @@ export function DiffViewer({
             </div>
           ) : null}
           {file.hunks.map((hunk, hunkIdx) => {
-            if (visibleHunkIndices && !visibleHunkIndices.has(hunkIdx)) return null;
+            if (previewHunkLimits && !previewHunkLimits.has(hunkIdx)) return null;
             const collapsed = collapsedHunks.has(hunkIdx);
             const unifiedSpans = mode === "unified" && !collapsed ? (unifiedSpansByHunk[hunkIdx] ?? null) : null;
             const stats = hunkStats[hunkIdx] ?? { adds: 0, dels: 0 };
@@ -499,6 +504,17 @@ export function DiffViewer({
                 onSetComposingAt={setComposingAt}
                 onToggleHunk={toggleHunk}
                 renderAttachments={renderInlineAttachments}
+                lineLimit={previewHunkLimits ? (previewHunkLimits.get(hunkIdx) ?? 0) : undefined}
+                onShowAllLines={
+                  isLargeCollapsed
+                    ? () =>
+                        setExpandedLargeFiles((prev) => {
+                          const next = new Set(prev);
+                          next.add(file.path);
+                          return next;
+                        })
+                    : undefined
+                }
               />
             );
           })}

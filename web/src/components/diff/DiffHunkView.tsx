@@ -36,6 +36,9 @@ export interface DiffHunkViewProps {
   onSetComposingAt: (at: { side: DiffSide; line: number }) => void;
   onToggleHunk: (idx: number) => void;
   renderAttachments: (side: DiffSide, lineNo: number) => React.ReactNode;
+  /** Maximum rendered lines/rows for a large-file preview; unset renders all. */
+  lineLimit?: number;
+  onShowAllLines?: () => void;
 }
 
 interface UnifiedRowsProps {
@@ -53,6 +56,7 @@ interface UnifiedRowsProps {
   onCopySnippet: (key: string, text: string) => void;
   onSetComposingAt: (at: { side: DiffSide; line: number }) => void;
   renderAttachments: (side: DiffSide, lineNo: number) => React.ReactNode;
+  lineLimit?: number;
 }
 
 function UnifiedRows({
@@ -70,12 +74,13 @@ function UnifiedRows({
   onCopySnippet,
   onSetComposingAt,
   renderAttachments,
+  lineLimit,
 }: UnifiedRowsProps): React.ReactElement {
   const Gutter = canTapNote ? "button" : "span";
 
   return (
     <>
-      {hunk.lines.map((line, li) => {
+      {(lineLimit === undefined ? hunk.lines : hunk.lines.slice(0, Math.max(0, lineLimit))).map((line, li) => {
         const hl = isLineHighlighted(filePath, line, highlightedAnchor);
         const matchesFind = Boolean(lowerQuery && line.text.toLowerCase().includes(lowerQuery));
         const rowSide: DiffSide = line.kind === "delete" ? "old" : "new";
@@ -194,6 +199,7 @@ interface SplitRowsProps {
   readOnly: boolean;
   onSetComposingAt: (at: { side: DiffSide; line: number }) => void;
   renderAttachments: (side: DiffSide, lineNo: number) => React.ReactNode;
+  lineLimit?: number;
 }
 
 function SplitRows({
@@ -207,10 +213,11 @@ function SplitRows({
   readOnly,
   onSetComposingAt,
   renderAttachments,
+  lineLimit,
 }: SplitRowsProps): React.ReactElement {
   return (
     <>
-      {splitRows.map((pair, pi) => {
+      {(lineLimit === undefined ? splitRows : splitRows.slice(0, Math.max(0, lineLimit))).map((pair, pi) => {
         const leftHl = pair.left ? isLineHighlighted(filePath, pair.left, highlightedAnchor) : false;
         const rightHl = pair.right ? isLineHighlighted(filePath, pair.right, highlightedAnchor) : false;
         const leftMatch = Boolean(lowerQuery && pair.left && pair.left.text.toLowerCase().includes(lowerQuery));
@@ -346,7 +353,11 @@ export function DiffHunkView({
   onSetComposingAt,
   onToggleHunk,
   renderAttachments,
+  lineLimit,
+  onShowAllLines,
 }: DiffHunkViewProps): React.ReactElement {
+  const truncated = !collapsed && lineLimit !== undefined && lineLimit < (mode === "unified" ? hunk.lines.length : splitRows.length);
+  const hiddenCount = mode === "unified" ? hunk.lines.length - (lineLimit ?? hunk.lines.length) : splitRows.length - (lineLimit ?? splitRows.length);
   return (
     <div className="w-full max-w-full">
       <button
@@ -385,6 +396,7 @@ export function DiffHunkView({
             onCopySnippet={onCopySnippet}
             onSetComposingAt={onSetComposingAt}
             renderAttachments={renderAttachments}
+            lineLimit={lineLimit}
           />
         </div>
       ) : (
@@ -400,9 +412,30 @@ export function DiffHunkView({
             readOnly={readOnly}
             onSetComposingAt={onSetComposingAt}
             renderAttachments={renderAttachments}
+            lineLimit={lineLimit}
           />
         </div>
       )}
+      {truncated ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-inset px-3 py-2 text-[13px] text-ink-muted"
+          data-testid={`hunk-hidden-${hunkIdx}`}
+        >
+          <span>
+            {plural(Math.max(0, hiddenCount), "line")} hidden in this large-file preview.
+          </span>
+          {onShowAllLines ? (
+            <button
+              type="button"
+              data-testid="large-hunk-show-all"
+              onClick={onShowAllLines}
+              className="cursor-pointer rounded-md border border-line px-2 py-1 text-xs font-medium text-ink hover:bg-surface-hover"
+            >
+              Show all lines
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
