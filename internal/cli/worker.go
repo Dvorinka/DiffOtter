@@ -21,6 +21,8 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/gitlab"
 	"github.com/Dvorinka/DiffOtter/internal/mira"
+	"github.com/Dvorinka/DiffOtter/internal/outbox"
+	"github.com/Dvorinka/DiffOtter/internal/parcelot"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/store"
@@ -118,6 +120,28 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
+	// Opt-in tool bridges: the Parcelot scan import and the signed outbound
+	// webhook outbox. Unset configuration means zero network calls and zero
+	// behavior change; invalid configuration fails explicitly at startup.
+	parcelotCfg := parcelot.Config{
+		URL:     cfg.OperatorConfig.ParcelotURL,
+		Token:   cfg.OperatorConfig.ParcelotToken,
+		Project: cfg.OperatorConfig.ParcelotProject,
+		File:    cfg.OperatorConfig.ParcelotFile,
+	}
+	var parcelotPtr *parcelot.Config
+	if parcelotCfg.Enabled() {
+		if err := parcelotCfg.Validate(); err != nil {
+			printf(stderr, "diffotter: invalid parcelot configuration: %v\n", err)
+			return 2
+		}
+		parcelotPtr = &parcelotCfg
+	}
+	outboxDests, outboxErr := outbox.LoadDestinations(cfg.OperatorConfig)
+	if outboxErr != nil {
+		printf(stderr, "diffotter: invalid outbox configuration: %v\n", outboxErr)
+		return 2
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var sarifInput []byte
@@ -210,6 +234,8 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			policy:                 workerPolicy,
 			policySource:           policySource,
 			sarifInput:             sarifInput,
+			parcelotConfig:         parcelotPtr,
+			outboxDests:            outboxDests,
 			publishGloballyEnabled: cfg.PublishEnabled,
 			autoPublishMode:        cfg.AutoPublishMode,
 		}
@@ -284,6 +310,17 @@ func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgre
 		processDeliveries(procCtx, worker, []*forge.Delivery{delivery}, []*store.Delivery{d}, stdout, stderr, &counts)
 		cancel()
 		total++
+	}
+	if len(worker.outboxDests) > 0 {
+		if outboxStore, ok := worker.store.(store.OutboxStore); ok {
+			drainResult, drainErr := outbox.Drain(ctx, outboxStore, worker.outboxDests, outbox.DrainOptions{})
+			if drainErr != nil {
+				printf(stderr, "diffotter: outbox drain: %v\n", drainErr)
+			} else if drainResult.Claimed > 0 {
+				printf(stdout, "outbox: claimed=%d delivered=%d retried=%d dead=%d failed=%d\n",
+					drainResult.Claimed, drainResult.Delivered, drainResult.Retried, drainResult.Dead, drainResult.Failed)
+			}
+		}
 	}
 	write(stdout, counts.summary(total))
 	return total, counts.failed, nil

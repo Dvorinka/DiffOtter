@@ -487,7 +487,7 @@ func TestMigrationsEmptySchemaAndUpgrade(t *testing.T) {
 		}
 		tables = append(tables, name)
 	}
-	want := "audit_events,command_replies,deliveries,file_reviews,finding_audits,findings,installations,learned_rules,memberships,premerge_check_ignores,principals,publish_intents,repositories,review_notes,runs,scim_group_members,scim_groups,snapshots,workspaces"
+	want := "audit_events,command_replies,deliveries,file_reviews,finding_audits,findings,installations,learned_rules,memberships,premerge_check_ignores,principals,publish_intents,repositories,review_notes,runs,scim_group_members,scim_groups,snapshots,webhook_outbox,workspaces"
 	if got := strings.Join(tables, ","); got != want {
 		t.Fatalf("tables = %s, want %s", got, want)
 	}

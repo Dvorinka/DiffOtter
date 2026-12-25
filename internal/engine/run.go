@@ -107,6 +107,11 @@ type Options struct {
 	// SARIFInput is optional untrusted external SARIF 2.1.0 data to parse and
 	// anchor to visible diff lines. DiffOtter never executes tools named in it.
 	SARIFInput []byte
+	// SARIFInputs is the additive multi-source form of SARIFInput (for
+	// example a configured Parcelot bridge combined with --sarif-in). Each
+	// document is ingested in order under the same deterministic merge rule;
+	// all of them contribute to RunID derivation.
+	SARIFInputs [][]byte
 	// PRTitle, PRBody and LinkedIssueCount optionally attach bounded pull
 	// request metadata for deterministic merge-risk and pre-merge check
 	// evaluation. HasPRMetadata distinguishes a fetched pull request from a
@@ -238,8 +243,17 @@ func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) revie
 	policyRevision := PolicyRevisionFor(opts.Policy)
 	policySource := effectivePolicySource(opts.Policy, opts.PolicySource)
 	runID := strings.TrimSpace(opts.RunID)
+	sarifInputs := make([][]byte, 0, 1+len(opts.SARIFInputs))
+	if len(opts.SARIFInput) > 0 {
+		sarifInputs = append(sarifInputs, opts.SARIFInput)
+	}
+	for _, input := range opts.SARIFInputs {
+		if len(input) > 0 {
+			sarifInputs = append(sarifInputs, input)
+		}
+	}
 	if runID == "" {
-		runID = deriveRunID(snap, providerID, policyRevision, budgets, opts.SARIFInput)
+		runID = deriveRunID(snap, providerID, policyRevision, budgets, sarifInputs)
 	}
 
 	r := review.Result{
@@ -335,8 +349,8 @@ func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) revie
 			}
 		}
 	}
-	if len(opts.SARIFInput) > 0 {
-		ingested, ingestErr := sarifingest.Ingest(opts.SARIFInput, snap, parsed)
+	for _, sarifInput := range sarifInputs {
+		ingested, ingestErr := sarifingest.Ingest(sarifInput, snap, parsed)
 		if ingestErr != nil {
 			return failedResult(r, fmt.Sprintf("external SARIF ingestion failed: %v", ingestErr))
 		}
@@ -465,7 +479,7 @@ func appendReason(reasons []string, reason string) []string {
 	return append(reasons, reason)
 }
 
-func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInput []byte) string {
+func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInputs [][]byte) string {
 	h := sha256.New()
 	ref := snap.Ref()
 	parts := []string{
@@ -474,7 +488,10 @@ func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, bud
 		ref.Source, string(ref.Mode), ref.Base, ref.Head,
 		fmt.Sprintf("%t", ref.Unborn), ref.PatchDigest,
 	}
-	if len(sarifInput) > 0 {
+	for _, sarifInput := range sarifInputs {
+		if len(sarifInput) == 0 {
+			continue
+		}
 		sum := sha256.Sum256(sarifInput)
 		parts = append(parts, "sarif:"+hex.EncodeToString(sum[:]))
 	}

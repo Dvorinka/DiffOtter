@@ -181,6 +181,9 @@ func clearEgressEnv(t *testing.T) {
 		"DIFFOTTER_GITLAB_TOKEN", "DIFFOTTER_GITLAB_API_URL",
 		"DIFFOTTER_FORGEJO_TOKEN", "DIFFOTTER_FORGEJO_API_URL",
 		"DIFFOTTER_BITBUCKET_TOKEN", "DIFFOTTER_BITBUCKET_API_URL",
+		"DIFFOTTER_AZUREDEVOPS_TOKEN", "DIFFOTTER_AZUREDEVOPS_API_URL", "DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET",
+		"DIFFOTTER_PARCELOT_URL", "DIFFOTTER_PARCELOT_TOKEN", "DIFFOTTER_PARCELOT_PROJECT", "DIFFOTTER_PARCELOT_FILE",
+		"DIFFOTTER_OUTBOX_DESTINATIONS",
 		"DIFFOTTER_OIDC_ISSUER", "DIFFOTTER_OIDC_CLIENT_ID", "DIFFOTTER_OIDC_CLIENT_SECRET",
 		"DIFFOTTER_PUBLISH_ENABLED", "DIFFOTTER_AUTO_PUBLISH_MODE",
 		"DIFFOTTER_DSN", "DIFFOTTER_API_URL",
@@ -242,6 +245,9 @@ func TestDoctorOfflineFailsOnConfiguredEgress(t *testing.T) {
 		{"forgejo api override", [2]string{"DIFFOTTER_FORGEJO_API_URL", "https://forgejo.example.com"}, "Forgejo API base URL override configured"},
 		{"bitbucket token", [2]string{"DIFFOTTER_BITBUCKET_TOKEN", "bb-secret"}, "Bitbucket token set"},
 		{"azuredevops token", [2]string{"DIFFOTTER_AZUREDEVOPS_TOKEN", "az-secret"}, "Azure DevOps token set"},
+		{"parcelot url", [2]string{"DIFFOTTER_PARCELOT_URL", "https://parcelot.example.com"}, "parcelot API URL configured"},
+		{"parcelot token", [2]string{"DIFFOTTER_PARCELOT_TOKEN", "parcelot-secret"}, "parcelot token set"},
+		{"outbox destinations", [2]string{"DIFFOTTER_OUTBOX_DESTINATIONS", `[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"outbox-secret-value"}]`}, "outbox webhook destinations configured"},
 		{"oidc issuer", [2]string{"DIFFOTTER_OIDC_ISSUER", "https://idp.example.com"}, "OIDC issuer or client configured"},
 		{"publishing", [2]string{"DIFFOTTER_PUBLISH_ENABLED", "true"}, "publishing enabled"},
 		{"auto publish", [2]string{"DIFFOTTER_AUTO_PUBLISH_MODE", "advisory_check"}, "worker auto-publish enabled"},
@@ -270,6 +276,25 @@ func TestDoctorOfflineFailsOnConfiguredEgress(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDoctorOfflineOutboxSecretNeverLeaks(t *testing.T) {
+	clearEgressEnv(t)
+	t.Setenv("DIFFOTTER_OUTBOX_DESTINATIONS", `[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"outbox-secret-value"}]`)
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "clean\n")
+	commitAll(t, repo, "initial")
+
+	code, out, errOut := runCLI(t, repo, "doctor", "--offline")
+	if code != 1 {
+		t.Fatalf("doctor --offline: code=%d stderr=%q", code, errOut)
+	}
+	if strings.Contains(out, "outbox-secret-value") || strings.Contains(errOut, "outbox-secret-value") {
+		t.Fatalf("doctor --offline leaked the outbox secret:\n%s\n%s", out, errOut)
+	}
+	if !strings.Contains(out, "outbox webhook destinations configured") {
+		t.Fatalf("missing egress finding:\n%s", out)
 	}
 }
 

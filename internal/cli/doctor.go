@@ -32,8 +32,9 @@ func printDoctorUsage(w io.Writer) {
 		"configured provider host without sending any request or credentials.",
 		"--offline audits the effective configuration and fails when any outbound",
 		"egress is configured (provider endpoint or key, fallback chain, forge",
-		"tokens or API URL overrides, OIDC issuer, publishing, or a non-loopback",
-		"database or API base URL). --online and --offline are mutually exclusive.",
+		"tokens or API URL overrides, OIDC issuer, publishing, the Parcelot bridge",
+		"or outbox webhook destinations, or a non-loopback database or API base",
+		"URL). --online and --offline are mutually exclusive.",
 		"--dsn checks Postgres connectivity, migration readiness, and delivery queue depth.",
 		"Exit codes: 0 no failed checks, 1 one or more checks failed, 2 invalid input.",
 	)
@@ -330,6 +331,9 @@ func doctorEgressFindings(cfg configstore.Config, dsnOverride string) []string {
 	add(cfg.BitbucketAPIBaseURL != "", "Bitbucket API base URL override configured")
 	add(cfg.AzureDevOpsToken != "", "Azure DevOps token set")
 	add(cfg.AzureDevOpsAPIBaseURL != "", "Azure DevOps API base URL override configured")
+	add(cfg.ParcelotURL != "", "parcelot API URL configured")
+	add(cfg.ParcelotToken != "", "parcelot token set")
+	add(len(cfg.OutboxDestinations) > 0 || strings.TrimSpace(os.Getenv("DIFFOTTER_OUTBOX_DESTINATIONS")) != "" || cfg.OutboxDestinationsErr != "", "outbox webhook destinations configured")
 	add(cfg.OIDCIssuer != "" || cfg.OIDCClientID != "", "OIDC issuer or client configured")
 	add(cfg.PublishEnabled, "publishing enabled")
 	add(cfg.AutoPublishMode != "" && cfg.AutoPublishMode != "off", "worker auto-publish enabled")

@@ -574,3 +574,141 @@ func TestAzureDevOpsConfigFieldsValidationAndSecrets(t *testing.T) {
 		t.Fatalf("ResolveEnv Azure DevOps fields = %+v", resolved)
 	}
 }
+
+func TestParcelotConfigFieldsValidationAndSecrets(t *testing.T) {
+	for _, valid := range []Config{
+		{ParcelotURL: "https://parcelot.example.com", ParcelotProject: "demo"},
+		{ParcelotURL: "http://127.0.0.1:8080", ParcelotProject: "demo"},
+		{ParcelotFile: "/tmp/export.json"},
+		{},
+	} {
+		if err := Validate(valid); err != nil {
+			t.Fatalf("Validate(%+v) unexpected error: %v", valid, err)
+		}
+	}
+	for _, invalid := range []Config{
+		{ParcelotURL: "http://parcelot.example.com", ParcelotProject: "demo"},
+		{ParcelotURL: "https://user:pass@parcelot.example.com", ParcelotProject: "demo"},
+		{ParcelotURL: "https://169.254.169.254", ParcelotProject: "demo"},
+		{ParcelotURL: "https://parcelot.example.com"},
+		{ParcelotURL: "https://parcelot.example.com", ParcelotProject: "demo", ParcelotFile: "/tmp/x.json"},
+	} {
+		if err := Validate(invalid); err == nil {
+			t.Fatalf("Validate(%+v) unexpectedly succeeded", invalid)
+		}
+	}
+	cfg := Config{ParcelotURL: "https://parcelot.example.com", ParcelotProject: "demo", ParcelotToken: "p-token"}
+	red := Redacted(cfg)
+	if red.ParcelotToken != RedactedPlaceholder || red.ParcelotURL != cfg.ParcelotURL {
+		t.Fatalf("Redacted parcelot fields = %+v", red)
+	}
+	status := StatusOf(cfg)
+	if !status.ParcelotTokenSet {
+		t.Fatalf("StatusOf parcelot flags = %+v", status)
+	}
+	merged := MergeUpdate(cfg, Config{ParcelotToken: RedactedPlaceholder}, ClearSecrets{})
+	if merged.ParcelotToken != "p-token" {
+		t.Fatalf("MergeUpdate wiped parcelot token: %+v", merged)
+	}
+	cleared := MergeUpdate(cfg, Config{}, ClearSecrets{ParcelotToken: true})
+	if cleared.ParcelotToken != "" {
+		t.Fatalf("ClearSecrets did not clear parcelot token: %+v", cleared)
+	}
+	t.Setenv("DIFFOTTER_PARCELOT_URL", "https://env-parcelot.example.com")
+	t.Setenv("DIFFOTTER_PARCELOT_TOKEN", "env-token")
+	t.Setenv("DIFFOTTER_PARCELOT_PROJECT", "env-project")
+	t.Setenv("DIFFOTTER_PARCELOT_FILE", "")
+	resolved := ResolveEnv(Config{ParcelotFile: "/tmp/file.json"})
+	if resolved.ParcelotURL != "https://env-parcelot.example.com" || resolved.ParcelotToken != "env-token" || resolved.ParcelotProject != "env-project" {
+		t.Fatalf("ResolveEnv parcelot fields = %+v", resolved)
+	}
+	// Env file wins over the config file value.
+	t.Setenv("DIFFOTTER_PARCELOT_URL", "")
+	t.Setenv("DIFFOTTER_PARCELOT_TOKEN", "")
+	t.Setenv("DIFFOTTER_PARCELOT_PROJECT", "")
+	t.Setenv("DIFFOTTER_PARCELOT_FILE", "/tmp/env.json")
+	resolved = ResolveEnv(Config{ParcelotFile: "/tmp/file.json"})
+	if resolved.ParcelotFile != "/tmp/env.json" {
+		t.Fatalf("ResolveEnv parcelot file = %+v", resolved)
+	}
+}
+
+func TestOutboxDestinationsValidationParseAndSecrets(t *testing.T) {
+	validJSON := `[{"id":"d1","url":"https://hooks.example.com/x","events":["review_summary","findings"],"secret":"secret-value-1"}]`
+	dests, err := ParseOutboxDestinations(validJSON)
+	if err != nil {
+		t.Fatalf("ParseOutboxDestinations: %v", err)
+	}
+	if len(dests) != 1 || dests[0].ID != "d1" || len(dests[0].Events) != 2 {
+		t.Fatalf("dests = %+v", dests)
+	}
+	for _, invalid := range []string{
+		`not json`,
+		`[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"secret-value-1","bogus":1}]`,
+		`[{"id":"D1","url":"https://hooks.example.com/x","events":["findings"],"secret":"secret-value-1"}]`,
+		`[{"id":"d1","url":"http://hooks.example.com/x","events":["findings"],"secret":"secret-value-1"}]`,
+		`[{"id":"d1","url":"https://hooks.example.com/x","events":[],"secret":"secret-value-1"}]`,
+		`[{"id":"d1","url":"https://hooks.example.com/x","events":["bogus"],"secret":"secret-value-1"}]`,
+		`[{"id":"d1","url":"https://hooks.example.com/x","events":["findings","findings"],"secret":"secret-value-1"}]`,
+		`[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"short"}]`,
+		`[{"id":"d1","url":"https://169.254.169.254/x","events":["findings"],"secret":"secret-value-1"}]`,
+		`[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"secret-value-1"},{"id":"d1","url":"https://hooks.example.com/y","events":["findings"],"secret":"secret-value-2"}]`,
+		`[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"secret-value-1"}] trailing`,
+	} {
+		if _, err := ParseOutboxDestinations(invalid); err == nil {
+			t.Fatalf("ParseOutboxDestinations(%q) unexpectedly succeeded", invalid)
+		}
+	}
+	// More than four destinations is refused.
+	five := `[`
+	for i := 0; i < 5; i++ {
+		if i > 0 {
+			five += ","
+		}
+		five += `{"id":"d` + string(rune('1'+i)) + `","url":"https://hooks.example.com/x","events":["findings"],"secret":"secret-value-1"}`
+	}
+	five += `]`
+	if _, err := ParseOutboxDestinations(five); err == nil {
+		t.Fatal("five destinations unexpectedly accepted")
+	}
+	// Redaction masks destination secrets; status reports presence.
+	cfg := Config{OutboxDestinations: dests}
+	red := Redacted(cfg)
+	if red.OutboxDestinations[0].Secret != RedactedPlaceholder {
+		t.Fatalf("Redacted destination secret = %+v", red.OutboxDestinations[0])
+	}
+	if !StatusOf(cfg).OutboxDestinationsSet {
+		t.Fatal("StatusOf missing OutboxDestinationsSet")
+	}
+	// Merge preserves stored secrets for matching IDs and clears on request.
+	merged := MergeUpdate(cfg, Config{OutboxDestinations: []OutboxDestination{{ID: "d1", URL: "https://hooks.example.com/x", Events: []string{"findings"}, Secret: RedactedPlaceholder}}}, ClearSecrets{})
+	if merged.OutboxDestinations[0].Secret != "secret-value-1" {
+		t.Fatalf("MergeUpdate wiped destination secret: %+v", merged.OutboxDestinations[0])
+	}
+	cleared := MergeUpdate(cfg, Config{}, ClearSecrets{OutboxDestinations: true})
+	if len(cleared.OutboxDestinations) != 0 {
+		t.Fatalf("ClearSecrets did not clear destinations: %+v", cleared.OutboxDestinations)
+	}
+	kept := MergeUpdate(cfg, Config{}, ClearSecrets{})
+	if len(kept.OutboxDestinations) != 1 {
+		t.Fatalf("empty incoming wiped destinations: %+v", kept.OutboxDestinations)
+	}
+	// Env var overrides the file list; malformed env is recorded explicitly.
+	t.Setenv("DIFFOTTER_OUTBOX_DESTINATIONS", validJSON)
+	resolved := ResolveEnv(Config{})
+	if len(resolved.OutboxDestinations) != 1 || resolved.OutboxDestinationsErr != "" {
+		t.Fatalf("ResolveEnv destinations = %+v err=%q", resolved.OutboxDestinations, resolved.OutboxDestinationsErr)
+	}
+	t.Setenv("DIFFOTTER_OUTBOX_DESTINATIONS", "{bad json")
+	resolved = ResolveEnv(Config{OutboxDestinations: dests})
+	if resolved.OutboxDestinationsErr == "" {
+		t.Fatal("malformed env destinations not recorded")
+	}
+	if err := Validate(resolved); err == nil {
+		t.Fatal("Validate accepted a config with recorded destinations error")
+	}
+	// Validate rejects an invalid file list.
+	if err := Validate(Config{OutboxDestinations: []OutboxDestination{{ID: "d1", URL: "http://evil.example.com", Events: []string{"findings"}, Secret: "secret-value-1"}}}); err == nil {
+		t.Fatal("Validate accepted an unsafe destination URL")
+	}
+}

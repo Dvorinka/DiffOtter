@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify version completion help"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox version completion help"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -133,6 +133,22 @@ _diffotter() {
         COMPREPLY=( $(compgen -W "--scenario --config --repo --format --output --allow-network --expect-head --base --snapshot --dsn --help" -- "${cur}") )
       fi
       ;;
+    tools)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "parcelot help" -- "${cur}") )
+      elif [[ ${COMP_CWORD} -eq 3 ]]; then
+        COMPREPLY=( $(compgen -W "fetch help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--project --file --format --output --config --help" -- "${cur}") )
+      fi
+      ;;
+    outbox)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "list drain retry help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--dsn --config --format --limit --help" -- "${cur}") )
+      fi
+      ;;
     completion)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
       ;;
@@ -175,6 +191,8 @@ _diffotter() {
     'release-notes:Write deterministic release notes between two tags'
     'checks:Rerun merge risk and pre-merge checks, or ignore a check'
     'verify:Run opt-in local verification scenarios'
+    'tools:Opt-in tool bridges (parcelot fetch)'
+    'outbox:List, drain or retry the signed outbound webhook outbox'
     'version:Print version and schema compatibility'
     'completion:Generate shell completion scripts'
     'help:Show command help'
@@ -257,6 +275,22 @@ _diffotter() {
         _arguments '--scenario[scenario id]:id:' '--config[config path]:file:_files' '--repo[local checkout path]:dir:_files' '--format[format]:format:(text json)' '--output[output path]:file:_files' '--allow-network' '--expect-head[expected head SHA]:sha:' '--base[base ref]:ref:' '--snapshot[snapshot id]:id:' '--dsn[Postgres DSN]:dsn:' '--help'
       fi
       ;;
+    tools)
+      if (( CURRENT == 3 )); then
+        _values 'tools subcommand' parcelot
+      elif (( CURRENT == 4 )); then
+        _values 'parcelot subcommand' fetch
+      else
+        _arguments '--project[parcelot project id]:id:' '--file[export file path]:file:_files' '--format[format]:format:(sarif json)' '--output[output path]:file:_files' '--config[config path]:file:_files' '--help'
+      fi
+      ;;
+    outbox)
+      if (( CURRENT == 3 )); then
+        _values 'outbox subcommand' list drain retry
+      else
+        _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--limit[item limit]:limit:' '--help'
+      fi
+      ;;
     *)
       _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--help'
       ;;
@@ -266,7 +300,7 @@ compdef _diffotter diffotter
 `
 
 const fishCompletionScript = `# fish completion for diffotter
-set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify version completion help
+set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox version completion help
 
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
@@ -294,6 +328,8 @@ complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a impac
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a release-notes -d "Write deterministic release notes between two tags"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a checks -d "Rerun merge risk and pre-merge checks, or ignore a check"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a verify -d "Run opt-in local verification scenarios"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a tools -d "Opt-in tool bridges (parcelot fetch)"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a outbox -d "List, drain or retry the signed outbound webhook outbox"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a version -d "Print version info"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a completion -d "Generate shell completion script"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a help -d "Show command help"
@@ -336,6 +372,16 @@ complete -c diffotter -n "__fish_seen_subcommand_from checks" -l dsn -d "Postgre
 complete -c diffotter -n "__fish_seen_subcommand_from checks" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from checks" -l format -a "text json"
 complete -c diffotter -f -n "__fish_seen_subcommand_from verify" -a "suggest run"
+complete -c diffotter -f -n "__fish_seen_subcommand_from tools" -a "parcelot"
+complete -c diffotter -f -n "__fish_seen_subcommand_from tools; and __fish_seen_subcommand_from parcelot" -a "fetch"
+complete -c diffotter -n "__fish_seen_subcommand_from tools" -l project -d "Parcelot project id"
+complete -c diffotter -n "__fish_seen_subcommand_from tools" -l file -d "Parcelot export file"
+complete -c diffotter -n "__fish_seen_subcommand_from tools" -l output -d "Output path"
+complete -c diffotter -f -n "__fish_seen_subcommand_from outbox" -a "list drain retry"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l limit -d "Item limit"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l scenario -d "Scenario id"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l repo -d "Local checkout path"

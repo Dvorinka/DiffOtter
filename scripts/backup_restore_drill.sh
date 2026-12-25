@@ -71,6 +71,8 @@ INSERT INTO command_replies (id, forge, repository_id, pull_number, comment_id, 
 VALUES ('cr_drill', 'github', 'r_drill', 1, 55, repeat('2', 40), 'explain', 'f_drill', 'answered', 'previewed', 'DiffOtter explain drill reply', 'github:cmd:55:drill:explain:f_drill', 'skipped: global publishing opt-in is disabled', now(), now());
 INSERT INTO premerge_check_ignores (run_id, check_id, actor, reason)
 VALUES ('run_drill', 'tests_updated', 'alice', 'drill ignore reason');
+INSERT INTO webhook_outbox (id, destination_id, destination_url, event_type, payload, payload_sha256, dedupe_key, state, attempts, last_error, created_at)
+VALUES ('ob_drill', 'drill-dst', 'https://127.0.0.1:9999/hook', 'review_summary', '{"schemaVersion":1}'::jsonb, 'sha256:drill', 'run:run_drill:dst:drill-dst:event:review_summary', 'pending', 0, '', now());
 SQL
 
 # Dump and restore into second disposable database.
@@ -88,8 +90,8 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "25" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 25" >&2
+if [[ "$MIGRATIONS" != "26" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 26" >&2
   exit 1
 fi
 RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"

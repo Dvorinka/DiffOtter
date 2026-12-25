@@ -65,6 +65,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runChecks(args[1:], stdout, stderr)
 	case "verify":
 		return runVerify(args[1:], stdout, stderr)
+	case "tools":
+		return runTools(args[1:], stdout, stderr)
+	case "outbox":
+		return runOutbox(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "completion":
@@ -121,6 +125,8 @@ func printUsage(w io.Writer) {
 		"  release-notes Write deterministic release notes between two tags",
 		"  checks    Rerun merge risk and pre-merge checks, or ignore a check",
 		"  verify    Run opt-in local verification scenarios with bounded evidence",
+		"  tools     Opt-in tool bridges (parcelot fetch)",
+		"  outbox    List, drain or retry the signed outbound webhook outbox",
 		"  version  Print the version and supported result schema versions",
 		"  completion Generate shell completion script (bash, zsh, fish)",
 		"",
@@ -227,6 +233,16 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "verify":
 		printVerifyUsage(stdout)
+		return 0
+	case "tools":
+		if len(args) > 1 && args[1] == "parcelot" {
+			printToolsParcelotUsage(stdout)
+			return 0
+		}
+		printToolsUsage(stdout)
+		return 0
+	case "outbox":
+		printOutboxUsage(stdout)
 		return 0
 	case "version":
 		printVersionUsage(stdout)

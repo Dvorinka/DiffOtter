@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +21,8 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/forgejo"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/gitlab"
+	"github.com/Dvorinka/DiffOtter/internal/outbox"
+	"github.com/Dvorinka/DiffOtter/internal/parcelot"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/publish"
@@ -41,6 +45,9 @@ type postgresWorker struct {
 	policy                 *policy.Policy
 	policySource           string
 	sarifInput             []byte
+	parcelotConfig         *parcelot.Config
+	parcelotClient         *http.Client
+	outboxDests            []configstore.OutboxDestination
 	publishGloballyEnabled bool
 	autoPublishMode        string
 }
@@ -1377,6 +1384,27 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	}
 	effPolicy, effSource := effectivePolicyWithLearnedRules(ctx, w.store, repo.WorkspaceID, repo.ID, w.policy, w.policySource)
 	related := w.fetchRelatedContext(ctx, repo, inst, effPolicy)
+	// The opt-in Parcelot bridge fetches and normalizes external scan
+	// results before the review. A configured but unreachable or invalid
+	// source marks the run explicitly incomplete, never silently clean.
+	var parcelotSARIF []byte
+	if w.parcelotConfig != nil {
+		fetchCtx, cancel := context.WithTimeout(ctx, parcelot.RequestTimeout+5*time.Second)
+		exp, fetchErr := parcelot.Load(fetchCtx, *w.parcelotConfig, w.parcelotClient)
+		cancel()
+		if fetchErr != nil {
+			return w.failRunIncomplete(ctx, run, fmt.Sprintf("parcelot bridge fetch failed: %v", fetchErr), "parcelot=failed")
+		}
+		normalized, normErr := parcelot.Normalize(exp)
+		if normErr != nil {
+			return w.failRunIncomplete(ctx, run, fmt.Sprintf("parcelot bridge normalization failed: %v", normErr), "parcelot=invalid")
+		}
+		parcelotSARIF = normalized
+	}
+	var sarifInputs [][]byte
+	if len(parcelotSARIF) > 0 {
+		sarifInputs = append(sarifInputs, parcelotSARIF)
+	}
 	result := engine.Run(ctx, engineSnap, engine.Options{
 		RunID:            string(run.ID),
 		Provider:         w.provider,
@@ -1385,6 +1413,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		IssueContext:     toEngineIssueContext(snap.IssueContext),
 		RelatedContext:   related.items,
 		SARIFInput:       w.sarifInput,
+		SARIFInputs:      sarifInputs,
 		PRTitle:          snap.PRTitle,
 		PRBody:           snap.PRBody,
 		LinkedIssueCount: len(snap.IssueContext),
@@ -1433,6 +1462,10 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
 		return "", false, fmt.Errorf("complete run: %w", err)
 	}
+	outboxSuffix := ""
+	if len(w.outboxDests) > 0 {
+		outboxSuffix = w.enqueueOutboxEvents(ctx, repo, snap, run, &result, parcelotSARIF)
+	}
 	if result.Usage != nil && w.provider != nil {
 		costUSD, costKnown, unknownCostReason := 0.0, false, "provider usage not returned"
 		if result.Usage.UsageKnown {
@@ -1457,11 +1490,105 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if len(related.records) > 0 {
 		suffix += fmt.Sprintf(" related=%d/%d", related.fetched, len(related.records))
 	}
+	suffix += outboxSuffix
 	f := w.forgeFor(store.ForgeFromContext(ctx))
 	if w.publishGloballyEnabled && repo.PublishEnabled && w.autoPublishMode != "" && w.autoPublishMode != "off" && f != nil && snap.Complete && result.State == review.StateCompleted && snap.PullRequestNumber > 0 {
 		suffix += w.autoPublish(ctx, repo, snap, run, &result, findings)
 	}
 	return suffix, true, nil
+}
+
+// failRunIncomplete marks a pending run explicitly incomplete with the given
+// reason (never silently clean) and returns the outcome suffix.
+func (w *postgresWorker) failRunIncomplete(ctx context.Context, run *store.Run, reason, suffix string) (string, bool, error) {
+	if run.State == review.StatePending {
+		if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{reason}, nil, nil, nil, nil, nil, nil); err != nil {
+			return "", false, fmt.Errorf("complete run incomplete: %w", err)
+		}
+	}
+	return fmt.Sprintf(" outcome=incomplete/unknown %s", suffix), true, nil
+}
+
+// enqueueOutboxEvents enqueues signed outbound webhook deliveries for the
+// completed run to every configured destination subscribed to each event.
+// The returned suffix makes the outcome visible on the delivery line; the
+// outbox never touches the publishing gates.
+func (w *postgresWorker) enqueueOutboxEvents(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, result *review.Result, parcelotSARIF []byte) string {
+	outboxStore, ok := w.store.(store.OutboxStore)
+	if !ok {
+		return " outbox=unavailable"
+	}
+	facts := outbox.Facts{
+		RunID:             string(run.ID),
+		SnapshotID:        string(snap.ID),
+		Repository:        repo.FullName,
+		BaseSHA:           snap.Base,
+		HeadSHA:           snap.Head,
+		State:             string(result.State),
+		Verdict:           string(result.Verdict),
+		PolicyRevision:    result.PolicyRevision,
+		FilesSeen:         result.Coverage.FilesSeen,
+		FilesAnalyzed:     result.Coverage.FilesAnalyzed,
+		FilesSkipped:      len(result.Coverage.Skipped),
+		IncompleteReasons: result.IncompleteReasons,
+		Findings:          result.Findings,
+		SuppressedCount:   len(result.Suppressed),
+		Unanchored:        result.Unanchored,
+		SARIFTools:        sarifToolsFromResult(result),
+		SARIFDigest:       sarifInputsDigest(w.sarifInput, parcelotSARIF),
+	}
+	if result.MergeRisk != nil {
+		facts.MergeRiskLevel = result.MergeRisk.Level
+		facts.MergeRiskName = result.MergeRisk.LevelName
+		facts.MergeRiskScore = result.MergeRisk.Score
+	}
+	n, err := outbox.EnqueueRunEvents(ctx, outboxStore, w.outboxDests, facts)
+	if err != nil {
+		return " outbox=error"
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" outbox=%d", n)
+}
+
+// sarifToolsFromResult derives the sorted external SARIF tool names present
+// in a result from finding categories and unanchored records.
+func sarifToolsFromResult(result *review.Result) []string {
+	set := map[string]struct{}{}
+	for _, f := range result.Findings {
+		if strings.HasPrefix(f.Category, "sarif:") {
+			parts := strings.SplitN(f.Category, ":", 3)
+			if len(parts) >= 2 && parts[1] != "" {
+				set[parts[1]] = struct{}{}
+			}
+		}
+	}
+	for _, u := range result.Unanchored {
+		if u.Tool != "" {
+			set[u.Tool] = struct{}{}
+		}
+	}
+	tools := make([]string, 0, len(set))
+	for t := range set {
+		tools = append(tools, t)
+	}
+	sort.Strings(tools)
+	return tools
+}
+
+// sarifInputsDigest pins the exact external SARIF inputs of a run for the
+// outbox sarif event payload.
+func sarifInputsDigest(inputs ...[]byte) string {
+	h := sha256.New()
+	for _, input := range inputs {
+		if len(input) == 0 {
+			continue
+		}
+		_, _ = fmt.Fprintf(h, "%d:", len(input))
+		_, _ = h.Write(input)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, result *review.Result, findings []*store.Finding) string {

@@ -77,8 +77,8 @@ func TestWorkspaceRetentionSetGetBoundsAndUpgradePreservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 7 || applied[0] != "0019_workspace_retention.sql" || applied[1] != "0020_finding_suggestions.sql" || applied[2] != "0021_command_replies.sql" || applied[3] != "0022_run_unanchored.sql" || applied[4] != "0023_run_docstrings.sql" || applied[5] != "0024_run_prereview.sql" || applied[6] != "0025_run_finishing_touches.sql" {
-		t.Fatalf("upgrade applied = %v, want [0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql]", applied)
+	if len(applied) != 8 || applied[0] != "0019_workspace_retention.sql" || applied[1] != "0020_finding_suggestions.sql" || applied[2] != "0021_command_replies.sql" || applied[3] != "0022_run_unanchored.sql" || applied[4] != "0023_run_docstrings.sql" || applied[5] != "0024_run_prereview.sql" || applied[6] != "0025_run_finishing_touches.sql" || applied[7] != "0026_webhook_outbox.sql" {
+		t.Fatalf("upgrade applied = %v, want [0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql]", applied)
 	}
 	upStore, err := Open(upDSN)
 	if err != nil {

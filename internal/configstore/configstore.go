@@ -26,6 +26,116 @@ const FileName = ".diffotter.config.json"
 // RedactedPlaceholder masks secret values when returning config over API or UI.
 const RedactedPlaceholder = "***"
 
+// MaxOutboxDestinations bounds the signed outbound webhook destinations an
+// operator can configure. Zero destinations (the default) means the outbox
+// never enqueues and never makes a network call.
+const MaxOutboxDestinations = 4
+
+// Signed outbound webhook outbox event types. Destinations subscribe to an
+// explicit subset; anything else is rejected at validation time.
+const (
+	OutboxEventReviewSummary = "review_summary"
+	OutboxEventFindings      = "findings"
+	OutboxEventSARIF         = "sarif"
+	OutboxEventHandoff       = "handoff"
+)
+
+// validOutboxEvents is the closed set of outbox event types.
+var validOutboxEvents = map[string]struct{}{
+	OutboxEventReviewSummary: {},
+	OutboxEventFindings:      {},
+	OutboxEventSARIF:         {},
+	OutboxEventHandoff:       {},
+}
+
+// OutboxDestination is one opt-in signed outbound webhook destination. The
+// secret signs every delivery with HMAC-SHA256 and is never logged, echoed or
+// returned unredacted. URL must satisfy the shared outbound URL policy
+// (HTTPS except loopback, no credentials, no link-local or metadata hosts).
+type OutboxDestination struct {
+	ID     string   `json:"id"`
+	URL    string   `json:"url"`
+	Events []string `json:"events,omitempty"`
+	Secret string   `json:"secret,omitempty"`
+}
+
+var reOutboxDestinationID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// ValidateOutboxDestinations checks a destination list: bounded count, unique
+// well-formed IDs, SSRF-safe URLs, a non-empty subset of known events and a
+// bounded secret per destination.
+func ValidateOutboxDestinations(dests []OutboxDestination) error {
+	if len(dests) > MaxOutboxDestinations {
+		return fmt.Errorf("outboxDestinations has %d entries (limit %d)", len(dests), MaxOutboxDestinations)
+	}
+	seen := map[string]struct{}{}
+	for i, d := range dests {
+		field := fmt.Sprintf("outboxDestinations[%d]", i)
+		id := strings.TrimSpace(d.ID)
+		if !reOutboxDestinationID.MatchString(id) {
+			return fmt.Errorf("%s.id must match ^[a-z0-9][a-z0-9_-]{0,63}$", field)
+		}
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("%s.id %q is duplicated", field, id)
+		}
+		seen[id] = struct{}{}
+		if err := validateEndpointURL(field+".url", d.URL, false); err != nil {
+			return err
+		}
+		if len(d.Events) == 0 {
+			return fmt.Errorf("%s.events must name at least one event", field)
+		}
+		eventSeen := map[string]struct{}{}
+		for _, e := range d.Events {
+			e = strings.TrimSpace(e)
+			if _, ok := validOutboxEvents[e]; !ok {
+				return fmt.Errorf("%s.events has unsupported event %q (want review_summary, findings, sarif or handoff)", field, e)
+			}
+			if _, dup := eventSeen[e]; dup {
+				return fmt.Errorf("%s.events duplicates %q", field, e)
+			}
+			eventSeen[e] = struct{}{}
+		}
+		secret := d.Secret
+		if len(secret) < 8 || len(secret) > 512 {
+			return fmt.Errorf("%s.secret must be between 8 and 512 bytes", field)
+		}
+		for _, r := range secret {
+			if r <= 0x20 || r == 0x7f {
+				return fmt.Errorf("%s.secret must contain only visible non-space characters", field)
+			}
+		}
+	}
+	return nil
+}
+
+// ParseOutboxDestinations strictly decodes and validates the JSON array form
+// of the outbox destinations (used by the DIFFOTTER_OUTBOX_DESTINATIONS env
+// var). Unknown fields, malformed JSON, trailing data and over-limit lists
+// are errors.
+func ParseOutboxDestinations(raw string) ([]OutboxDestination, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	if len(raw) > 64*1024 {
+		return nil, fmt.Errorf("outbox destinations JSON is %d bytes (limit %d)", len(raw), 64*1024)
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var dests []OutboxDestination
+	if err := dec.Decode(&dests); err != nil {
+		return nil, fmt.Errorf("parse outbox destinations: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("outbox destinations JSON has trailing data")
+	}
+	if err := ValidateOutboxDestinations(dests); err != nil {
+		return nil, err
+	}
+	return dests, nil
+}
+
 // DefaultPath resolves the config file path: DIFFOTTER_CONFIG env var wins,
 // otherwise .diffotter.config.json in the current working directory.
 func DefaultPath() string {
@@ -68,6 +178,17 @@ type Config struct {
 	AzureDevOpsWebhookSecret string `json:"azureDevOpsWebhookSecret,omitempty"`
 	AzureDevOpsAPIBaseURL    string `json:"azureDevOpsApiBaseUrl,omitempty"`
 	AzureDevOpsToken         string `json:"azureDevOpsToken,omitempty"`
+	// Parcelot tool bridge (opt-in; unset means zero network calls)
+	ParcelotURL     string `json:"parcelotUrl,omitempty"`
+	ParcelotToken   string `json:"parcelotToken,omitempty"`
+	ParcelotProject string `json:"parcelotProject,omitempty"`
+	ParcelotFile    string `json:"parcelotFile,omitempty"`
+	// Signed outbound webhook outbox destinations (opt-in; default none)
+	OutboxDestinations []OutboxDestination `json:"outboxDestinations,omitempty"`
+	// OutboxDestinationsErr records a malformed DIFFOTTER_OUTBOX_DESTINATIONS
+	// env value so validation and consumers fail explicitly instead of
+	// silently ignoring the operator's intent. Never serialized.
+	OutboxDestinationsErr string `json:"-"`
 	// Database & API
 	DSN        string `json:"dsn,omitempty"`
 	APIToken   string `json:"apiToken,omitempty"`
@@ -101,6 +222,8 @@ type SecretStatus struct {
 	BitbucketTokenSet           bool `json:"bitbucketTokenSet"`
 	AzureDevOpsWebhookSecretSet bool `json:"azureDevOpsWebhookSecretSet"`
 	AzureDevOpsTokenSet         bool `json:"azureDevOpsTokenSet"`
+	ParcelotTokenSet            bool `json:"parcelotTokenSet"`
+	OutboxDestinationsSet       bool `json:"outboxDestinationsSet"`
 	APITokenSet                 bool `json:"apiTokenSet"`
 	SCIMTokenSet                bool `json:"-"`
 	DSNSet                      bool `json:"dsnSet"`
@@ -122,6 +245,8 @@ type ClearSecrets struct {
 	BitbucketToken           bool `json:"bitbucketToken,omitempty"`
 	AzureDevOpsWebhookSecret bool `json:"azureDevOpsWebhookSecret,omitempty"`
 	AzureDevOpsToken         bool `json:"azureDevOpsToken,omitempty"`
+	ParcelotToken            bool `json:"parcelotToken,omitempty"`
+	OutboxDestinations       bool `json:"outboxDestinations,omitempty"`
 	APIToken                 bool `json:"apiToken,omitempty"`
 	SCIMToken                bool `json:"-"`
 	DSN                      bool `json:"dsn,omitempty"`
@@ -232,6 +357,17 @@ func Redacted(cfg Config) Config {
 	if out.AzureDevOpsToken != "" {
 		out.AzureDevOpsToken = RedactedPlaceholder
 	}
+	if out.ParcelotToken != "" {
+		out.ParcelotToken = RedactedPlaceholder
+	}
+	// Deep-copy the destinations slice before masking so redaction never
+	// mutates the caller's config through the shared backing array.
+	out.OutboxDestinations = append([]OutboxDestination(nil), cfg.OutboxDestinations...)
+	for i := range out.OutboxDestinations {
+		if out.OutboxDestinations[i].Secret != "" {
+			out.OutboxDestinations[i].Secret = RedactedPlaceholder
+		}
+	}
 	if out.APIToken != "" {
 		out.APIToken = RedactedPlaceholder
 	}
@@ -265,6 +401,8 @@ func StatusOf(cfg Config) SecretStatus {
 		BitbucketTokenSet:           strings.TrimSpace(cfg.BitbucketToken) != "",
 		AzureDevOpsWebhookSecretSet: strings.TrimSpace(cfg.AzureDevOpsWebhookSecret) != "",
 		AzureDevOpsTokenSet:         strings.TrimSpace(cfg.AzureDevOpsToken) != "",
+		ParcelotTokenSet:            strings.TrimSpace(cfg.ParcelotToken) != "",
+		OutboxDestinationsSet:       len(cfg.OutboxDestinations) > 0 || strings.TrimSpace(os.Getenv("DIFFOTTER_OUTBOX_DESTINATIONS")) != "",
 		APITokenSet:                 strings.TrimSpace(cfg.APIToken) != "",
 		SCIMTokenSet:                strings.TrimSpace(cfg.SCIMToken) != "",
 		DSNSet:                      strings.TrimSpace(cfg.DSN) != "",
@@ -285,6 +423,41 @@ func mergeSecret(existing, incoming string, clear bool) string {
 	return incoming
 }
 
+// mergeOutboxDestinations applies an incoming destination list over the
+// existing one. A cleared list removes all destinations; an empty incoming
+// list preserves the existing one; otherwise the incoming list replaces it
+// while preserving each matching destination's stored secret when the
+// incoming entry leaves it blank or sends the redacted placeholder.
+func mergeOutboxDestinations(existing, incoming []OutboxDestination, clear bool) []OutboxDestination {
+	if clear {
+		return nil
+	}
+	if len(incoming) == 0 {
+		return existing
+	}
+	seen := make(map[string]string, len(existing))
+	for _, d := range existing {
+		seen[strings.TrimSpace(d.ID)] = d.Secret
+	}
+	out := make([]OutboxDestination, 0, len(incoming))
+	for _, d := range incoming {
+		d.ID = strings.TrimSpace(d.ID)
+		d.URL = strings.TrimSpace(d.URL)
+		if secret := strings.TrimSpace(d.Secret); secret == "" || secret == RedactedPlaceholder {
+			d.Secret = seen[d.ID]
+		}
+		cleaned := make([]string, 0, len(d.Events))
+		for _, e := range d.Events {
+			if t := strings.TrimSpace(e); t != "" {
+				cleaned = append(cleaned, t)
+			}
+		}
+		d.Events = cleaned
+		out = append(out, d)
+	}
+	return out
+}
+
 // MergeUpdate applies incoming config changes over existing while preserving
 // stored secrets whenever incoming leaves them blank or sends the redacted
 // placeholder, unless the matching clear flag is set.
@@ -299,6 +472,9 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	out.ForgejoAPIBaseURL = strings.TrimSpace(incoming.ForgejoAPIBaseURL)
 	out.BitbucketAPIBaseURL = strings.TrimSpace(incoming.BitbucketAPIBaseURL)
 	out.AzureDevOpsAPIBaseURL = strings.TrimSpace(incoming.AzureDevOpsAPIBaseURL)
+	out.ParcelotURL = strings.TrimSpace(incoming.ParcelotURL)
+	out.ParcelotProject = strings.TrimSpace(incoming.ParcelotProject)
+	out.ParcelotFile = strings.TrimSpace(incoming.ParcelotFile)
 	out.APIBaseURL = strings.TrimSpace(incoming.APIBaseURL)
 	out.OIDCIssuer = strings.TrimSpace(incoming.OIDCIssuer)
 	out.OIDCClientID = strings.TrimSpace(incoming.OIDCClientID)
@@ -332,6 +508,8 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	out.BitbucketToken = mergeSecret(existing.BitbucketToken, incoming.BitbucketToken, clear.BitbucketToken)
 	out.AzureDevOpsWebhookSecret = mergeSecret(existing.AzureDevOpsWebhookSecret, incoming.AzureDevOpsWebhookSecret, clear.AzureDevOpsWebhookSecret)
 	out.AzureDevOpsToken = mergeSecret(existing.AzureDevOpsToken, incoming.AzureDevOpsToken, clear.AzureDevOpsToken)
+	out.ParcelotToken = mergeSecret(existing.ParcelotToken, incoming.ParcelotToken, clear.ParcelotToken)
+	out.OutboxDestinations = mergeOutboxDestinations(existing.OutboxDestinations, incoming.OutboxDestinations, clear.OutboxDestinations)
 	out.APIToken = mergeSecret(existing.APIToken, incoming.APIToken, clear.APIToken)
 	out.SCIMToken = mergeSecret(existing.SCIMToken, incoming.SCIMToken, clear.SCIMToken)
 	out.OIDCClientSecret = mergeSecret(existing.OIDCClientSecret, incoming.OIDCClientSecret, clear.OIDCClientSecret)
@@ -391,6 +569,22 @@ func ResolveEnv(fileCfg Config) Config {
 	out.AzureDevOpsWebhookSecret = firstNonEmpty(os.Getenv("DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET"), fileCfg.AzureDevOpsWebhookSecret)
 	out.AzureDevOpsAPIBaseURL = firstNonEmpty(os.Getenv("DIFFOTTER_AZUREDEVOPS_API_URL"), fileCfg.AzureDevOpsAPIBaseURL)
 	out.AzureDevOpsToken = firstNonEmpty(os.Getenv("DIFFOTTER_AZUREDEVOPS_TOKEN"), fileCfg.AzureDevOpsToken)
+
+	out.ParcelotURL = firstNonEmpty(os.Getenv("DIFFOTTER_PARCELOT_URL"), fileCfg.ParcelotURL)
+	out.ParcelotToken = firstNonEmpty(os.Getenv("DIFFOTTER_PARCELOT_TOKEN"), fileCfg.ParcelotToken)
+	out.ParcelotProject = firstNonEmpty(os.Getenv("DIFFOTTER_PARCELOT_PROJECT"), fileCfg.ParcelotProject)
+	out.ParcelotFile = firstNonEmpty(os.Getenv("DIFFOTTER_PARCELOT_FILE"), fileCfg.ParcelotFile)
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_OUTBOX_DESTINATIONS")); raw != "" {
+		dests, err := ParseOutboxDestinations(raw)
+		if err != nil {
+			// Keep the file value but record the failure so Validate and every
+			// consumer fail explicitly instead of silently ignoring it.
+			out.OutboxDestinationsErr = err.Error()
+		} else {
+			out.OutboxDestinations = dests
+			out.OutboxDestinationsErr = ""
+		}
+	}
 
 	out.DSN = firstNonEmpty(os.Getenv("DIFFOTTER_DSN"), fileCfg.DSN)
 	out.APIToken = firstNonEmpty(os.Getenv("DIFFOTTER_API_TOKEN"), fileCfg.APIToken)
@@ -465,6 +659,23 @@ func Validate(cfg Config) error {
 		if err := validateEndpointURL("azureDevOpsApiBaseUrl", cfg.AzureDevOpsAPIBaseURL, false); err != nil {
 			return err
 		}
+	}
+	if strings.TrimSpace(cfg.ParcelotURL) != "" {
+		if err := validateEndpointURL("parcelotUrl", cfg.ParcelotURL, false); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(cfg.ParcelotURL) != "" && strings.TrimSpace(cfg.ParcelotFile) != "" {
+		return errors.New("parcelotUrl and parcelotFile are mutually exclusive (configure one Parcelot source)")
+	}
+	if strings.TrimSpace(cfg.ParcelotURL) != "" && strings.TrimSpace(cfg.ParcelotProject) == "" {
+		return errors.New("parcelotProject is required when parcelotUrl is configured")
+	}
+	if cfg.OutboxDestinationsErr != "" {
+		return fmt.Errorf("DIFFOTTER_OUTBOX_DESTINATIONS: %s", cfg.OutboxDestinationsErr)
+	}
+	if err := ValidateOutboxDestinations(cfg.OutboxDestinations); err != nil {
+		return err
 	}
 	if strings.TrimSpace(cfg.APIBaseURL) != "" {
 		if err := validateEndpointURL("apiBaseUrl", cfg.APIBaseURL, true); err != nil {
@@ -568,6 +779,17 @@ func isBlockedEndpointHost(host string) bool {
 		}
 	}
 	return false
+}
+
+// ValidateEndpointURL applies the shared outbound URL policy to an
+// operator-configured endpoint: HTTPS required except on loopback (plain HTTP
+// additionally allowed to private IPs only when allowPrivateHTTP is set),
+// no credentials in the URL, no query/fragment/opaque parts, and no
+// link-local, multicast, unspecified or cloud-metadata hosts. Packages that
+// make outbound calls (Parcelot bridge, signed outbox) use this gate before
+// any network I/O.
+func ValidateEndpointURL(field, raw string, allowPrivateHTTP bool) error {
+	return validateEndpointURL(field, raw, allowPrivateHTTP)
 }
 
 func validateEndpointURL(field, raw string, allowPrivateHTTP bool) error {

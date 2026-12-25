@@ -60,7 +60,7 @@ Start with the [local synthetic replay](OPERATIONS.md#run-a-shadow-smoke-without
 
 ## Publishing behavior
 
-The shipped adapter supports preview and gated writes with marker lookup, durable run/head/mode claims, fenced attempts, and paginated marker reconciliation across interruption and concurrent entry points. Keep publishing off until the [promotion gates](COMPLETION.md#r04-02b-approved-publishing-and-rollback) pass.
+The shipped adapter supports preview and gated writes with marker lookup, durable run/head/mode claims, fenced attempts, and paginated marker reconciliation across interruption and concurrent entry points. Keep publishing off until the [promotion gates](COMPLETION.md#r04-02b-approved-publishing-and-rollback) pass. The opt-in signed outbound webhook outbox (R30-17, `diffotter outbox`) is a separate operator-configured integration: it delivers HMAC-signed bounded JSON built from stored run facts to explicitly configured non-forge destinations and never posts comments, reviews or checks to GitHub, and it does not open or change any publishing gate.
 
 Use one concise summary listing actionable issues, important skipped scope, and coverage with a deep link. Include a small and configurable number of inline comments. Link to evidence before offering a remediation. Failures with no findings, approved suppressions, and successful clean reviews have different explanations.
 
