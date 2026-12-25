@@ -13,7 +13,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
-	"github.com/Dvorinka/DiffOtter/internal/mira"
+	"github.com/Dvorinka/DiffOtter/internal/localcommand"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
@@ -28,7 +28,7 @@ func printReviewUsage(w io.Writer) {
 		"",
 		"Review local changes and write a versioned result to stdout.",
 		"With no selector, reviews tracked unstaged changes against the index.",
-		"Runs offline deterministic checks by default; --model explicitly opts into a provider.",
+		"Runs offline deterministic checks by default; --model or --local-command explicitly opts into a provider.",
 		"With --pr, fetches or reruns a pull request review through a running DiffOtter API.",
 		"",
 		"Options:",
@@ -44,9 +44,8 @@ func printReviewUsage(w io.Writer) {
 		"  --config <path>         policy file (default: discover .diffotter.json up to repo root)",
 		"  --sarif-in <path>       ingest external SARIF 2.1.0 results (read-only, bounded; no tools run)",
 		"  --model <name>          enable an explicit OpenAI-compatible provider",
-		"  --mira                enable the local Mira review adapter (mutually exclusive with --model)",
-		"  --mira-command <cmd>  Mira review command (default: mira review)",
-		"  --mira-timeout <d>    Mira command timeout (default 60s)",
+		"  --local-command <cmd>   run an operator-configured local review command (mutually exclusive with --model)",
+		"  --local-command-timeout <d>  local command timeout (default 60s)",
 		"  --provider-url <url>    full chat completions endpoint (or DIFFOTTER_PROVIDER_URL)",
 		"  --allow-private-http    allow plain HTTP for RFC1918/private LAN IPs (or DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP)",
 		"  --fallback-model <list> comma-separated fallback model(s) (or DIFFOTTER_PROVIDER_FALLBACK_MODELS)",
@@ -81,9 +80,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	config := fs.String("config", "", "")
 	sarifIn := fs.String("sarif-in", "", "")
 	model := fs.String("model", "", "")
-	miraEnabled := fs.Bool("mira", false, "")
-	miraCommand := fs.String("mira-command", "", "")
-	miraTimeout := fs.Duration("mira-timeout", 0, "")
+	localCommand := fs.String("local-command", "", "")
+	localCommandTimeout := fs.Duration("local-command-timeout", 0, "")
 	providerURL := fs.String("provider-url", "", "")
 	allowPrivateHTTP := fs.Bool("allow-private-http", envBool("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP"), "")
 	fallbackModel := fs.String("fallback-model", envFallbackModelsRaw(), "")
@@ -105,6 +103,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	modelSet, urlSet := false, false
 	fallbackSet, allowPrivateSet := false, false
 	failOnSet, configSet, sarifSet := false, false, false
+	localCommandSet, localCommandTimeoutSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "working-tree":
@@ -115,6 +114,10 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			prSet = true
 		case "model":
 			modelSet = true
+		case "local-command":
+			localCommandSet = true
+		case "local-command-timeout":
+			localCommandTimeoutSet = true
 		case "provider-url":
 			urlSet = true
 		case "fallback-model", "fallback-provider-url":
@@ -177,8 +180,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if prSet {
-		if modelSet || urlSet || fallbackSet || sarifSet || *miraEnabled || fs.NArg() > 0 {
-			write(stderr, "diffotter: --pr cannot be combined with --model, --mira, --provider-url, fallback flags, --sarif-in, or path filters")
+		if modelSet || urlSet || fallbackSet || sarifSet || localCommandSet || localCommandTimeoutSet || fs.NArg() > 0 {
+			write(stderr, "diffotter: --pr cannot be combined with --model, --local-command, --provider-url, fallback flags, --sarif-in, or path filters")
 			return 2
 		}
 		return runReviewPR(prReviewOptions{
@@ -221,11 +224,24 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		write(stderr, "diffotter: --model requires a non-empty model name")
 		return 2
 	}
-	if *miraEnabled && modelRequested {
-		write(stderr, "diffotter: --mira and --model are mutually exclusive")
+	localCommandValue := strings.TrimSpace(*localCommand)
+	if localCommandSet && localCommandValue == "" {
+		write(stderr, "diffotter: --local-command requires a non-empty command")
 		return 2
 	}
-	if *miraEnabled && urlSet {
+	if localCommandTimeoutSet && !localCommandSet {
+		write(stderr, "diffotter: --local-command-timeout requires --local-command")
+		return 2
+	}
+	if localCommandTimeoutSet && *localCommandTimeout <= 0 {
+		write(stderr, "diffotter: --local-command-timeout must be positive")
+		return 2
+	}
+	if localCommandValue != "" && modelRequested {
+		write(stderr, "diffotter: --local-command and --model are mutually exclusive")
+		return 2
+	}
+	if localCommandValue != "" && urlSet {
 		write(stderr, "diffotter: --provider-url requires --model to enable a provider")
 		return 2
 	}
@@ -309,14 +325,14 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		}
 		provider = client
 	}
-	if *miraEnabled {
-		mtimeout := *miraTimeout
-		if mtimeout <= 0 {
-			mtimeout = mira.DefaultTimeout
+	if localCommandValue != "" {
+		lcTimeout := *localCommandTimeout
+		if lcTimeout <= 0 {
+			lcTimeout = localcommand.DefaultTimeout
 		}
-		provider = mira.New(mira.Config{
-			Command: strings.TrimSpace(*miraCommand),
-			Timeout: mtimeout,
+		provider = localcommand.New(localcommand.Config{
+			Command: localCommandValue,
+			Timeout: lcTimeout,
 		})
 	}
 
@@ -345,15 +361,15 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if !isQuiet && provider != nil && snap.Complete && budgets.PatchIssue(snap.Patch) == "" {
-		if *miraEnabled {
-			mtimeout := *miraTimeout
-			if mtimeout <= 0 {
-				mtimeout = mira.DefaultTimeout
+		if localCommandValue != "" {
+			lcTimeout := *localCommandTimeout
+			if lcTimeout <= 0 {
+				lcTimeout = localcommand.DefaultTimeout
 			}
 			printf(
 				stderr,
 				"diffotter: provider request: %s (timeout %v); sends snapshot identifiers and the %d-byte patch\n",
-				provider.ID(), mtimeout, len(snap.Patch),
+				provider.ID(), lcTimeout, len(snap.Patch),
 			)
 		} else {
 			auth := "no API key attached"

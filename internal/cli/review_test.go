@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,6 +20,11 @@ func clearProviderEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DIFFOTTER_PROVIDER_URL", "")
 	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "")
+}
+
+func localJSONCommand(output string) string {
+	encoded := base64.StdEncoding.EncodeToString([]byte(output))
+	return "sh -c 'cat >/dev/null; printf %s " + encoded + " | base64 -d'"
 }
 
 func decodeReview(t *testing.T, out string) review.Result {
@@ -267,6 +273,14 @@ func TestReviewInvalidConfigAndDiagnostics(t *testing.T) {
 		{"empty base", []string{"review", "--base="}, "base ref is required"},
 		{"missing selector value", []string{"review", "--base"}, "flag needs an argument"},
 		{"empty model", []string{"review", "--model="}, "non-empty model name"},
+		{"empty local command", []string{"review", "--local-command="}, "non-empty command"},
+		{"local command timeout without command", []string{"review", "--local-command-timeout", "5s"}, "requires --local-command"},
+		{"local command timeout zero", []string{"review", "--local-command", "cat", "--local-command-timeout", "0s"}, "must be positive"},
+		{"local command timeout negative", []string{"review", "--local-command", "cat", "--local-command-timeout", "-1s"}, "must be positive"},
+		{"local command and model", []string{"review", "--local-command", "cat", "--model", "m"}, "mutually exclusive"},
+		{"local command with provider url", []string{"review", "--local-command", "cat", "--provider-url", "http://127.0.0.1:9/v1"}, "requires --model"},
+		{"pr with local command", []string{"review", "--pr", "octo/repo#1", "--local-command", "cat"}, "cannot be combined"},
+		{"pr with local command timeout", []string{"review", "--pr", "octo/repo#1", "--local-command-timeout", "5s"}, "cannot be combined"},
 		{"url without model", []string{"review", "--provider-url", "http://127.0.0.1:9/v1"}, "requires --model"},
 		{"model without endpoint", []string{"review", "--model", "m"}, "provider endpoint is required"},
 		{"invalid provider url", []string{"review", "--model", "m", "--provider-url", "http://example.test/v1"}, "invalid provider config"},
@@ -512,6 +526,103 @@ func TestReviewExplicitProviderEndToEnd(t *testing.T) {
 	}
 	if result := decodeReview(t, out); result.State != review.StateCompleted || result.Verdict != review.VerdictNeedsAttention {
 		t.Fatalf("provider default threshold result = %+v", result)
+	}
+}
+
+func TestReviewLocalCommandProviderEndToEnd(t *testing.T) {
+	clearProviderEnv(t)
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "one\n")
+	commitAll(t, repo, "initial")
+	writeFile(t, repo, "a.txt", "one\ntwo\n")
+
+	output := `{
+		"schemaVersion": 1,
+		"status": "completed",
+		"findings": [
+			{
+				"severity": "warning",
+				"category": "correctness",
+				"message": "Check the new value.",
+				"file": "a.txt",
+				"side": "new",
+				"startLine": 2,
+				"endLine": 2
+			}
+		],
+		"coverage": {"filesSeen": 1, "filesAnalyzed": 1, "skipped": []},
+		"incompleteReasons": []
+	}`
+	command := localJSONCommand(output)
+	code, out, errOut := runCLI(t, repo, "review", "--format", "json",
+		"--local-command", command, "--local-command-timeout", "5s", "--fail-on", "warning")
+	if code != 1 {
+		t.Fatalf("local-command review code = %d, stdout=%q stderr=%q", code, out, errOut)
+	}
+	for _, want := range []string{
+		"provider request: local-command:",
+		"(timeout 5s)",
+		"sends snapshot identifiers and the",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("local-command notice %q missing %q", errOut, want)
+		}
+	}
+	result := decodeReview(t, out)
+	if result.State != review.StateCompleted || result.Verdict != review.VerdictNeedsAttention {
+		t.Fatalf("local-command result = %+v", result)
+	}
+	if len(result.Findings) != 1 {
+		t.Fatalf("findings = %+v", result.Findings)
+	}
+	finding := result.Findings[0]
+	if !strings.HasPrefix(finding.ID, "provider_") || finding.Severity != review.SeverityWarning ||
+		finding.Message != "Check the new value." || finding.Evidence[0].Path != "a.txt" ||
+		finding.Evidence[0].Side != review.SideNew || finding.Evidence[0].StartLine != 2 {
+		t.Fatalf("local-command finding = %+v", finding)
+	}
+
+	// The default timeout is reported when --local-command-timeout is omitted.
+	code, out, errOut = runCLI(t, repo, "review", "--format", "json", "--local-command", command)
+	if code != 0 || !strings.Contains(errOut, "(timeout 1m0s)") {
+		t.Fatalf("local-command default timeout: code=%d stderr=%q out=%q", code, errOut, out)
+	}
+	if decodeReview(t, out).State != review.StateCompleted {
+		t.Fatalf("local-command default timeout result not completed")
+	}
+
+	// A failing local command fails the review result without leaking stderr to stdout.
+	failing := "sh -c 'echo boom >&2; exit 1'"
+	code, out, errOut = runCLI(t, repo, "review", "--format", "json", "--local-command", failing)
+	if code != 3 || !strings.Contains(errOut, "provider request: local-command:") {
+		t.Fatalf("failing local command: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	failed := decodeReview(t, out)
+	if failed.State != review.StateFailed || len(failed.IncompleteReasons) != 1 ||
+		!strings.Contains(failed.IncompleteReasons[0], "local-command command failed") {
+		t.Fatalf("failed local-command result = %+v", failed)
+	}
+
+	// status "failed" fails closed even on exit 0 with empty incompleteReasons.
+	statusFailed := localJSONCommand(`{"schemaVersion":1,"status":"failed","findings":[],"coverage":{"filesSeen":1,"filesAnalyzed":0,"skipped":[]},"incompleteReasons":[]}`)
+	code, out, _ = runCLI(t, repo, "review", "--format", "json", "--local-command", statusFailed)
+	if code != 3 {
+		t.Fatalf("status failed: code=%d out=%q", code, out)
+	}
+	failedStatusRes := decodeReview(t, out)
+	if failedStatusRes.State != review.StateFailed || failedStatusRes.Verdict != review.VerdictUnknown {
+		t.Fatalf("status failed result = %+v", failedStatusRes)
+	}
+
+	// status "incomplete" with empty reasons still produces incomplete/unknown.
+	statusIncomplete := localJSONCommand(`{"schemaVersion":1,"status":"incomplete","findings":[],"coverage":{"filesSeen":1,"filesAnalyzed":1,"skipped":[]},"incompleteReasons":[]}`)
+	code, out, _ = runCLI(t, repo, "review", "--format", "json", "--local-command", statusIncomplete)
+	if code != 3 {
+		t.Fatalf("status incomplete: code=%d out=%q", code, out)
+	}
+	incStatusRes := decodeReview(t, out)
+	if incStatusRes.State != review.StateIncomplete || incStatusRes.Verdict != review.VerdictUnknown || len(incStatusRes.IncompleteReasons) == 0 {
+		t.Fatalf("status incomplete result = %+v", incStatusRes)
 	}
 }
 

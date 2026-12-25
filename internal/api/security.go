@@ -2,9 +2,10 @@ package api
 
 import "net/http"
 
-// DefaultCSP enforces strict same-origin scripts (no unsafe-inline scripts) while
-// allowing Google Fonts and inline style attributes used by Tailwind/Radix.
-const DefaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+// DefaultCSP enforces strict same-origin scripts, styles, and fonts (no external
+// font origins or unsafe-inline scripts) while allowing inline style attributes
+// used by Tailwind/Radix.
+const DefaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 // WithSecurityHeaders attaches hardened HTTP response headers to every route.
 func WithSecurityHeaders(next http.Handler) http.Handler {

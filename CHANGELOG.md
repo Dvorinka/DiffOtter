@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced the legacy external review adapter package (`internal/mira`) and `--mira` / `--mira-command` / `--mira-timeout` CLI/worker flags with the DiffOtter-native `internal/localcommand` provider and `--local-command` / `--local-command-timeout` flags (camelCase JSON v1 schema: `schemaVersion`, `status`, `findings`, `coverage`, `incompleteReasons`; 2 MiB stdout / 64 KiB stderr caps; no default command). Updated bash, zsh, and fish completions (including `--sarif-in` and worker flags).
+- Renamed Pilot Lab comparison UI labels, demo ledgers, and test fixtures from legacy engine naming to `DiffOtter and Baseline` / `baseline.jsonl`.
+- Updated `docs/CLI.md`, `docs/PROJECT_MAP.md`, `docs/ARCHITECTURE.md`, and `docs/ROADMAP.md` to match current source contracts and the published `v2.0.0` release.
+
+### Security
+
+- Hardened `internal/localcommand` to fail closed on `status: "failed"` (returns error -> `failed`/`unknown`) and `status: "incomplete"` with empty reasons (appends default incomplete reason -> `incomplete`/`unknown`), and expanded child-process env filtering to strip all `DIFFOTTER_*` and forge/DB/Parcelot credentials (`GH_TOKEN`, `GITHUB_*`, `GITLAB_*`, `BITBUCKET_*`, `FORGEJO_*`, `AZURE_DEVOPS_*`, `AZDO_*`, `PARCELOT_*`, `DATABASE_URL`, `PGPASSWORD`).
+- Tightened `DefaultCSP` to remove retired external Google Fonts origins (`style-src 'self' 'unsafe-inline'; font-src 'self' data:`).
+
 ## [2.0.0] - 2026-12-25
 
 ### Added

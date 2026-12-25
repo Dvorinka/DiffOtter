@@ -402,11 +402,11 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 
 	// Real pilot compare over JSONL ledgers.
 	l1 := `{"schemaVersion":1,"kind":"pilot-ledger-row","caseId":"c1","engine":"diffotter","buildSha":"aaa","manifestDigest":"m1","case":{"repo":"octo/a","mode":"base","base":"b1","head":"h1","patchDigest":"p1"},"engineInput":{"scope":"offline","permissions":"none"},"result":{"state":"completed","verdict":"needs_attention","coverageFilesSeen":1,"coverageFilesAnalyzed":1,"suppressed":0,"evidenceRefs":[]},"ops":{"status":"pass","startedAt":"","finishedAt":"","durationMs":10,"attempts":1,"replayCommand":""},"cost":{"execMs":10,"basis":"provider","costKnown":true,"cost":0.01,"currency":"USD"},"decision":{"matched":1,"matchedFindings":[{"severity":"warning","category":"security","path":"a.go","side":"new","startLine":3,"endLine":3,"message":"m"}],"missed":[],"unexpected":[]}}`
-	l2 := `{"schemaVersion":1,"kind":"pilot-ledger-row","caseId":"c1","engine":"mira","buildSha":"bbb","manifestDigest":"m1","case":{"repo":"octo/a","mode":"base","base":"b1","head":"h1","patchDigest":"p1"},"engineInput":{"scope":"offline","permissions":"none"},"result":{"state":"completed","verdict":"needs_attention","coverageFilesSeen":1,"coverageFilesAnalyzed":1,"suppressed":0,"evidenceRefs":[]},"ops":{"status":"pass","startedAt":"","finishedAt":"","durationMs":15,"attempts":1,"replayCommand":""},"cost":{"execMs":15,"basis":"provider","costKnown":true,"cost":0.02,"currency":"USD"},"decision":{"matched":1,"matchedFindings":[{"severity":"warning","category":"security","path":"a.go","side":"new","startLine":3,"endLine":3,"message":"m"}],"missed":[],"unexpected":[]}}`
+	l2 := `{"schemaVersion":1,"kind":"pilot-ledger-row","caseId":"c1","engine":"baseline","buildSha":"bbb","manifestDigest":"m1","case":{"repo":"octo/a","mode":"base","base":"b1","head":"h1","patchDigest":"p1"},"engineInput":{"scope":"offline","permissions":"none"},"result":{"state":"completed","verdict":"needs_attention","coverageFilesSeen":1,"coverageFilesAnalyzed":1,"suppressed":0,"evidenceRefs":[]},"ops":{"status":"pass","startedAt":"","finishedAt":"","durationMs":15,"attempts":1,"replayCommand":""},"cost":{"execMs":15,"basis":"provider","costKnown":true,"cost":0.02,"currency":"USD"},"decision":{"matched":1,"matchedFindings":[{"severity":"warning","category":"security","path":"a.go","side":"new","startLine":3,"endLine":3,"message":"m"}],"missed":[],"unexpected":[]}}`
 	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/pilot/compare", map[string]any{
 		"ledgers": []map[string]any{
 			{"name": "diffotter.jsonl", "content": l1},
-			{"name": "mira.jsonl", "content": l2},
+			{"name": "baseline.jsonl", "content": l2},
 		},
 	})
 	requireStatus(t, resp, 200)

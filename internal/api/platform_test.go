@@ -613,6 +613,9 @@ func TestReadyMetricsSecurityHeadersAndLogger(t *testing.T) {
 	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
 		t.Fatalf("unexpected CSP header: %q", csp)
 	}
+	if strings.Contains(csp, "fonts.googleapis.com") || strings.Contains(csp, "fonts.gstatic.com") || !strings.Contains(csp, "font-src 'self' data:") {
+		t.Fatalf("CSP must not allow external font origins: %q", csp)
+	}
 
 	// Metrics requires bearer auth when configured.
 	resp, _ = get(t, ts.URL+"/v1/metrics", nil)

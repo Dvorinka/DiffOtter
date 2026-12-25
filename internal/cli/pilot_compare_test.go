@@ -80,7 +80,7 @@ func caseByID(t *testing.T, report compareReport, caseID string) compareCase {
 	return compareCase{}
 }
 
-func setupPilotCompareFixtures(t *testing.T) (workspace, diffLedger, miraLedger string) {
+func setupPilotCompareFixtures(t *testing.T) (workspace, diffLedger, baselineLedger string) {
 	t.Helper()
 	clearProviderEnv(t)
 	workspace = t.TempDir()
@@ -105,11 +105,11 @@ func setupPilotCompareFixtures(t *testing.T) (workspace, diffLedger, miraLedger 
 		]
 	}`)
 	diffLedger = filepath.Join(workspace, "diffotter.jsonl")
-	miraLedger = filepath.Join(workspace, "mira.jsonl")
-	for _, engine := range []string{"diffotter", "mira"} {
+	baselineLedger = filepath.Join(workspace, "baseline.jsonl")
+	for _, engine := range []string{"diffotter", "baseline"} {
 		ledger := diffLedger
-		if engine == "mira" {
-			ledger = miraLedger
+		if engine == "baseline" {
+			ledger = baselineLedger
 		}
 		code, _, errOut := runCLI(t, workspace, "eval", "--manifest", manifest, "--format", "json", "--engine", engine, "--build", engine, "--ledger", ledger)
 		// Missed/unexpected cases intentionally fail evaluation, but the ledger
@@ -120,11 +120,11 @@ func setupPilotCompareFixtures(t *testing.T) (workspace, diffLedger, miraLedger 
 			t.Fatalf("eval %s did not write ledger: %v", engine, err)
 		}
 	}
-	return workspace, diffLedger, miraLedger
+	return workspace, diffLedger, baselineLedger
 }
 
 func TestPilotCompareBuckets(t *testing.T) {
-	_, diffLedger, miraLedger := setupPilotCompareFixtures(t)
+	_, diffLedger, baselineLedger := setupPilotCompareFixtures(t)
 
 	diffOne := findLedgerRow(t, diffLedger, "one", "diffotter")
 	expect := evalExpectedFinding{
@@ -137,20 +137,20 @@ func TestPilotCompareBuckets(t *testing.T) {
 		Message:   diffOne.Decision.MatchedFindings[0].Message,
 	}
 
-	mutatePilotRow(t, miraLedger, "variant", "mira", func(row *pilotRow) {
+	mutatePilotRow(t, baselineLedger, "variant", "baseline", func(row *pilotRow) {
 		if len(row.Decision.MatchedFindings) == 0 {
-			t.Fatalf("mira variant has no matched finding")
+			t.Fatalf("baseline variant has no matched finding")
 		}
 		row.Decision.MatchedFindings[0].Message = "variant wording"
 	})
 
-	mutatePilotRow(t, miraLedger, "one", "mira", func(row *pilotRow) {
+	mutatePilotRow(t, baselineLedger, "one", "baseline", func(row *pilotRow) {
 		row.Decision.MatchedFindings = []pilotFinding{}
 		row.Decision.Matched = 0
 		row.Decision.Missed = []evalExpectedFinding{expect}
 	})
 
-	report := compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report := compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 
 	if report.Summary.Cases != 5 {
 		t.Fatalf("cases = %d, want 5", report.Summary.Cases)
@@ -193,13 +193,13 @@ func TestPilotCompareBuckets(t *testing.T) {
 }
 
 func TestPilotCompareInputMismatchNotComparable(t *testing.T) {
-	_, diffLedger, miraLedger := setupPilotCompareFixtures(t)
+	_, diffLedger, baselineLedger := setupPilotCompareFixtures(t)
 
-	mutatePilotRow(t, miraLedger, "both", "mira", func(row *pilotRow) {
+	mutatePilotRow(t, baselineLedger, "both", "baseline", func(row *pilotRow) {
 		row.Case.PatchDigest = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	})
 
-	report := compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report := compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	both := caseByID(t, report, "both")
 	if both.Comparable {
 		t.Fatalf("mismatched input case should not be comparable")
@@ -222,7 +222,7 @@ func TestPilotCompareInputMismatchNotComparable(t *testing.T) {
 }
 
 func TestPilotCompareDocumentedDifferenceViaAnnotate(t *testing.T) {
-	_, diffLedger, miraLedger := setupPilotCompareFixtures(t)
+	_, diffLedger, baselineLedger := setupPilotCompareFixtures(t)
 
 	// Make inputs genuinely mismatch, then document the difference.
 	mutatePilotRow(t, diffLedger, "both", "diffotter", func(row *pilotRow) {
@@ -244,7 +244,7 @@ func TestPilotCompareDocumentedDifferenceViaAnnotate(t *testing.T) {
 		t.Fatalf("adjudication note lost during annotate: %q", row.Decision.Rationale)
 	}
 
-	report := compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report := compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	both := caseByID(t, report, "both")
 	if !both.Comparable {
 		t.Fatalf("documented input difference case should be comparable")
@@ -255,10 +255,10 @@ func TestPilotCompareDocumentedDifferenceViaAnnotate(t *testing.T) {
 }
 
 func TestPilotCompareEvidenceLossAndIncomplete(t *testing.T) {
-	_, diffLedger, miraLedger := setupPilotCompareFixtures(t)
+	_, diffLedger, baselineLedger := setupPilotCompareFixtures(t)
 
 	// Completed provider run skipping a file is an evidence-loss signal.
-	mutatePilotRow(t, miraLedger, "both", "mira", func(row *pilotRow) {
+	mutatePilotRow(t, baselineLedger, "both", "baseline", func(row *pilotRow) {
 		row.Result.CoverageFilesSeen = 2
 		row.Result.CoverageFilesAnalyzed = 1
 		row.Result.Skipped = []review.SkippedFile{{Path: "a.txt", Reason: "provider_skipped"}}
@@ -269,7 +269,7 @@ func TestPilotCompareEvidenceLossAndIncomplete(t *testing.T) {
 		row.Cost.Currency = "USD"
 	})
 
-	report := compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report := compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	both := caseByID(t, report, "both")
 	if both.Comparable {
 		t.Fatalf("evidence-loss case should not be comparable")
@@ -293,7 +293,7 @@ func TestPilotCompareEvidenceLossAndIncomplete(t *testing.T) {
 		row.Cost.ExecMS = 500
 	})
 
-	report = compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report = compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	both = caseByID(t, report, "both")
 	t.Logf("both.Partial=%v both.Comparable=%v", both.Partial, both.Comparable)
 	if both.Comparable {
@@ -314,7 +314,7 @@ func TestPilotCompareEvidenceLossAndIncomplete(t *testing.T) {
 }
 
 func TestPilotCompareCostSameBasis(t *testing.T) {
-	_, diffLedger, miraLedger := setupPilotCompareFixtures(t)
+	_, diffLedger, baselineLedger := setupPilotCompareFixtures(t)
 
 	setCost := func(ledger, caseID, engine string, known bool, cost *float64, currency string) {
 		mutatePilotRow(t, ledger, caseID, engine, func(row *pilotRow) {
@@ -330,10 +330,10 @@ func TestPilotCompareCostSameBasis(t *testing.T) {
 	for _, caseID := range []string{"both", "variant", "one", "missed", "unexpected"} {
 		c := 0.01
 		setCost(diffLedger, caseID, "diffotter", true, &c, "USD")
-		setCost(miraLedger, caseID, "mira", true, &c, "USD")
+		setCost(baselineLedger, caseID, "baseline", true, &c, "USD")
 	}
 
-	report := compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report := compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	cost := report.Cost
 	if !cost.Comparable {
 		t.Fatalf("cost should be comparable: %q", cost.Reason)
@@ -354,8 +354,8 @@ func TestPilotCompareCostSameBasis(t *testing.T) {
 	}
 
 	// One unknown cost excludes the aggregate but keeps the engine row.
-	setCost(miraLedger, "both", "mira", false, nil, "")
-	report = compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	setCost(baselineLedger, "both", "baseline", false, nil, "")
+	report = compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	cost = report.Cost
 	if cost.Comparable {
 		t.Fatalf("unknown cost should make cost incomparable")
@@ -364,23 +364,23 @@ func TestPilotCompareCostSameBasis(t *testing.T) {
 		t.Fatalf("reason should mention unknown cost: %q", cost.Reason)
 	}
 	for _, engine := range cost.Engines {
-		if engine.Engine == "mira" {
+		if engine.Engine == "baseline" {
 			if engine.CostKnown != 4 || engine.CostUnknown != 1 || engine.CasesIncluded != 5 {
-				t.Fatalf("mira aggregate = %+v", engine)
+				t.Fatalf("baseline aggregate = %+v", engine)
 			}
 			if engine.CostSum == nil || *engine.CostSum != 0.04 {
-				t.Fatalf("mira cost sum should exclude unknown: %v", engine.CostSum)
+				t.Fatalf("baseline cost sum should exclude unknown: %v", engine.CostSum)
 			}
 		}
 	}
 
 	// Mixed bases across engines is not comparable.
 	for _, caseID := range []string{"both", "variant", "one", "missed", "unexpected"} {
-		mutatePilotRow(t, miraLedger, caseID, "mira", func(row *pilotRow) {
+		mutatePilotRow(t, baselineLedger, caseID, "baseline", func(row *pilotRow) {
 			row.Cost.Basis = "deterministic-local"
 		})
 	}
-	report = compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report = compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	cost = report.Cost
 	if cost.Comparable {
 		t.Fatalf("mixed cost basis should be incomparable")
@@ -391,23 +391,23 @@ func TestPilotCompareCostSameBasis(t *testing.T) {
 }
 
 func TestPilotCompareLabels(t *testing.T) {
-	_, diffLedger, miraLedger := setupPilotCompareFixtures(t)
+	_, diffLedger, baselineLedger := setupPilotCompareFixtures(t)
 
 	mutatePilotRow(t, diffLedger, "both", "diffotter", func(row *pilotRow) {
 		row.Decision.AdjudicatedSeverity = "error"
 		row.Decision.Rationale = "confirmed"
 	})
-	mutatePilotRow(t, miraLedger, "both", "mira", func(row *pilotRow) {
+	mutatePilotRow(t, baselineLedger, "both", "baseline", func(row *pilotRow) {
 		row.Decision.AdjudicatedSeverity = "warning"
 		row.Decision.Disagreement = "severity differs"
 	})
 
-	report := compareLedgers(t, t.TempDir(), diffLedger, miraLedger)
+	report := compareLedgers(t, t.TempDir(), diffLedger, baselineLedger)
 	both := caseByID(t, report, "both")
 	if !both.Labels.Disagreement {
 		t.Fatalf("expected disagreement label")
 	}
-	if len(both.Labels.MissingRationale) != 1 || both.Labels.MissingRationale[0] != "both/mira" {
+	if len(both.Labels.MissingRationale) != 1 || both.Labels.MissingRationale[0] != "both/baseline" {
 		t.Fatalf("missing rationale = %v", both.Labels.MissingRationale)
 	}
 	summary := report.Summary
@@ -417,13 +417,13 @@ func TestPilotCompareLabels(t *testing.T) {
 }
 
 func TestPilotCompareCLIErrors(t *testing.T) {
-	_, diffLedger, miraLedger := setupPilotCompareFixtures(t)
+	_, diffLedger, baselineLedger := setupPilotCompareFixtures(t)
 
 	code, _, errOut := runCLI(t, t.TempDir(), "pilot", "compare", "--format", "json")
 	if code != 2 || !strings.Contains(errOut, "requires at least one ledger path") {
 		t.Fatalf("no ledger: code=%d stderr=%q", code, errOut)
 	}
-	code, _, errOut = runCLI(t, t.TempDir(), "pilot", "compare", "--format", "xml", diffLedger, miraLedger)
+	code, _, errOut = runCLI(t, t.TempDir(), "pilot", "compare", "--format", "xml", diffLedger, baselineLedger)
 	if code != 2 || !strings.Contains(errOut, "unsupported format") {
 		t.Fatalf("bad format: code=%d stderr=%q", code, errOut)
 	}
