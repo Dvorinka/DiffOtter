@@ -115,6 +115,7 @@ go test -list . ./...
 | How do types, evidence and persistence fit together? | [Architecture](ARCHITECTURE.md) |
 | Which GitHub permissions, events and lifecycle changes matter? | [GitHub](GITHUB.md) |
 | How do I set up, run, migrate or diagnose it? | [Operations](OPERATIONS.md) |
+| What outside software or services does it need, and what leaves the host? | [Operations: external dependencies](OPERATIONS.md#external-dependencies-and-offline-requirements) and [egress inventory](OPERATIONS.md#egress-inventory) |
 | How do I add a forge or provider adapter? | [Community adapter guide](ADAPTERS.md) |
 | What is the reproducible quality bar? | [Evaluation](EVALUATION.md) |
 | What informs competitor comparison and branding? | [Competitive research](COMPETITORS.md), [name](NAMING.md), [assets](../assets/README.md), [design system](DESIGN.md) |
