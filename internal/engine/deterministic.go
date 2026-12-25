@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Dvorinka/DiffOtter/internal/changestack"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
@@ -136,7 +137,7 @@ type fileCheckOutput struct {
 	issues   []string
 }
 
-func analyzeSingleFile(file patch.File, validator *anchorValidator) fileCheckOutput {
+func analyzeSingleFile(file patch.File, validator *anchorValidator, cache *changestack.GoParseCache) fileCheckOutput {
 	var out fileCheckOutput
 	if file.Path == "" {
 		return out
@@ -166,7 +167,7 @@ func analyzeSingleFile(file patch.File, validator *anchorValidator) fileCheckOut
 	}
 
 	// File-aware and Go AST analyzers anchored strictly to added lines.
-	extra := append(goASTFindings(file), filePatchFindings(file)...)
+	extra := append(goASTFindings(file, cache), filePatchFindings(file)...)
 	for _, cand := range extra {
 		anchor := review.Evidence{
 			Path:      file.Path,
@@ -189,7 +190,7 @@ func analyzeSingleFile(file patch.File, validator *anchorValidator) fileCheckOut
 	return out
 }
 
-func deterministicFindings(parsed []patch.File, validator *anchorValidator) ([]review.Finding, []string) {
+func deterministicFindings(parsed []patch.File, validator *anchorValidator, cache *changestack.GoParseCache) ([]review.Finding, []string) {
 	perFile := make([]fileCheckOutput, len(parsed))
 	workers := runtime.GOMAXPROCS(0)
 	if len(parsed) >= 8 && workers > 1 {
@@ -207,14 +208,14 @@ func deterministicFindings(parsed []patch.File, validator *anchorValidator) ([]r
 			go func() {
 				defer wg.Done()
 				for i := range ch {
-					perFile[i] = analyzeSingleFile(parsed[i], validator)
+					perFile[i] = analyzeSingleFile(parsed[i], validator, cache)
 				}
 			}()
 		}
 		wg.Wait()
 	} else {
 		for i := range parsed {
-			perFile[i] = analyzeSingleFile(parsed[i], validator)
+			perFile[i] = analyzeSingleFile(parsed[i], validator, cache)
 		}
 	}
 

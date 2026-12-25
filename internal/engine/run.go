@@ -192,7 +192,8 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	if len(snap.Patch) > 0 {
 		parsed = patch.Parse(snap.Patch)
 	}
-	r := runReviewWithParsed(ctx, snap, parsed, opts)
+	cache := changestack.NewGoParseCache()
+	r := runReviewWithParsed(ctx, snap, parsed, opts, cache)
 	facts := prereview.FactsFromParsed(parsed, snap.Complete, snap.IncompleteReasons, r.State, r.Coverage, r.Findings, r.IncompleteReasons, opts.PRTitle, opts.PRBody, opts.LinkedIssueCount, opts.HasPRMetadata)
 	risk := prereview.EvaluateRisk(facts)
 	r.MergeRisk = &risk
@@ -205,6 +206,7 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 		Complete:          snap.Complete && r.State == review.StateCompleted,
 		IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), r.IncompleteReasons...),
 		RepoRoot:          snap.RepoRoot,
+		GoParseCache:      cache,
 	})
 	r.ChangeStack = &stack
 	if opts.Policy != nil && opts.Policy.FinishingTouches != nil && opts.Policy.FinishingTouches.Enabled {
@@ -239,7 +241,7 @@ func findingCountsByPath(findings []review.Finding) map[string]int {
 // runReviewWithParsed is the deterministic review engine proper. Run wraps it
 // with the additive merge-risk and pre-merge check evaluation while reusing the
 // single parsed patch slice.
-func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []patch.File, opts Options) review.Result {
+func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []patch.File, opts Options, cache *changestack.GoParseCache) review.Result {
 	providerID := ""
 	if opts.Provider != nil {
 		providerID = opts.Provider.ID()
@@ -284,7 +286,7 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 	r.Coverage = snapshotCoverage(snap)
 	validator := newAnchorValidator(snap, parsed)
 
-	detFindings, detIssues := deterministicFindings(parsed, validator)
+	detFindings, detIssues := deterministicFindings(parsed, validator, cache)
 	r.Findings = append(r.Findings, detFindings...)
 	reasons := append([]string(nil), detIssues...)
 

@@ -3,10 +3,10 @@ package engine
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"strings"
 
+	"github.com/Dvorinka/DiffOtter/internal/changestack"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 )
@@ -18,7 +18,7 @@ type astCandidate struct {
 	message  string
 }
 
-func goASTFindings(file patch.File) []astCandidate {
+func goASTFindings(file patch.File, cache *changestack.GoParseCache) []astCandidate {
 	if !strings.HasSuffix(file.Path, ".go") || len(file.Added) == 0 {
 		return nil
 	}
@@ -56,7 +56,7 @@ func goASTFindings(file patch.File) []astCandidate {
 			src.WriteString(hl.Text)
 			src.WriteByte('\n')
 		}
-		if fset, parsedFile, ok := parseGoSnippet(src.String(), false); ok {
+		if fset, parsedFile, ok := parseGoSnippet(src.String(), false, cache); ok {
 			for _, c := range inspectGoAST(fset, parsedFile, lineMap, isTest) {
 				add(c)
 			}
@@ -87,13 +87,13 @@ func goASTFindings(file patch.File) []astCandidate {
 		for k, v := range lineMap {
 			rawLines[k-2] = v
 		}
-		if fset, parsedFile, ok := parseGoSnippet(src.String(), false); ok {
+		if fset, parsedFile, ok := parseGoSnippet(src.String(), false, cache); ok {
 			for _, c := range inspectGoAST(fset, parsedFile, rawLines, isTest) {
 				add(c)
 			}
 			continue
 		}
-		if fset, parsedFile, ok := parseGoSnippet(src.String(), true); ok {
+		if fset, parsedFile, ok := parseGoSnippet(src.String(), true, cache); ok {
 			for _, c := range inspectGoAST(fset, parsedFile, lineMap, isTest) {
 				add(c)
 			}
@@ -102,17 +102,12 @@ func goASTFindings(file patch.File) []astCandidate {
 	return out
 }
 
-func parseGoSnippet(body string, wrapFunc bool) (*token.FileSet, *ast.File, bool) {
+func parseGoSnippet(body string, wrapFunc bool, cache *changestack.GoParseCache) (*token.FileSet, *ast.File, bool) {
 	src := body
 	if wrapFunc {
-		src = "package diffotter_hunk\nfunc _() {\n" + body + "}\n"
+		src = "package " + changestack.SyntheticParsePackage + "\nfunc _() {\n" + body + "}\n"
 	}
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "snippet.go", src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, nil, false
-	}
-	return fset, f, true
+	return cache.Parse(src)
 }
 
 type goASTWalker struct {
