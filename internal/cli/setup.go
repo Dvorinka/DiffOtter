@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -400,7 +401,7 @@ func checkGitHubAppSetup(ctx context.Context, cfg configstore.Config, add func(n
 		add("github-app", "fail", fmt.Sprintf("mint app JWT: %v", err))
 		return
 	}
-	client := &http.Client{Timeout: setupHTTPTimeout}
+	client := forge.NoRedirectHTTPClient(nil, setupHTTPTimeout)
 	appName, status, err := setupGitHubGet(ctx, client, baseURL+"/app", jwt)
 	if err != nil {
 		add("github-app", "fail", fmt.Sprintf("GET /app: %v", err))

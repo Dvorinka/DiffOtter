@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
@@ -1378,7 +1379,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				add("github-app", "fail", fmt.Sprintf("mint app JWT: %v", err))
 			} else {
-				client := &http.Client{Timeout: setupHTTPTimeout}
+				client := forge.NoRedirectHTTPClient(nil, setupHTTPTimeout)
 				req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, baseURL+"/app", nil)
 				if err != nil {
 					add("github-app", "fail", fmt.Sprintf("build request: %v", err))

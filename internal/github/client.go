@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 )
 
 const DefaultAPIBaseURL = "https://api.github.com"
@@ -21,7 +23,7 @@ const APIVersion = "2022-11-28"
 const defaultHTTPTimeout = 30 * time.Second
 
 func defaultHTTPClient() *http.Client {
-	return &http.Client{Timeout: defaultHTTPTimeout}
+	return forge.NoRedirectHTTPClient(nil, defaultHTTPTimeout)
 }
 
 type TokenFunc func(ctx context.Context, installationID int64) (string, error)
@@ -34,10 +36,7 @@ type Client struct {
 }
 
 func (c *Client) httpClient() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
-	}
-	return defaultHTTPClient()
+	return forge.NoRedirectHTTPClient(c.HTTP, defaultHTTPTimeout)
 }
 
 func (c *Client) baseURL() string {
