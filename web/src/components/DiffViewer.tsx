@@ -1,137 +1,43 @@
-import React, { useMemo, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Copy,
-  ExternalLink,
-  Lightbulb,
-  MessageSquarePlus,
-  Search,
-  WrapText,
-  X,
-} from "lucide-react";
-import type { DiffFile, DiffHunk, DiffLine, Finding, ReviewNote } from "@/api/client";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { DiffFile, Finding, ReviewNote } from "@/api/client";
 import { Button } from "@/components/ui/button";
-import { PatchGlyph, patchTone } from "@/components/Current";
-import { Segmented } from "@/components/Page";
-import { Textarea } from "@/components/ui/primitives";
-import { Churn, DispositionBadge, SeverityBadge } from "@/components/StatusBadges";
-import { computeIntralineHighlight, type IntralineSpan } from "@/lib/intraline";
-import { getRemediationGuidance } from "@/lib/remediation";
-import { detectLanguage, tokenizeLine, type SyntaxLang } from "@/lib/syntax";
+import { SeverityBadge } from "@/components/StatusBadges";
+import { DiffHunkView } from "@/components/diff/DiffHunkView";
+import { DiffToolbar } from "@/components/diff/DiffToolbar";
+import { InlineAttachments } from "@/components/diff/InlineAttachments";
+import {
+  LARGE_FILE_LINE_THRESHOLD,
+  LARGE_FILE_PREVIEW_LINES,
+  computeUnifiedSpans,
+  findMatchesInFile,
+  isLineHighlighted,
+  pairHunkForSplit,
+  type DiffMode,
+  type ReviewAnchor,
+  type TriageDisposition,
+} from "@/components/diff/model";
+import { detectLanguage } from "@/lib/syntax";
 import { cn } from "@/lib/utils";
 import { useDisplayPrefs } from "@/lib/prefs";
 import { useNarrow } from "@/lib/useNarrow";
-import { isDecided, isSettled, plural } from "@/lib/verdict";
+import { plural } from "@/lib/verdict";
 
-export function HighlightedCode({
-  text,
-  lang,
-  span,
-  kind,
-}: {
-  text: string;
-  lang: SyntaxLang;
-  span?: IntralineSpan | null;
-  kind?: "add" | "delete" | "context";
-}): React.ReactElement {
-  const tokens = useMemo(() => tokenizeLine(text, lang), [text, lang]);
-  const emphClass =
-    kind === "add" ? "diff-emph-add" : kind === "delete" ? "diff-emph-del" : "";
-
-  if (!span || !emphClass) {
-    return (
-      <>
-        {tokens.map((tok, i) =>
-          tok.kind === "plain" ? (
-            <React.Fragment key={i}>{tok.text}</React.Fragment>
-          ) : (
-            <span key={i} className={`tok-${tok.kind}`}>{tok.text}</span>
-          ),
-        )}
-      </>
-    );
-  }
-
-  // Layer intraline character emphasis directly over syntax tokens.
-  const pieces: React.ReactNode[] = [];
-  let pos = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (!tok) continue;
-    const tStart = pos;
-    const tEnd = pos + tok.text.length;
-    const tokClass = tok.kind === "plain" ? undefined : `tok-${tok.kind}`;
-
-    if (tEnd <= span.start || tStart >= span.end) {
-      pieces.push(
-        tokClass ? (
-          <span key={`${i}-a`} className={tokClass}>{tok.text}</span>
-        ) : (
-          <React.Fragment key={`${i}-a`}>{tok.text}</React.Fragment>
-        ),
-      );
-    } else {
-      const preEnd = Math.max(tStart, span.start) - tStart;
-      const midEnd = Math.min(tEnd, span.end) - tStart;
-      const before = tok.text.slice(0, preEnd);
-      const mid = tok.text.slice(preEnd, midEnd);
-      const after = tok.text.slice(midEnd);
-      if (before) {
-        pieces.push(
-          tokClass ? (
-            <span key={`${i}-b`} className={tokClass}>{before}</span>
-          ) : (
-            <React.Fragment key={`${i}-b`}>{before}</React.Fragment>
-          ),
-        );
-      }
-      if (mid) {
-        pieces.push(
-          <mark key={`${i}-m`} className={cn(tokClass, emphClass, "text-inherit")}>
-            {mid}
-          </mark>,
-        );
-      }
-      if (after) {
-        pieces.push(
-          tokClass ? (
-            <span key={`${i}-c`} className={tokClass}>{after}</span>
-          ) : (
-            <React.Fragment key={`${i}-c`}>{after}</React.Fragment>
-          ),
-        );
-      }
-    }
-    pos = tEnd;
-  }
-  return <>{pieces}</>;
-}
-
-const TRIAGE = [
-  { id: "accept", value: "accepted", label: "Accept" },
-  { id: "dismiss", value: "dismissed", label: "Dismiss" },
-  { id: "resolve", value: "resolved", label: "Resolve" },
-] as const;
+export { HighlightedCode } from "@/components/diff/HighlightedCode";
 
 interface DiffViewerProps {
   file: DiffFile;
   findings: Finding[];
   notes: ReviewNote[];
-  mode: "unified" | "split";
-  onModeChange: (mode: "unified" | "split") => void;
-  highlightedAnchor: { path: string; side: "old" | "new"; startLine: number; endLine: number } | null;
+  mode: DiffMode;
+  onModeChange: (mode: DiffMode) => void;
+  highlightedAnchor: ReviewAnchor | null;
   selectedFindingId: string | null;
   onSelectFinding: (id: string) => void;
   readOnly?: boolean;
   reviewed?: boolean;
   changedSince?: boolean;
   onToggleReviewed?: () => void;
-  onQuickDisposition?: (findingId: string, disposition: "accepted" | "dismissed" | "resolved") => Promise<void>;
+  onQuickDisposition?: (findingId: string, disposition: TriageDisposition) => Promise<void>;
   onCreateNote?: (input: {
     path: string;
     side: "old" | "new";
@@ -142,111 +48,9 @@ interface DiffViewerProps {
   onToggleNoteResolved?: (noteId: string, resolved: boolean) => Promise<void>;
   /** Editor deep link for this file (local mode only); null hides the action. */
   editorUrl?: string | null;
+  /** Optional sticky offset class for the file header under a sticky river bar. */
+  stickyHeaderClass?: string;
 }
-
-interface SplitRow {
-  left: DiffLine | null;
-  right: DiffLine | null;
-  leftSpan: IntralineSpan | null;
-  rightSpan: IntralineSpan | null;
-}
-
-function pairHunkForSplit(lines: DiffLine[]): SplitRow[] {
-  const rows: SplitRow[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line) {
-      i++;
-      continue;
-    }
-    if (line.kind === "context") {
-      rows.push({ left: line, right: line, leftSpan: null, rightSpan: null });
-      i++;
-      continue;
-    }
-    const dels: DiffLine[] = [];
-    const adds: DiffLine[] = [];
-    while (i < lines.length && lines[i]?.kind === "delete") {
-      const l = lines[i];
-      if (l) dels.push(l);
-      i++;
-    }
-    while (i < lines.length && lines[i]?.kind === "add") {
-      const l = lines[i];
-      if (l) adds.push(l);
-      i++;
-    }
-    const maxLen = Math.max(dels.length, adds.length);
-    for (let k = 0; k < maxLen; k++) {
-      const left = dels[k] ?? null;
-      const right = adds[k] ?? null;
-      const pair =
-        left && right
-          ? computeIntralineHighlight(left.text, right.text)
-          : { oldSpan: null, newSpan: null };
-      rows.push({
-        left,
-        right,
-        leftSpan: pair.oldSpan,
-        rightSpan: pair.newSpan,
-      });
-    }
-  }
-  return rows;
-}
-
-function computeUnifiedSpans(lines: DiffLine[]): Map<number, IntralineSpan> {
-  const map = new Map<number, IntralineSpan>();
-  let i = 0;
-  while (i < lines.length) {
-    const dels: number[] = [];
-    const adds: number[] = [];
-    while (i < lines.length && lines[i]?.kind === "delete") {
-      dels.push(i);
-      i++;
-    }
-    while (i < lines.length && lines[i]?.kind === "add") {
-      adds.push(i);
-      i++;
-    }
-    if (dels.length === 0 && adds.length === 0) {
-      i++;
-      continue;
-    }
-    const pairs = Math.min(dels.length, adds.length);
-    for (let k = 0; k < pairs; k++) {
-      const di = dels[k];
-      const ai = adds[k];
-      if (di === undefined || ai === undefined) continue;
-      const dl = lines[di];
-      const al = lines[ai];
-      if (!dl || !al) continue;
-      const { oldSpan, newSpan } = computeIntralineHighlight(dl.text, al.text);
-      if (oldSpan) map.set(di, oldSpan);
-      if (newSpan) map.set(ai, newSpan);
-    }
-  }
-  return map;
-}
-
-function isLineHighlighted(
-  filePath: string,
-  line: DiffLine,
-  anchor: DiffViewerProps["highlightedAnchor"],
-): boolean {
-  if (!anchor || anchor.path !== filePath) return false;
-  if (anchor.side === "new" && line.newLine && line.newLine >= anchor.startLine && line.newLine <= anchor.endLine) {
-    return true;
-  }
-  if (anchor.side === "old" && line.oldLine && line.oldLine >= anchor.startLine && line.oldLine <= anchor.endLine) {
-    return true;
-  }
-  return false;
-}
-
-const LARGE_FILE_LINE_THRESHOLD = 1500;
-const LARGE_FILE_PREVIEW_LINES = 400;
 
 export function DiffViewer({
   file,
@@ -265,6 +69,7 @@ export function DiffViewer({
   onCreateNote,
   onToggleNoteResolved,
   editorUrl = null,
+  stickyHeaderClass,
 }: DiffViewerProps): React.ReactElement {
   const narrow = useNarrow();
   // Two columns of code do not fit a phone.
@@ -282,10 +87,97 @@ export function DiffViewer({
   const [findQuery, setFindQuery] = useState("");
   const [findIndex, setFindIndex] = useState(0);
   const [expandedLargeFiles, setExpandedLargeFiles] = useState<Set<string>>(new Set());
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lastGRef = useRef(0);
   const lang = useMemo(() => detectLanguage(file.path), [file.path]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector("[role=dialog]")) return;
+      const root = rootRef.current;
+      if (!root || file.hunks.length === 0) return;
+      const smooth = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+      if (e.key === "}" || e.key === "{") {
+        const headers = Array.from(root.querySelectorAll<HTMLElement>("[data-hunk-header]"));
+        if (headers.length === 0) return;
+        const threshold = 140;
+        const next =
+          e.key === "}"
+            ? headers.find((h) => h.getBoundingClientRect().top > threshold)
+            : [...headers].reverse().find((h) => h.getBoundingClientRect().top < threshold - 16);
+        if (next) {
+          e.preventDefault();
+          next.scrollIntoView({ behavior: smooth, block: "start" });
+        }
+        return;
+      }
+      const scroller = (() => {
+        let node = root.parentElement;
+        while (node) {
+          const style = window.getComputedStyle(node);
+          if ((style.overflowY === "auto" || style.overflowY === "scroll") && node.scrollHeight > node.clientHeight) {
+            return node;
+          }
+          node = node.parentElement;
+        }
+        return null;
+      })();
+      if (e.key === "G") {
+        e.preventDefault();
+        const rect = root.getBoundingClientRect();
+        if (scroller) {
+          scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + rect.bottom - scroller.clientHeight + 24), behavior: smooth });
+        } else {
+          window.scrollTo({ top: Math.max(0, window.scrollY + rect.bottom - window.innerHeight + 24), behavior: smooth });
+        }
+        return;
+      }
+      if (e.key === "g") {
+        const now = Date.now();
+        if (now - lastGRef.current < 650) {
+          e.preventDefault();
+          lastGRef.current = 0;
+          const rect = root.getBoundingClientRect();
+          if (scroller) {
+            scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + rect.top - 120), behavior: smooth });
+          } else {
+            window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - 120), behavior: smooth });
+          }
+        } else {
+          lastGRef.current = now;
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [file.path, file.hunks.length]);
 
   const totalHunkLines = useMemo(
     () => file.hunks.reduce((sum, h) => sum + h.lines.length, 0),
+    [file.hunks],
+  );
+  const hunkStats = useMemo(
+    () =>
+      file.hunks.map((h) => {
+        let adds = 0;
+        let dels = 0;
+        for (const l of h.lines) {
+          if (l.kind === "add") adds++;
+          else if (l.kind === "delete") dels++;
+        }
+        return { adds, dels };
+      }),
     [file.hunks],
   );
   const isLargeCollapsed = totalHunkLines > LARGE_FILE_LINE_THRESHOLD && !expandedLargeFiles.has(file.path);
@@ -319,21 +211,7 @@ export function DiffViewer({
     [file.hunks, mode],
   );
   const lowerQuery = findQuery.trim().toLowerCase();
-  const findMatches = useMemo(() => {
-    if (!lowerQuery) return [] as Array<{ hunkIdx: number; domId: string }>;
-    const hits: Array<{ hunkIdx: number; domId: string }> = [];
-    file.hunks.forEach((h, hunkIdx) => {
-      h.lines.forEach((l) => {
-        if (!l.text.toLowerCase().includes(lowerQuery)) return;
-        const side: "old" | "new" = l.kind === "delete" ? "old" : "new";
-        const lineNo = side === "old" ? (l.oldLine ?? 0) : (l.newLine ?? 0);
-        if (lineNo > 0) {
-          hits.push({ hunkIdx, domId: `diff-${side}-${lineNo}` });
-        }
-      });
-    });
-    return hits;
-  }, [file.hunks, lowerQuery]);
+  const findMatches = useMemo(() => findMatchesInFile(file.hunks, lowerQuery), [file.hunks, lowerQuery]);
 
   const activeFindIdx = findMatches.length > 0 ? Math.min(findIndex, findMatches.length - 1) : 0;
 
@@ -361,32 +239,6 @@ export function DiffViewer({
     } else {
       setCollapsedHunks(new Set(file.hunks.map((_, i) => i)));
     }
-  }
-
-  function buildFixPrompt(f: Finding): string {
-    const ev = f.evidence[0];
-    const loc = ev ? `${ev.path}:${ev.startLine}${ev.endLine > ev.startLine ? `-${ev.endLine}` : ""} (${ev.side} side)` : file.path;
-    const lines: string[] = [];
-    if (ev) {
-      for (const h of file.hunks) {
-        const idx = h.lines.findIndex((l) => (ev.side === "old" ? l.oldLine : l.newLine) === ev.startLine);
-        if (idx >= 0) {
-          const lo = Math.max(0, idx - 2);
-          const hi = Math.min(h.lines.length, idx + 5);
-          for (const l of h.lines.slice(lo, hi)) {
-            lines.push(`${l.kind === "add" ? "+" : l.kind === "delete" ? "-" : " "}${l.text}`);
-          }
-          break;
-        }
-      }
-    }
-    return [
-      `Fix this DiffOtter finding with the smallest safe change:`,
-      `- Severity/Category: [${f.severity}] ${f.category}`,
-      `- Location: ${loc}`,
-      `- Finding: ${f.message}`,
-      ...(lines.length > 0 ? ["```diff", ...lines, "```"] : []),
-    ].join("\n");
   }
 
   const fileFindings = useMemo(
@@ -476,368 +328,89 @@ export function DiffViewer({
     }
   }
 
+  function toggleSearch() {
+    setSearchOpen((v) => {
+      if (v) setFindQuery("");
+      return !v;
+    });
+  }
+
+  function changeFindQuery(value: string) {
+    setFindQuery(value);
+    setFindIndex(0);
+  }
+
+  function closeSearch() {
+    setFindQuery("");
+    setFindIndex(0);
+    setSearchOpen(false);
+  }
+
   function renderInlineAttachments(side: "old" | "new", lineNo: number) {
     const key = `${side}:${lineNo}`;
     const lineFindings = findingsByAnchor.get(key) ?? [];
     const lineNotes = notesByAnchor.get(key) ?? [];
     const isComposing = !readOnly && composingAt?.side === side && composingAt.line === lineNo;
-    if (lineFindings.length === 0 && lineNotes.length === 0 && !isComposing) return null;
-
     return (
-      <div className="flex w-full min-w-0 flex-col gap-2 whitespace-normal bg-code-bg py-2 pl-3 pr-3 font-sans sm:pl-[88px]">
-        {lineFindings.map((f) => {
-          const isSelected = f.id === selectedFindingId;
-          const guidance = getRemediationGuidance(f);
-          const fixOpen = expandedFixes.has(f.id);
-          const settled = isSettled(f);
-          const ev = f.evidence[0];
-          return (
-            <article
-              key={f.id}
-              onClick={() => onSelectFinding(f.id)}
-              data-testid={`inline-finding-${f.id}`}
-              data-selected={isSelected ? "true" : undefined}
-              className={cn(
-                "relative w-full max-w-[640px] cursor-pointer break-words rounded-[10px] border bg-surface",
-                isSelected
-                  ? "border-ink shadow-[0_0_0_1px_var(--ink)]"
-                  : isDecided(f)
-                    ? "border-line"
-                    : f.severity === "error"
-                    ? "border-danger-border"
-                    : f.severity === "warning"
-                      ? "border-amber-brand/70"
-                      : "border-line-strong",
-              )}
-            >
-              {/* The stitch: ties the card to the line above it. */}
-              <span
-                className={cn("patch absolute -top-[7px] left-3", patchTone([f]))}
-                aria-hidden="true"
-              >
-                <PatchGlyph />
-              </span>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3.5 pt-3">
-                <SeverityBadge severity={f.severity} />
-                {!readOnly ? <DispositionBadge disposition={f.disposition} /> : null}
-                <span className="ml-auto text-xs tabular-nums text-ink-subtle">
-                  {f.category}, {side} line {ev?.startLine}
-                  {ev && ev.endLine > ev.startLine ? ` to ${ev.endLine}` : ""}
-                </span>
-              </div>
-              <p className={cn("px-3.5 pb-3 pt-1 text-sm leading-relaxed", settled ? "text-ink-subtle" : "text-ink")}>{f.message}</p>
-              {guidance && fixOpen ? (
-                <div
-                  className="mx-3.5 mb-3 flex flex-col gap-1.5 rounded-lg bg-surface-inset p-3"
-                  onClick={(e) => e.stopPropagation()}
-                  data-testid={`inline-fix-body-${f.id}`}
-                >
-                  <span className="text-[13px] font-semibold text-ink">{guidance.title}</span>
-                  <p className="text-[13px] text-ink-muted">{guidance.summary}</p>
-                  <div className="relative rounded-md border border-line bg-code-bg p-2.5 pr-10">
-                    <pre className="m-0 overflow-x-auto font-mono text-xs leading-relaxed text-ink">{guidance.safeExample}</pre>
-                    <button
-                      type="button"
-                      aria-label="Copy example"
-                      onClick={() => void copySnippet(`fix-${f.id}`, guidance.safeExample)}
-                      className="absolute right-1.5 top-1.5 cursor-pointer rounded-md p-1.5 text-ink-subtle hover:bg-surface-hover hover:text-ink"
-                    >
-                      {copiedKey === `fix-${f.id}` ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-                    </button>
-                  </div>
-                  <p className="text-xs text-ink-subtle">A fixed pattern for this rule, not written for your code.</p>
-                </div>
-              ) : null}
-              {(!readOnly && onQuickDisposition) || guidance ? (
-                <div
-                  className="flex flex-wrap items-center gap-1.5 border-t border-line px-2.5 py-2"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {!readOnly && onQuickDisposition
-                    ? TRIAGE.map((t) => (
-                        <Button
-                          key={t.value}
-                          size="sm"
-                          variant={f.disposition === t.value ? "default" : "outline"}
-                          className="h-7 px-2.5 text-xs max-sm:flex-1 max-sm:text-[13px]"
-                          aria-pressed={f.disposition === t.value}
-                          data-testid={`inline-triage-${t.id}-${f.id}`}
-                          onClick={() => void onQuickDisposition(f.id, t.value)}
-                        >
-                          {t.label}
-                        </Button>
-                      ))
-                    : null}
-                  {guidance ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2.5 text-xs max-sm:w-full max-sm:text-[13px]"
-                      aria-expanded={fixOpen}
-                      data-testid={`inline-fix-toggle-${f.id}`}
-                      onClick={() => toggleFix(f.id)}
-                    >
-                      <Lightbulb className="size-3.5" />
-                      {fixOpen ? "Hide how to fix" : "How to fix"}
-                    </Button>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2.5 text-xs max-sm:w-full max-sm:text-[13px]"
-                    data-testid={`inline-copy-prompt-${f.id}`}
-                    onClick={() => void copySnippet(`prompt-${f.id}`, buildFixPrompt(f))}
-                  >
-                    {copiedKey === `prompt-${f.id}` ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-                    {copiedKey === `prompt-${f.id}` ? "Prompt copied" : "Copy fix prompt"}
-                  </Button>
-                </div>
-              ) : null}
-            </article>
-          );
-        })}
-
-        {lineNotes.map((n) => (
-          <div
-            key={n.id}
-            data-testid={`inline-note-${n.id}`}
-            className={cn("w-full max-w-[640px] rounded-[10px] border border-line-strong bg-surface px-3.5 py-3", n.resolved && "opacity-70")}
-          >
-            <div className="flex flex-wrap items-center gap-x-3 text-xs text-ink-subtle">
-              <span className="text-[13px] font-semibold text-ink">{n.author}</span>
-              {!n.verified ? <span className="text-[11px] text-ink-subtle">(unverified)</span> : null}
-              <span>
-                {n.resolved ? "Resolved note" : "Note"} on {n.side} line {n.startLine}
-              </span>
-              {!readOnly && onToggleNoteResolved ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto h-7 px-2 text-xs"
-                  onClick={() => void onToggleNoteResolved(n.id, !n.resolved)}
-                >
-                  {n.resolved ? "Reopen" : "Resolve"}
-                </Button>
-              ) : null}
-            </div>
-            <p className="whitespace-pre-wrap text-sm text-ink-muted">{n.body}</p>
-          </div>
-        ))}
-
-        {isComposing ? (
-          <form
-            onSubmit={(e) => void submitNote(e)}
-            className="flex w-full max-w-[640px] flex-col gap-2 rounded-[10px] border border-line-strong bg-surface p-3"
-          >
-            <span className="text-[13px] font-semibold text-ink">
-              Note on {side} line {lineNo}
-            </span>
-            <Textarea
-              data-testid="note-body-input"
-              value={noteBody}
-              onChange={(e) => setNoteBody(e.target.value)}
-              placeholder="What should the author know about this line?"
-              aria-label="Note"
-              className="min-h-16 text-sm"
-              autoFocus
-            />
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setComposingAt(null);
-                  setNoteBody("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                data-testid="note-submit-btn"
-                disabled={savingNote || !noteBody.trim()}
-              >
-                {savingNote ? "Saving" : "Save note"}
-              </Button>
-            </div>
-          </form>
-        ) : null}
-      </div>
+      <InlineAttachments
+        file={file}
+        side={side}
+        lineNo={lineNo}
+        lineFindings={lineFindings}
+        lineNotes={lineNotes}
+        isComposing={isComposing}
+        readOnly={readOnly}
+        selectedFindingId={selectedFindingId}
+        onSelectFinding={onSelectFinding}
+        expandedFixes={expandedFixes}
+        onToggleFix={toggleFix}
+        copiedKey={copiedKey}
+        onCopySnippet={(key, text) => void copySnippet(key, text)}
+        onQuickDisposition={onQuickDisposition}
+        onToggleNoteResolved={onToggleNoteResolved}
+        noteBody={noteBody}
+        savingNote={savingNote}
+        onNoteBodyChange={setNoteBody}
+        onSubmitNote={(e) => void submitNote(e)}
+        onCancelCompose={() => {
+          setComposingAt(null);
+          setNoteBody("");
+        }}
+      />
     );
   }
 
   // No hover on a phone, so there the line number itself takes the note.
   const canTapNote = narrow && !readOnly && Boolean(onCreateNote);
-  const Gutter = canTapNote ? "button" : "span";
   const codeWrapClass = wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre overflow-x-auto";
 
   return (
-    <div className="panel panel-bleed flex min-w-0 flex-col overflow-clip sm:max-w-full">
-      <div className="flex items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-2.5 sm:flex-wrap">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-[13px] text-ink" title={file.path}>
-            {narrow ? file.path.split("/").pop() : file.path}
-          </span>
-          <button
-            type="button"
-            onClick={() => void copyFilePath()}
-            aria-label="Copy file path"
-            data-testid="diff-copy-path"
-            className="shrink-0 cursor-pointer rounded p-1 text-ink-subtle hover:text-ink"
-          >
-            {copiedPath ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-          </button>
-          {editorUrl ? (
-            <a
-              href={editorUrl}
-              data-testid="open-in-editor"
-              aria-label={`Open ${file.path} in editor`}
-              title="Open in editor"
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-surface-hover hover:text-ink"
-            >
-              <ExternalLink className="size-3.5" />
-            </a>
-          ) : null}
-          <Churn added={file.added} deleted={file.deleted} className="shrink-0 text-xs" />
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {file.hunks.length > 0 ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className={cn("px-2", searchOpen && "text-ink")}
-              data-testid="diff-search-toggle"
-              aria-pressed={searchOpen}
-              title="Search in file"
-              onClick={() => {
-                setSearchOpen((v) => {
-                  if (v) setFindQuery("");
-                  return !v;
-                });
-              }}
-            >
-              <Search className="size-4" />
-              <span className="sr-only">Search in file</span>
-            </Button>
-          ) : null}
-          {file.hunks.length > 1 ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="px-2"
-              data-testid="diff-collapse-all-hunks"
-              title={collapsedHunks.size === file.hunks.length ? "Expand all hunks" : "Collapse all hunks"}
-              onClick={toggleAllHunks}
-            >
-              {collapsedHunks.size === file.hunks.length ? (
-                <ChevronsUpDown className="size-4" />
-              ) : (
-                <ChevronsDownUp className="size-4" />
-              )}
-              <span className="sr-only">Toggle all hunks</span>
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn("px-2", wrapLines && "text-ink")}
-            data-testid="diff-wrap-toggle"
-            onClick={() => updatePrefs({ wrapLines: !wrapLines })}
-            aria-pressed={wrapLines}
-            title={wrapLines ? "Long lines wrap" : "Long lines scroll"}
-          >
-            <WrapText className="size-4" />
-            <span className="sr-only">Wrap long lines</span>
-          </Button>
-          <Segmented
-            className="max-sm:hidden"
-            label="Diff layout"
-            value={mode}
-            onChange={onModeChange}
-            options={[
-              { value: "unified", label: "Unified", testId: "diff-mode-unified" },
-              { value: "split", label: "Split", testId: "diff-mode-split" },
-            ]}
-          />
-          {onToggleReviewed && !file.binary ? (
-            <Button
-              size="sm"
-              variant={reviewed ? "outline" : "default"}
-              aria-pressed={reviewed}
-              data-testid="diff-mark-read"
-              className="max-lg:hidden"
-              onClick={onToggleReviewed}
-            >
-              {reviewed ? <Check className="size-3.5" /> : null}
-              {reviewed ? "Read" : "Mark as read"}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
-      {searchOpen ? (
-        <div className="flex items-center gap-2 border-b border-line bg-surface-inset px-4 py-2" data-testid="diff-search-bar">
-          <Search className="size-3.5 shrink-0 text-ink-subtle" />
-          <input
-            type="search"
-            value={findQuery}
-            onChange={(e) => {
-              setFindQuery(e.target.value);
-              setFindIndex(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                stepFindMatch(e.shiftKey ? -1 : 1);
-              }
-            }}
-            placeholder="Find text in this file"
-            aria-label="Find text in this file"
-            data-testid="diff-search-input"
-            autoFocus
-            className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-subtle"
-          />
-          {lowerQuery ? (
-            <span className="shrink-0 text-xs tabular-nums text-ink-subtle" data-testid="diff-search-count">
-              {findMatches.length > 0 ? `${activeFindIdx + 1} of ${findMatches.length}` : "0 matches"}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            aria-label="Previous match"
-            data-testid="diff-search-prev"
-            disabled={findMatches.length === 0}
-            onClick={() => stepFindMatch(-1)}
-            className="cursor-pointer rounded p-1 text-ink-subtle hover:text-ink disabled:cursor-default disabled:opacity-40"
-          >
-            <ChevronUp className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Next match"
-            data-testid="diff-search-next"
-            disabled={findMatches.length === 0}
-            onClick={() => stepFindMatch(1)}
-            className="cursor-pointer rounded p-1 text-ink-subtle hover:text-ink disabled:cursor-default disabled:opacity-40"
-          >
-            <ChevronDown className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Close search"
-            onClick={() => {
-              setFindQuery("");
-              setFindIndex(0);
-              setSearchOpen(false);
-            }}
-            className="cursor-pointer rounded p-1 text-ink-subtle hover:text-ink"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      ) : null}
+    <div ref={rootRef} data-testid="diff-viewer" className="panel panel-bleed flex min-w-0 flex-col overflow-clip sm:max-w-full">
+      <DiffToolbar
+        file={file}
+        narrow={narrow}
+        mode={mode}
+        onModeChange={onModeChange}
+        searchOpen={searchOpen}
+        onToggleSearch={toggleSearch}
+        collapsedHunks={collapsedHunks}
+        onToggleAllHunks={toggleAllHunks}
+        wrapLines={wrapLines}
+        onToggleWrap={() => updatePrefs({ wrapLines: !wrapLines })}
+        reviewed={reviewed}
+        onToggleReviewed={onToggleReviewed}
+        editorUrl={editorUrl}
+        copiedPath={copiedPath}
+        onCopyPath={() => void copyFilePath()}
+        stickyHeaderClass={stickyHeaderClass}
+        findQuery={findQuery}
+        onFindQueryChange={changeFindQuery}
+        findMatchesCount={findMatches.length}
+        activeFindIdx={activeFindIdx}
+        lowerQuery={lowerQuery}
+        onStepFind={stepFindMatch}
+        onCloseSearch={closeSearch}
+      />
 
       {changedSince || (file.oldPath && file.oldPath !== file.path) || file.status === "added" || file.status === "deleted" ? (
         <p className={cn("border-b border-line px-4 py-2 text-[13px]", changedSince ? "bg-amber-soft text-ink" : "text-ink-subtle")}>
@@ -891,253 +464,42 @@ export function DiffViewer({
               </Button>
             </div>
           ) : null}
-          {file.hunks.map((hunk: DiffHunk, hunkIdx: number) => {
+          {file.hunks.map((hunk, hunkIdx) => {
             if (visibleHunkIndices && !visibleHunkIndices.has(hunkIdx)) return null;
             const collapsed = collapsedHunks.has(hunkIdx);
             const unifiedSpans = mode === "unified" && !collapsed ? (unifiedSpansByHunk[hunkIdx] ?? null) : null;
-            const hunkAdds = hunk.lines.filter((l) => l.kind === "add").length;
-            const hunkDels = hunk.lines.filter((l) => l.kind === "delete").length;
+            const stats = hunkStats[hunkIdx] ?? { adds: 0, dels: 0 };
+            const hunkAdds = stats.adds;
+            const hunkDels = stats.dels;
+            const hasHighlight =
+              Boolean(highlightedAnchor && highlightedAnchor.path === file.path) &&
+              hunk.lines.some((l) => isLineHighlighted(file.path, l, highlightedAnchor));
+            const deferHunkPaint = !lowerQuery && !hasHighlight && file.hunks.length > 1;
             return (
-              <div key={hunkIdx} className="w-full max-w-full">
-                <button
-                  type="button"
-                  onClick={() => toggleHunk(hunkIdx)}
-                  className="w-full flex items-center gap-1.5 border-b border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-ink-subtle hover:text-ink overflow-x-auto [&:not(:first-child)]:border-t whitespace-nowrap text-left cursor-pointer"
-                >
-                  {collapsed ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}
-                  <span className="truncate">
-                    {hunk.header || `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`}
-                  </span>
-                  <span className="ml-auto flex items-center gap-2 text-xs tabular-nums shrink-0 pl-3">
-                    {hunkAdds > 0 ? <span className="text-add-ink">+{hunkAdds}</span> : null}
-                    {hunkDels > 0 ? <span className="text-del-ink">-{hunkDels}</span> : null}
-                    {collapsed ? (
-                      <span className="text-ink-subtle">{plural(hunk.lines.length, "line")} hidden</span>
-                    ) : null}
-                  </span>
-                </button>
-                {collapsed ? null : mode === "unified" ? (
-                  <div className="font-mono diff-code-unified w-full max-w-full">
-                    {hunk.lines.map((line, li) => {
-                      const hl = isLineHighlighted(file.path, line, highlightedAnchor);
-                      const matchesFind = Boolean(lowerQuery && line.text.toLowerCase().includes(lowerQuery));
-                      const rowSide: "old" | "new" = line.kind === "delete" ? "old" : "new";
-                      const rowLineNo = rowSide === "old" ? (line.oldLine ?? 0) : (line.newLine ?? 0);
-                      const marker = line.kind === "add" ? "+" : line.kind === "delete" ? "-" : " ";
-                      const lineKind = line.kind === "add" ? "add" : line.kind === "delete" ? "delete" : "context";
-                      return (
-                        <React.Fragment key={`${hunkIdx}-${li}`}>
-                          <div
-                            id={rowLineNo > 0 ? `diff-${rowSide}-${rowLineNo}` : undefined}
-                            data-highlighted={hl ? "true" : undefined}
-                            data-search-match={matchesFind ? "true" : undefined}
-                            data-side={rowSide}
-                            data-line={rowLineNo}
-                            className={cn(
-                              "group flex items-stretch w-full min-w-0 scroll-mt-32",
-                              line.kind === "add" && "bg-add-bg",
-                              line.kind === "delete" && "bg-del-bg",
-                              line.kind === "context" && "bg-code-bg",
-                              matchesFind && "shadow-[inset_3px_0_0_var(--amber-brand)]",
-                              hl && "diff-line-highlight",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "hidden w-10 shrink-0 select-none px-1.5 text-right text-ink-subtle tabular-nums bg-code-gutter sm:block",
-                                line.kind === "delete" && "bg-del-gutter text-del-ink",
-                                line.kind === "add" && "bg-add-gutter",
-                              )}
-                            >
-                              {line.oldLine || ""}
-                            </span>
-                            <Gutter
-                              {...(canTapNote && rowLineNo > 0
-                                ? {
-                                    type: "button" as const,
-                                    "aria-label": `Add note on ${rowSide} line ${rowLineNo}`,
-                                    onClick: () => setComposingAt({ side: rowSide, line: rowLineNo }),
-                                  }
-                                : {})}
-                              className={cn(
-                                "min-h-6 w-9 shrink-0 select-none px-1.5 text-right align-top text-ink-subtle tabular-nums bg-code-gutter max-sm:flex max-sm:justify-end sm:w-10",
-                                line.kind === "add" && "bg-add-gutter text-add-ink",
-                                line.kind === "delete" && "bg-del-gutter text-del-ink",
-                              )}
-                            >
-                              {line.newLine || <span className="sm:hidden">{line.oldLine}</span>}
-                            </Gutter>
-                            {!readOnly ? (
-                              <span className="hidden w-12 shrink-0 items-center justify-center gap-0.5 sm:flex">
-                                {rowLineNo > 0 ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      aria-label={`Copy reference ${file.path}:${rowLineNo}`}
-                                      title={`Copy ${file.path}:L${rowLineNo}`}
-                                      onClick={() => void copySnippet(`ref-${rowSide}-${rowLineNo}`, `${file.path}:L${rowLineNo}`)}
-                                      className="hidden size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100 sm:inline-flex"
-                                    >
-                                      {copiedKey === `ref-${rowSide}-${rowLineNo}` ? (
-                                        <Check className="size-3.5 text-ok" />
-                                      ) : (
-                                        <Copy className="size-3.5" />
-                                      )}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-label={`Add note on ${rowSide} line ${rowLineNo}`}
-                                      data-testid={`add-note-${rowSide}-${rowLineNo}`}
-                                      onClick={() => setComposingAt({ side: rowSide, line: rowLineNo })}
-                                      className="inline-flex size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100"
-                                    >
-                                      <MessageSquarePlus className="size-3.5" />
-                                    </button>
-                                  </>
-                                ) : null}
-                              </span>
-                            ) : (
-                              <span className="w-2 shrink-0" />
-                            )}
-                            <span
-                              className={cn(
-                                "w-4 shrink-0 select-none text-center",
-                                line.kind === "add" && "text-add-ink font-semibold",
-                                line.kind === "delete" && "text-del-ink font-semibold",
-                                line.kind === "context" && "text-ink-subtle",
-                              )}
-                            >
-                              {marker}
-                            </span>
-                            <pre className={cn("m-0 flex-1 min-w-0 pr-3 text-ink font-mono", codeWrapClass)}>
-                              <HighlightedCode
-                                text={line.text}
-                                lang={lang}
-                                span={unifiedSpans?.get(li) ?? null}
-                                kind={lineKind}
-                              />
-                            </pre>
-                          </div>
-                          {rowLineNo > 0 ? renderInlineAttachments(rowSide, rowLineNo) : null}
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="font-mono diff-code-split w-full max-w-full">
-                    {(splitRowsByHunk[hunkIdx] ?? []).map((pair, pi) => {
-                      const leftHl = pair.left ? isLineHighlighted(file.path, pair.left, highlightedAnchor) : false;
-                      const rightHl = pair.right ? isLineHighlighted(file.path, pair.right, highlightedAnchor) : false;
-                      const leftMatch = Boolean(lowerQuery && pair.left && pair.left.text.toLowerCase().includes(lowerQuery));
-                      const rightMatch = Boolean(lowerQuery && pair.right && pair.right.text.toLowerCase().includes(lowerQuery));
-                      return (
-                        <React.Fragment key={`${hunkIdx}-s-${pi}`}>
-                          <div className="grid grid-cols-2 divide-x divide-line w-full min-w-0">
-                            <div
-                              id={pair.left?.kind === "delete" ? `diff-old-${pair.left.oldLine}` : undefined}
-                              data-highlighted={leftHl ? "true" : undefined}
-                              data-search-match={leftMatch ? "true" : undefined}
-                              className={cn(
-                                "group flex items-stretch min-w-0 overflow-hidden",
-                                pair.left?.kind === "delete"
-                                  ? "bg-del-bg"
-                                  : pair.left
-                                    ? "bg-code-bg"
-                                    : "hatched opacity-40",
-                                leftMatch && "shadow-[inset_3px_0_0_var(--amber-brand)]",
-                                leftHl && "diff-line-highlight",
-                              )}
-                            >
-                              <span className="w-9 shrink-0 select-none px-1 text-right text-ink-subtle tabular-nums bg-code-gutter">
-                                {pair.left?.oldLine || ""}
-                              </span>
-                              {!readOnly ? (
-                                <span className="flex w-6 shrink-0 items-center justify-center">
-                                  {pair.left?.kind === "delete" && pair.left.oldLine ? (
-                                    <button
-                                      type="button"
-                                      aria-label={`Add note on old line ${pair.left.oldLine}`}
-                                      onClick={() => setComposingAt({ side: "old", line: pair.left?.oldLine ?? 1 })}
-                                      className="inline-flex size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100"
-                                    >
-                                      <MessageSquarePlus className="size-3.5" />
-                                    </button>
-                                  ) : null}
-                                </span>
-                              ) : null}
-                              <pre className={cn("m-0 flex-1 min-w-0 px-2 text-ink font-mono", codeWrapClass)}>
-                                {pair.left ? (
-                                  <>
-                                    {pair.left.kind === "delete" ? "- " : "  "}
-                                    <HighlightedCode
-                                      text={pair.left.text}
-                                      lang={lang}
-                                      span={pair.leftSpan}
-                                      kind={pair.left.kind === "delete" ? "delete" : "context"}
-                                    />
-                                  </>
-                                ) : ""}
-                              </pre>
-                            </div>
-                            <div
-                              id={pair.right?.newLine ? `diff-new-${pair.right.newLine}` : undefined}
-                              data-highlighted={rightHl ? "true" : undefined}
-                              data-search-match={rightMatch ? "true" : undefined}
-                              className={cn(
-                                "group flex items-stretch min-w-0 overflow-hidden scroll-mt-32",
-                                pair.right?.kind === "add"
-                                  ? "bg-add-bg"
-                                  : pair.right
-                                    ? "bg-code-bg"
-                                    : "hatched opacity-40",
-                                rightMatch && "shadow-[inset_3px_0_0_var(--amber-brand)]",
-                                rightHl && "diff-line-highlight",
-                              )}
-                            >
-                              <span className="w-9 shrink-0 select-none px-1 text-right text-ink-subtle tabular-nums bg-code-gutter">
-                                {pair.right?.newLine || ""}
-                              </span>
-                              {!readOnly ? (
-                                <span className="flex w-6 shrink-0 items-center justify-center">
-                                  {pair.right?.newLine ? (
-                                    <button
-                                      type="button"
-                                      aria-label={`Add note on new line ${pair.right.newLine}`}
-                                      onClick={() => setComposingAt({ side: "new", line: pair.right?.newLine ?? 1 })}
-                                      className="inline-flex size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100"
-                                    >
-                                      <MessageSquarePlus className="size-3.5" />
-                                    </button>
-                                  ) : null}
-                                </span>
-                              ) : (
-                                <span className="w-2 shrink-0" />
-                              )}
-                              <pre className={cn("m-0 flex-1 min-w-0 pr-2 text-ink font-mono", codeWrapClass)}>
-                                {pair.right ? (
-                                  <>
-                                    {pair.right.kind === "add" ? "+ " : "  "}
-                                    <HighlightedCode
-                                      text={pair.right.text}
-                                      lang={lang}
-                                      span={pair.rightSpan}
-                                      kind={pair.right.kind === "add" ? "add" : "context"}
-                                    />
-                                  </>
-                                ) : ""}
-                              </pre>
-                            </div>
-                          </div>
-                          {pair.left?.oldLine && pair.left.kind === "delete"
-                            ? renderInlineAttachments("old", pair.left.oldLine)
-                            : null}
-                          {pair.right?.newLine ? renderInlineAttachments("new", pair.right.newLine) : null}
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <DiffHunkView
+                key={hunkIdx}
+                file={file}
+                hunk={hunk}
+                hunkIdx={hunkIdx}
+                mode={mode}
+                lang={lang}
+                collapsed={collapsed}
+                hunkAdds={hunkAdds}
+                hunkDels={hunkDels}
+                highlightedAnchor={highlightedAnchor}
+                lowerQuery={lowerQuery}
+                splitRows={splitRowsByHunk[hunkIdx] ?? []}
+                unifiedSpans={unifiedSpans}
+                deferHunkPaint={deferHunkPaint}
+                codeWrapClass={codeWrapClass}
+                readOnly={readOnly}
+                canTapNote={canTapNote}
+                copiedKey={copiedKey}
+                onCopySnippet={(key, text) => void copySnippet(key, text)}
+                onSetComposingAt={setComposingAt}
+                onToggleHunk={toggleHunk}
+                renderAttachments={renderInlineAttachments}
+              />
             );
           })}
         </div>

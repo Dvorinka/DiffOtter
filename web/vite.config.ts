@@ -24,9 +24,21 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       output: {
-        manualChunks: {
-          radix: ["@radix-ui/react-dialog", "@radix-ui/react-slot", "@radix-ui/react-tabs"],
-          icons: ["lucide-react"],
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/scheduler/")) return "react";
+          if (
+            id.includes("/@radix-ui/") ||
+            id.includes("/react-remove-scroll") ||
+            id.includes("/aria-hidden") ||
+            id.includes("/use-callback-ref") ||
+            id.includes("/use-sidecar") ||
+            id.includes("/get-nonce")
+          ) {
+            return "radix";
+          }
+          if (id.includes("/lucide-react/")) return "icons";
+          return undefined;
         },
       },
     },

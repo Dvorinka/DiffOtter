@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+export TMPDIR="${TMPDIR:-$HOME/.cache/gotmp}"
+mkdir -p "$TMPDIR"
 OUT_DIR="$ROOT/.cache/visual-qa"
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/denied-*.png "$OUT_DIR"/desk-*.png "$OUT_DIR"/digest-*.png \
@@ -226,6 +228,7 @@ policy|policy|[data-testid="policy-page"]
 installations|installations|[data-testid="installations-page"]
 pilot|pilot|[data-testid="pilot-page"]
 setup|setup|[data-testid="setup-page"]
+studio|studio|[data-testid="studio-page"]
 EOF
   $AB set viewport 1440 900 >/dev/null
 }
@@ -1696,6 +1699,18 @@ $AB click '[data-testid="dock-files"]' >/dev/null
 $AB wait '[data-testid="desk-sheet-files"]' >/dev/null
 $AB wait 350 >/dev/null
 check_no_overflow desk-files-mobile-light
+RIVERBANK_CLUSTERS="$($AB eval "document.querySelectorAll('[data-testid^=\"riverbank-cluster-\"]').length")"
+echo "r40_riverbank_clusters: $RIVERBANK_CLUSTERS"
+if [[ "${RIVERBANK_CLUSTERS:-0}" -lt 1 ]]; then
+  echo "FAIL: expected clustered RiverBank marks in the mobile files sheet" >&2
+  exit 1
+fi
+RIVERBANK_NO_OVERLAP="$($AB eval "(() => { for (const bank of document.querySelectorAll('.bank')) { const rects = [...bank.querySelectorAll('.patch')].map((el) => el.getBoundingClientRect()).sort((a, b) => a.top - b.top); for (let i = 1; i < rects.length; i++) { if (rects[i].top < rects[i - 1].bottom - 1) return false; } } return true; })()")"
+if [[ "$RIVERBANK_NO_OVERLAP" != "true" ]]; then
+  echo "FAIL: RiverBank mobile patch marks overlap" >&2
+  exit 1
+fi
+echo "r40_riverbank_no_overlap: OK"
 $AB screenshot "$OUT_DIR/desk-files-mobile-light.png"
 $AB press Escape >/dev/null
 $AB wait 300 >/dev/null
@@ -1747,6 +1762,371 @@ $AB wait 250 >/dev/null
 check_no_overflow setup-mobile-dark
 $AB screenshot --full "$OUT_DIR/setup-mobile-dark.png"
 ensure_theme light
+
+# --- R40-01..R40-07: post-v2.0.0 and R40 demo surface lock-in ---
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB open "${BASE_URL}/#/setup" >/dev/null
+$AB wait '[data-testid="setup-page"]' >/dev/null
+$AB wait '[data-testid="sovereignty-panel"]' >/dev/null
+$AB wait '[data-testid="sovereignty-status"]' >/dev/null
+SOV_STATUS="$($AB eval "document.querySelector('[data-testid=\"sovereignty-status\"]')?.textContent?.trim() || ''")"
+echo "r40_sovereignty_status: $SOV_STATUS"
+if [[ "$SOV_STATUS" != *"Air-gapped"* ]]; then
+  echo "FAIL: expected air-gapped sovereignty status, got $SOV_STATUS" >&2
+  exit 1
+fi
+SOV_STORAGE="$($AB eval "document.querySelector('[data-testid=\"sovereignty-storage\"]')?.textContent?.trim() || ''")"
+if [[ "$SOV_STORAGE" != *"In-memory only"* ]]; then
+  echo "FAIL: expected in-memory sovereignty storage in demo, got $SOV_STORAGE" >&2
+  exit 1
+fi
+SOV_CLEAN="$($AB eval "(() => { const p = document.querySelector('[data-testid=\"sovereignty-panel\"]'); if (!p) return false; const text = p.innerText || ''; return !/(postgres:\/\/|https?:\/\/|ghp_|sk-|PRIVATE KEY)/.test(text); })()")"
+if [[ "$SOV_CLEAN" != "true" ]]; then
+  echo "FAIL: sovereignty panel leaked a URL or secret-like string" >&2
+  exit 1
+fi
+$AB click '[data-testid="sovereignty-copy-doctor"]' >/dev/null
+$AB wait 120 >/dev/null
+SOV_COPY="$($AB eval "document.querySelector('[data-testid=\"sovereignty-copy-doctor\"]')?.textContent?.trim() || ''")"
+if [[ "$SOV_COPY" != *"Copied"* && "$SOV_COPY" != *"Copy offline audit"* ]]; then
+  echo "FAIL: sovereignty copy command control missing expected label: $SOV_COPY" >&2
+  exit 1
+fi
+curl -sf "${BASE_URL}/v1/system/sovereignty" > "$OUT_DIR/r40-sovereignty.json"
+grep -q '"airGapped":true' "$OUT_DIR/r40-sovereignty.json" >/dev/null
+grep -q '"builtinAnalyzers":43' "$OUT_DIR/r40-sovereignty.json" >/dev/null
+grep -q '"frontendExternalOrigins":0' "$OUT_DIR/r40-sovereignty.json" >/dev/null
+grep -q '"goDirectDependencies":3' "$OUT_DIR/r40-sovereignty.json" >/dev/null
+if grep -qE '(postgres://|https?://|"dsn"|"token"|"secret")' "$OUT_DIR/r40-sovereignty.json"; then
+  echo "FAIL: sovereignty API leaked a URL or secret field" >&2
+  exit 1
+fi
+echo "r40_sovereignty_panel: OK"
+$AB open "${BASE_URL}/#/studio" >/dev/null
+$AB wait '[data-testid="studio-page"]' >/dev/null
+$AB click '[data-testid="studio-tab-tools"]' >/dev/null
+$AB wait '[data-testid="sovereignty-panel"]' >/dev/null
+echo "r40_sovereignty_studio: OK"
+
+# Review Desk: reading pace, category filter, mark-folder-read, batch triage, hunk nav, Jump-to.
+$AB open "${BASE_URL}/#/desk/snap_pr42_head" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait '[data-testid="reading-pace-strip"]' >/dev/null
+PACE_TEXT="$($AB eval "document.querySelector('[data-testid=\"reading-pace-strip\"]')?.textContent?.trim() || ''")"
+echo "r40_reading_pace: $PACE_TEXT"
+if [[ "$PACE_TEXT" != *"min left"* ]]; then
+  echo "FAIL: reading pace strip missing estimated minutes: $PACE_TEXT" >&2
+  exit 1
+fi
+CAT_BEFORE="$($AB eval "document.querySelectorAll('[data-testid^=\"finding-card-\"]').length")"
+CAT_APPLIED="$($AB eval "(() => { const sel = document.querySelector('[data-testid=\"finding-category-filter\"]'); if (!sel) return 'missing'; const opt = Array.from(sel.options).find((o) => o.value !== 'all'); if (!opt) return 'noopt'; const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, opt.value); sel.dispatchEvent(new Event('change', { bubbles: true })); return opt.value; })()")"
+echo "r40_category_filter: $CAT_APPLIED (cards $CAT_BEFORE)"
+if [[ "$CAT_APPLIED" == "missing" || "$CAT_APPLIED" == "noopt" ]]; then
+  echo "FAIL: finding category filter unavailable" >&2
+  exit 1
+fi
+$AB wait 180 >/dev/null
+CAT_AFTER="$($AB eval "document.querySelectorAll('[data-testid^=\"finding-card-\"]').length")"
+if [[ "${CAT_AFTER:-0}" -lt 1 || "${CAT_AFTER:-0}" -gt "${CAT_BEFORE:-0}" ]]; then
+  echo "FAIL: category filter did not narrow findings: $CAT_BEFORE -> $CAT_AFTER" >&2
+  exit 1
+fi
+$AB eval "(() => { const sel = document.querySelector('[data-testid=\"finding-category-filter\"]'); const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, 'all'); sel.dispatchEvent(new Event('change', { bubbles: true })); })()" >/dev/null
+$AB wait 150 >/dev/null
+echo "r40_category_filter_ok: OK"
+
+PROGRESS_BEFORE="$($AB eval "document.querySelector('[data-testid=\"file-review-progress\"]')?.textContent?.trim() || ''")"
+MARK_FOLDER="$($AB eval "(() => { const b = document.querySelector('[data-testid^=\"mark-folder-read-\"]'); if (!b) return 'missing'; const id = b.getAttribute('data-testid'); b.click(); return id; })()")"
+echo "r40_mark_folder_read: $MARK_FOLDER"
+if [[ "$MARK_FOLDER" == "missing" ]]; then
+  echo "FAIL: mark-folder-read control missing" >&2
+  exit 1
+fi
+$AB wait --fn "document.querySelector('[data-testid=\"file-review-progress\"]')?.textContent?.trim() !== '$PROGRESS_BEFORE'" >/dev/null || true
+PROGRESS_AFTER="$($AB eval "document.querySelector('[data-testid=\"file-review-progress\"]')?.textContent?.trim() || ''")"
+if [[ "$PROGRESS_BEFORE" == "$PROGRESS_AFTER" ]]; then
+  echo "FAIL: mark-folder-read did not update progress: $PROGRESS_BEFORE" >&2
+  exit 1
+fi
+echo "r40_mark_folder_read_progress: $PROGRESS_BEFORE -> $PROGRESS_AFTER"
+dismiss_toast
+
+# Batch triage: explicit confirm, audited per finding.
+$AB wait '[data-testid="batch-triage-bar"]' >/dev/null
+BATCH_BEFORE="$($AB eval "document.querySelector('[data-testid=\"batch-triage-count\"]')?.textContent?.trim() || ''")"
+echo "r40_batch_before: $BATCH_BEFORE"
+if [[ "$BATCH_BEFORE" != *"0 open"* ]]; then
+  $AB click '[data-testid="batch-dismissed-btn"]' >/dev/null
+  $AB wait '[data-testid="batch-confirm-panel"]' >/dev/null
+  # Axe the open confirmation state across desktop/mobile widths and themes.
+  for theme in light dark; do
+    $AB set viewport 1440 900 >/dev/null
+    ensure_theme "$theme"
+    $AB wait 150 >/dev/null
+    check_axe "batch-confirm-${theme}-1440"
+    $AB set viewport 390 844 >/dev/null
+    $AB wait 200 >/dev/null
+    echo "r40_batch_mobile_${theme}: open sheet confirm=$($AB eval "Boolean(document.querySelector('[data-testid=\"batch-confirm-panel\"]'))")"
+    $AB eval "(() => { const b = document.querySelector('[data-testid=\"desk-more-btn\"]'); if (!b) throw new Error('missing desk-more-btn'); b.click(); return true; })()" >/dev/null
+    echo "r40_batch_mobile_${theme}: clicked more confirm=$($AB eval "Boolean(document.querySelector('[data-testid=\"batch-confirm-panel\"]'))")"
+    $AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+    echo "r40_batch_mobile_${theme}: about open confirm=$($AB eval "Boolean(document.querySelector('[data-testid=\"batch-confirm-panel\"]'))")"
+    $AB eval "(() => { const b = document.querySelector('[data-testid=\"about-evidence\"]'); if (!b) throw new Error('missing about-evidence'); b.click(); return true; })()" >/dev/null
+    $AB wait '[data-testid="desk-sheet-evidence"]' >/dev/null
+    echo "r40_batch_mobile_${theme}: evidence open confirm=$($AB eval "Boolean(document.querySelector('[data-testid=\"batch-confirm-panel\"]'))") bars=$($AB eval "document.querySelectorAll('[data-testid=\"batch-triage-bar\"]').length")"
+    $AB wait '[data-testid="desk-sheet-evidence"] [data-testid="batch-confirm-panel"]' >/dev/null
+    echo "r40_batch_mobile_${theme}: confirm panel present"
+    check_axe "batch-confirm-${theme}-390"
+    $AB set viewport 320 640 >/dev/null
+    $AB wait 150 >/dev/null
+    check_axe "batch-confirm-${theme}-320"
+    $AB press Escape >/dev/null
+    $AB wait 150 >/dev/null
+  done
+  $AB set viewport 1440 900 >/dev/null
+  ensure_theme light
+  $AB wait 250 >/dev/null
+  $AB eval "(() => { const bs = [...document.querySelectorAll('[data-testid=\"batch-confirm-btn\"]')]; const b = bs.find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) || bs[0]; if (!b) throw new Error('no batch-confirm-btn'); b.click(); return true; })()"
+  BATCH_APPLIED=0
+  for _ in $(seq 1 30); do
+    BATCH_NOW="$($AB eval "document.querySelector('[data-testid=\"batch-triage-count\"]')?.textContent?.trim() || ''")"
+    if [[ "$BATCH_NOW" == *"0 open"* ]]; then BATCH_APPLIED=1; break; fi
+    sleep 0.2
+  done
+  if [[ "$BATCH_APPLIED" != "1" ]]; then
+    echo "FAIL: batch confirmation did not apply: count=$BATCH_NOW toast=$($AB eval "document.querySelector('[data-testid=\"toast\"]')?.textContent || ''")" >&2
+    exit 1
+  fi
+  dismiss_toast
+fi
+# The active run can be a rerun created earlier in QA; verify the finding IDs
+# currently shown in the Desk rather than assuming the seeded run ID.
+BATCH_FID=""
+BATCH_IDS="$($AB eval "Array.from(document.querySelectorAll('[data-testid^=\"finding-card-\"]')).map((e) => e.getAttribute('data-testid').replace('finding-card-', '')).join(' ')")"
+BATCH_IDS="${BATCH_IDS//\"/}"
+for fid in $BATCH_IDS; do
+  F_BODY="$(curl -sf "${BASE_URL}/v1/findings/${fid}")"
+  if echo "$F_BODY" | grep -q '"Batch triage: dismissed"'; then
+    BATCH_FID="$fid"
+    break
+  fi
+done
+if [[ -z "$BATCH_FID" ]]; then
+  echo "FAIL: batch disposition note missing from the active run findings (checked: $BATCH_IDS)" >&2
+  exit 1
+fi
+curl -sf "${BASE_URL}/v1/findings/${BATCH_FID}/audits" | grep -q 'Batch triage: dismissed' >/dev/null
+echo "r40_batch_triage: OK (finding $BATCH_FID audited)"
+
+# Jump-to palette actions: active snapshot files and display actions.
+$AB click '[data-testid="cmd-palette-btn"]' >/dev/null
+$AB wait '[data-testid="cmd-palette-dialog"]' >/dev/null
+$AB fill '[data-testid="cmd-palette-dialog"] input[role="combobox"]' 'client.go' >/dev/null
+$AB wait 120 >/dev/null
+JUMP_FILE="$($AB eval "(() => { const opts = Array.from(document.querySelectorAll('[data-testid=\"cmd-palette-dialog\"] [role=option]')); return opts.some((o) => (o.textContent || '').includes('internal/webhook')); })()")"
+echo "r40_jump_file_action: $JUMP_FILE"
+if [[ "$JUMP_FILE" != "true" ]]; then
+  echo "FAIL: Jump-to palette missing active snapshot file action" >&2
+  exit 1
+fi
+$AB fill '[data-testid="cmd-palette-dialog"] input[role="combobox"]' 'line wrap' >/dev/null
+$AB wait 120 >/dev/null
+JUMP_WRAP="$($AB eval "(() => { const o = Array.from(document.querySelectorAll('[data-testid=\"cmd-palette-dialog\"] [role=option]')).find((el) => (el.textContent || '').includes('Turn line wrap')); if (!o) return false; o.click(); return true; })()")"
+if [[ "$JUMP_WRAP" != "true" ]]; then
+  echo "FAIL: Jump-to palette missing line wrap action" >&2
+  exit 1
+fi
+$AB wait 150 >/dev/null
+WRAP_PREF="$($AB eval "JSON.parse(localStorage.getItem('diffotter:prefs:v1') || '{}').wrapLines")"
+echo "r40_jump_wrap_pref: $WRAP_PREF"
+# Restore the prefs so later screenshot/QA state stays default.
+$AB eval "localStorage.removeItem('diffotter:prefs:v1')" >/dev/null
+$AB open "${BASE_URL}/#/desk/snap_pr42_head" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+
+# Hunk keyboard jumps: }/{ move between hunks, g g / G jump to file top/bottom.
+$AB click '[data-testid="file-select-internal/webhook/client.go"]' >/dev/null
+$AB wait 250 >/dev/null
+$AB set media light reduce >/dev/null
+$AB eval "document.getElementById('main')?.scrollTo(0, 0); window.scrollTo(0, 0)" >/dev/null
+$AB wait 120 >/dev/null
+HUNK_COUNT="$($AB eval "document.querySelectorAll('[data-hunk-header]').length")"
+echo "r40_hunk_count: $HUNK_COUNT"
+if [[ "${HUNK_COUNT:-0}" -lt 2 ]]; then
+  echo "FAIL: expected multi-hunk file for hunk keyboard navigation, got $HUNK_COUNT" >&2
+  exit 1
+fi
+$AB eval "window.dispatchEvent(new KeyboardEvent('keydown', { key: '}', bubbles: true, cancelable: true }))" >/dev/null
+$AB wait 200 >/dev/null
+HUNK_SCROLL="$($AB eval "Math.round(Number(window.getComputedStyle(document.getElementById('main') ?? document.body).overflowY !== 'visible' ? document.getElementById('main')?.scrollTop || window.scrollY : window.scrollY))")"
+HUNK_SCROLL="${HUNK_SCROLL//\"/}"
+echo "r40_hunk_next_scroll: $HUNK_SCROLL"
+if [[ "${HUNK_SCROLL:-0}" -le 0 ]]; then
+  echo "FAIL: } did not scroll to a hunk" >&2
+  exit 1
+fi
+$AB eval "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'G', bubbles: true, cancelable: true }))" >/dev/null
+$AB wait 200 >/dev/null
+BOTTOM_SCROLL="$($AB eval "Math.round(document.getElementById('main')?.scrollTop || window.scrollY)")"
+BOTTOM_SCROLL="${BOTTOM_SCROLL//\"/}"
+echo "r40_file_bottom_scroll: $BOTTOM_SCROLL"
+if [[ "${BOTTOM_SCROLL:-0}" -le "${HUNK_SCROLL:-0}" ]]; then
+  echo "FAIL: G did not move to the bottom of the file" >&2
+  exit 1
+fi
+$AB eval "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true }))" >/dev/null
+$AB wait 200 >/dev/null
+TOP_SCROLL="$($AB eval "Math.round(document.getElementById('main')?.scrollTop || window.scrollY)")"
+TOP_SCROLL="${TOP_SCROLL//\"/}"
+echo "r40_file_top_scroll: $TOP_SCROLL"
+if [[ "${TOP_SCROLL:-0}" -ge "${BOTTOM_SCROLL:-0}" ]]; then
+  echo "FAIL: g g did not move to the top of the file" >&2
+  exit 1
+fi
+$AB eval "window.dispatchEvent(new KeyboardEvent('keydown', { key: '{', bubbles: true, cancelable: true }))" >/dev/null
+$AB wait 150 >/dev/null
+echo "r40_hunk_keyboard_nav: OK"
+$AB set media light no-preference >/dev/null
+
+# Shortcuts dialog documents the new keys and is axe-clean at all widths/themes.
+$AB click '[data-testid="open-shortcuts-btn"]' >/dev/null
+$AB wait '[data-testid="shortcuts-dialog"]' >/dev/null
+SHORTCUTS_TEXT="$($AB eval "document.querySelector('[data-testid=\"shortcuts-dialog\"]')?.innerText || ''")"
+if [[ "$SHORTCUTS_TEXT" != *"Next or previous hunk"* || "$SHORTCUTS_TEXT" != *"Top of file"* || "$SHORTCUTS_TEXT" != *"Bottom of file"* ]]; then
+  echo "FAIL: shortcuts dialog missing hunk/file keyboard documentation" >&2
+  exit 1
+fi
+$AB press Escape >/dev/null
+$AB wait 150 >/dev/null
+for theme in light dark; do
+  $AB set viewport 1440 900 >/dev/null
+  ensure_theme "$theme"
+  $AB wait 150 >/dev/null
+  $AB click '[data-testid="open-shortcuts-btn"]' >/dev/null
+  $AB wait '[data-testid="shortcuts-dialog"]' >/dev/null
+  for geom in "1440 900" "390 844" "320 640"; do
+    w="${geom%% *}"; h="${geom##* }"
+    $AB set viewport "$w" "$h" >/dev/null
+    $AB wait 150 >/dev/null
+    check_axe "shortcuts-${theme}-${w}"
+  done
+  $AB press Escape >/dev/null
+  $AB wait 150 >/dev/null
+done
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB wait 150 >/dev/null
+echo "r40_shortcuts_dialog: OK"
+
+# Workbench: 5 presets, latency readout, live policy comparison, invalid-policy resilience.
+$AB open "${BASE_URL}/#/workbench" >/dev/null
+$AB wait '[data-testid="workbench-results"]' >/dev/null
+PRESET_COUNT="$($AB eval "document.querySelectorAll('[data-testid^=\"preset-\"]').length")"
+echo "r40_workbench_presets: $PRESET_COUNT"
+if [[ "${PRESET_COUNT:-0}" -ne 5 ]]; then
+  echo "FAIL: expected 5 Workbench presets, got $PRESET_COUNT" >&2
+  exit 1
+fi
+$AB click '[data-testid="preset-go-k8s"]' >/dev/null
+$AB wait '[data-testid="workbench-results"]' >/dev/null
+$AB wait '[data-testid="workbench-latency"]' >/dev/null
+LATENCY_TEXT="$($AB eval "document.querySelector('[data-testid=\"workbench-latency\"]')?.textContent?.trim() || ''")"
+echo "r40_workbench_latency: $LATENCY_TEXT"
+if [[ "$LATENCY_TEXT" != *"Analyzed in"* || "$LATENCY_TEXT" != *"0 network calls"* ]]; then
+  echo "FAIL: workbench analysisMs latency readout missing: $LATENCY_TEXT" >&2
+  exit 1
+fi
+GO_K8S_FINDINGS="$($AB eval "document.querySelectorAll('[data-testid^=\"wb-finding-\"]').length")"
+if [[ "${GO_K8S_FINDINGS:-0}" -lt 3 ]]; then
+  echo "FAIL: expected 5th preset findings, got $GO_K8S_FINDINGS" >&2
+  exit 1
+fi
+$AB wait '[data-testid="workbench-policy-diff"]' >/dev/null
+$AB wait '[data-testid="policy-diff-no-custom"]' >/dev/null
+$AB click '[data-testid="workbench-policy-toggle"]' >/dev/null
+$AB wait '[data-testid="workbench-policy-input"]' >/dev/null
+$AB fill '[data-testid="workbench-policy-input"]' '{"schemaVersion":1,"suppressions":[{"category":"security","path":"deploy/worker.yaml","reason":"QA policy diff"}]}' >/dev/null
+$AB click '[data-testid="workbench-analyze-btn"]' >/dev/null
+$AB wait '[data-testid="policy-diff-removed"]' >/dev/null
+$AB wait '[data-testid="policy-diff-suppressed"]' >/dev/null
+$AB wait '[data-testid="policy-diff-analysis-ms"]' >/dev/null
+DIFF_REMOVED="$($AB eval "document.querySelector('[data-testid=\"policy-diff-removed\"]')?.innerText || ''")"
+DIFF_SUPPRESSED="$($AB eval "document.querySelector('[data-testid=\"policy-diff-suppressed\"]')?.innerText || ''")"
+DIFF_MS="$($AB eval "document.querySelector('[data-testid=\"policy-diff-analysis-ms\"]')?.innerText || ''")"
+echo "r40_policy_diff_removed: $(echo "$DIFF_REMOVED" | head -n1)"
+if ! echo "$DIFF_REMOVED" | grep -qE -- '-[1-9][0-9]*'; then
+  echo "FAIL: policy diff did not report removed findings: $DIFF_REMOVED" >&2
+  exit 1
+fi
+if ! echo "$DIFF_SUPPRESSED" | grep -q 'default,' || ! echo "$DIFF_SUPPRESSED" | grep -q 'custom'; then
+  echo "FAIL: policy diff suppressed comparison missing: $DIFF_SUPPRESSED" >&2
+  exit 1
+fi
+if ! echo "$DIFF_MS" | grep -q 'default' || ! echo "$DIFF_MS" | grep -q 'custom'; then
+  echo "FAIL: policy diff analysisMs comparison missing: $DIFF_MS" >&2
+  exit 1
+fi
+for theme in light dark; do
+  $AB set viewport 1440 900 >/dev/null
+  ensure_theme "$theme"
+  for geom in "1440 900" "390 844" "320 640"; do
+    w="${geom%% *}"; h="${geom##* }"
+    $AB set viewport "$w" "$h" >/dev/null
+    $AB wait 150 >/dev/null
+    check_no_overflow "policy-diff-${theme}-${w}"
+    check_axe "policy-diff-${theme}-${w}"
+  done
+done
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB wait 150 >/dev/null
+# Invalid custom policy surfaces an error calmly while keeping the default result.
+$AB fill '[data-testid="workbench-policy-input"]' '{"schemaVersion":1,"bogus":true}' >/dev/null
+$AB click '[data-testid="workbench-analyze-btn"]' >/dev/null
+INVALID_READY=0
+for _ in $(seq 1 30); do
+  if [[ "$($AB eval "document.body.innerText.includes('could not be checked')")" == "true" ]]; then
+    INVALID_READY=1
+    break
+  fi
+  sleep 0.2
+done
+$AB wait '[data-testid="workbench-results"]' >/dev/null
+INVALID_POLICY_SAFE="$($AB eval "(() => { const txt = document.body.innerText || ''; return txt.includes('could not be checked') && Boolean(document.querySelector('[data-testid=\"workbench-results\"]')); })()")"
+echo "r40_invalid_policy_default_kept: $INVALID_POLICY_SAFE (ready=$INVALID_READY)"
+if [[ "$INVALID_POLICY_SAFE" != "true" ]]; then
+  echo "FAIL: invalid custom policy lost the default Workbench result or error message" >&2
+  exit 1
+fi
+$AB fill '[data-testid="workbench-policy-input"]' '' >/dev/null
+$AB click '[data-testid="workbench-analyze-btn"]' >/dev/null
+$AB wait '[data-testid="workbench-results"]' >/dev/null
+echo "r40_workbench_policy_diff: OK"
+
+# SSE endpoint: workspace-scoped stream emits bounded ID-only invalidation events.
+SSE_LOG="$OUT_DIR/r40-sse-demo.log"
+rm -f "$SSE_LOG"
+(curl -sN --max-time 4 "${BASE_URL}/v1/events/stream?workspace=shadow" > "$SSE_LOG" 2>/dev/null || true) &
+SSE_CLIENT_PID=$!
+$AB wait 120 >/dev/null
+sleep 0.4
+curl -sf -X POST "${BASE_URL}/v1/snapshots/snap_pr42_head/notes" -H 'Content-Type: application/json' \
+  -d '{"path":"internal/webhook/client.go","side":"new","startLine":24,"endLine":24,"body":"R40 SSE probe note","author":"qa"}' >/dev/null
+wait "$SSE_CLIENT_PID" 2>/dev/null || true
+if ! grep -q ': connected' "$SSE_LOG"; then
+  echo "FAIL: SSE stream did not connect: $(cat "$SSE_LOG")" >&2
+  exit 1
+fi
+if ! grep -q 'snapshot.updated' "$SSE_LOG"; then
+  echo "FAIL: SSE stream did not receive snapshot.updated event: $(cat "$SSE_LOG")" >&2
+  exit 1
+fi
+if grep -q 'R40 SSE probe note' "$SSE_LOG"; then
+  echo "FAIL: SSE event leaked note content" >&2
+  exit 1
+fi
+echo "r40_sse_stream: OK"
 
 # Reduced-motion & 320x640 WCAG 2.2 AA reflow checks
 $AB set media light reduced-motion >/dev/null

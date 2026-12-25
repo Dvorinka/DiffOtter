@@ -20,6 +20,7 @@ import type {
 } from "@/api/client";
 import { api } from "@/api/client";
 import { PageHead, PanelHead } from "@/components/Page";
+import { SovereigntyPanel } from "@/components/SovereigntyPanel";
 import { Button } from "@/components/ui/button";
 import { Alert, Input, Label, SelectField, Textarea } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
@@ -267,6 +268,8 @@ export function SetupPage({
           <p className="text-[13px] text-ink-muted">Fix the highlighted field, then choose Save or Verify to try again.</p>
         </Alert>
       ) : null}
+
+      <SovereigntyPanel compact />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel flex flex-col" data-testid="setup-provider-panel">

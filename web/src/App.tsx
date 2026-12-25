@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import {
   api,
@@ -13,15 +13,23 @@ import {
 } from "@/api/client";
 import { AppShell, type RouteKey } from "@/components/AppShell";
 import { InboxPage } from "@/pages/InboxPage";
-import { ReviewDeskPage } from "@/pages/ReviewDeskPage";
 import { EmptyState } from "@/components/Page";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/primitives";
-import { LandingPage } from "@/pages/LandingPage";
 import { cn } from "@/lib/utils";
 import { laneOf } from "@/lib/verdict";
 
+const loadReviewDeskPage = () => import("@/pages/ReviewDeskPage").then((m) => ({ default: m.ReviewDeskPage }));
+const ReviewDeskPage = lazy(loadReviewDeskPage);
+const LandingPage = lazy(() => import("@/pages/LandingPage").then((m) => ({ default: m.LandingPage })));
 const WorkbenchPage = lazy(() => import("@/pages/WorkbenchPage").then((m) => ({ default: m.WorkbenchPage })));
+
+let reviewDeskPrefetched = false;
+function prefetchReviewDesk() {
+  if (reviewDeskPrefetched) return;
+  reviewDeskPrefetched = true;
+  void loadReviewDeskPage();
+}
 const QueuePage = lazy(() => import("@/pages/QueuePage").then((m) => ({ default: m.QueuePage })));
 const DigestPage = lazy(() => import("@/pages/DigestPage").then((m) => ({ default: m.DigestPage })));
 const SecurityPosturePage = lazy(() => import("@/pages/SecurityPosturePage").then((m) => ({ default: m.SecurityPosturePage })));
@@ -98,7 +106,15 @@ export function App(): React.ReactElement {
   const [revError, setRevError] = useState<ApiProblemError | Error | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>(initialHash.snapshotId ?? "");
   const [deskTarget, setDeskTarget] = useState<DeskTarget | undefined>(initialHash.target);
+  const [activeFiles, setActiveFiles] = useState<string[]>([]);
   const [refreshingLocal, setRefreshingLocal] = useState<boolean>(false);
+  const [localAutoRefresh, setLocalAutoRefresh] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("diffotter-local-auto-refresh") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [toast, setToast] = useState<{ msg: string; kind: "ok" | "error" } | null>(null);
   const [needsAuth, setNeedsAuth] = useState<boolean>(false);
   const [tokenInput, setTokenInput] = useState<string>("");
@@ -109,6 +125,7 @@ export function App(): React.ReactElement {
   const navigate = useCallback((nextRoute: RouteKey, snapshotId?: string, target?: DeskTarget) => {
     setRoute(nextRoute);
     setDeskTarget(target);
+    if (nextRoute !== "desk") setActiveFiles([]);
     if (snapshotId !== undefined) {
       setSelectedSnapshotId(snapshotId);
     }
@@ -330,24 +347,45 @@ export function App(): React.ReactElement {
     void loadRevisions(selectedRepo, workspace);
   }, [meta, selectedRepo, workspace, loadRevisions]);
 
+  const refreshSeqRef = useRef(0);
+
   async function handleRefreshLocal(nextMode?: "working_tree" | "staged" | "base") {
     const modeToUse = nextMode ?? localMode;
+    const seq = ++refreshSeqRef.current;
+    const startHash = window.location.hash;
     setRefreshingLocal(true);
     try {
       const res = await api.refreshLocal({
         mode: modeToUse,
         baseRef: modeToUse === "base" ? (meta?.localBaseRef || "main") : undefined,
       });
+      // A newer capture or a manual route change owns the screen now.
+      if (seq !== refreshSeqRef.current || window.location.hash !== startHash) return;
       setLocalMode(modeToUse);
       await loadRevisions(selectedRepo, workspace);
+      if (seq !== refreshSeqRef.current || window.location.hash !== startHash) return;
       navigate("desk", res.snapshotId);
       notify(`Captured ${modeToUse.replace("_", " ")} (${res.snapshotId})`, "ok");
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to re-capture checkout", "error");
+      if (seq === refreshSeqRef.current) {
+        notify(err instanceof Error ? err.message : "Failed to re-capture checkout", "error");
+      }
     } finally {
-      setRefreshingLocal(false);
+      if (seq === refreshSeqRef.current) setRefreshingLocal(false);
     }
   }
+
+  const toggleLocalAutoRefresh = useCallback(() => {
+    setLocalAutoRefresh((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("diffotter-local-auto-refresh", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   function openRevision(rev: PullRequestRevision, repoFullName: string, target?: DeskTarget) {
     setSelectedRepo(repoFullName);
@@ -385,18 +423,34 @@ export function App(): React.ReactElement {
     ((route === "installations" || route === "setup") && !canOperate) ||
     (route === "workbench" && !canReview);
 
+  useEffect(() => {
+    if (!meta || needsAuth || route === "desk") return;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(() => prefetchReviewDesk(), { timeout: 1800 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetchReviewDesk, 1200);
+    return () => window.clearTimeout(timer);
+  }, [meta, needsAuth, route]);
+
   if (needsAuth) {
     return (
-      <LandingPage
-        dark={dark}
-        onToggleTheme={() => setDark((d) => !d)}
-        tokenInput={tokenInput}
-        onTokenChange={setTokenInput}
-        authError={authError}
-        busy={authBusy}
-        onSubmit={(e) => void handleSignIn(e)}
-        oidcLoginUrl={meta?.oidcEnabled ? meta.oidcLoginUrl : undefined}
-      />
+      <Suspense fallback={<PageFallback />}>
+        <LandingPage
+          dark={dark}
+          onToggleTheme={() => setDark((d) => !d)}
+          tokenInput={tokenInput}
+          onTokenChange={setTokenInput}
+          authError={authError}
+          busy={authBusy}
+          onSubmit={(e) => void handleSignIn(e)}
+          oidcLoginUrl={meta?.oidcEnabled ? meta.oidcLoginUrl : undefined}
+        />
+      </Suspense>
     );
   }
 
@@ -409,6 +463,10 @@ export function App(): React.ReactElement {
       repositories={repositories}
       revisions={revisions}
       onOpenRevision={(rev) => openRevision(rev, selectedRepo)}
+      activeFiles={activeFiles}
+      onOpenActiveFile={(filePath) => {
+        if (selectedSnapshotId) navigate("desk", selectedSnapshotId, { file: filePath });
+      }}
       selectedRepo={selectedRepo}
       onSelectRepo={(fullName) => {
         setSelectedRepo(fullName);
@@ -424,6 +482,8 @@ export function App(): React.ReactElement {
       onLocalModeChange={meta?.mode === "local" ? (m) => void handleRefreshLocal(m) : undefined}
       onRefreshLocal={meta?.mode === "local" ? () => void handleRefreshLocal() : undefined}
       refreshingLocal={refreshingLocal}
+      localAutoRefresh={localAutoRefresh}
+      onToggleLocalAutoRefresh={meta?.mode === "local" ? toggleLocalAutoRefresh : undefined}
       attentionCount={attentionCount}
       onSignOut={meta?.authRequired && (hasToken || Boolean(me)) ? () => void handleSignOut() : undefined}
     >
@@ -443,38 +503,49 @@ export function App(): React.ReactElement {
           error={revError}
           onRefresh={(silent) => void loadRevisions(selectedRepo, workspace, silent)}
           onOpenRevision={openRevision}
+          onPrefetchDesk={prefetchReviewDesk}
           onNavigate={(next) => navigate(next)}
           onOpenSetup={() => navigate("setup")}
           dark={dark}
           sampleData={Boolean(meta?.sampleData)}
           localMode={meta?.mode === "local"}
+          localAutoRefresh={Boolean(meta?.mode === "local" && localAutoRefresh)}
         />
       ) : null}
 
       {route === "desk" && selectedSnapshotId ? (
-        <ReviewDeskPage
-          repoFullName={selectedRepo}
-          snapshotId={selectedSnapshotId}
-          target={deskTarget}
-          allRevisions={revisions}
-          workspace={workspace}
-          onBack={() => {
-            navigate("inbox");
-            void loadRevisions(selectedRepo, workspace);
-          }}
-          onSelectSnapshot={(sid) => navigate("desk", sid)}
-          onNotify={notify}
-          onOpenPolicy={() => navigate("policy")}
-          localMode={meta?.mode === "local"}
-          localRoot={meta?.mode === "local" ? meta.localRoot : undefined}
-          publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
-          repoPublishEnabled={Boolean(repositories.find((r) => r.fullName === selectedRepo)?.publishEnabled)}
-          autoPublishMode={meta?.autoPublishMode}
-          installations={installations}
-          repoObj={repositories.find((r) => r.fullName === selectedRepo)}
-          canReview={canReview}
-          canOperate={canOperate}
-        />
+        <Suspense fallback={<PageFallback />}>
+          <ReviewDeskPage
+            repoFullName={selectedRepo}
+            snapshotId={selectedSnapshotId}
+            target={deskTarget}
+            allRevisions={revisions}
+            workspace={workspace}
+            onBack={() => {
+              navigate("inbox");
+              void loadRevisions(selectedRepo, workspace);
+            }}
+            onSelectSnapshot={(sid) => navigate("desk", sid)}
+            onFilesLoaded={setActiveFiles}
+            onNotify={notify}
+            onOpenPolicy={() => navigate("policy")}
+            localMode={meta?.mode === "local"}
+            localCaptureMode={localMode}
+            onSwitchLocalMode={meta?.mode === "local" ? (nextMode) => void handleRefreshLocal(nextMode) : undefined}
+            localAutoRefresh={Boolean(meta?.mode === "local" && localAutoRefresh)}
+            localStatePersistError={meta?.mode === "local" ? meta.localStatePersistError : undefined}
+            onRefreshRevisions={() => void loadRevisions(selectedRepo, workspace, true)}
+            localRoot={meta?.mode === "local" ? meta.localRoot : undefined}
+            localStatePersisted={Boolean(meta?.localStatePersisted)}
+            publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
+            repoPublishEnabled={Boolean(repositories.find((r) => r.fullName === selectedRepo)?.publishEnabled)}
+            autoPublishMode={meta?.autoPublishMode}
+            installations={installations}
+            repoObj={repositories.find((r) => r.fullName === selectedRepo)}
+            canReview={canReview}
+            canOperate={canOperate}
+          />
+        </Suspense>
       ) : null}
 
       {route === "missing" ? (
@@ -515,6 +586,7 @@ export function App(): React.ReactElement {
               setSelectedRepo(repoFullName);
               navigate("desk", snapshotId);
             }}
+            onPrefetchDesk={prefetchReviewDesk}
             onNotify={notify}
           />
         ) : null}

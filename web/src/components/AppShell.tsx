@@ -46,6 +46,8 @@ interface AppShellProps {
   repositories: Repository[];
   revisions?: PullRequestRevision[];
   onOpenRevision?: (rev: PullRequestRevision) => void;
+  activeFiles?: string[];
+  onOpenActiveFile?: (path: string) => void;
   selectedRepo: string;
   onSelectRepo: (fullName: string) => void;
   workspace: string;
@@ -56,6 +58,8 @@ interface AppShellProps {
   onLocalModeChange?: (mode: "working_tree" | "staged" | "base") => void;
   onRefreshLocal?: () => void;
   refreshingLocal?: boolean;
+  localAutoRefresh?: boolean;
+  onToggleLocalAutoRefresh?: () => void;
   attentionCount?: number;
   onSignOut?: () => void;
   children: React.ReactNode;
@@ -105,7 +109,7 @@ const SHORTCUTS: Array<{ title: string; keys: Array<[string, string]> }> = [
   { title: "Anywhere", keys: [["/", "Jump to"], ["?", "Show this list"]] },
   { title: "Inbox", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["Space", "Peek"], ["r", "Refresh"]] },
   { title: "Queue", keys: [["j k", "Move down or up"], ["Enter", "Open in Review Desk"]] },
-  { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["v", "Mark file read"], ["u s", "Unified or split"], ["f", "Focus"]] },
+  { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["} {", "Next or previous hunk"], ["g g", "Top of file"], ["G", "Bottom of file"], ["v", "Mark file read"], ["u s", "Unified or split"], ["f", "Focus"]] },
   { title: "Findings", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"]] },
 ];
 
@@ -117,6 +121,8 @@ export function AppShell({
   repositories,
   revisions = [],
   onOpenRevision,
+  activeFiles = [],
+  onOpenActiveFile,
   selectedRepo,
   onSelectRepo,
   workspace,
@@ -127,6 +133,8 @@ export function AppShell({
   onLocalModeChange,
   onRefreshLocal,
   refreshingLocal,
+  localAutoRefresh = false,
+  onToggleLocalAutoRefresh,
   attentionCount = 0,
   onSignOut,
   children,
@@ -319,6 +327,13 @@ export function AppShell({
             action: () => onOpenRevision(rev),
           }))
         : []),
+      ...(route === "desk" && onOpenActiveFile && activeFiles.length > 0
+        ? activeFiles.map((filePath) => ({
+            label: filePath.split("/").pop() || filePath,
+            hint: filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")) : "File in snapshot",
+            action: () => onOpenActiveFile(filePath),
+          }))
+        : []),
       ...repositories.map((r) => ({
         label: `Switch to ${r.fullName}`,
         hint: "Repository",
@@ -328,6 +343,26 @@ export function AppShell({
         },
       })),
       {
+        label: `Switch to ${prefs.diffMode === "unified" ? "split" : "unified"} diff`,
+        hint: "Display",
+        action: () => updatePrefs({ diffMode: prefs.diffMode === "unified" ? "split" : "unified" }),
+      },
+      {
+        label: `Turn line wrap ${prefs.wrapLines ? "off" : "on"}`,
+        hint: "Display",
+        action: () => updatePrefs({ wrapLines: !prefs.wrapLines }),
+      },
+      {
+        label: `Use ${prefs.density === "compact" ? "comfortable" : "compact"} density`,
+        hint: "Display",
+        action: () => updatePrefs({ density: prefs.density === "compact" ? "comfortable" : "compact" }),
+      },
+      {
+        label: "Open keyboard shortcuts",
+        hint: "Help",
+        action: () => setHelpOpen(true),
+      },
+      {
         label: `Use ${dark ? "light" : "dark"} theme`,
         hint: "Display",
         action: onToggleTheme,
@@ -335,7 +370,7 @@ export function AppShell({
     ];
     const q = cmdQuery.trim().toLowerCase();
     return q ? list.filter((a) => a.label.toLowerCase().includes(q) || a.hint.toLowerCase().includes(q)) : list;
-  }, [cmdQuery, dark, onNavigate, onOpenRevision, onSelectRepo, onToggleTheme, repositories, revisions, visibleNav]);
+  }, [activeFiles, cmdQuery, dark, onNavigate, onOpenActiveFile, onOpenRevision, onSelectRepo, onToggleTheme, prefs.density, prefs.diffMode, prefs.wrapLines, repositories, revisions, route, updatePrefs, visibleNav]);
 
   const safeCmdIdx = Math.min(cmdIdx, Math.max(0, cmdActions.length - 1));
 
@@ -440,8 +475,29 @@ export function AppShell({
                 />
               </div>
             ) : null}
+            {meta?.mode === "local" && onToggleLocalAutoRefresh ? (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="local-auto-refresh-toggle"
+                aria-label={`Auto-refresh ${localAutoRefresh ? "on" : "off"}`}
+                aria-pressed={localAutoRefresh}
+                className={cn(localAutoRefresh && "bg-surface-hover")}
+                onClick={onToggleLocalAutoRefresh}
+                title="Watch checkout changes and refresh automatically"
+              >
+                <RefreshCw className="size-3.5" />
+                <span className="hidden md:inline">Auto-refresh</span>
+              </Button>
+            ) : null}
             {meta?.mode === "local" && onRefreshLocal ? (
-              <Button size="sm" disabled={refreshingLocal} onClick={onRefreshLocal} data-testid="local-recapture-btn">
+              <Button
+                size="sm"
+                disabled={refreshingLocal}
+                onClick={onRefreshLocal}
+                data-testid="local-recapture-btn"
+                aria-label={refreshingLocal ? "Capturing" : "Capture again"}
+              >
                 <RefreshCw className={cn("size-3.5", refreshingLocal && "animate-spin")} />
                 <span className="hidden sm:inline">{refreshingLocal ? "Capturing" : "Capture again"}</span>
               </Button>
@@ -751,6 +807,19 @@ export function AppShell({
                 }}
                 options={LOCAL_SCOPES.map((sc) => ({ value: sc.key, label: sc.label }))}
               />
+              {onToggleLocalAutoRefresh ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="local-auto-refresh-toggle-mobile"
+                  aria-pressed={localAutoRefresh}
+                  className={cn("min-h-10 w-full", localAutoRefresh && "bg-surface-hover")}
+                  onClick={onToggleLocalAutoRefresh}
+                >
+                  <RefreshCw className="size-3.5" />
+                  Auto-refresh {localAutoRefresh ? "on" : "off"}
+                </Button>
+              ) : null}
             </div>
           ) : null}
           <p className="text-[13px] text-ink-subtle">
@@ -837,10 +906,7 @@ export function AppShell({
                     <span>{label}</span>
                     <span className="flex gap-1">
                       {keys.split(" ").map((k) => (
-                        <kbd
-                          key={k}
-                          className="rounded border border-b-2 border-line-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none text-ink"
-                        >
+                        <kbd key={k} className="kbd-cap">
                           {k}
                         </kbd>
                       ))}

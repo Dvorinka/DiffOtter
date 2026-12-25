@@ -80,6 +80,7 @@ export function Current({
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [tip, setTip] = useState<number | null>(null);
+  const [hoverX, setHoverX] = useState<number | null>(null);
   const [scrub, setScrub] = useState<{ x: number; mark?: Finding; seg: number } | null>(null);
   const drag = useRef<{ x: number; moved: boolean } | null>(null);
 
@@ -198,6 +199,17 @@ export function Current({
       <div
         className={cn("current", !scrolls && "current-scrub")}
         {...scrubbing}
+        onMouseMove={
+          scrolls
+            ? undefined
+            : (e) => {
+                const rect = box.current?.getBoundingClientRect();
+                if (!rect) return;
+                const x = e.clientX - rect.left;
+                setHoverX(x >= 0 && x <= rect.width ? x : null);
+              }
+        }
+        onMouseLeave={scrolls ? undefined : () => setHoverX(null)}
         role="group"
         aria-label={`The patch: ${plural(files.length, "file")}, ${plural(findings.length, "finding")}. Arrow keys move between files.`}
         style={scrolls ? { width: inner } : undefined}
@@ -260,6 +272,7 @@ export function Current({
         })}
       </div>
 
+      {hoverX !== null && !scrub ? <span className="river-cursor" style={{ left: hoverX }} aria-hidden="true" /> : null}
       {scrub ? <span className="scrub-line" style={{ left: scrub.x }} aria-hidden="true" /> : null}
 
       {tipSeg && !scrolls ? (
@@ -277,6 +290,25 @@ export function Current({
 }
 
 /** The same river running down the page, for a thumb: one stretch per file, as tall as its change. */
+function clusterByDepth(file: DiffFile, findings: Finding[]): Array<{ depth: number; findings: Finding[] }> {
+  const placed = findings
+    .map((finding) => ({ finding, depth: depthOf(file, finding) }))
+    .sort((a, b) => a.depth - b.depth || a.finding.id.localeCompare(b.finding.id));
+  const groups: Array<{ depth: number; maxDepth: number; findings: Finding[]; total: number }> = [];
+  for (const item of placed) {
+    const last = groups.at(-1);
+    if (last && item.depth - last.maxDepth < 0.14) {
+      last.findings.push(item.finding);
+      last.maxDepth = item.depth;
+      last.total += item.depth;
+      last.depth = last.total / last.findings.length;
+    } else {
+      groups.push({ depth: item.depth, maxDepth: item.depth, findings: [item.finding], total: item.depth });
+    }
+  }
+  return groups.map((g) => ({ depth: g.depth, findings: g.findings }));
+}
+
 export function RiverBank({
   files,
   findings,
@@ -316,14 +348,15 @@ export function RiverBank({
               aria-hidden="true"
             >
               <span className="bank-bar" />
-              {/* ponytail: marks closer than a patch overlap; merge them as the ribbon does if files get many findings */}
-              {mine.map((f) => (
+              {clusterByDepth(file, mine).map((group, gi) => (
                 <span
-                  key={f.id}
-                  className={cn("patch", patchTone([f]))}
-                  style={{ top: `${15 + depthOf(file, f) * 70}%` }}
+                  key={group.findings[0]?.id ?? gi}
+                  data-testid={`riverbank-cluster-${file.path}-${gi}`}
+                  className={cn("patch", patchTone(group.findings))}
+                  style={{ top: `${15 + group.depth * 70}%` }}
                 >
                   <PatchGlyph />
+                  {group.findings.length > 1 ? group.findings.length : null}
                 </span>
               ))}
             </span>

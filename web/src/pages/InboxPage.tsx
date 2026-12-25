@@ -20,6 +20,7 @@ import { Alert, Input, SelectField, Skeleton } from "@/components/ui/primitives"
 import { Churn, RiskMeter, RunWord, SeverityBadge } from "@/components/StatusBadges";
 import { asSentence, cn, formatRelativeTime, shortSha } from "@/lib/utils";
 import { bySeverity, describeRun, laneOf, plural, type Lane } from "@/lib/verdict";
+import { useEventStream } from "@/lib/useEventStream";
 
 interface InboxPageProps {
   repositories: Repository[];
@@ -33,11 +34,13 @@ interface InboxPageProps {
   error: ApiProblemError | Error | null;
   onRefresh: (silent?: boolean) => void;
   onOpenRevision: (rev: PullRequestRevision, repoFullName: string, target?: { file?: string; finding?: string }) => void;
+  onPrefetchDesk?: () => void;
   onNavigate?: (route: RouteKey) => void;
   onOpenSetup?: () => void;
   dark: boolean;
   sampleData: boolean;
   localMode?: boolean;
+  localAutoRefresh?: boolean;
 }
 
 /** Full detail fetched only for the single open hero row (for exact line positions). */
@@ -116,11 +119,13 @@ export function InboxPage({
   error,
   onRefresh,
   onOpenRevision,
+  onPrefetchDesk,
   onNavigate,
   onOpenSetup,
   dark,
   sampleData,
   localMode = false,
+  localAutoRefresh = false,
 }: InboxPageProps): React.ReactElement {
   const [tab, setTab] = useState<StateTab>("all");
   const [search, setSearch] = useState("");
@@ -215,15 +220,26 @@ export function InboxPage({
     };
   }, [heroRevId, heroRunId, workspace]);
 
-  // Auto-poll silently while any revision is pending and tab is visible.
-  React.useEffect(() => {
-    const hasPending = revisions.some((r) => r.latestRun?.state === "pending");
-    if (!hasPending) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") onRefresh(true);
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [revisions, onRefresh]);
+  // Live invalidation stream while runs are pending or local auto-refresh is on;
+  // exponential backoff fallback owns refresh when SSE is unavailable.
+  const hasPendingRevisions = revisions.some((r) => r.latestRun?.state === "pending");
+  useEventStream({
+    workspace: workspace || defaultWorkspace,
+    active: hasPendingRevisions || Boolean(localMode && localAutoRefresh),
+    watch: Boolean(localMode && localAutoRefresh),
+    onEvent: (event) => {
+      if (
+        event.type === "snapshot.captured" ||
+        event.type === "snapshot.updated" ||
+        event.type === "run.updated" ||
+        event.type === "finding.disposition.updated" ||
+        event.type === "local.checkout.changed"
+      ) {
+        onRefresh(true);
+      }
+    },
+    onFallback: () => onRefresh(true),
+  });
 
   const openPeek = React.useCallback(async (rev: PullRequestRevision) => {
     setPeek({ rev, loading: true, summary: null, diff: null, findings: [], read: new Set() });
@@ -319,7 +335,10 @@ export function InboxPage({
           role="listitem"
           data-testid={`revision-row-${rev.snapshotId}`}
           onClick={() => onOpenRevision(rev, selectedRepo)}
-          onMouseEnter={() => setFocusedIdx(idx)}
+          onMouseEnter={() => {
+            setFocusedIdx(idx);
+            onPrefetchDesk?.();
+          }}
           className={cn(
             "flex cursor-pointer flex-col gap-3 px-4 pb-4 pt-4 sm:px-5 sm:pt-5",
             idx === focusedIdx && "shadow-[inset_2px_0_0_var(--ink)]",
@@ -397,7 +416,10 @@ export function InboxPage({
         role="listitem"
         data-testid={`revision-row-${rev.snapshotId}`}
         onClick={() => onOpenRevision(rev, selectedRepo)}
-        onMouseEnter={() => setFocusedIdx(idx)}
+        onMouseEnter={() => {
+          setFocusedIdx(idx);
+          onPrefetchDesk?.();
+        }}
         className={cn(
           "group relative grid cursor-pointer items-center gap-x-6 gap-y-2 px-4 transition-colors duration-100",
           "grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)_minmax(0,220px)_auto]",

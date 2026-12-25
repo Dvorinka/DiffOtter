@@ -88,6 +88,8 @@ export type WorkspaceQueueResponse = components["schemas"]["WorkspaceQueueRespon
 export type QueueViewListResponse = components["schemas"]["QueueViewListResponse"];
 export type QueueViewResponse = components["schemas"]["QueueViewResponse"];
 export type QueueViewDeleteResponse = components["schemas"]["QueueViewDeleteResponse"];
+export type EgressSwitch = components["schemas"]["EgressSwitch"];
+export type SovereigntyReport = components["schemas"]["SovereigntyReport"];
 export type Problem = components["schemas"]["Problem"];
 
 export interface PilotCompareSummary {
@@ -543,6 +545,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ olderThan, apply }),
     }),
+  getSovereignty: () => request<SovereigntyReport>("/v1/system/sovereignty"),
   getStudioSettings: (workspace: string, repository?: string) =>
     request<StudioSettings>(withQuery("/v1/settings/studio", { workspace, repository })),
   putStudioOverride: (body: { workspace: string; repository?: string; policyJson: string }) =>

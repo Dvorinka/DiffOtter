@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+export TMPDIR="${TMPDIR:-$HOME/.cache/gotmp}"
+mkdir -p "$TMPDIR"
 OUT_DIR="$ROOT/.cache/visual-qa"
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/local-mode-*.png
@@ -10,6 +12,8 @@ PORT="${DIFFOTTER_LOCAL_QA_PORT:-18896}"
 BASE_URL="http://127.0.0.1:${PORT}"
 AB="agent-browser --session diffotter-local-qa"
 TMP_REPO="$(mktemp -d)"
+STATE_DIR="$(mktemp -d)"
+STATE_FILE="$STATE_DIR/state.json"
 SRV_PID=""
 
 cleanup() {
@@ -17,13 +21,14 @@ cleanup() {
     kill "$SRV_PID" 2>/dev/null || true
   fi
   $AB close 2>/dev/null || true
-  rm -rf "$TMP_REPO"
+  rm -rf "$TMP_REPO" "$STATE_DIR"
 }
 trap cleanup EXIT
 
 (
   cd "$TMP_REPO"
   git init -q
+  git branch -m main 2>/dev/null || true
   git config user.email "qa@example.com"
   git config user.name "QA Bot"
   cat > app.go <<'EOF'
@@ -81,7 +86,7 @@ EOF
 (
   cd "$TMP_REPO"
   # exec, so cleanup kills the server itself and not just this subshell
-  exec "$ROOT/bin/diffotter" ui --local --listen "127.0.0.1:${PORT}" > "$ROOT/.cache/qa-local-server.log" 2>&1
+  exec "$ROOT/bin/diffotter" ui --local --state-file "$STATE_FILE" --listen "127.0.0.1:${PORT}" > "$ROOT/.cache/qa-local-server.log" 2>&1
 ) &
 SRV_PID=$!
 
@@ -92,6 +97,60 @@ for _ in $(seq 1 40); do
   sleep 0.15
 done
 curl -sf "${BASE_URL}/v1/meta" | grep '"mode":"local"' >/dev/null
+curl -sf "${BASE_URL}/v1/meta" | grep '"localStatePersisted":true' >/dev/null
+
+ensure_axe() {
+  local loaded
+  loaded="$($AB eval "typeof axe !== 'undefined'")"
+  if [[ "$loaded" != "true" ]]; then
+    cat "$ROOT/web/node_modules/axe-core/axe.min.js" | $AB eval --stdin >/dev/null
+  fi
+}
+
+check_axe_local() {
+  local label="$1"
+  ensure_axe
+  local out
+  out="$(cat <<'JS' | $AB eval --stdin
+(async () => {
+  const res = await axe.run(document, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+    resultTypes: ["violations"],
+  });
+  const bad = res.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  return bad.length === 0 ? "AXE_OK" : JSON.stringify(bad.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help, targets: v.nodes.map((n) => n.target) })));
+})()
+JS
+)"
+  echo "axe[$label]: $out"
+  if [[ "$out" != *"AXE_OK"* ]]; then
+    echo "FAIL: serious/critical axe violations on $label" >&2
+    exit 1
+  fi
+}
+
+check_no_overflow_local() {
+  local label="$1"
+  local out
+  out="$($AB eval "(() => { const s = document.documentElement.scrollWidth, w = window.innerWidth; if (s > w + 1) throw new Error('OVERFLOW ${label}: ' + s + '>' + w); return 'OK ' + s + '/' + w; })()")"
+  echo "overflow[$label]: $out"
+  if [[ "$out" != *"OK "* ]]; then
+    echo "FAIL: overflow check failed for $label" >&2
+    exit 1
+  fi
+}
+
+ensure_theme_local() {
+  local want="$1" is_dark
+  is_dark="$($AB eval "document.documentElement.classList.contains('dark')")"
+  if [[ "$want" == "dark" && "$is_dark" != "true" ]]; then
+    $AB click '[data-testid="theme-toggle"]' >/dev/null
+    $AB wait 250 >/dev/null
+  elif [[ "$want" == "light" && "$is_dark" != "false" ]]; then
+    $AB click '[data-testid="theme-toggle"]' >/dev/null
+    $AB wait 250 >/dev/null
+  fi
+}
 
 $AB set viewport 1440 900 >/dev/null
 $AB open "$BASE_URL" >/dev/null
@@ -112,6 +171,13 @@ $AB wait '[data-testid="review-desk"]' >/dev/null
 $AB wait 400 >/dev/null
 STAGED_FINDINGS="$($AB eval "document.querySelectorAll('[data-testid^=\"finding-card-\"]').length")"
 echo "local_staged_findings: $STAGED_FINDINGS"
+$AB wait '[data-testid="local-state-saved"]' >/dev/null
+STATE_BADGE="$($AB eval "document.querySelector('[data-testid=\"local-state-saved\"]')?.textContent?.trim() || ''")"
+echo "local_state_saved_badge: $STATE_BADGE"
+if [[ "$STATE_BADGE" != *"Local state saved"* ]]; then
+  echo "FAIL: expected Local state saved badge in --state-file local mode" >&2
+  exit 1
+fi
 if [[ "${STAGED_FINDINGS:-0}" -lt 2 ]]; then
   echo "FAIL: expected >= 2 staged Go AST findings in local mode, got $STAGED_FINDINGS" >&2
   exit 1
@@ -282,7 +348,125 @@ else
   echo "WARN: esbuild not found; skipping editor helper checks" >&2
 fi
 
-# Edit working tree file on disk, switch to working_tree and click Re-capture
+# --- R40-02/R40-04: --state-file persistence across restart through the live UI ---
+$AB click '[data-testid="file-reviewed-handler.go"]' >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"file-reviewed-handler.go\"]')?.checked === true" >/dev/null
+if [[ ! -f "$STATE_FILE" ]]; then
+  echo "FAIL: --state-file was not written after marking a file reviewed" >&2
+  exit 1
+fi
+STATE_MODE="$(stat -c '%a' "$STATE_FILE")"
+if [[ "$STATE_MODE" != "600" ]]; then
+  echo "FAIL: state file mode = $STATE_MODE, want 600" >&2
+  exit 1
+fi
+
+# Restart the local server against the same state file and verify persisted review state.
+kill "$SRV_PID" 2>/dev/null || true
+wait "$SRV_PID" 2>/dev/null || true
+SRV_PID=""
+(
+  cd "$TMP_REPO"
+  exec "$ROOT/bin/diffotter" ui --local --staged --state-file "$STATE_FILE" --listen "127.0.0.1:${PORT}" > "$ROOT/.cache/qa-local-server.log" 2>&1
+) &
+SRV_PID=$!
+for _ in $(seq 1 60); do
+  if curl -sf "${BASE_URL}/v1/health" >/dev/null; then break; fi
+  sleep 0.15
+done
+curl -sf "${BASE_URL}/v1/meta" | grep '"localStatePersisted":true' >/dev/null
+LOCAL_FULL="$(curl -sf "${BASE_URL}/v1/repos?workspace=local" | python3 -c 'import json,sys; print(json.load(sys.stdin)["repositories"][0]["fullName"])')"
+RESTART_SNAP="$(curl -sf "${BASE_URL}/v1/repos/${LOCAL_FULL}/pulls?workspace=local" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["revisions"][0]["snapshotId"])')"
+$AB open "${BASE_URL}/#/desk/${RESTART_SNAP}" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait '[data-testid="local-state-saved"]' >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"file-reviewed-handler.go\"]')?.checked === true" >/dev/null
+echo "local_state_file_restart_persistence: OK"
+
+# --- R40-06: clean-tree Staged/Base switcher in local mode ---
+(cd "$TMP_REPO" && git add -A && git commit -q -m "clean baseline")
+$AB click '[data-testid="local-scope-working_tree"]' >/dev/null
+$AB wait '[data-testid="local-clean-switcher"]' >/dev/null
+$AB wait '[data-testid="local-clean-switch-staged"]' >/dev/null
+$AB wait '[data-testid="local-clean-switch-base"]' >/dev/null
+echo "local_clean_tree_switcher: OK"
+# Axe clean-tree switcher across 1440/390/320 light and dark.
+for theme in light dark; do
+  $AB set viewport 1440 900 >/dev/null
+  ensure_theme_local "$theme"
+  for geom in "1440 900" "390 844" "320 640"; do
+    w="${geom%% *}"; h="${geom##* }"
+    $AB set viewport "$w" "$h" >/dev/null
+    $AB wait 180 >/dev/null
+    check_no_overflow_local "local-clean-${theme}-${w}"
+    check_axe_local "local-clean-${theme}-${w}"
+  done
+done
+$AB set viewport 1440 900 >/dev/null
+ensure_theme_local light
+$AB click '[data-testid="local-clean-switch-staged"]' >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"local-scope-staged\"]')?.getAttribute('aria-pressed') === 'true'" >/dev/null
+$AB wait --fn "document.body.innerText.includes('Nothing staged yet')" >/dev/null
+$AB wait '[data-testid="local-clean-switch-working"]' >/dev/null
+echo "local_clean_tree_switch_staged: OK"
+$AB click '[data-testid="local-clean-switch-working"]' >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"local-scope-working_tree\"]')?.getAttribute('aria-pressed') === 'true'" >/dev/null
+$AB wait --fn "document.body.innerText.includes('Clean working tree')" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait '[data-testid="local-auto-refresh-toggle"]' >/dev/null
+# R40-04/R40-07: opt-in local auto-refresh detects checkout changes and emits a calm refresh.
+$AB click '[data-testid="local-auto-refresh-toggle"]' >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"local-auto-refresh-toggle\"]')?.getAttribute('aria-pressed') === 'true'" >/dev/null
+$AB open "${BASE_URL}/#/inbox" >/dev/null
+$AB wait '[data-testid="inbox-page"]' >/dev/null
+$AB wait '[data-testid="local-auto-refresh-toggle"]' >/dev/null
+$AB wait --fn "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length > 0" >/dev/null
+sleep 2
+REV_BEFORE="$($AB eval "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length")"
+SNAPS_BEFORE="$(curl -sf "${BASE_URL}/v1/repos/${LOCAL_FULL}/pulls?workspace=local" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["count"])')"
+printf '\n// auto-refresh probe edit\n' >> "$TMP_REPO/app.go"
+AUTO_REFRESHED=0
+for _ in $(seq 1 40); do
+  SNAPS_NOW="$(curl -sf "${BASE_URL}/v1/repos/${LOCAL_FULL}/pulls?workspace=local" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["count"])' 2>/dev/null || echo "$SNAPS_BEFORE")"
+  if [[ "${SNAPS_NOW:-0}" -gt "${SNAPS_BEFORE:-0}" ]]; then
+    AUTO_REFRESHED=1
+    break
+  fi
+  sleep 0.25
+done
+if [[ "$AUTO_REFRESHED" != "1" ]]; then
+  echo "FAIL: local checkout watcher did not recapture after checkout change" >&2
+  exit 1
+fi
+$AB wait --fn "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length > ${REV_BEFORE:-0}" >/dev/null || true
+REV_AFTER="$($AB eval "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length")"
+echo "local_auto_refresh_revisions: $REV_BEFORE -> $REV_AFTER"
+if [[ "${REV_AFTER:-0}" -le "${REV_BEFORE:-0}" ]]; then
+  echo "FAIL: local auto-refresh did not update the inbox without a manual capture" >&2
+  exit 1
+fi
+$AB click '[data-testid="local-auto-refresh-toggle"]' >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"local-auto-refresh-toggle\"]')?.getAttribute('aria-pressed') === 'false'" >/dev/null
+echo "local_auto_refresh: OK"
+
+# Axe the local desk with state badge and auto-refresh controls at 1440/390/320 light/dark.
+$AB open "${BASE_URL}/#/desk/${RESTART_SNAP}" >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+for theme in light dark; do
+  $AB set viewport 1440 900 >/dev/null
+  ensure_theme_local "$theme"
+  for geom in "1440 900" "390 844" "320 640"; do
+    w="${geom%% *}"; h="${geom##* }"
+    $AB set viewport "$w" "$h" >/dev/null
+    $AB wait 180 >/dev/null
+    check_no_overflow_local "local-desk-r40-${theme}-${w}"
+    check_axe_local "local-desk-r40-${theme}-${w}"
+  done
+done
+$AB set viewport 1440 900 >/dev/null
+ensure_theme_local light
+
+# Manual re-capture smoke still works after the auto-refresh toggle is off.
 printf '\nfunc badTLS() { /* InsecureSkipVerify: true */ }\n' >> "$TMP_REPO/app.go"
 $AB click '[data-testid="local-scope-working_tree"]' >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null

@@ -17,8 +17,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/primitives";
+import { MiniCurrent } from "@/components/Current";
 import { BrandLogo } from "@/components/StatusBadges";
 import { cn } from "@/lib/utils";
+import type { DiffFile, Finding } from "@/api/client";
 
 export interface LandingPageProps {
   dark: boolean;
@@ -72,53 +74,112 @@ const FEATURES = [
   },
 ];
 
+const PREVIEW_ROWS: Array<{
+  title: string;
+  meta: string;
+  state: string;
+  tone: "amber" | "ok" | "muted";
+  files: DiffFile[];
+  findings: Finding[];
+  reviewed: Set<string>;
+}> = [
+  {
+    title: "Tighten retry backoff on stalled deliveries",
+    meta: "PR #42, octo/payments-api",
+    state: "Needs you",
+    tone: "amber",
+    files: [
+      { path: "a.go", status: "modified", binary: false, added: 18, deleted: 6, hunks: [] },
+      { path: "b.go", status: "modified", binary: false, added: 24, deleted: 9, hunks: [] },
+      { path: "c.go", status: "modified", binary: false, added: 10, deleted: 2, hunks: [] },
+    ],
+    findings: [
+      {
+        id: "p1",
+        runId: "r",
+        severity: "warning",
+        category: "reliability",
+        message: "",
+        evidence: [{ path: "b.go", side: "new", startLine: 1, endLine: 1 }],
+        suppressed: false,
+        disposition: "open",
+        createdAt: "",
+      },
+    ],
+    reviewed: new Set(["a.go"]),
+  },
+  {
+    title: "Move receipt checksum to the parser boundary",
+    meta: "PR #41, octo/payments-api",
+    state: "Clean",
+    tone: "ok",
+    files: [
+      { path: "d.go", status: "modified", binary: false, added: 14, deleted: 12, hunks: [] },
+      { path: "e.go", status: "modified", binary: false, added: 8, deleted: 4, hunks: [] },
+    ],
+    findings: [],
+    reviewed: new Set(["d.go", "e.go"]),
+  },
+  {
+    title: "Refresh generated transport fixtures",
+    meta: "PR #40, octo/legacy-billing",
+    state: "Pending",
+    tone: "muted",
+    files: [
+      { path: "f.json", status: "modified", binary: false, added: 30, deleted: 22, hunks: [] },
+      { path: "g.bin", status: "modified", binary: true, added: 0, deleted: 0, hunks: [] },
+    ],
+    findings: [],
+    reviewed: new Set(),
+  },
+];
+
 function InboxPreview(): React.ReactElement {
   return (
     <div className="flex flex-col gap-2">
-      {[
-        { title: "Tighten retry backoff on stalled deliveries", meta: "PR #42 · octo/payments-api", state: "Needs you", tone: "amber" },
-        { title: "Move receipt checksum to the parser boundary", meta: "PR #41 · octo/payments-api", state: "Clean", tone: "ok" },
-        { title: "Refresh generated transport fixtures", meta: "PR #40 · octo/legacy-billing", state: "Pending", tone: "muted" },
-      ].map((row) => (
+      {PREVIEW_ROWS.map((row) => (
         <div
           key={row.title}
-          className="flex items-center gap-3 rounded-[10px] border border-line bg-surface px-3 py-2.5"
+          className="flex flex-col gap-2 rounded-[10px] border border-line bg-surface px-3 py-2.5"
         >
-          <span
-            className={cn(
-              "flex size-7 shrink-0 items-center justify-center rounded-lg border",
-              row.tone === "amber"
-                ? "border-amber-border bg-amber-soft text-amber-ink"
-                : row.tone === "ok"
-                  ? "border-ok-border bg-ok-soft text-ok"
-                  : "border-line bg-surface-inset text-ink-subtle",
-            )}
-            aria-hidden="true"
-          >
-            {row.tone === "amber" ? (
-              <CircleDot className="size-3.5" />
-            ) : row.tone === "ok" ? (
-              <Check className="size-3.5" />
-            ) : (
-              <Code2 className="size-3.5" />
-            )}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-medium text-ink">{row.title}</span>
-            <span className="block truncate text-[11px] text-ink-subtle">{row.meta}</span>
-          </span>
-          <span
-            className={cn(
-              "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em]",
-              row.tone === "amber"
-                ? "border-amber-border bg-amber-soft text-amber-ink"
-                : row.tone === "ok"
-                  ? "border-ok-border bg-ok-soft text-ok"
-                  : "border-line bg-surface-inset text-ink-subtle",
-            )}
-          >
-            {row.state}
-          </span>
+          <div className="flex items-center gap-3">
+            <span
+              className={cn(
+                "flex size-7 shrink-0 items-center justify-center rounded-lg border",
+                row.tone === "amber"
+                  ? "border-amber-border bg-amber-soft text-amber-ink"
+                  : row.tone === "ok"
+                    ? "border-ok-border bg-ok-soft text-ok"
+                    : "border-line bg-surface-inset text-ink-subtle",
+              )}
+              aria-hidden="true"
+            >
+              {row.tone === "amber" ? (
+                <CircleDot className="size-3.5" />
+              ) : row.tone === "ok" ? (
+                <Check className="size-3.5" />
+              ) : (
+                <Code2 className="size-3.5" />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-medium text-ink">{row.title}</span>
+              <span className="block truncate text-[11.5px] text-ink-subtle">{row.meta}</span>
+            </span>
+            <span
+              className={cn(
+                "shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium",
+                row.tone === "amber"
+                  ? "border-amber-border bg-amber-soft text-amber-ink"
+                  : row.tone === "ok"
+                    ? "border-ok-border bg-ok-soft text-ok"
+                    : "border-line bg-surface-inset text-ink-subtle",
+              )}
+            >
+              {row.state}
+            </span>
+          </div>
+          <MiniCurrent files={row.files} findings={row.findings} reviewed={row.reviewed} className="ml-10" />
         </div>
       ))}
     </div>
@@ -164,7 +225,8 @@ function ProofPreview(): React.ReactElement {
     ["Base commit", "111111111111...1111"],
     ["Head commit", "222222222222...2222"],
     ["Snapshot digest", "sha256:8f31c4...b02e"],
-    ["Policy revision", "local-review-v1"],
+    ["Outbound egress", "0 calls (air-gap verified)"],
+    ["Offline analyzers", "43 native checks"],
     ["Coverage", "5 of 5 files analyzed, 0 skipped"],
   ];
   return (
@@ -202,7 +264,7 @@ export function LandingPage({
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <BrandLogo dark={dark} />
-          <span className="hidden text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle sm:inline">
+          <span className="hidden text-[12px] font-medium text-ink-subtle sm:inline">
             Open-source CodeRabbit alternative
           </span>
         </div>
@@ -235,13 +297,13 @@ export function LandingPage({
               walkthroughs, learned rules, PR commands and multi-forge shadow reviews. Apache-2.0, self-hosted and local-first,
               with deterministic offline checks and no paid model required.
             </p>
-            <div className="flex flex-wrap gap-1.5 text-[10.5px] font-medium text-ink-muted">
-              {["GitHub", "GitLab", "Forgejo", "Bitbucket"].map((forgeName) => (
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-medium text-ink-muted">
+              {["GitHub", "GitLab", "Forgejo", "Bitbucket", "Azure DevOps"].map((forgeName) => (
                 <span key={forgeName} className="rounded-md border border-line bg-surface px-2 py-0.5">
                   {forgeName}
                 </span>
               ))}
-              <span className="rounded-md border border-amber-border bg-amber-soft px-2 py-0.5 text-amber-ink">No per-seat SaaS</span>
+              <span className="rounded-md border border-line-strong bg-surface-inset px-2 py-0.5 text-ink">No per-seat SaaS</span>
             </div>
           </div>
 
@@ -284,11 +346,11 @@ export function LandingPage({
         </section>
 
         <section
-          className="panel flex min-w-0 flex-col gap-5 p-5 shadow-[var(--shadow-pop)] sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-center"
+          className="panel flex min-w-0 flex-col gap-5 border-line-strong p-5 sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-center"
           aria-labelledby="signin-title"
         >
           <div className="flex flex-col gap-2">
-            <span className="inline-flex w-fit items-center gap-1.5 rounded-md border border-line bg-surface-inset px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+            <span className="inline-flex w-fit items-center gap-1.5 rounded-md border border-line bg-surface-inset px-2 py-1 text-[11.5px] font-medium text-ink-subtle">
               <LockKeyhole className="size-3" aria-hidden="true" />
               Protected workspace
             </span>
@@ -351,7 +413,7 @@ export function LandingPage({
 
           {oidcLoginUrl ? (
             <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+              <div className="flex items-center gap-2 text-[11.5px] font-medium text-ink-subtle">
                 <span className="h-px flex-1 bg-line" aria-hidden="true" />
                 or
                 <span className="h-px flex-1 bg-line" aria-hidden="true" />
@@ -394,7 +456,7 @@ export function LandingPage({
       </main>
 
       <footer className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-4 text-[11px] text-ink-subtle sm:px-6">
-        <span>Apache-2.0 · Self-hosted · Local-first</span>
+        <span>Apache-2.0, self-hosted, local-first</span>
         <span className="font-mono">diffotter review</span>
       </footer>
     </div>

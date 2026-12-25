@@ -915,6 +915,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/system/sovereignty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get live air-gap, storage, auth, and outbound egress posture
+         * @description Returns boolean flags and category names only; secret values, tokens, DSNs, and private endpoint URLs are never exposed.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sovereignty posture report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SovereigntyReport"];
+                    };
+                };
+                /** @description Missing or invalid bearer token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/oidc/login": {
         parameters: {
             query?: never;
@@ -2700,6 +2748,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream workspace-scoped invalidation events over Server-Sent Events
+         * @description Long-lived text/event-stream of bounded JSON invalidation events
+         *     (snapshot.captured, snapshot.updated, run.updated,
+         *     finding.disposition.updated, local.checkout.changed). Payloads carry
+         *     only entity IDs and event type, never source, secrets or user content.
+         *     The stream uses the existing route capability and team/workspace
+         *     authorization, sends periodic keepalive comments, and caps concurrent
+         *     connections. watch=1 additionally opts into the lightweight local
+         *     checkout watcher in --local mode.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Opt into local checkout change detection in --local mode. */
+                    watch?: "0" | "1";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Server-Sent Events stream with JSON data frames */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                /** @description Event stream connection limit reached */
+                503: {
+                    headers: {
+                        "Retry-After"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/review/patch": {
         parameters: {
             query?: never;
@@ -3596,6 +3710,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        EventStreamEvent: {
+            /** @enum {string} */
+            type: "snapshot.captured" | "snapshot.updated" | "run.updated" | "finding.disposition.updated" | "local.checkout.changed";
+            workspaceId?: string;
+            repositoryId?: string;
+            snapshotId?: string;
+            runId?: string;
+            findingId?: string;
+        };
         Problem: {
             /** @example https://diffotter.example.com/problems/not-found */
             type: string;
@@ -4344,6 +4467,10 @@ export interface components {
             localBaseRef?: string;
             /** @description Absolute checkout root for editor links. Present only in local mode and only on loopback requests; never returned in demo, postgres or team responses. */
             localRoot?: string;
+            /** @description True when local mode persists human review state to a local JSON file via --state-file. */
+            localStatePersisted?: boolean;
+            /** @description Bounded redacted detail when the most recent local state persistence write failed. Present only in local mode on loopback requests; cleared after a successful write. */
+            localStatePersistError?: string;
             /** @description True when OpenID Connect single sign-on is configured for this instance. */
             oidcEnabled?: boolean;
             /** @description Relative URL to start the OIDC login flow. Present only when oidcEnabled is true. */
@@ -5101,6 +5228,29 @@ export interface components {
             sarif: string;
             markdown: string;
             prompt?: string;
+            /** @description Measured offline engine runtime in milliseconds. */
+            analysisMs?: number;
+        };
+        EgressSwitch: {
+            id: string;
+            label: string;
+            category: string;
+            active: boolean;
+            envHint: string;
+        };
+        SovereigntyReport: {
+            airGapped: boolean;
+            activeEgressCount: number;
+            /** @enum {string} */
+            storageMode: "postgres" | "memory" | "local_file";
+            /** @enum {string} */
+            authMode: "loopback" | "token" | "team" | "team_oidc";
+            publishingEnabled: boolean;
+            autoPublishMode: string;
+            builtinAnalyzers: number;
+            frontendExternalOrigins: number;
+            goDirectDependencies: number;
+            egressSwitches: components["schemas"]["EgressSwitch"][];
         };
         RibbonFile: {
             path: string;
