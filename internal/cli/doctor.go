@@ -158,8 +158,12 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		dsnValue = strings.TrimSpace(opCfg.DSN)
 	}
 	if dsnValue != "" {
-		status, detail := doctorDatabaseCheck(dsnValue)
-		add("database", status, detail)
+		if *offline && !dsnHostIsLocal(dsnValue) {
+			add("database", "fail", "skipped live connection in --offline mode: non-loopback database DSN configured")
+		} else {
+			status, detail := doctorDatabaseCheck(dsnValue)
+			add("database", status, detail)
+		}
 	}
 
 	if *online {

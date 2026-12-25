@@ -1,0 +1,393 @@
+package cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/outbox"
+	"github.com/Dvorinka/DiffOtter/internal/parcelot"
+	"github.com/Dvorinka/DiffOtter/internal/patch"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/publish"
+	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+	"github.com/Dvorinka/DiffOtter/internal/store"
+)
+
+func providerCostFromEnv(inTokens, outTokens int64) (float64, bool, string) {
+	inRaw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_INPUT_COST_PER_1M"))
+	outRaw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M"))
+	if inRaw == "" || outRaw == "" {
+		return 0, false, "pricing rates are not configured on the worker"
+	}
+	inRate, err := strconv.ParseFloat(inRaw, 64)
+	if err != nil || inRate < 0 {
+		return 0, false, "invalid DIFFOTTER_PROVIDER_INPUT_COST_PER_1M"
+	}
+	outRate, err := strconv.ParseFloat(outRaw, 64)
+	if err != nil || outRate < 0 {
+		return 0, false, "invalid DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M"
+	}
+	cost := (float64(inTokens)*inRate + float64(outTokens)*outRate) / 1_000_000.0
+	return cost, true, ""
+}
+
+func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repository, inst *store.Installation, snap *store.Snapshot, run *store.Run) (string, bool, error) {
+	// A complete snapshot with an empty patch is a known-empty review
+	// (no changed files), not a pending fetch: run the engine over it.
+	if run.State != review.StatePending || !snap.Complete {
+		return "", false, nil
+	}
+	engineSnap := &snapshot.Snapshot{
+		Source:      "github",
+		Mode:        snapshot.ModeBase,
+		Base:        snap.Base,
+		Head:        snap.Head,
+		PatchDigest: snap.PatchDigest,
+		Complete:    true,
+		Patch:       snap.Patch,
+	}
+	for _, f := range patch.Parse(snap.Patch) {
+		path := f.Path
+		status := snapshot.FileModified
+		switch {
+		case path == "":
+			path = f.OldPath
+			status = snapshot.FileDeleted
+		case f.OldPath == "":
+			status = snapshot.FileAdded
+		case f.OldPath != path:
+			status = snapshot.FileRenamed
+		}
+		engineSnap.Files = append(engineSnap.Files, snapshot.File{
+			Path:    path,
+			OldPath: f.OldPath,
+			Status:  status,
+			Added:   len(f.Added),
+		})
+	}
+	effPolicy, effSource := effectivePolicyWithLearnedRules(ctx, w.store, repo.WorkspaceID, repo.ID, w.policy, w.policySource)
+	related := w.fetchRelatedContext(ctx, repo, inst, effPolicy)
+	// The opt-in Parcelot bridge fetches and normalizes external scan
+	// results before the review. A configured but unreachable or invalid
+	// source marks the run explicitly incomplete, never silently clean.
+	var parcelotSARIF []byte
+	if w.parcelotConfig != nil {
+		fetchCtx, cancel := context.WithTimeout(ctx, parcelot.RequestTimeout+5*time.Second)
+		exp, fetchErr := parcelot.Load(fetchCtx, *w.parcelotConfig, w.parcelotClient)
+		cancel()
+		if fetchErr != nil {
+			return w.failRunIncomplete(ctx, run, fmt.Sprintf("parcelot bridge fetch failed: %v", fetchErr), "parcelot=failed")
+		}
+		normalized, normErr := parcelot.Normalize(exp)
+		if normErr != nil {
+			return w.failRunIncomplete(ctx, run, fmt.Sprintf("parcelot bridge normalization failed: %v", normErr), "parcelot=invalid")
+		}
+		parcelotSARIF = normalized
+	}
+	var sarifInputs [][]byte
+	if len(parcelotSARIF) > 0 {
+		sarifInputs = append(sarifInputs, parcelotSARIF)
+	}
+	result := engine.Run(ctx, engineSnap, engine.Options{
+		RunID:            string(run.ID),
+		Provider:         w.provider,
+		Policy:           effPolicy,
+		PolicySource:     effSource,
+		IssueContext:     toEngineIssueContext(snap.IssueContext),
+		RelatedContext:   related.items,
+		SARIFInput:       w.sarifInput,
+		SARIFInputs:      sarifInputs,
+		PRTitle:          snap.PRTitle,
+		PRBody:           snap.PRBody,
+		LinkedIssueCount: len(snap.IssueContext),
+		HasPRMetadata:    snap.PullRequestNumber > 0,
+	})
+	// Record what the policy requested in run coverage: fetched files carry
+	// bytes and digest, skipped files carry the refusal reason. Raw related
+	// source is never persisted.
+	if len(related.records) > 0 {
+		result.Coverage.RelatedFiles = append(result.Coverage.RelatedFiles, related.records...)
+	}
+	// A provider run that promised related context must never read as clean
+	// when files were refused or failed: flip it to incomplete with reasons.
+	if len(related.reasons) > 0 {
+		for _, reason := range related.reasons {
+			result.IncompleteReasons = appendReasonUnique(result.IncompleteReasons, reason)
+		}
+		if result.State == review.StateCompleted {
+			result.State = review.StateIncomplete
+			result.Verdict = review.VerdictUnknown
+		}
+	}
+	findings := make([]*store.Finding, 0, len(result.Findings)+len(result.Suppressed))
+	for _, f := range result.Findings {
+		findings = append(findings, &store.Finding{
+			RunID:       run.ID,
+			Severity:    f.Severity,
+			Category:    f.Category,
+			Message:     f.Message,
+			Evidence:    f.Evidence,
+			Suggestions: f.Suggestions,
+		})
+	}
+	for _, sf := range result.Suppressed {
+		findings = append(findings, &store.Finding{
+			RunID:             run.ID,
+			Severity:          sf.Finding.Severity,
+			Category:          sf.Finding.Category,
+			Message:           sf.Finding.Message,
+			Evidence:          sf.Finding.Evidence,
+			Suggestions:       sf.Finding.Suggestions,
+			Suppressed:        true,
+			SuppressionReason: sf.Reason,
+		})
+	}
+	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
+		return "", false, fmt.Errorf("complete run: %w", err)
+	}
+	outboxSuffix := ""
+	if len(w.outboxDests) > 0 {
+		outboxSuffix = w.enqueueOutboxEvents(ctx, repo, snap, run, &result, parcelotSARIF)
+	}
+	if result.Usage != nil && w.provider != nil {
+		costUSD, costKnown, unknownCostReason := 0.0, false, "provider usage not returned"
+		if result.Usage.UsageKnown {
+			costUSD, costKnown, unknownCostReason = providerCostFromEnv(result.Usage.InputTokens, result.Usage.OutputTokens)
+		}
+		usage := &store.RunUsage{
+			Provider:          result.Usage.Provider,
+			InputTokens:       result.Usage.InputTokens,
+			OutputTokens:      result.Usage.OutputTokens,
+			UsageKnown:        result.Usage.UsageKnown,
+			UnknownReason:     result.Usage.UnknownReason,
+			CostKnown:         costKnown,
+			CostUSD:           costUSD,
+			UnknownCostReason: unknownCostReason,
+			Basis:             "provider",
+		}
+		if err := w.store.UpdateRunUsage(ctx, run.ID, usage); err != nil {
+			return "", false, fmt.Errorf("update run usage: %w", err)
+		}
+	}
+	suffix := fmt.Sprintf(" outcome=%s/%s", result.State, result.Verdict)
+	if len(related.records) > 0 {
+		suffix += fmt.Sprintf(" related=%d/%d", related.fetched, len(related.records))
+	}
+	suffix += outboxSuffix
+	f := w.forgeFor(store.ForgeFromContext(ctx))
+	if w.publishGloballyEnabled && repo.PublishEnabled && w.autoPublishMode != "" && w.autoPublishMode != "off" && f != nil && snap.Complete && result.State == review.StateCompleted && snap.PullRequestNumber > 0 {
+		suffix += w.autoPublish(ctx, repo, snap, run, &result, findings)
+	}
+	return suffix, true, nil
+}
+
+// failRunIncomplete marks a pending run explicitly incomplete with the given
+// reason (never silently clean) and returns the outcome suffix.
+func (w *postgresWorker) failRunIncomplete(ctx context.Context, run *store.Run, reason, suffix string) (string, bool, error) {
+	if run.State == review.StatePending {
+		if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{reason}, nil, nil, nil, nil, nil, nil); err != nil {
+			return "", false, fmt.Errorf("complete run incomplete: %w", err)
+		}
+	}
+	return fmt.Sprintf(" outcome=incomplete/unknown %s", suffix), true, nil
+}
+
+// enqueueOutboxEvents enqueues signed outbound webhook deliveries for the
+// completed run to every configured destination subscribed to each event.
+// The returned suffix makes the outcome visible on the delivery line; the
+// outbox never touches the publishing gates.
+func (w *postgresWorker) enqueueOutboxEvents(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, result *review.Result, parcelotSARIF []byte) string {
+	outboxStore, ok := w.store.(store.OutboxStore)
+	if !ok {
+		return " outbox=unavailable"
+	}
+	facts := outbox.Facts{
+		RunID:             string(run.ID),
+		SnapshotID:        string(snap.ID),
+		Repository:        repo.FullName,
+		BaseSHA:           snap.Base,
+		HeadSHA:           snap.Head,
+		State:             string(result.State),
+		Verdict:           string(result.Verdict),
+		PolicyRevision:    result.PolicyRevision,
+		FilesSeen:         result.Coverage.FilesSeen,
+		FilesAnalyzed:     result.Coverage.FilesAnalyzed,
+		FilesSkipped:      len(result.Coverage.Skipped),
+		IncompleteReasons: result.IncompleteReasons,
+		Findings:          result.Findings,
+		SuppressedCount:   len(result.Suppressed),
+		Unanchored:        result.Unanchored,
+		SARIFTools:        sarifToolsFromResult(result),
+		SARIFDigest:       sarifInputsDigest(w.sarifInput, parcelotSARIF),
+	}
+	if result.MergeRisk != nil {
+		facts.MergeRiskLevel = result.MergeRisk.Level
+		facts.MergeRiskName = result.MergeRisk.LevelName
+		facts.MergeRiskScore = result.MergeRisk.Score
+	}
+	n, err := outbox.EnqueueRunEvents(ctx, outboxStore, w.outboxDests, facts)
+	if err != nil {
+		return " outbox=error"
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" outbox=%d", n)
+}
+
+// sarifToolsFromResult derives the sorted external SARIF tool names present
+// in a result from finding categories and unanchored records.
+func sarifToolsFromResult(result *review.Result) []string {
+	set := map[string]struct{}{}
+	for _, f := range result.Findings {
+		if strings.HasPrefix(f.Category, "sarif:") {
+			parts := strings.SplitN(f.Category, ":", 3)
+			if len(parts) >= 2 && parts[1] != "" {
+				set[parts[1]] = struct{}{}
+			}
+		}
+	}
+	for _, u := range result.Unanchored {
+		if u.Tool != "" {
+			set[u.Tool] = struct{}{}
+		}
+	}
+	tools := make([]string, 0, len(set))
+	for t := range set {
+		tools = append(tools, t)
+	}
+	sort.Strings(tools)
+	return tools
+}
+
+// sarifInputsDigest pins the exact external SARIF inputs of a run for the
+// outbox sarif event payload.
+func sarifInputsDigest(inputs ...[]byte) string {
+	h := sha256.New()
+	for _, input := range inputs {
+		if len(input) == 0 {
+			continue
+		}
+		_, _ = fmt.Fprintf(h, "%d:", len(input))
+		_, _ = h.Write(input)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, result *review.Result, findings []*store.Finding) string {
+	f := w.forgeFor(store.ForgeFromContext(ctx))
+	coordinator := publish.New(w.store, f)
+	modes := []string{w.autoPublishMode}
+	if w.autoPublishMode == "both" {
+		modes = []string{"advisory_check", "review_comment"}
+	}
+	var notes []string
+	for _, mode := range modes {
+		var output *policy.OutputPolicy
+		if w.policy != nil {
+			output = w.policy.Output
+		}
+		intent, err := coordinator.Publish(ctx, publish.Request{
+			RunID:         run.ID,
+			Mode:          mode,
+			Actor:         "worker",
+			GlobalEnabled: w.publishGloballyEnabled,
+			Output:        output,
+		})
+		if err != nil {
+			if intent != nil && (intent.State == store.PublishStatePending || intent.State == store.PublishStateUnknown) {
+				notes = append(notes, fmt.Sprintf("publish_pending=%s:%s", mode, intent.State))
+				continue
+			}
+			notes = append(notes, fmt.Sprintf("publish_err=%s:%v", mode, err))
+			continue
+		}
+		switch intent.State {
+		case store.PublishStatePublished:
+			notes = append(notes, fmt.Sprintf("publish=%s:%s", mode, intent.ExternalID))
+		case store.PublishStatePending, store.PublishStateUnknown:
+			notes = append(notes, fmt.Sprintf("publish_pending=%s:%s", mode, intent.State))
+		default:
+			notes = append(notes, fmt.Sprintf("publish_err=%s:%s", mode, intent.State))
+		}
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return " " + strings.Join(notes, " ")
+}
+
+// runUsage records the usage and cost basis for a pending run. The current
+// provider adapter does not report token usage, so provider runs are stored
+// as explicitly unknown with a reason instead of zero; deterministic runs
+// have no provider usage and no attributable provider cost.
+func runUsage(provider engine.Provider) *store.RunUsage {
+	if provider == nil {
+		return &store.RunUsage{
+			Basis:             "deterministic-local",
+			UsageKnown:        true,
+			CostKnown:         false,
+			UnknownCostReason: "deterministic local run: no provider spend; infrastructure cost not attributed",
+		}
+	}
+	return &store.RunUsage{
+		Provider:          provider.ID(),
+		Basis:             "provider",
+		UsageKnown:        false,
+		UnknownReason:     "provider usage not reported by the current adapter",
+		CostKnown:         false,
+		UnknownCostReason: "provider usage not reported by the current adapter",
+	}
+}
+
+func (w *postgresWorker) ensureRun(ctx context.Context, snap *store.Snapshot, isNew bool) (*store.Run, error) {
+	if !isNew {
+		runs, err := w.store.ListRunsBySnapshot(ctx, snap.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list runs: %w", err)
+		}
+		if len(runs) > 0 {
+			latest := runs[len(runs)-1]
+			if !snap.Complete || (latest.State != review.StateFailed && latest.State != review.StateIncomplete) {
+				return latest, nil
+			}
+		}
+	}
+	run := &store.Run{
+		SnapshotID:     snap.ID,
+		PolicyRevision: engine.PolicyRevisionFor(w.policy),
+		PolicySource:   w.policySource,
+		Usage:          runUsage(w.provider),
+		State:          review.StatePending,
+		Verdict:        review.VerdictUnknown,
+	}
+	if err := w.store.CreateRun(ctx, run); err != nil {
+		return nil, fmt.Errorf("create run: %w", err)
+	}
+	return run, nil
+}
+
+func (w *postgresWorker) supersedePending(ctx context.Context, snapshotID store.ID) error {
+	runs, err := w.store.ListRunsBySnapshot(ctx, snapshotID)
+	if err != nil {
+		return fmt.Errorf("list runs: %w", err)
+	}
+	for _, r := range runs {
+		if r.State != review.StatePending {
+			continue
+		}
+		if err := w.store.UpdateRunState(ctx, r.ID, review.StateSuperseded, review.VerdictUnknown); err != nil {
+			return fmt.Errorf("supersede run %s: %w", r.ID, err)
+		}
+	}
+	return nil
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 )
@@ -330,5 +331,45 @@ func TestDoctorEgressFindingsLoopbackAndSocketAreLocal(t *testing.T) {
 	// Inbound-only credentials are not egress.
 	if findings := doctorEgressFindings(configstore.Config{GitHubWebhookSecret: "whsec", GitLabWebhookSecret: "whsec", SCIMToken: "scim-token-value"}, ""); len(findings) != 0 {
 		t.Fatalf("inbound-only secrets produced findings %v", findings)
+	}
+}
+
+func TestDoctorOfflineSkipsRemoteDatabaseConnection(t *testing.T) {
+	clearEgressEnv(t)
+	t.Setenv("DIFFOTTER_DSN", "postgres://user:super-secret-db-pass@192.0.2.1:5432/diffotter")
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "clean\n")
+	commitAll(t, repo, "initial")
+
+	start := time.Now()
+	code, out, errOut := runCLI(t, repo, "doctor", "--offline", "--format", "json")
+	elapsed := time.Since(start)
+	if code != 1 || errOut != "" {
+		t.Fatalf("doctor --offline remote dsn: code=%d stderr=%q", code, errOut)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("doctor --offline remote dsn took %v; expected <2s with no live dial", elapsed)
+	}
+	if strings.Contains(out, "super-secret-db-pass") {
+		t.Fatalf("doctor --offline leaked database credential:\n%s", out)
+	}
+	var report doctorReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	var dbCheck, egressCheck *doctorCheck
+	for i := range report.Checks {
+		switch report.Checks[i].Name {
+		case "database":
+			dbCheck = &report.Checks[i]
+		case "egress":
+			egressCheck = &report.Checks[i]
+		}
+	}
+	if dbCheck == nil || dbCheck.Status != "fail" || !strings.Contains(dbCheck.Detail, "skipped live connection") {
+		t.Fatalf("expected skipped remote database check, got %+v", dbCheck)
+	}
+	if egressCheck == nil || egressCheck.Status != "fail" || !strings.Contains(egressCheck.Detail, "non-loopback database DSN configured") {
+		t.Fatalf("expected failing egress check, got %+v", egressCheck)
 	}
 }

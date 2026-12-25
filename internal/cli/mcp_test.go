@@ -7,21 +7,59 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+var (
+	mcpBuildOnce sync.Once
+	mcpBinPath   string
+	mcpBinDir    string
+	mcpBuildErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if mcpBinDir != "" {
+		_ = os.RemoveAll(mcpBinDir)
+	}
+	os.Exit(code)
+}
 
 // buildDiffOtter builds the diffotter binary once per test package and
 // returns its path.
 func buildDiffOtter(t *testing.T) string {
 	t.Helper()
-	binPath := filepath.Join(t.TempDir(), "diffotter")
-	cmd := exec.Command("go", "build", "-o", binPath, "github.com/Dvorinka/DiffOtter/cmd/diffotter")
-	cmd.Env = os.Environ()
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("build diffotter: %v\n%s", err, out)
+	mcpBuildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "diffotter-mcp-bin-*")
+		if err != nil {
+			mcpBuildErr = err
+			return
+		}
+		mcpBinDir = dir
+		binPath := filepath.Join(dir, "diffotter")
+		cmd := exec.Command("go", "build", "-o", binPath, "github.com/Dvorinka/DiffOtter/cmd/diffotter")
+		cmd.Env = os.Environ()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			mcpBuildErr = &buildError{err: err, out: string(out)}
+			return
+		}
+		mcpBinPath = binPath
+	})
+	if mcpBuildErr != nil {
+		t.Fatalf("build diffotter: %v", mcpBuildErr)
 	}
-	return binPath
+	return mcpBinPath
+}
+
+type buildError struct {
+	err error
+	out string
+}
+
+func (e *buildError) Error() string {
+	return e.err.Error() + "\n" + e.out
 }
 
 // runMcpStdio spawns `diffotter mcp serve --demo` with the given stdin and

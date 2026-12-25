@@ -48,6 +48,8 @@ func printApiServeUsage(w io.Writer) {
 		"  --auto-migrate       Apply embedded Postgres migrations on startup (with --dsn)",
 		"  --demo               Serve labeled synthetic sample data in memory",
 		"  --local              Capture the current local Git checkout in memory",
+		"  --state-file <path>  With --local, persist review state to a local JSON file (zero Postgres)",
+		"  --state-file-quarantine  With --state-file, quarantine a corrupt file as <path>.bak and start fresh",
 		"  --staged             With --local, capture staged index changes",
 		"  --base <ref>         With --local, compare HEAD against local base ref",
 		"  --policy <path>      With --local, load an explicit policy JSON file",
@@ -103,18 +105,20 @@ func runUI(args []string, stdout, stderr io.Writer) int {
 }
 
 type apiServeConfig struct {
-	DSN            string
-	ConfigPath     string
-	OperatorConfig configstore.Config
-	AutoMigrate    bool
-	Demo           bool
-	Local          bool
-	Staged         bool
-	BaseRef        string
-	PolicyPath     string
-	Listen         string
-	CORSOrigin     string
-	LogFormat      string
+	DSN                 string
+	ConfigPath          string
+	OperatorConfig      configstore.Config
+	AutoMigrate         bool
+	Demo                bool
+	Local               bool
+	StateFile           string
+	StateFileQuarantine bool
+	Staged              bool
+	BaseRef             string
+	PolicyPath          string
+	Listen              string
+	CORSOrigin          string
+	LogFormat           string
 }
 
 func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*apiServeConfig, int) {
@@ -125,6 +129,8 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 	autoMigrate := fs.Bool("auto-migrate", false, "")
 	demo := fs.Bool("demo", false, "")
 	local := fs.Bool("local", false, "")
+	stateFile := fs.String("state-file", "", "")
+	stateFileQuarantine := fs.Bool("state-file-quarantine", false, "")
 	staged := fs.Bool("staged", false, "")
 	baseRef := fs.String("base", "", "")
 	policyPath := fs.String("policy", "", "")
@@ -182,6 +188,18 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 		write(stderr, "diffotter: --staged and --base are mutually exclusive")
 		return nil, 2
 	}
+	stateFilePath := strings.TrimSpace(*stateFile)
+	if stateFilePath == "" {
+		stateFilePath = strings.TrimSpace(os.Getenv("DIFFOTTER_LOCAL_STATE_FILE"))
+	}
+	if stateFilePath != "" && !*local {
+		write(stderr, "diffotter: --state-file (or DIFFOTTER_LOCAL_STATE_FILE) is only supported with --local")
+		return nil, 2
+	}
+	if *stateFileQuarantine && stateFilePath == "" {
+		write(stderr, "diffotter: --state-file-quarantine requires --state-file (or DIFFOTTER_LOCAL_STATE_FILE)")
+		return nil, 2
+	}
 	listenAddr := strings.TrimSpace(*listen)
 	if listenAddr == "" {
 		listenAddr = "127.0.0.1:8080"
@@ -194,18 +212,20 @@ func parseApiServeConfig(args []string, defaultLocal bool, stderr io.Writer) (*a
 		return nil, 2
 	}
 	return &apiServeConfig{
-		DSN:            dsnValue,
-		ConfigPath:     cfgPath,
-		OperatorConfig: opCfg,
-		AutoMigrate:    *autoMigrate,
-		Demo:           *demo,
-		Local:          *local,
-		Staged:         *staged,
-		BaseRef:        strings.TrimSpace(*baseRef),
-		PolicyPath:     strings.TrimSpace(*policyPath),
-		Listen:         listenAddr,
-		CORSOrigin:     strings.TrimSpace(*corsOrigin),
-		LogFormat:      logFmt,
+		DSN:                 dsnValue,
+		ConfigPath:          cfgPath,
+		OperatorConfig:      opCfg,
+		AutoMigrate:         *autoMigrate,
+		Demo:                *demo,
+		Local:               *local,
+		StateFile:           stateFilePath,
+		StateFileQuarantine: *stateFileQuarantine,
+		Staged:              *staged,
+		BaseRef:             strings.TrimSpace(*baseRef),
+		PolicyPath:          strings.TrimSpace(*policyPath),
+		Listen:              listenAddr,
+		CORSOrigin:          strings.TrimSpace(*corsOrigin),
+		LogFormat:           logFmt,
 	}, 0
 }
 
@@ -341,6 +361,18 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 			printf(stderr, "diffotter: capture local repository: %v\n", err)
 			return 2
 		}
+		localPersisted := false
+		if cfg.StateFile != "" {
+			quarantined, attachErr := localStore.AttachLocalStateFileWithOptions(cfg.StateFile, cfg.StateFileQuarantine)
+			if attachErr != nil {
+				printf(stderr, "diffotter: attach local state file: %v\n", attachErr)
+				return 2
+			}
+			if quarantined {
+				write(stderr, "diffotter: warning: corrupt local state file quarantined as .bak")
+			}
+			localPersisted = true
+		}
 		store = localStore
 		repoName := ""
 		if repos, rerr := localStore.ListRepositories(context.Background(), "local"); rerr == nil && len(repos) > 0 {
@@ -351,6 +383,7 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 			printf(stderr, "diffotter: resolve local checkout root: %v\n", err)
 			return 2
 		}
+		meta.LocalStatePersisted = localPersisted
 	default:
 		if cfg.AutoMigrate {
 			if _, migErr := postgres.Migrate(context.Background(), cfg.DSN); migErr != nil {
@@ -440,6 +473,7 @@ func runApiServe(args []string, defaultLocal bool, stdout, stderr io.Writer) int
 		}
 		return 0
 	case <-ctx.Done():
+		_ = server.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {

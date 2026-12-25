@@ -170,6 +170,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		defer func() { _ = pgStore.Close() }()
+		pgStore.SetNotifyEvents(true)
 		ghClient, clientErr := githubClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
 		if clientErr != nil {
 			printf(stderr, "diffotter: %v\n", clientErr)
