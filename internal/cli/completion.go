@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp version completion help"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp quality version completion help"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -156,6 +156,13 @@ _diffotter() {
         COMPREPLY=( $(compgen -W "--dsn --demo --config --workspace --allow-write-proposals --help" -- "${cur}") )
       fi
       ;;
+    quality)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "report help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--format --output --gate --corpus --measure-latency --help" -- "${cur}") )
+      fi
+      ;;
     completion)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
       ;;
@@ -201,6 +208,7 @@ _diffotter() {
     'tools:Opt-in tool bridges (parcelot fetch)'
     'outbox:List, drain or retry the signed outbound webhook outbox'
     'mcp:Run the opt-in local stdio MCP review server'
+    'quality:Run the offline synthetic review-quality calibration report'
     'version:Print version and schema compatibility'
     'completion:Generate shell completion scripts'
     'help:Show command help'
@@ -306,6 +314,13 @@ _diffotter() {
         _arguments '--dsn[Postgres DSN]:dsn:' '--demo[Use synthetic demo data]' '--config[config path]:file:_files' '--workspace[workspace id or name]:ws:' '--allow-write-proposals[Enable proposal tool (default off)]' '--help'
       fi
       ;;
+    quality)
+      if (( CURRENT == 3 )); then
+        _values 'quality subcommand' report
+      else
+        _arguments '--format[output format]:format:(text json)' '--output[output path]:file:_files' '--gate[exit 1 on gate failure]' '--corpus[custom corpus directory]:dir:_files' '--measure-latency[attach wall-clock measurements]' '--help'
+      fi
+      ;;
     *)
       _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--help'
       ;;
@@ -315,7 +330,7 @@ compdef _diffotter diffotter
 `
 
 const fishCompletionScript = `# fish completion for diffotter
-set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp version completion help
+set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp quality version completion help
 
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
@@ -346,6 +361,7 @@ complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a verif
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a tools -d "Opt-in tool bridges (parcelot fetch)"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a outbox -d "List, drain or retry the signed outbound webhook outbox"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a mcp -d "Run the opt-in local stdio MCP review server"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a quality -d "Run the offline synthetic review-quality calibration report"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a version -d "Print version info"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a completion -d "Generate shell completion script"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a help -d "Show command help"
@@ -404,6 +420,12 @@ complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l demo -d "Use synth
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l workspace -d "Workspace id or name"
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l allow-write-proposals -d "Enable proposal tool (default off)"
+complete -c diffotter -f -n "__fish_seen_subcommand_from quality" -a "report"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l output -d "Output path"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l gate -d "Exit 1 on gate failure"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l corpus -d "Custom corpus directory"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l measure-latency -d "Attach wall-clock measurements"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l scenario -d "Scenario id"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l repo -d "Local checkout path"

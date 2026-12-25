@@ -1,0 +1,13 @@
+diff --git a/internal/synthetic/calc_test.go b/internal/synthetic/calc_test.go
+--- a/internal/synthetic/calc_test.go
++++ b/internal/synthetic/calc_test.go
+@@ -1,7 +1,8 @@
+ package synthetic
+ 
+ import "testing"
+ 
+ func TestSyntheticAdd(t *testing.T) {
++	t.Log("synthetic test addition")
+ 	if Add(1, 2) != 3 {
+ 		t.Fatal("unexpected sum")
+ 	}

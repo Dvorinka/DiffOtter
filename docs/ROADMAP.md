@@ -50,7 +50,7 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 40 | [R30-18](COMPLETION.md#r30-18-review-settings-studio) | Done | R30-09 | Operator UI for profiles, messages, checks, tools and previews with audit |
 | 41 | [R30-19](COMPLETION.md#r30-19-triage-and-risk-queue) | Done | R30-11 | Workspace queue ranked by deterministic risk with saved filters, no auto-merge |
 | 42 | [R30-20](COMPLETION.md#r30-20-local-mcp-review-server) | Done | R30-16 | Read-only stdio MCP tools for reviews, findings and handoff bundles |
-| 43 | [R30-21](COMPLETION.md#r30-21-review-quality-corpus-and-calibration) | Ready | R30-05 | Sanitized eval corpus, severity/value calibration and low-noise regression gates |
+| 43 | [R30-21](COMPLETION.md#r30-21-review-quality-corpus-and-calibration) | Done | R30-05 | Sanitized eval corpus, severity/value calibration and low-noise regression gates |
 
 ### External gates
 

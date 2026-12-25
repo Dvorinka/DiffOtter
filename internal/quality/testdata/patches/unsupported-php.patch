@@ -1,0 +1,10 @@
+diff --git a/src/synthetic/legacy.php b/src/synthetic/legacy.php
+--- a/src/synthetic/legacy.php
++++ b/src/synthetic/legacy.php
+@@ -1,5 +1,6 @@
+ <?php
+ function syntheticLegacy($input) {
++    // Synthetic PHP change with no deterministic analyzer coverage.
+     $result = process($input);
+     return $result;
+ }

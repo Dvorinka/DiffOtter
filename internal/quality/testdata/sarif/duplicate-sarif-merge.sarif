@@ -1,0 +1,47 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "SyntheticScanner",
+          "rules": [
+            {
+              "id": "SYNTH001",
+              "defaultConfiguration": { "level": "error" },
+              "shortDescription": { "text": "Synthetic debug statement detected" }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "SYNTH001",
+          "level": "error",
+          "message": { "text": "Debugger statement was left in added code." },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "web/synthetic/sarif_dup.js" },
+                "region": { "startLine": 2, "endLine": 2 }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "SYNTH001",
+          "level": "warning",
+          "message": { "text": "Debugger statement was left in added code." },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "web/synthetic/sarif_dup.js" },
+                "region": { "startLine": 2, "endLine": 2 }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

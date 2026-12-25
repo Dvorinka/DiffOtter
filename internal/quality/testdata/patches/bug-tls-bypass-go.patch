@@ -1,0 +1,11 @@
+diff --git a/internal/synthetic/tls.go b/internal/synthetic/tls.go
+--- a/internal/synthetic/tls.go
++++ b/internal/synthetic/tls.go
+@@ -1,6 +1,7 @@
+ package synthetic
+ 
+ import "crypto/tls"
+ 
+ var syntheticConfig = &tls.Config{
++	InsecureSkipVerify: true,
+ }

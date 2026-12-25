@@ -1,0 +1,11 @@
+diff --git a/internal/synthetic/regression.go b/internal/synthetic/regression.go
+--- a/internal/synthetic/regression.go
++++ b/internal/synthetic/regression.go
+@@ -1,5 +1,6 @@
+ package synthetic
+ 
+ func SyntheticSafeDivide(a, b float64) float64 {
++	// Synthetic regression guard: zero-check before division.
+ 	if b == 0 {
+ 		return 0
+ 	}

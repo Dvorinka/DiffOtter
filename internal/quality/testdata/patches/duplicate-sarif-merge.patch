@@ -1,0 +1,8 @@
+diff --git a/web/synthetic/sarif_dup.js b/web/synthetic/sarif_dup.js
+--- a/web/synthetic/sarif_dup.js
++++ b/web/synthetic/sarif_dup.js
+@@ -1,3 +1,4 @@
+ function syntheticSarif() {
++  debugger;
+   return 42;
+ }

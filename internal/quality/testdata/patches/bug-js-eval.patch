@@ -1,0 +1,7 @@
+diff --git a/web/synthetic/eval.js b/web/synthetic/eval.js
+--- a/web/synthetic/eval.js
++++ b/web/synthetic/eval.js
+@@ -1,3 +1,4 @@
+ function syntheticRun(code) {
++  return eval(code);
+ }
