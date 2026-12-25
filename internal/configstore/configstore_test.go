@@ -482,11 +482,13 @@ func TestOIDCConfigFieldsValidationAndSecrets(t *testing.T) {
 	}
 
 	// Redaction.
+	clientSecret := strings.Repeat("c", 32)
+	sessionSecret := strings.Repeat("s", 32)
 	cfg := Config{
 		OIDCIssuer:        "https://idp.example.com",
 		OIDCClientID:      "diffotter",
-		OIDCClientSecret:  "super-secret",
-		OIDCSessionSecret: "session-secret-key-with-32-bytes!!",
+		OIDCClientSecret:  clientSecret,
+		OIDCSessionSecret: sessionSecret,
 	}
 	redacted := Redacted(cfg)
 	if redacted.OIDCClientSecret != RedactedPlaceholder {
@@ -507,7 +509,7 @@ func TestOIDCConfigFieldsValidationAndSecrets(t *testing.T) {
 
 	// Merge preserves secrets.
 	merged := MergeUpdate(cfg, Config{OIDCClientSecret: "", OIDCSessionSecret: RedactedPlaceholder}, ClearSecrets{})
-	if merged.OIDCClientSecret != "super-secret" || merged.OIDCSessionSecret != "session-secret-key-with-32-bytes!!" {
+	if merged.OIDCClientSecret != clientSecret || merged.OIDCSessionSecret != sessionSecret {
 		t.Fatalf("MergeUpdate wiped OIDC secrets: %+v", merged)
 	}
 	cleared := MergeUpdate(cfg, Config{}, ClearSecrets{OIDCClientSecret: true, OIDCSessionSecret: true})
