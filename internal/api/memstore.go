@@ -953,6 +953,91 @@ func (m *MemStore) AggregateRunUsage(_ context.Context, workspaceID store.ID, fr
 	return store.AggregateUsage(facts), nil
 }
 
+// GetSecurityPosture aggregates security posture for workspaceID (all
+// workspaces when empty) optionally narrowed to one repositoryID inside an
+// optional inclusive range, via the shared store.BuildSecurityPosture so
+// MemStore and Postgres return equal results.
+func (m *MemStore) GetSecurityPosture(_ context.Context, workspaceID store.ID, repositoryID store.ID, rng store.DigestRange) (*store.SecurityPosture, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	in := store.SecurityPostureInput{Range: rng}
+
+	// Collect in-scope repositories.
+	repoInScope := map[store.ID]bool{}
+	for _, repo := range m.repositories {
+		if workspaceID != "" && repo.WorkspaceID != workspaceID {
+			continue
+		}
+		if repositoryID != "" && repo.ID != repositoryID {
+			continue
+		}
+		repoInScope[repo.ID] = true
+		in.TotalRepositories++
+	}
+
+	// Collect in-scope snapshots.
+	snapInScope := map[store.ID]bool{}
+	for _, snap := range m.snapshots {
+		if !repoInScope[snap.RepositoryID] {
+			continue
+		}
+		if !rng.Contains(snap.CreatedAt) {
+			continue
+		}
+		snapInScope[snap.ID] = true
+		in.Snapshots = append(in.Snapshots, store.PostureSnapshotFact{
+			ID: snap.ID, CreatedAt: snap.CreatedAt, Complete: snap.Complete,
+		})
+	}
+
+	// Collect in-scope runs.
+	runInScope := map[store.ID]bool{}
+	for _, run := range m.runs {
+		if !snapInScope[run.SnapshotID] {
+			continue
+		}
+		if !rng.Contains(run.CreatedAt) {
+			continue
+		}
+		runInScope[run.ID] = true
+		in.Runs = append(in.Runs, store.PostureRunFact{
+			SnapshotID: run.SnapshotID,
+			CreatedAt:  run.CreatedAt,
+			State:      string(run.State),
+			Verdict:    string(run.Verdict),
+			Coverage:   run.Coverage,
+			Unanchored: run.Unanchored,
+		})
+	}
+
+	// Collect in-scope findings.
+	for _, f := range m.findings {
+		if !runInScope[f.RunID] {
+			continue
+		}
+		run := m.runs[f.RunID]
+		if run == nil {
+			continue
+		}
+		path := ""
+		if len(f.Evidence) > 0 {
+			path = f.Evidence[0].Path
+		}
+		in.Findings = append(in.Findings, store.PostureFindingFact{
+			RunCreatedAt: run.CreatedAt,
+			CreatedAt:    f.CreatedAt,
+			Severity:     string(f.Severity),
+			Category:     f.Category,
+			Suppressed:   f.Suppressed,
+			Disposition:  f.Disposition,
+			Path:         path,
+		})
+	}
+
+	return store.BuildSecurityPosture(in), nil
+}
+
 func (m *MemStore) CreateLearnedRule(ctx context.Context, rule *store.LearnedRule) (*store.LearnedRule, error) {
 	if rule == nil || rule.WorkspaceID == "" || rule.Category == "" || rule.Reason == "" {
 		return nil, store.ErrInvalidInput
@@ -1545,6 +1630,64 @@ func NewDemoStore() *MemStore {
 		Disposition: store.DispositionOpen,
 		Version:     1,
 		CreatedAt:   now.Add(-3*time.Minute - 39*time.Second),
+	}
+	// Seed synthetic SARIF-ingested findings (clearly labeled demo sample data)
+	// so the Security Posture dashboard exercises SARIF category parsing,
+	// dependency/SBOM input classification, and top-rules aggregation.
+	m.findings["f_pr42_sarif_trivy"] = &store.Finding{
+		ID:          "f_pr42_sarif_trivy",
+		RunID:       pr42RunID,
+		Severity:    review.SeverityError,
+		Category:    "sarif:trivy:CVE-2026-1337",
+		Message:     "Sample demo data: vulnerable dependency detected by Trivy (synthetic fixture, not a real CVE).",
+		Evidence:    []review.Evidence{{Path: "go.mod", Side: review.SideNew, StartLine: 5, EndLine: 5}},
+		Disposition: store.DispositionOpen,
+		Version:     1,
+		CreatedAt:   now.Add(-3*time.Minute - 38*time.Second),
+	}
+	m.findings["f_pr42_sarif_gosec"] = &store.Finding{
+		ID:          "f_pr42_sarif_gosec",
+		RunID:       pr42RunID,
+		Severity:    review.SeverityWarning,
+		Category:    "sarif:gosec:G401",
+		Message:     "Sample demo data: weak cryptographic primitive detected by gosec (synthetic fixture).",
+		Evidence:    []review.Evidence{{Path: "internal/auth/token_cache.go", Side: review.SideNew, StartLine: 10, EndLine: 10}},
+		Disposition: store.DispositionOpen,
+		Version:     1,
+		CreatedAt:   now.Add(-3*time.Minute - 37*time.Second),
+	}
+	m.findings["f_pr42_sarif_trivy_2"] = &store.Finding{
+		ID:          "f_pr42_sarif_trivy_2",
+		RunID:       pr42RunID,
+		Severity:    review.SeverityWarning,
+		Category:    "sarif:trivy:CVE-2026-1337",
+		Message:     "Sample demo data: second occurrence of the synthetic Trivy finding (demonstrates top-rules count aggregation).",
+		Evidence:    []review.Evidence{{Path: "go.sum", Side: review.SideNew, StartLine: 12, EndLine: 12}},
+		Disposition: store.DispositionOpen,
+		Version:     1,
+		CreatedAt:   now.Add(-3*time.Minute - 36*time.Second),
+	}
+	// Seed synthetic unanchored SARIF results on the PR #42 run so the posture
+	// dashboard shows the explicit unanchored count.
+	m.runs[pr42RunID].Unanchored = []review.UnanchoredFinding{
+		{
+			Category: "sarif:trivy:CVE-2026-9999",
+			Tool:     "trivy",
+			RuleID:   "CVE-2026-9999",
+			Severity: review.SeverityError,
+			Message:  "Sample demo data: synthetic unanchored SARIF result (path not in visible diff).",
+			Path:     "vendor/legacy/lib.go",
+			Reason:   "path_not_in_diff",
+		},
+		{
+			Category: "sarif:gosec:G104",
+			Tool:     "gosec",
+			RuleID:   "G104",
+			Severity: review.SeverityInfo,
+			Message:  "Sample demo data: synthetic unanchored SARIF result (lines not visible in diff).",
+			Path:     "internal/webhook/client.go",
+			Reason:   "lines_not_visible",
+		},
 	}
 	m.notes["rn_pr42_01"] = &store.ReviewNote{
 		ID:         "rn_pr42_01",

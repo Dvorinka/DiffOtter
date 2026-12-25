@@ -258,6 +258,67 @@ export interface paths {
         };
         trace?: never;
     };
+    "/v1/repos/{owner}/{repo}/security-posture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get repository security posture dashboard aggregates
+         * @description Aggregates security posture for one repository with an optional
+         *     inclusive UTC time range (`from`/`to`, RFC3339 or YYYY-MM-DD;
+         *     reversed or span > 3660 days is invalid). Returns the same schema as
+         *     the workspace endpoint. In team mode an out-of-scope repository
+         *     returns 404. Unscanned snapshots and runs without coverage are
+         *     explicit, never healthy. No per-person identifiers are returned.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start. */
+                    from?: string;
+                    /** @description Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end. */
+                    to?: string;
+                };
+                header?: never;
+                path: {
+                    owner: string;
+                    repo: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Repository security posture */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecurityPostureResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/repos/{owner}/{repo}/pulls": {
         parameters: {
             query?: never;
@@ -1519,6 +1580,67 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/security-posture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get workspace security posture dashboard aggregates
+         * @description Aggregates workspace security posture with an optional inclusive UTC
+         *     time range (`from`/`to`, RFC3339 or YYYY-MM-DD; reversed or span >
+         *     3660 days is invalid) and an optional `repository` filter (owner/repo).
+         *     Severity distribution covers effective active findings only; suppressed
+         *     and dismissed/resolved findings are always separate. Unscanned
+         *     snapshots and runs without coverage are explicit, never healthy. An
+         *     empty scope returns an explicit zero state. No individual developer
+         *     rankings or per-person identifiers are returned.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start. */
+                    from?: string;
+                    /** @description Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end. */
+                    to?: string;
+                    /** @description Optional repository filter in owner/repo format. */
+                    repository?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Workspace security posture */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecurityPostureResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
                 404: components["responses"]["NotFound"];
             };
         };
@@ -3943,6 +4065,99 @@ export interface components {
             coverage: components["schemas"]["DigestCoverage"];
             trends: components["schemas"]["DigestTrendPoint"][];
             markdownSummary: string;
+        };
+        PostureTopEntry: {
+            name: string;
+            count: number;
+        };
+        SecurityPostureResponse: {
+            workspace: string;
+            /** @description Set when the response is scoped to one repository. */
+            repository?: string;
+            /** Format: date-time */
+            generatedAt: string;
+            /**
+             * Format: date-time
+             * @description Effective inclusive UTC start bound when one was requested.
+             */
+            from?: string;
+            /**
+             * Format: date-time
+             * @description Effective inclusive UTC end bound when one was requested.
+             */
+            to?: string;
+            /** @description Number of repositories in scope. */
+            totalRepositories: number;
+            /** @description Active findings with error severity (not suppressed, not dismissed/resolved). */
+            severityError: number;
+            /** @description Active findings with warning severity. */
+            severityWarning: number;
+            /** @description Active findings with info severity. */
+            severityInfo: number;
+            /** @description Findings suppressed by policy; never counted as active. */
+            suppressedFindings: number;
+            openFindings: number;
+            acceptedFindings: number;
+            /** @description Dismissed findings are never counted as active. */
+            dismissedFindings: number;
+            /** @description Resolved findings are never counted as active. */
+            resolvedFindings: number;
+            runsTotal: number;
+            runsCompleted: number;
+            runsIncomplete: number;
+            runsFailed: number;
+            runsPending: number;
+            /** @description Runs in canceled/superseded or other non-standard states. */
+            runsOther: number;
+            verdictClean: number;
+            verdictNeedsAttention: number;
+            /** @description Runs without a concrete verdict; never counted as clean. */
+            verdictUnknown: number;
+            snapshotsTotal: number;
+            /** @description Snapshots with at least one completed run. */
+            snapshotsScanned: number;
+            /** @description Snapshots with no completed run; never presented as healthy. */
+            snapshotsUnscanned: number;
+            filesSeen: number;
+            filesAnalyzed: number;
+            filesSkipped: number;
+            /** @description Runs with no stored coverage record; never counted as analyzed. */
+            runsWithoutCoverage: number;
+            /** @description External SARIF results that could not be anchored to visible diff lines. */
+            unanchoredResults: number;
+            /**
+             * @description Explicit coverage state; partial or none is never healthy.
+             * @enum {string}
+             */
+            coverageState: "complete" | "partial" | "none";
+            /** @description Bounded top rules by active finding count (count desc, name asc). */
+            topRules: components["schemas"]["PostureTopEntry"][];
+            /** @description Bounded top files by active finding count (count desc, path asc). */
+            topFiles: components["schemas"]["PostureTopEntry"][];
+            /**
+             * Format: date-time
+             * @description Deterministic aging reference (explicit window end or latest recorded timestamp). Never wall-clock time.
+             */
+            agingReference: string;
+            /** @description Open findings aged 0-7 days relative to agingReference. */
+            aging0To7Days: number;
+            /** @description Open findings aged 8-30 days relative to agingReference. */
+            aging8To30Days: number;
+            /** @description Open findings aged 31+ days relative to agingReference. */
+            aging31PlusDays: number;
+            /** @description Open findings with missing or unusable timestamps. */
+            agingUnknown: number;
+            /** @description Findings from dependency/SBOM/secret/vulnerability scanning inputs. */
+            dependencyInputs: number;
+            /** @description Findings ingested from external SARIF (sarif:* categories). */
+            sarifInputs: number;
+            /**
+             * @description Derived only from stored records; never invented.
+             * @enum {string}
+             */
+            sbomStatus: "available" | "not_configured" | "unavailable";
+            /** @description True when the scope has no runs and no snapshots in range. An explicit zero state, never a healthy claim. */
+            isEmpty: boolean;
         };
         UsageExport: {
             /** @description Workspace label as requested (id or name), or the server default workspace. */

@@ -23,6 +23,7 @@ import { laneOf } from "@/lib/verdict";
 
 const WorkbenchPage = lazy(() => import("@/pages/WorkbenchPage").then((m) => ({ default: m.WorkbenchPage })));
 const DigestPage = lazy(() => import("@/pages/DigestPage").then((m) => ({ default: m.DigestPage })));
+const SecurityPosturePage = lazy(() => import("@/pages/SecurityPosturePage").then((m) => ({ default: m.SecurityPosturePage })));
 const InstallationsPage = lazy(() => import("@/pages/InstallationsPage").then((m) => ({ default: m.InstallationsPage })));
 const PolicyPage = lazy(() => import("@/pages/PolicyPage").then((m) => ({ default: m.PolicyPage })));
 const PilotPage = lazy(() => import("@/pages/PilotPage").then((m) => ({ default: m.PilotPage })));
@@ -46,6 +47,7 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
   switch (raw) {
     case "workbench":
     case "digest":
+    case "posture":
     case "installations":
     case "policy":
     case "pilot":
@@ -489,6 +491,10 @@ export function App(): React.ReactElement {
 
         {route === "digest" ? (
           <DigestPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} onOpenInbox={() => navigate("inbox")} />
+        ) : null}
+
+        {route === "posture" ? (
+          <SecurityPosturePage workspace={workspace || meta?.workspace || "shadow"} />
         ) : null}
 
         {route === "installations" && canOperate ? (

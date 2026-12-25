@@ -1406,6 +1406,259 @@ func (s *Server) collectWorkspaceDigestFacts(ctx context.Context, workspaceID st
 	return in, nil
 }
 
+// handleGetWorkspaceSecurityPosture serves GET /v1/workspace/security-posture:
+// aggregated security posture for a workspace with an optional inclusive UTC
+// from/to range (same semantics as the digest) and an optional repository
+// filter. In team mode it requires workspace-wide read membership.
+func (s *Server) handleGetWorkspaceSecurityPosture(w http.ResponseWriter, r *http.Request) {
+	workspaceID, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	displayWS := r.URL.Query().Get("workspace")
+	if displayWS == "" {
+		s.metaMu.RLock()
+		displayWS = s.meta.Workspace
+		s.metaMu.RUnlock()
+	}
+	if workspaceID == "" {
+		workspaceID = s.resolveWorkspace(r.Context(), displayWS)
+	}
+	if workspaceID == "" {
+		if s.teamMode {
+			writeProblem(w, Forbidden(routeOf(r), "workspace-wide membership required"))
+			return
+		}
+	} else if prob := s.requireWorkspaceScope(r, store.ID(workspaceID)); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+
+	rng, rangeErr := store.ParseDigestRange(r.URL.Query().Get("from"), r.URL.Query().Get("to"), time.Now())
+	if rangeErr != nil {
+		writeProblem(w, InvalidInput(routeOf(r), rangeErr.Error()))
+		return
+	}
+
+	// Optional repository filter (owner/repo format).
+	var filterRepoID store.ID
+	var filterRepoName string
+	if repoFilter := strings.TrimSpace(r.URL.Query().Get("repository")); repoFilter != "" {
+		parts := strings.SplitN(repoFilter, "/", 2)
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+			writeProblem(w, InvalidInput(routeOf(r), "repository filter must be owner/repo"))
+			return
+		}
+		repo, err := s.store.FindRepository(r.Context(), strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]))
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("repository %s not found", repoFilter)))
+				return
+			}
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("find repository: %v", err)))
+			return
+		}
+		if prob := s.checkRepoObject(r, workspaceID, repo, fmt.Sprintf("repository %s not found", repoFilter), fmt.Sprintf("caller lacks access to repository %s", repoFilter)); prob != nil {
+			writeProblem(w, prob)
+			return
+		}
+		filterRepoID = repo.ID
+		filterRepoName = repo.FullName
+	}
+
+	posture := s.buildSecurityPosture(r.Context(), store.ID(workspaceID), filterRepoID, rng)
+	writeJSON(w, http.StatusOK, toSecurityPostureResponse(displayWS, filterRepoName, rng, posture))
+}
+
+// handleGetRepoSecurityPosture serves GET /v1/repos/{owner}/{repo}/security-posture:
+// the same posture schema scoped to one repository. In team mode an
+// out-of-scope repository returns 404.
+func (s *Server) handleGetRepoSecurityPosture(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	owner := pathValue(r, "owner")
+	name := pathValue(r, "repo")
+	repo, err := s.store.FindRepository(r.Context(), owner, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("repository %s/%s not found", owner, name)))
+			return
+		}
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
+		return
+	}
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("repository %s/%s not found", owner, name), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+
+	rng, rangeErr := store.ParseDigestRange(r.URL.Query().Get("from"), r.URL.Query().Get("to"), time.Now())
+	if rangeErr != nil {
+		writeProblem(w, InvalidInput(routeOf(r), rangeErr.Error()))
+		return
+	}
+
+	posture := s.buildSecurityPosture(r.Context(), repo.WorkspaceID, repo.ID, rng)
+	writeJSON(w, http.StatusOK, toSecurityPostureResponse(string(repo.WorkspaceID), repo.FullName, rng, posture))
+}
+
+// buildSecurityPosture resolves the posture for one scope, using the store's
+// SQL aggregator when available and the shared pure builder over collected
+// facts otherwise, so both paths return equal results.
+func (s *Server) buildSecurityPosture(ctx context.Context, workspaceID, repositoryID store.ID, rng store.DigestRange) *store.SecurityPosture {
+	if agg, ok := s.store.(securityPostureAggregator); ok {
+		if posture, err := agg.GetSecurityPosture(ctx, workspaceID, repositoryID, rng); err == nil {
+			return posture
+		}
+	}
+	in, err := s.collectSecurityPostureFacts(ctx, workspaceID, repositoryID, rng)
+	if err != nil {
+		return store.BuildSecurityPosture(store.SecurityPostureInput{Range: rng})
+	}
+	return store.BuildSecurityPosture(*in)
+}
+
+// collectSecurityPostureFacts builds range-filtered posture facts for stores
+// without a SQL aggregator (MemStore/demo/local), using the same shared
+// aggregation builder as Postgres so both paths return equal results.
+func (s *Server) collectSecurityPostureFacts(ctx context.Context, workspaceID, repositoryID store.ID, rng store.DigestRange) (*store.SecurityPostureInput, error) {
+	var repos []*store.Repository
+	if repositoryID != "" {
+		repo, err := s.store.GetRepository(ctx, repositoryID)
+		if err != nil {
+			return nil, fmt.Errorf("get repository: %w", err)
+		}
+		repos = []*store.Repository{repo}
+	} else {
+		var err error
+		repos, err = s.store.ListRepositories(ctx, workspaceID)
+		if err != nil {
+			return nil, fmt.Errorf("list repositories: %w", err)
+		}
+	}
+	in := &store.SecurityPostureInput{TotalRepositories: len(repos), Range: rng}
+	for _, repo := range repos {
+		snaps, err := s.listSnapshotsMeta(ctx, repo.ID)
+		if err != nil {
+			continue
+		}
+		for _, snap := range snaps {
+			if !rng.Contains(snap.CreatedAt) {
+				continue
+			}
+			in.Snapshots = append(in.Snapshots, store.PostureSnapshotFact{
+				ID: snap.ID, CreatedAt: snap.CreatedAt, Complete: snap.Complete,
+			})
+			runs, err := s.store.ListRunsBySnapshot(ctx, snap.ID)
+			if err != nil {
+				continue
+			}
+			for _, run := range runs {
+				if !rng.Contains(run.CreatedAt) {
+					continue
+				}
+				in.Runs = append(in.Runs, store.PostureRunFact{
+					SnapshotID: snap.ID,
+					CreatedAt:  run.CreatedAt,
+					State:      string(run.State),
+					Verdict:    string(run.Verdict),
+					Coverage:   run.Coverage,
+					Unanchored: run.Unanchored,
+				})
+				findings, err := s.store.ListFindings(ctx, run.ID)
+				if err != nil {
+					continue
+				}
+				for _, f := range findings {
+					path := ""
+					if len(f.Evidence) > 0 {
+						path = f.Evidence[0].Path
+					}
+					in.Findings = append(in.Findings, store.PostureFindingFact{
+						RunCreatedAt: run.CreatedAt,
+						CreatedAt:    f.CreatedAt,
+						Severity:     string(f.Severity),
+						Category:     f.Category,
+						Suppressed:   f.Suppressed,
+						Disposition:  f.Disposition,
+						Path:         path,
+					})
+				}
+			}
+		}
+	}
+	return in, nil
+}
+
+// toSecurityPostureResponse maps the store posture aggregate to the API
+// response shape, echoing the effective range bounds.
+func toSecurityPostureResponse(workspace, repository string, rng store.DigestRange, p *store.SecurityPosture) SecurityPostureResponse {
+	fromText, toText := "", ""
+	if rng.From != nil {
+		fromText = rng.From.UTC().Format(time.RFC3339)
+	}
+	if rng.To != nil {
+		toText = rng.To.UTC().Format(time.RFC3339)
+	}
+	topRules := make([]PostureTopEntry, 0, len(p.TopRules))
+	for _, e := range p.TopRules {
+		topRules = append(topRules, PostureTopEntry{Name: e.Name, Count: e.Count})
+	}
+	topFiles := make([]PostureTopEntry, 0, len(p.TopFiles))
+	for _, e := range p.TopFiles {
+		topFiles = append(topFiles, PostureTopEntry{Name: e.Name, Count: e.Count})
+	}
+	return SecurityPostureResponse{
+		Workspace:             workspace,
+		Repository:            repository,
+		GeneratedAt:           time.Now().UTC(),
+		From:                  fromText,
+		To:                    toText,
+		TotalRepositories:     p.TotalRepositories,
+		SeverityError:         p.SeverityError,
+		SeverityWarning:       p.SeverityWarning,
+		SeverityInfo:          p.SeverityInfo,
+		SuppressedFindings:    p.SuppressedFindings,
+		OpenFindings:          p.OpenFindings,
+		AcceptedFindings:      p.AcceptedFindings,
+		DismissedFindings:     p.DismissedFindings,
+		ResolvedFindings:      p.ResolvedFindings,
+		RunsTotal:             p.RunsTotal,
+		RunsCompleted:         p.RunsCompleted,
+		RunsIncomplete:        p.RunsIncomplete,
+		RunsFailed:            p.RunsFailed,
+		RunsPending:           p.RunsPending,
+		RunsOther:             p.RunsOther,
+		VerdictClean:          p.VerdictClean,
+		VerdictNeedsAttention: p.VerdictNeedsAttention,
+		VerdictUnknown:        p.VerdictUnknown,
+		SnapshotsTotal:        p.SnapshotsTotal,
+		SnapshotsScanned:      p.SnapshotsScanned,
+		SnapshotsUnscanned:    p.SnapshotsUnscanned,
+		FilesSeen:             p.FilesSeen,
+		FilesAnalyzed:         p.FilesAnalyzed,
+		FilesSkipped:          p.FilesSkipped,
+		RunsWithoutCoverage:   p.RunsWithoutCoverage,
+		UnanchoredResults:     p.UnanchoredResults,
+		CoverageState:         p.CoverageState,
+		TopRules:              topRules,
+		TopFiles:              topFiles,
+		AgingReference:        p.AgingReference,
+		Aging0To7Days:         p.Aging0To7Days,
+		Aging8To30Days:        p.Aging8To30Days,
+		Aging31Plus:           p.Aging31Plus,
+		AgingUnknown:          p.AgingUnknown,
+		DependencyInputs:      p.DependencyInputs,
+		SarifInputs:           p.SarifInputs,
+		SbomStatus:            p.SbomStatus,
+		IsEmpty:               p.IsEmpty,
+	}
+}
+
 // handleGetWorkspaceUsage serves GET /v1/workspace/usage: recorded run usage
 // summed by repository, provider and UTC day over an inclusive window, as
 // deterministic JSON or formula-neutralised CSV. In team mode it requires a

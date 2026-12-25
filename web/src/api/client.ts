@@ -43,6 +43,8 @@ export type PriorReviewedFile = components["schemas"]["PriorReviewedFile"];
 export type ChangeStack = components["schemas"]["ChangeStack"];
 export type ChangeLayer = components["schemas"]["ChangeLayer"];
 export type WorkspaceDigest = components["schemas"]["WorkspaceDigest"];
+export type SecurityPostureResponse = components["schemas"]["SecurityPostureResponse"];
+export type PostureTopEntry = components["schemas"]["PostureTopEntry"];
 export type LearnedRule = components["schemas"]["LearnedRule"];
 export type LearnedRuleList = components["schemas"]["LearnedRuleList"];
 export type PolicyExplainResponse = components["schemas"]["PolicyExplainResponse"];
@@ -393,6 +395,12 @@ export const api = {
     ),
   getWorkspaceDigest: (workspace?: string, from?: string, to?: string) =>
     request<WorkspaceDigest>(withQuery("/v1/workspace/digest", { workspace, from, to })),
+  getWorkspaceSecurityPosture: (workspace?: string, from?: string, to?: string, repository?: string) =>
+    request<SecurityPostureResponse>(withQuery("/v1/workspace/security-posture", { workspace, from, to, repository })),
+  getRepoSecurityPosture: (owner: string, repo: string, workspace?: string, from?: string, to?: string) =>
+    request<SecurityPostureResponse>(
+      withQuery(`/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/security-posture`, { workspace, from, to }),
+    ),
   listLearnedRules: (workspace?: string) =>
     request<LearnedRuleList>(withQuery("/v1/policy/learnings", { workspace })),
   createLearnedRule: (

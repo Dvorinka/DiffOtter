@@ -739,6 +739,77 @@ type WorkspaceDigest struct {
 	MarkdownSummary      string             `json:"markdownSummary"`
 }
 
+// PostureTopEntry is one bounded top-N row in the security posture response.
+type PostureTopEntry struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// SecurityPostureResponse is the workspace/repository security posture
+// dashboard payload. No per-person fields exist anywhere in this structure.
+// Unscanned or incomplete scope is explicit, never presented as healthy.
+type SecurityPostureResponse struct {
+	Workspace         string    `json:"workspace"`
+	Repository        string    `json:"repository,omitempty"`
+	GeneratedAt       time.Time `json:"generatedAt"`
+	From              string    `json:"from,omitempty"`
+	To                string    `json:"to,omitempty"`
+	TotalRepositories int       `json:"totalRepositories"`
+
+	// Severity distribution over effective active findings.
+	SeverityError   int `json:"severityError"`
+	SeverityWarning int `json:"severityWarning"`
+	SeverityInfo    int `json:"severityInfo"`
+
+	// Suppressed findings and disposition counts (separate from active).
+	SuppressedFindings int `json:"suppressedFindings"`
+	OpenFindings       int `json:"openFindings"`
+	AcceptedFindings   int `json:"acceptedFindings"`
+	DismissedFindings  int `json:"dismissedFindings"`
+	ResolvedFindings   int `json:"resolvedFindings"`
+
+	// Run state and verdict distinction.
+	RunsTotal             int `json:"runsTotal"`
+	RunsCompleted         int `json:"runsCompleted"`
+	RunsIncomplete        int `json:"runsIncomplete"`
+	RunsFailed            int `json:"runsFailed"`
+	RunsPending           int `json:"runsPending"`
+	RunsOther             int `json:"runsOther"`
+	VerdictClean          int `json:"verdictClean"`
+	VerdictNeedsAttention int `json:"verdictNeedsAttention"`
+	VerdictUnknown        int `json:"verdictUnknown"`
+
+	// Scan coverage. Unscanned snapshots are explicit, never healthy.
+	SnapshotsTotal      int    `json:"snapshotsTotal"`
+	SnapshotsScanned    int    `json:"snapshotsScanned"`
+	SnapshotsUnscanned  int    `json:"snapshotsUnscanned"`
+	FilesSeen           int    `json:"filesSeen"`
+	FilesAnalyzed       int    `json:"filesAnalyzed"`
+	FilesSkipped        int    `json:"filesSkipped"`
+	RunsWithoutCoverage int    `json:"runsWithoutCoverage"`
+	UnanchoredResults   int    `json:"unanchoredResults"`
+	CoverageState       string `json:"coverageState"`
+
+	// Top rules and top files (bounded, deterministic).
+	TopRules []PostureTopEntry `json:"topRules"`
+	TopFiles []PostureTopEntry `json:"topFiles"`
+
+	// Aging of open findings relative to AgingReference.
+	AgingReference string `json:"agingReference"`
+	Aging0To7Days  int    `json:"aging0To7Days"`
+	Aging8To30Days int    `json:"aging8To30Days"`
+	Aging31Plus    int    `json:"aging31PlusDays"`
+	AgingUnknown   int    `json:"agingUnknown"`
+
+	// Dependency/SBOM input summary.
+	DependencyInputs int    `json:"dependencyInputs"`
+	SarifInputs      int    `json:"sarifInputs"`
+	SbomStatus       string `json:"sbomStatus"`
+
+	// IsEmpty is true when the scope has no runs and no snapshots in range.
+	IsEmpty bool `json:"isEmpty"`
+}
+
 // LearnedRule is an opt-in suppression proposal retaining provenance and approval actor.
 type LearnedRule struct {
 	ID              string    `json:"id"`

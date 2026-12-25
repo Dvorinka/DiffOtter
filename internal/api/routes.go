@@ -102,6 +102,7 @@ func (s *Server) routeTable() []apiRoute {
 		// Read routes.
 		{"GET /v1/repos", capabilityRead, false, s.handleListRepositories},
 		{"GET /v1/repos/{owner}/{repo}", capabilityRead, false, s.handleGetRepository},
+		{"GET /v1/repos/{owner}/{repo}/security-posture", capabilityRead, false, s.handleGetRepoSecurityPosture},
 		{"GET /v1/repos/{owner}/{repo}/pulls", capabilityRead, false, s.handleListPullRevisions},
 		{"GET /v1/repos/{owner}/{repo}/pulls/{pullNumber}", capabilityRead, false, s.handleGetPullRevision},
 		{"GET /v1/snapshots/{snapshotId}", capabilityRead, false, s.handleGetSnapshot},
@@ -123,6 +124,7 @@ func (s *Server) routeTable() []apiRoute {
 		{"POST /v1/policy/suggestions/apply", capabilityOperate, false, s.handleApplyPolicySuggestions},
 		{"GET /v1/policy/learnings", capabilityRead, false, s.handleListLearnedRules},
 		{"GET /v1/workspace/digest", capabilityRead, false, s.handleGetWorkspaceDigest},
+		{"GET /v1/workspace/security-posture", capabilityRead, false, s.handleGetWorkspaceSecurityPosture},
 		{"GET /v1/workspace/usage", capabilityRead, false, s.handleGetWorkspaceUsage},
 		{"GET /v1/workspace/retention", capabilityOperate, false, s.handleGetWorkspaceRetention},
 		{"PUT /v1/workspace/retention", capabilityOperate, false, s.handleSetWorkspaceRetention},

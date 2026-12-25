@@ -199,6 +199,55 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/repos/{owner}/{repo}/security-posture:
+    get:
+      summary: Get repository security posture dashboard aggregates
+      tags: [repositories]
+      description: |
+        Aggregates security posture for one repository with an optional
+        inclusive UTC time range (`from`/`to`, RFC3339 or YYYY-MM-DD;
+        reversed or span > 3660 days is invalid). Returns the same schema as
+        the workspace endpoint. In team mode an out-of-scope repository
+        returns 404. Unscanned snapshots and runs without coverage are
+        explicit, never healthy. No per-person identifiers are returned.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start.
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end.
+      responses:
+        '200':
+          description: Repository security posture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPostureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /v1/repos/{owner}/{repo}/pulls:
     get:
       summary: List pull request revisions
@@ -872,6 +921,48 @@ paths:
                 $ref: '#/components/schemas/SnapshotSummaryResponse'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/security-posture:
+    get:
+      summary: Get workspace security posture dashboard aggregates
+      tags: [workspace]
+      description: |
+        Aggregates workspace security posture with an optional inclusive UTC
+        time range (`from`/`to`, RFC3339 or YYYY-MM-DD; reversed or span >
+        3660 days is invalid) and an optional `repository` filter (owner/repo).
+        Severity distribution covers effective active findings only; suppressed
+        and dismissed/resolved findings are always separate. Unscanned
+        snapshots and runs without coverage are explicit, never healthy. An
+        empty scope returns an explicit zero state. No individual developer
+        rankings or per-person identifiers are returned.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start.
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end.
+        - in: query
+          name: repository
+          schema:
+            type: string
+          description: Optional repository filter in owner/repo format.
+      responses:
+        '200':
+          description: Workspace security posture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPostureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -3694,6 +3785,144 @@ components:
             $ref: '#/components/schemas/DigestTrendPoint'
         markdownSummary:
           type: string
+
+    PostureTopEntry:
+      type: object
+      required: [name, count]
+      properties:
+        name:
+          type: string
+        count:
+          type: integer
+
+    SecurityPostureResponse:
+      type: object
+      required: [workspace, generatedAt, totalRepositories, severityError, severityWarning, severityInfo, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, runsTotal, runsCompleted, runsIncomplete, runsFailed, runsPending, runsOther, verdictClean, verdictNeedsAttention, verdictUnknown, snapshotsTotal, snapshotsScanned, snapshotsUnscanned, filesSeen, filesAnalyzed, filesSkipped, runsWithoutCoverage, unanchoredResults, coverageState, topRules, topFiles, agingReference, aging0To7Days, aging8To30Days, aging31PlusDays, agingUnknown, dependencyInputs, sarifInputs, sbomStatus, isEmpty]
+      properties:
+        workspace:
+          type: string
+        repository:
+          type: string
+          description: Set when the response is scoped to one repository.
+        generatedAt:
+          type: string
+          format: date-time
+        from:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC start bound when one was requested.
+        to:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC end bound when one was requested.
+        totalRepositories:
+          type: integer
+          description: Number of repositories in scope.
+        severityError:
+          type: integer
+          description: Active findings with error severity (not suppressed, not dismissed/resolved).
+        severityWarning:
+          type: integer
+          description: Active findings with warning severity.
+        severityInfo:
+          type: integer
+          description: Active findings with info severity.
+        suppressedFindings:
+          type: integer
+          description: Findings suppressed by policy; never counted as active.
+        openFindings:
+          type: integer
+        acceptedFindings:
+          type: integer
+        dismissedFindings:
+          type: integer
+          description: Dismissed findings are never counted as active.
+        resolvedFindings:
+          type: integer
+          description: Resolved findings are never counted as active.
+        runsTotal:
+          type: integer
+        runsCompleted:
+          type: integer
+        runsIncomplete:
+          type: integer
+        runsFailed:
+          type: integer
+        runsPending:
+          type: integer
+        runsOther:
+          type: integer
+          description: Runs in canceled/superseded or other non-standard states.
+        verdictClean:
+          type: integer
+        verdictNeedsAttention:
+          type: integer
+        verdictUnknown:
+          type: integer
+          description: Runs without a concrete verdict; never counted as clean.
+        snapshotsTotal:
+          type: integer
+        snapshotsScanned:
+          type: integer
+          description: Snapshots with at least one completed run.
+        snapshotsUnscanned:
+          type: integer
+          description: Snapshots with no completed run; never presented as healthy.
+        filesSeen:
+          type: integer
+        filesAnalyzed:
+          type: integer
+        filesSkipped:
+          type: integer
+        runsWithoutCoverage:
+          type: integer
+          description: Runs with no stored coverage record; never counted as analyzed.
+        unanchoredResults:
+          type: integer
+          description: External SARIF results that could not be anchored to visible diff lines.
+        coverageState:
+          type: string
+          enum: [complete, partial, none]
+          description: Explicit coverage state; partial or none is never healthy.
+        topRules:
+          type: array
+          items:
+            $ref: '#/components/schemas/PostureTopEntry'
+          description: Bounded top rules by active finding count (count desc, name asc).
+        topFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PostureTopEntry'
+          description: Bounded top files by active finding count (count desc, path asc).
+        agingReference:
+          type: string
+          format: date-time
+          description: Deterministic aging reference (explicit window end or latest recorded timestamp). Never wall-clock time.
+        aging0To7Days:
+          type: integer
+          description: Open findings aged 0-7 days relative to agingReference.
+        aging8To30Days:
+          type: integer
+          description: Open findings aged 8-30 days relative to agingReference.
+        aging31PlusDays:
+          type: integer
+          description: Open findings aged 31+ days relative to agingReference.
+        agingUnknown:
+          type: integer
+          description: Open findings with missing or unusable timestamps.
+        dependencyInputs:
+          type: integer
+          description: Findings from dependency/SBOM/secret/vulnerability scanning inputs.
+        sarifInputs:
+          type: integer
+          description: Findings ingested from external SARIF (sarif:* categories).
+        sbomStatus:
+          type: string
+          enum: [available, not_configured, unavailable]
+          description: Derived only from stored records; never invented.
+        isEmpty:
+          type: boolean
+          description: True when the scope has no runs and no snapshots in range. An explicit zero state, never a healthy claim.
 
     UsageExport:
       type: object

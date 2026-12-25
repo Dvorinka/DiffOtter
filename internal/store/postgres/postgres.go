@@ -2713,3 +2713,143 @@ func (s *Store) DeleteRepositoryData(ctx context.Context, repositoryID store.ID)
 		DeletedAt:           time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
+
+// GetSecurityPosture aggregates security posture for workspaceID (all
+// workspaces when empty) optionally narrowed to one repositoryID (all
+// repositories when empty) inside an optional inclusive range. Facts are
+// read with workspace/repository/range predicates and aggregated by the
+// shared store.BuildSecurityPosture so Postgres, fallback and tests agree.
+// No new index was added: posture reads are bounded to one workspace and
+// the existing repository/snapshot/run join indexes cover current usage.
+func (s *Store) GetSecurityPosture(ctx context.Context, workspaceID store.ID, repositoryID store.ID, rng store.DigestRange) (*store.SecurityPosture, error) {
+	var fromParam, toParam any
+	if rng.From != nil {
+		fromParam = rng.From.UTC()
+	}
+	if rng.To != nil {
+		toParam = rng.To.UTC()
+	}
+	wsID := string(workspaceID)
+	repoID := string(repositoryID)
+
+	in := store.SecurityPostureInput{Range: rng}
+
+	// Repository count in scope.
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM repositories
+		 WHERE ($1 = '' OR workspace_id = $1)
+		   AND ($2 = '' OR id = $2)`,
+		wsID, repoID).Scan(&in.TotalRepositories); err != nil {
+		return nil, fmt.Errorf("posture repository count: %w", err)
+	}
+
+	// Snapshots in scope.
+	snapRows, err := s.db.QueryContext(ctx, `
+		SELECT sn.id, sn.created_at, sn.complete
+		FROM snapshots sn
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1)
+		  AND ($2 = '' OR r.id = $2)
+		  AND ($3::timestamptz IS NULL OR sn.created_at >= $3)
+		  AND ($4::timestamptz IS NULL OR sn.created_at <= $4)
+		ORDER BY sn.created_at, sn.id`, wsID, repoID, fromParam, toParam)
+	if err != nil {
+		return nil, fmt.Errorf("posture snapshots: %w", err)
+	}
+	for snapRows.Next() {
+		var fact store.PostureSnapshotFact
+		if err := snapRows.Scan(&fact.ID, &fact.CreatedAt, &fact.Complete); err != nil {
+			_ = snapRows.Close()
+			return nil, fmt.Errorf("scan posture snapshot: %w", err)
+		}
+		in.Snapshots = append(in.Snapshots, fact)
+	}
+	if err := snapRows.Err(); err != nil {
+		_ = snapRows.Close()
+		return nil, fmt.Errorf("iterate posture snapshots: %w", err)
+	}
+	_ = snapRows.Close()
+
+	// Runs in scope (filtered by run.created_at, matching digest semantics).
+	runRows, err := s.db.QueryContext(ctx, `
+		SELECT ru.snapshot_id, ru.created_at, ru.state, ru.verdict, ru.coverage, ru.unanchored_results
+		FROM runs ru
+		JOIN snapshots sn ON sn.id = ru.snapshot_id
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1)
+		  AND ($2 = '' OR r.id = $2)
+		  AND ($3::timestamptz IS NULL OR ru.created_at >= $3)
+		  AND ($4::timestamptz IS NULL OR ru.created_at <= $4)
+		ORDER BY ru.created_at, ru.id`, wsID, repoID, fromParam, toParam)
+	if err != nil {
+		return nil, fmt.Errorf("posture runs: %w", err)
+	}
+	for runRows.Next() {
+		var fact store.PostureRunFact
+		var coverageRaw, unanchoredRaw []byte
+		if err := runRows.Scan(&fact.SnapshotID, &fact.CreatedAt, &fact.State, &fact.Verdict, &coverageRaw, &unanchoredRaw); err != nil {
+			_ = runRows.Close()
+			return nil, fmt.Errorf("scan posture run: %w", err)
+		}
+		if len(coverageRaw) > 0 && strings.TrimSpace(string(coverageRaw)) != "null" {
+			var cov review.Coverage
+			if err := json.Unmarshal(coverageRaw, &cov); err != nil {
+				_ = runRows.Close()
+				return nil, fmt.Errorf("unmarshal posture coverage: %w", err)
+			}
+			fact.Coverage = &cov
+		}
+		if len(unanchoredRaw) > 0 && strings.TrimSpace(string(unanchoredRaw)) != "null" {
+			var unanchored []review.UnanchoredFinding
+			if err := json.Unmarshal(unanchoredRaw, &unanchored); err != nil {
+				_ = runRows.Close()
+				return nil, fmt.Errorf("unmarshal posture unanchored: %w", err)
+			}
+			fact.Unanchored = unanchored
+		}
+		in.Runs = append(in.Runs, fact)
+	}
+	if err := runRows.Err(); err != nil {
+		_ = runRows.Close()
+		return nil, fmt.Errorf("iterate posture runs: %w", err)
+	}
+	_ = runRows.Close()
+
+	// Findings in scope (filtered by their run's created_at, matching digest).
+	findingRows, err := s.db.QueryContext(ctx, `
+		SELECT ru.created_at, f.created_at, f.severity, f.category, f.suppressed, f.disposition, f.evidence
+		FROM findings f
+		JOIN runs ru ON ru.id = f.run_id
+		JOIN snapshots sn ON sn.id = ru.snapshot_id
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1)
+		  AND ($2 = '' OR r.id = $2)
+		  AND ($3::timestamptz IS NULL OR ru.created_at >= $3)
+		  AND ($4::timestamptz IS NULL OR ru.created_at <= $4)
+		ORDER BY ru.created_at, f.id`, wsID, repoID, fromParam, toParam)
+	if err != nil {
+		return nil, fmt.Errorf("posture findings: %w", err)
+	}
+	for findingRows.Next() {
+		var fact store.PostureFindingFact
+		var evidenceRaw []byte
+		if err := findingRows.Scan(&fact.RunCreatedAt, &fact.CreatedAt, &fact.Severity, &fact.Category, &fact.Suppressed, &fact.Disposition, &evidenceRaw); err != nil {
+			_ = findingRows.Close()
+			return nil, fmt.Errorf("scan posture finding: %w", err)
+		}
+		if len(evidenceRaw) > 0 {
+			evidence, err := store.UnmarshalEvidence(evidenceRaw)
+			if err == nil && len(evidence) > 0 {
+				fact.Path = evidence[0].Path
+			}
+		}
+		in.Findings = append(in.Findings, fact)
+	}
+	if err := findingRows.Err(); err != nil {
+		_ = findingRows.Close()
+		return nil, fmt.Errorf("iterate posture findings: %w", err)
+	}
+	_ = findingRows.Close()
+
+	return store.BuildSecurityPosture(in), nil
+}

@@ -240,6 +240,13 @@ type workspaceDigestAggregator interface {
 	GetWorkspaceDigestStats(ctx context.Context, workspaceID store.ID, rng store.DigestRange) (*store.WorkspaceDigestStats, error)
 }
 
+// securityPostureAggregator is implemented by stores that can aggregate
+// security posture over an optional inclusive UTC window, optionally narrowed
+// to one repository (Postgres and the API MemStore fallback).
+type securityPostureAggregator interface {
+	GetSecurityPosture(ctx context.Context, workspaceID store.ID, repositoryID store.ID, rng store.DigestRange) (*store.SecurityPosture, error)
+}
+
 // usageAggregator is implemented by stores that can aggregate recorded run
 // usage over an inclusive UTC window (Postgres and the API MemStore).
 type usageAggregator interface {

@@ -14,6 +14,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  ShieldAlert,
   SlidersHorizontal,
   Sun,
 } from "lucide-react";
@@ -34,7 +35,7 @@ import { validateEditorTemplate, type EditorPreset } from "@/lib/editorLinks";
 import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
-export type RouteKey = "inbox" | "desk" | "workbench" | "digest" | "installations" | "policy" | "pilot" | "setup" | "missing";
+export type RouteKey = "inbox" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "pilot" | "setup" | "missing";
 
 interface AppShellProps {
   route: RouteKey;
@@ -64,6 +65,7 @@ const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ cla
   { key: "workbench", label: "Workbench", icon: Code2 },
   { key: "digest", label: "Digest", icon: BarChart3 },
   { key: "policy", label: "Policy", icon: ShieldCheck },
+  { key: "posture", label: "Posture", icon: ShieldAlert },
   { key: "installations", label: "Installations", icon: Server },
   { key: "pilot", label: "Pilot lab", icon: FlaskConical },
   { key: "setup", label: "Setup", icon: Cog },
@@ -71,6 +73,7 @@ const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ cla
 
 /** Four pages fit a phone's tab bar. The rest sit behind More. */
 const MORE = [
+  { key: "posture", label: "Posture", icon: ShieldAlert, about: "Security posture, scan coverage and aging findings" },
   { key: "installations", label: "Installations", icon: Server, about: "What DiffOtter may read, and whether it still can" },
   { key: "pilot", label: "Pilot lab", icon: FlaskConical, about: "Compare two review engines on the same patches" },
   { key: "setup", label: "Setup", icon: Cog, about: "Provider, GitHub App, database and publishing without env vars" },

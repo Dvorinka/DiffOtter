@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="$ROOT/.cache/visual-qa"
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/denied-*.png "$OUT_DIR"/desk-*.png "$OUT_DIR"/digest-*.png \
+  "$OUT_DIR"/posture-*.png \
   "$OUT_DIR"/empty-*.png "$OUT_DIR"/inbox-*.png "$OUT_DIR"/installations-*.png \
   "$OUT_DIR"/pilot-*.png "$OUT_DIR"/policy-*.png "$OUT_DIR"/publish-*.png \
   "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png "$OUT_DIR"/team-*.png \
@@ -182,6 +183,7 @@ inbox|inbox|[data-testid="inbox-list"]
 desk|desk/snap_pr42_head|[data-testid="review-desk"]
 workbench|workbench|[data-testid="workbench-results"]
 digest|digest|[data-testid="digest-page"]
+posture|posture|[data-testid="posture-page"]
 policy|policy|[data-testid="policy-page"]
 installations|installations|[data-testid="installations-page"]
 pilot|pilot|[data-testid="pilot-page"]
@@ -723,7 +725,7 @@ $AB wait '[data-testid="change-flow-diagram"]' >/dev/null
 echo "workbench_change_flow: OK"
 
 # Hash deep-link checks
-for hashroute in digest workbench policy pilot installations; do
+for hashroute in digest posture workbench policy pilot installations; do
   $AB open "${BASE_URL}/#/${hashroute}" >/dev/null
   $AB wait "[data-testid=\"${hashroute}-page\"]" >/dev/null
 done
@@ -739,7 +741,7 @@ if [[ "$INBOX_HAS_TITLE" != "true" ]]; then
   echo "FAIL: expected PR #42 title on Inbox" >&2
   exit 1
 fi
-echo "hash_deep_links: OK (6 routes)"
+echo "hash_deep_links: OK (7 routes)"
 
 # Installations Light
 ensure_theme light
@@ -875,6 +877,92 @@ ensure_theme dark
 $AB wait 250 >/dev/null
 check_no_overflow digest-mobile-dark
 $AB screenshot --full "$OUT_DIR/digest-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+$AB wait 200 >/dev/null
+
+# Security Posture page: nav, chart/table fallback, range filter, empty state,
+# coverage banner, SBOM status, desktop/mobile light/dark overflow + axe.
+ensure_theme light
+$AB click '[data-testid="nav-posture"]' >/dev/null
+$AB wait '[data-testid="posture-page"]' >/dev/null
+$AB wait '[data-testid="posture-coverage-banner"]' >/dev/null
+$AB wait 300 >/dev/null
+
+# Coverage state banner is present and explicit.
+COVERAGE_STATE="$($AB eval "document.querySelector('[data-testid=\"posture-coverage-banner\"]')?.getAttribute('data-coverage-state') || ''")"
+echo "posture_coverage_state: $COVERAGE_STATE"
+if [[ -z "$COVERAGE_STATE" ]]; then echo "FAIL: posture coverage state missing" >&2; exit 1; fi
+
+# Severity chart has role=img with descriptive label, and table fallback exists.
+SEVERITY_CHART_ROLE="$($AB eval "document.querySelector('[data-testid=\"posture-severity-chart\"]')?.getAttribute('role') || ''")"
+if [[ "$SEVERITY_CHART_ROLE" != "img" ]]; then echo "FAIL: posture severity chart role = $SEVERITY_CHART_ROLE" >&2; exit 1; fi
+$AB wait '[data-testid="posture-severity-table"]' >/dev/null
+echo "posture_severity_chart_table: OK"
+
+# SBOM status is explicit.
+$AB wait '[data-testid="posture-sbom-status"]' >/dev/null
+SBOM_STATUS="$($AB eval "document.querySelector('[data-testid=\"posture-sbom-status\"]')?.textContent || ''")"
+echo "posture_sbom_status: $SBOM_STATUS"
+if [[ -z "$SBOM_STATUS" ]]; then echo "FAIL: posture SBOM status missing" >&2; exit 1; fi
+
+# Top rules and top files panels render.
+$AB wait '[data-testid="posture-top-rules"]' >/dev/null
+$AB wait '[data-testid="posture-top-files"]' >/dev/null
+echo "posture_top_lists: OK"
+
+# Aging panel renders.
+$AB wait '[data-testid="posture-aging"]' >/dev/null
+echo "posture_aging: OK"
+
+# Range filter: empty future range shows explicit empty state.
+apply_posture_range() {
+  $AB eval "(() => {
+    const setVal = (sel, val) => {
+      const el = document.querySelector(sel);
+      if (!el) throw new Error('missing ' + sel);
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setVal('[data-testid=\"posture-from\"]', '$1');
+    setVal('[data-testid=\"posture-to\"]', '$2');
+    document.querySelector('[data-testid=\"posture-apply-range\"]').click();
+    return 'OK';
+  })()" >/dev/null
+}
+apply_posture_range 2030-01-01 2030-01-02
+$AB wait '[data-testid="posture-empty"]' >/dev/null
+check_no_overflow posture-empty-range-desktop-light
+echo "posture_empty_range: OK"
+
+# Clear range returns to all-time data.
+$AB eval "document.querySelector('[data-testid=\"posture-clear-range\"]').click()" >/dev/null
+$AB wait '[data-testid="posture-coverage-banner"]' >/dev/null
+$AB wait 150 >/dev/null
+check_no_overflow posture-desktop-light
+$AB screenshot --full "$OUT_DIR/posture-desktop-light.png"
+
+# Axe check on posture page (desktop light).
+check_axe posture-desktop-light
+
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow posture-desktop-dark
+check_axe posture-desktop-dark
+$AB screenshot --full "$OUT_DIR/posture-desktop-dark.png"
+
+# Posture mobile light/dark.
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow posture-mobile-light
+check_axe posture-mobile-light
+$AB screenshot --full "$OUT_DIR/posture-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow posture-mobile-dark
+$AB screenshot --full "$OUT_DIR/posture-mobile-dark.png"
 $AB set viewport 1440 900 >/dev/null
 $AB wait 200 >/dev/null
 
