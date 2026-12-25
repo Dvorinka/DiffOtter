@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox version completion help"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp version completion help"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -149,6 +149,13 @@ _diffotter() {
         COMPREPLY=( $(compgen -W "--dsn --config --format --limit --help" -- "${cur}") )
       fi
       ;;
+    mcp)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "serve help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--dsn --demo --config --workspace --allow-write-proposals --help" -- "${cur}") )
+      fi
+      ;;
     completion)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
       ;;
@@ -193,6 +200,7 @@ _diffotter() {
     'verify:Run opt-in local verification scenarios'
     'tools:Opt-in tool bridges (parcelot fetch)'
     'outbox:List, drain or retry the signed outbound webhook outbox'
+    'mcp:Run the opt-in local stdio MCP review server'
     'version:Print version and schema compatibility'
     'completion:Generate shell completion scripts'
     'help:Show command help'
@@ -291,6 +299,13 @@ _diffotter() {
         _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--limit[item limit]:limit:' '--help'
       fi
       ;;
+    mcp)
+      if (( CURRENT == 3 )); then
+        _values 'mcp subcommand' serve
+      else
+        _arguments '--dsn[Postgres DSN]:dsn:' '--demo[Use synthetic demo data]' '--config[config path]:file:_files' '--workspace[workspace id or name]:ws:' '--allow-write-proposals[Enable proposal tool (default off)]' '--help'
+      fi
+      ;;
     *)
       _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--help'
       ;;
@@ -300,7 +315,7 @@ compdef _diffotter diffotter
 `
 
 const fishCompletionScript = `# fish completion for diffotter
-set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox version completion help
+set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp version completion help
 
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
@@ -330,6 +345,7 @@ complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a check
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a verify -d "Run opt-in local verification scenarios"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a tools -d "Opt-in tool bridges (parcelot fetch)"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a outbox -d "List, drain or retry the signed outbound webhook outbox"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a mcp -d "Run the opt-in local stdio MCP review server"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a version -d "Print version info"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a completion -d "Generate shell completion script"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a help -d "Show command help"
@@ -382,6 +398,12 @@ complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l dsn -d "Postgre
 complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l format -a "text json"
 complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l limit -d "Item limit"
+complete -c diffotter -f -n "__fish_seen_subcommand_from mcp" -a "serve"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l demo -d "Use synthetic demo data"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l workspace -d "Workspace id or name"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l allow-write-proposals -d "Enable proposal tool (default off)"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l scenario -d "Scenario id"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from verify" -l repo -d "Local checkout path"

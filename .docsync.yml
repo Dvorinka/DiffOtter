@@ -23,6 +23,9 @@ ignore:
   # Generated local files intentionally absent from the checkout.
   - .diffotter.config.json
   - .diffotter.json
+  # External MCP client config file paths referenced in docs/MCP.md as
+  # examples; they live in the user's home directory, not this repo.
+  - claude_desktop_config.json
   # Planned by docs/COMPLETION.md and docs/REPRODUCTIONS.md. Remove each entry
   # in the slice that creates the file or recipe.
   # Temporary files used only while reproducing a defect.

@@ -69,6 +69,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runTools(args[1:], stdout, stderr)
 	case "outbox":
 		return runOutbox(args[1:], stdout, stderr)
+	case "mcp":
+		return runMcp(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "completion":
@@ -127,6 +129,7 @@ func printUsage(w io.Writer) {
 		"  verify    Run opt-in local verification scenarios with bounded evidence",
 		"  tools     Opt-in tool bridges (parcelot fetch)",
 		"  outbox    List, drain or retry the signed outbound webhook outbox",
+		"  mcp       Run the opt-in local stdio MCP review server",
 		"  version  Print the version and supported result schema versions",
 		"  completion Generate shell completion script (bash, zsh, fish)",
 		"",
@@ -243,6 +246,13 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "outbox":
 		printOutboxUsage(stdout)
+		return 0
+	case "mcp":
+		if len(args) > 1 && args[1] == "serve" {
+			printMcpServeUsage(stdout)
+			return 0
+		}
+		printMcpUsage(stdout)
 		return 0
 	case "version":
 		printVersionUsage(stdout)
