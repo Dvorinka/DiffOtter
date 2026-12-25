@@ -37,6 +37,9 @@ export type AnalyzerInfo = components["schemas"]["AnalyzerInfo"];
 export type AnalyzerList = components["schemas"]["AnalyzerList"];
 export type PolicyValidateResponse = components["schemas"]["PolicyValidateResponse"];
 export type SnapshotSummaryResponse = components["schemas"]["SnapshotSummaryResponse"];
+export type SnapshotSinceResponse = components["schemas"]["SnapshotSinceResponse"];
+export type SinceFileChange = components["schemas"]["SinceFileChange"];
+export type SinceFinding = components["schemas"]["SinceFinding"];
 export type MergeRisk = components["schemas"]["MergeRisk"];
 export type PreMergeCheckResult = components["schemas"]["PreMergeCheckResult"];
 export type ChecksRerunResponse = components["schemas"]["ChecksRerunResponse"];
@@ -312,6 +315,10 @@ export const api = {
     ),
   getSnapshot: (snapshotId: string, workspace?: string) =>
     request<Snapshot>(withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}`, { workspace })),
+  getSnapshotSinceLastLook: (snapshotId: string, workspace?: string) =>
+    request<SnapshotSinceResponse>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/since-last-look`, { workspace }),
+    ),
   getSnapshotDiff: (snapshotId: string, workspace?: string) =>
     request<SnapshotDiff>(
       withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/diff`, { workspace }),

@@ -1718,6 +1718,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/snapshots/{snapshotId}/since-last-look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare a snapshot with the previous stored push for the same pull request
+         * @description Read-only bounded comparison between this snapshot and the previous
+         *     stored snapshot for the same repository and pull request, using stored
+         *     patches, latest stored runs and findings. Missing, incomplete or
+         *     retention-pruned evidence returns available=false with an explicit
+         *     reason. Lists are capped with explicit truncation flags.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    snapshotId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Comparison with the previous stored push */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SnapshotSinceResponse"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/security-posture": {
         parameters: {
             query?: never;
@@ -4690,6 +4744,60 @@ export interface components {
             reviewer: string;
             /** Format: date-time */
             reviewedAt: string;
+        };
+        SinceFileChange: {
+            path: string;
+            /** @enum {string} */
+            change: "added" | "removed" | "changed" | "unchanged";
+            added: number;
+            deleted: number;
+            previousAdded: number;
+            previousDeleted: number;
+            addedDelta: number;
+            deletedDelta: number;
+        };
+        SinceCounts: {
+            filesAdded: number;
+            filesRemoved: number;
+            filesChanged: number;
+            filesSame: number;
+            linesAdded: number;
+            linesDeleted: number;
+            addedLineDelta: number;
+            deletedLineDelta: number;
+        };
+        SinceFinding: {
+            severity: string;
+            category: string;
+            message: string;
+            evidence: components["schemas"]["Evidence"][];
+        };
+        SinceFindings: {
+            available: boolean;
+            reason?: string;
+            previousRunId?: string;
+            currentRunId?: string;
+            added: components["schemas"]["SinceFinding"][];
+            removed: components["schemas"]["SinceFinding"][];
+            addedCount: number;
+            removedCount: number;
+            unchangedCount: number;
+            truncated?: boolean;
+        };
+        SnapshotSinceResponse: {
+            snapshotId: string;
+            repositoryId: string;
+            pullRequestNumber: number;
+            previousSnapshotId?: string;
+            previousHead?: string;
+            currentHead?: string;
+            available: boolean;
+            reason?: string;
+            files: components["schemas"]["SinceFileChange"][];
+            filesTotal: number;
+            filesTruncated?: boolean;
+            counts: components["schemas"]["SinceCounts"];
+            findings: components["schemas"]["SinceFindings"];
         };
         SnapshotSummaryResponse: {
             snapshotId: string;

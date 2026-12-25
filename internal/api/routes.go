@@ -110,6 +110,7 @@ func (s *Server) routeTable() []apiRoute {
 		{"GET /v1/snapshots/{snapshotId}", capabilityRead, false, s.handleGetSnapshot},
 		{"GET /v1/snapshots/{snapshotId}/diff", capabilityRead, false, s.handleGetSnapshotDiff},
 		{"GET /v1/snapshots/{snapshotId}/summary", capabilityRead, false, s.handleGetSnapshotSummary},
+		{"GET /v1/snapshots/{snapshotId}/since-last-look", capabilityRead, false, s.handleGetSnapshotSinceLastLook},
 		{"GET /v1/snapshots/{snapshotId}/runs", capabilityRead, false, s.handleListRuns},
 		{"GET /v1/snapshots/{snapshotId}/file-reviews", capabilityRead, false, s.handleListFileReviews},
 		{"GET /v1/snapshots/{snapshotId}/notes", capabilityRead, false, s.handleListReviewNotes},

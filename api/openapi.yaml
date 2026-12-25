@@ -999,6 +999,35 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/snapshots/{snapshotId}/since-last-look:
+    get:
+      summary: Compare a snapshot with the previous stored push for the same pull request
+      tags: [snapshots]
+      description: |
+        Read-only bounded comparison between this snapshot and the previous
+        stored snapshot for the same repository and pull request, using stored
+        patches, latest stored runs and findings. Missing, incomplete or
+        retention-pruned evidence returns available=false with an explicit
+        reason. Lists are capped with explicit truncation flags.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comparison with the previous stored push
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotSinceResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /v1/workspace/security-posture:
     get:
       summary: Get workspace security posture dashboard aggregates
@@ -4213,6 +4242,126 @@ components:
         reviewedAt:
           type: string
           format: date-time
+
+    SinceFileChange:
+      type: object
+      required: [path, change, added, deleted, previousAdded, previousDeleted, addedDelta, deletedDelta]
+      properties:
+        path:
+          type: string
+        change:
+          type: string
+          enum: [added, removed, changed, unchanged]
+        added:
+          type: integer
+        deleted:
+          type: integer
+        previousAdded:
+          type: integer
+        previousDeleted:
+          type: integer
+        addedDelta:
+          type: integer
+        deletedDelta:
+          type: integer
+
+    SinceCounts:
+      type: object
+      required: [filesAdded, filesRemoved, filesChanged, filesSame, linesAdded, linesDeleted, addedLineDelta, deletedLineDelta]
+      properties:
+        filesAdded:
+          type: integer
+        filesRemoved:
+          type: integer
+        filesChanged:
+          type: integer
+        filesSame:
+          type: integer
+        linesAdded:
+          type: integer
+        linesDeleted:
+          type: integer
+        addedLineDelta:
+          type: integer
+        deletedLineDelta:
+          type: integer
+
+    SinceFinding:
+      type: object
+      required: [severity, category, message, evidence]
+      properties:
+        severity:
+          type: string
+        category:
+          type: string
+        message:
+          type: string
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/Evidence'
+
+    SinceFindings:
+      type: object
+      required: [available, added, removed, addedCount, removedCount, unchangedCount]
+      properties:
+        available:
+          type: boolean
+        reason:
+          type: string
+        previousRunId:
+          type: string
+        currentRunId:
+          type: string
+        added:
+          type: array
+          items:
+            $ref: '#/components/schemas/SinceFinding'
+        removed:
+          type: array
+          items:
+            $ref: '#/components/schemas/SinceFinding'
+        addedCount:
+          type: integer
+        removedCount:
+          type: integer
+        unchangedCount:
+          type: integer
+        truncated:
+          type: boolean
+
+    SnapshotSinceResponse:
+      type: object
+      required: [snapshotId, repositoryId, pullRequestNumber, available, files, filesTotal, counts, findings]
+      properties:
+        snapshotId:
+          type: string
+        repositoryId:
+          type: string
+        pullRequestNumber:
+          type: integer
+        previousSnapshotId:
+          type: string
+        previousHead:
+          type: string
+        currentHead:
+          type: string
+        available:
+          type: boolean
+        reason:
+          type: string
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SinceFileChange'
+        filesTotal:
+          type: integer
+        filesTruncated:
+          type: boolean
+        counts:
+          $ref: '#/components/schemas/SinceCounts'
+        findings:
+          $ref: '#/components/schemas/SinceFindings'
 
     SnapshotSummaryResponse:
       type: object

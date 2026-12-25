@@ -722,6 +722,70 @@ type SnapshotSummaryResponse struct {
 	ChangeStack *review.ChangeStack `json:"changeStack,omitempty"`
 }
 
+// SnapshotSinceResponse describes what changed between a stored snapshot and
+// the previous stored snapshot for the same pull request.
+type SnapshotSinceResponse struct {
+	SnapshotID         string            `json:"snapshotId"`
+	RepositoryID       string            `json:"repositoryId"`
+	PullRequestNumber  int64             `json:"pullRequestNumber"`
+	PreviousSnapshotID string            `json:"previousSnapshotId,omitempty"`
+	PreviousHead       string            `json:"previousHead,omitempty"`
+	CurrentHead        string            `json:"currentHead,omitempty"`
+	Available          bool              `json:"available"`
+	Reason             string            `json:"reason,omitempty"`
+	Files              []SinceFileChange `json:"files"`
+	FilesTotal         int               `json:"filesTotal"`
+	FilesTruncated     bool              `json:"filesTruncated,omitempty"`
+	Counts             SinceCounts       `json:"counts"`
+	Findings           SinceFindings     `json:"findings"`
+}
+
+// SinceFileChange compares one file between the current and previous snapshot.
+type SinceFileChange struct {
+	Path            string `json:"path"`
+	Change          string `json:"change"`
+	Added           int    `json:"added"`
+	Deleted         int    `json:"deleted"`
+	PreviousAdded   int    `json:"previousAdded"`
+	PreviousDeleted int    `json:"previousDeleted"`
+	AddedDelta      int    `json:"addedDelta"`
+	DeletedDelta    int    `json:"deletedDelta"`
+}
+
+// SinceCounts summarizes the file comparison.
+type SinceCounts struct {
+	FilesAdded       int `json:"filesAdded"`
+	FilesRemoved     int `json:"filesRemoved"`
+	FilesChanged     int `json:"filesChanged"`
+	FilesSame        int `json:"filesSame"`
+	LinesAdded       int `json:"linesAdded"`
+	LinesDeleted     int `json:"linesDeleted"`
+	AddedLineDelta   int `json:"addedLineDelta"`
+	DeletedLineDelta int `json:"deletedLineDelta"`
+}
+
+// SinceFindings compares active findings from the latest stored runs.
+type SinceFindings struct {
+	Available      bool           `json:"available"`
+	Reason         string         `json:"reason,omitempty"`
+	PreviousRunID  string         `json:"previousRunId,omitempty"`
+	CurrentRunID   string         `json:"currentRunId,omitempty"`
+	Added          []SinceFinding `json:"added"`
+	Removed        []SinceFinding `json:"removed"`
+	AddedCount     int            `json:"addedCount"`
+	RemovedCount   int            `json:"removedCount"`
+	UnchangedCount int            `json:"unchangedCount"`
+	Truncated      bool           `json:"truncated,omitempty"`
+}
+
+// SinceFinding is one added or removed finding between the two snapshots.
+type SinceFinding struct {
+	Severity string     `json:"severity"`
+	Category string     `json:"category"`
+	Message  string     `json:"message"`
+	Evidence []Evidence `json:"evidence"`
+}
+
 type RiskSignalDTO struct {
 	Kind     string `json:"kind"`
 	Severity string `json:"severity"`
