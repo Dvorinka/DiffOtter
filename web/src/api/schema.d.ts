@@ -2966,6 +2966,8 @@ export interface components {
             incompleteReasons?: string[];
             /** @description External SARIF results that could not be anchored to visible changed lines, with explicit reasons. */
             unanchored?: components["schemas"]["UnanchoredFinding"][];
+            /** @description Opt-in deterministic Go docstring suggestions for changed functions; human review only, never applied automatically. */
+            docstrings?: components["schemas"]["DocstringSuggestion"][];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -2990,6 +2992,22 @@ export interface components {
             endLine?: number;
             /** @example path_not_in_diff */
             reason: string;
+        };
+        DocstringSuggestion: {
+            title: string;
+            summary: string;
+            path: string;
+            /** @enum {string} */
+            side: "new" | "old";
+            startLine: number;
+            endLine: number;
+            symbol: string;
+            /** @example go */
+            language: string;
+            signature?: string;
+            docstring: string;
+            /** @description Single unified diff hunk inserting the suggested doc comment; human-applied only. */
+            diff: string;
         };
         RunPage: {
             runs: components["schemas"]["Run"][];

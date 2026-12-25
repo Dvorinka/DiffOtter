@@ -138,7 +138,7 @@ Local limitations:
 }
 ```
 
-- Only `schemaVersion`, `profile`, `failOn`, `minSeverity`, `suppressions`, and the additive opt-in `context` and `suggestions` keys are accepted. Unknown keys (including execution settings or secrets such as `apiKey` or `providerUrl`) are rejected with an explanation. `schemaVersion` must be `1`. `profile` is optional and must be `quiet`, `chill`, or `assertive`; `failOn` is optional and must be `none`, `info`, `warning`, or `error`; `minSeverity` is optional and must be `info`, `warning`, or `error`.
+- Only `schemaVersion`, `profile`, `failOn`, `minSeverity`, `suppressions`, and the additive opt-in `context`, `suggestions` and `docstrings` keys are accepted. Unknown keys (including execution settings or secrets such as `apiKey` or `providerUrl`) are rejected with an explanation. `schemaVersion` must be `1`. `profile` is optional and must be `quiet`, `chill`, or `assertive`; `failOn` is optional and must be `none`, `info`, `warning`, or `error`; `minSeverity` is optional and must be `info`, `warning`, or `error`.
 - **Review profiles:** `quiet` defaults to `failOn: error` and `minSeverity: error`; `chill` to `warning`/`warning`; `assertive` to `info`/`info`. An explicit `failOn` or `minSeverity` in the same layer overrides the profile default, and higher-precedence layers override lower ones (a layer that sets only `failOn` inherits a lower layer's profile `minSeverity`). Findings below the effective `minSeverity` move to `suppressed` with an explicit reason (`below <profile> profile minimum severity (<severity>)`), so they remain visible and never affect the verdict or exit code. With no profile selected, existing policy precedence and output are unchanged.
 - **Per-setting sources:** `diffotter config validate` reports the effective profile, failOn and minSeverity with sources (`default`, `policy`, or `profile`); `POST /v1/policy/explain` reports `profileSource`/`failOnSource`/`minSeveritySource` plus per-layer values (`scope:source` for explicit settings, `scope:source:profile.<name>` for profile defaults). `POST /v1/policy/validate` returns `profile`, `profileSource`, `failOnSource`, `minSeverity` and `minSeveritySource` alongside the existing validation facts.
 - Each suppression requires a non-empty `category` and `reason`. `path` is optional; when present it is a repository-relative `path.Match` pattern (`*`, `?`, `[...]`; `*` does not cross `/`) and must not be absolute or contain a `..` segment. An omitted `path` matches every path.
@@ -162,6 +162,23 @@ A policy may add an additive `suggestions` section to attach deterministic, line
 - Each suggestion is a single unified diff hunk with `---`/`+++` headers and up to 3 context lines per side, anchored to one new-side added line inside a visible hunk of the captured patch. Validation rejects path mismatches, old-side or out-of-range anchors, multi-hunk or header-injected diffs, absolute or parent-traversal paths, oversized diffs, and embedded secrets.
 - Suggestions appear in `text`, `json`, `markdown`, and `prompt` outputs when present. Prompt output wraps suggestion diffs as untrusted code snippets. The Review Desk shows them in finding details with a Copy action.
 - DiffOtter never applies, commits, or pushes suggestions. A human copies the diff and applies it manually (for example with `git apply`).
+
+### Docstring suggestions (opt-in)
+
+A policy may add an additive `docstrings` section to generate deterministic, reviewable Go docstring suggestions for changed functions:
+
+```json
+{
+  "schemaVersion": 1,
+  "docstrings": {"enabled": true}
+}
+```
+
+- Off by default: an absent or `enabled: false` section produces no docstring suggestions and leaves findings, verdict and existing outputs unchanged.
+- Supported language: Go only (other languages are not analysed; Go test files and `init` functions are skipped). Changed top-level functions/methods whose declaration is visible in a new-side hunk and have no visible doc comment receive a deterministic `// <Name> documents the function with signature: <signature>.` template derived from the parsed signature.
+- Each suggestion (`result.docstrings`) carries title, summary, path, side (`new`), line anchor, symbol, language, signature evidence, docstring text and a single unified diff hunk inserting the comment immediately above the declaration. Suggestions are path/line/symbol sorted, deduplicated and bounded at 20; validation rejects unsafe paths, invisible anchors, multi-hunk/malformed diffs, oversized content and credential material.
+- Suggestions appear in JSON, text, Markdown and `--format prompt` output (and API `/v1/review/patch` results; stored worker runs keep them in `runs.docstring_suggestions`, migration 0023, restored in run exports). Prompt output labels them as suggestions for human approval only.
+- DiffOtter never edits files, applies the diff, commits or pushes; a human reviews and applies any change manually.
 
 ### External SARIF ingestion
 

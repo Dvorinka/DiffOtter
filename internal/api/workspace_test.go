@@ -404,4 +404,27 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	requireStatus(t, resp, 400)
 	resp, _ = get(t, ts.URL+"/v1/runs/run_pr42_latest/export?format=sarif&workspace=other-ws", nil)
 	requireStatus(t, resp, 403)
+
+	// Workbench opt-in docstring suggestions surface in JSON result and prompt export.
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/review/patch", map[string]any{
+		"patch":      samplePatch,
+		"policyJson": `{"schemaVersion":1,"docstrings":{"enabled":true}}`,
+	})
+	requireStatus(t, resp, 200)
+	var docReview PatchReviewResponse
+	if err := json.Unmarshal(body, &docReview); err != nil {
+		t.Fatalf("unmarshal docstring patch review: %v", err)
+	}
+	if len(docReview.Result.Docstrings) != 1 || docReview.Result.Docstrings[0].Symbol != "f" ||
+		docReview.Result.Docstrings[0].Language != "go" || !strings.Contains(docReview.Prompt, "Docstring Suggestions (human approval only)") {
+		t.Fatalf("unexpected docstring review: %+v prompt=%q", docReview.Result.Docstrings, docReview.Prompt)
+	}
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/review/patch", map[string]any{
+		"patch": samplePatch,
+	})
+	requireStatus(t, resp, 200)
+	var noDoc PatchReviewResponse
+	if err := json.Unmarshal(body, &noDoc); err != nil || len(noDoc.Result.Docstrings) != 0 {
+		t.Fatalf("default workbench leaked docstrings: %+v err=%v", noDoc.Result.Docstrings, err)
+	}
 }

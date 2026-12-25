@@ -381,7 +381,7 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if snap.Complete {
 		result := runDeterministicOnSnapshot(r.Context(), snap, string(run.ID), effPolicy, effSource)
 		findings := resultToStoreFindings(run.ID, result)
-		if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, findings); err != nil {
+		if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, findings); err != nil {
 			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("complete rerun: %v", err)))
 			return
 		}
@@ -1876,6 +1876,9 @@ func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(run.Unanchored) > 0 {
 		res.Unanchored = append([]review.UnanchoredFinding(nil), run.Unanchored...)
+	}
+	if len(run.Docstrings) > 0 {
+		res.Docstrings = append([]review.DocstringSuggestion(nil), run.Docstrings...)
 	}
 	for _, f := range stored {
 		rf := review.Finding{

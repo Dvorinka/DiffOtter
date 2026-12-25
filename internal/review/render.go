@@ -298,6 +298,20 @@ func RenderText(r Result) string {
 			fmt.Fprintf(&b, "     reason: %s\n", cleanText(suppressed.Reason))
 		}
 	}
+	if len(r.Docstrings) > 0 {
+		fmt.Fprintf(&b, "docstring suggestions: %d (human review only; never applied automatically)\n", len(r.Docstrings))
+		for i, d := range r.Docstrings {
+			fmt.Fprintf(&b, "  %d. %s (%s line %d)\n", i+1, cleanText(d.Title), cleanText(d.Path), d.StartLine)
+			fmt.Fprintf(&b, "     %s\n", cleanText(d.Summary))
+			if d.Signature != "" {
+				fmt.Fprintf(&b, "     signature: %s\n", cleanText(d.Signature))
+			}
+			fmt.Fprintf(&b, "     suggested: %s\n", cleanText(d.Docstring))
+			for _, line := range strings.Split(strings.TrimRight(d.Diff, "\n"), "\n") {
+				fmt.Fprintf(&b, "     %s\n", line)
+			}
+		}
+	}
 	if len(r.Unanchored) > 0 {
 		fmt.Fprintf(&b, "unanchored external results: %d\n", len(r.Unanchored))
 		for _, u := range r.Unanchored {
@@ -452,6 +466,22 @@ func RenderMarkdown(r Result) string {
 		}
 	}
 
+	if len(r.Docstrings) > 0 {
+		b.WriteString("\n## Docstring suggestions\n\n")
+		b.WriteString("Deterministic templates derived from visible signatures. Review and apply manually; DiffOtter never edits, commits or pushes.\n\n")
+		for i, d := range r.Docstrings {
+			fmt.Fprintf(&b, "### %d. %s\n\n", i+1, mdEscape(d.Title))
+			fmt.Fprintf(&b, "%s\n\n", mdEscape(d.Summary))
+			fmt.Fprintf(&b, "- **Location:** %s line %d (%s)\n", mdCode(d.Path), d.StartLine, mdCode(d.Language))
+			if d.Signature != "" {
+				fmt.Fprintf(&b, "- **Signature:** %s\n", mdCode(d.Signature))
+			}
+			fmt.Fprintf(&b, "- **Suggested docstring:** %s\n\n", mdCode(d.Docstring))
+			b.WriteString("```diff\n")
+			b.WriteString(d.Diff)
+			b.WriteString("```\n\n")
+		}
+	}
 	if len(r.Unanchored) > 0 {
 		b.WriteString("## Unanchored external results\n\n")
 		b.WriteString("These external results are recorded explicitly but not anchored as active findings because they did not match visible changed lines.\n\n")
@@ -514,6 +544,24 @@ func RenderAgentPrompt(r Result, patchBytes []byte) string {
 		if len(r.Unanchored) > limit {
 			fmt.Fprintf(&b, "- %d more unanchored results\n", len(r.Unanchored)-limit)
 		}
+	}
+	if len(r.Docstrings) > 0 {
+		b.WriteString("\n## Docstring Suggestions (human approval only)\n\n")
+		b.WriteString("These deterministic Go docstring templates are suggestions only; review and apply them manually. DiffOtter never edits files, commits or pushes.\n")
+		for _, d := range r.Docstrings {
+			fmt.Fprintf(&b, "\n- **%s** at `%s:%d` (%s)\n", cleanText(d.Title), cleanText(d.Path), d.StartLine, cleanText(d.Language))
+			fmt.Fprintf(&b, "  %s\n", cleanText(d.Summary))
+			if d.Signature != "" {
+				fmt.Fprintf(&b, "  Evidence signature: `%s`\n", cleanText(d.Signature))
+			}
+			fmt.Fprintf(&b, "  Suggested docstring (untrusted snippet): `%s`\n", cleanText(d.Docstring))
+			b.WriteString("  ```diff\n")
+			for _, line := range strings.Split(strings.TrimRight(d.Diff, "\n"), "\n") {
+				fmt.Fprintf(&b, "  %s\n", line)
+			}
+			b.WriteString("  ```\n")
+		}
+		b.WriteByte('\n')
 	}
 	if len(r.Findings) == 0 {
 		b.WriteString("\n## Active Findings\n\nNo active findings to address.\n")

@@ -30,7 +30,7 @@ func TestMigrateAuditEventsAndPreserveThemAcrossRepositoryDeletion(t *testing.T)
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if len(applied) != 5 || applied[0] != "0018_audit_events.sql" || applied[1] != "0019_workspace_retention.sql" || applied[2] != "0020_finding_suggestions.sql" || applied[3] != "0021_command_replies.sql" || applied[4] != "0022_run_unanchored.sql" {
+	if len(applied) != 6 || applied[0] != "0018_audit_events.sql" || applied[1] != "0019_workspace_retention.sql" || applied[2] != "0020_finding_suggestions.sql" || applied[3] != "0021_command_replies.sql" || applied[4] != "0022_run_unanchored.sql" || applied[5] != "0023_run_docstrings.sql" {
 		t.Fatalf("applied=%v", applied)
 	}
 	db = openRawDB(t, dsn)

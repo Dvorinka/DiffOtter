@@ -937,6 +937,7 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		Verdict:           Verdict(run.Verdict),
 		IncompleteReasons: run.IncompleteReasons,
 		Unanchored:        append([]review.UnanchoredFinding(nil), run.Unanchored...),
+		Docstrings:        append([]review.DocstringSuggestion(nil), run.Docstrings...),
 		CreatedAt:         run.CreatedAt,
 		CompletedAt:       run.CompletedAt,
 	}

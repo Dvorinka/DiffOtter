@@ -107,6 +107,10 @@ type Result struct {
 	// visible changed lines, with the reason. They are evidence-only records,
 	// never active findings and never silently treated as clean.
 	Unanchored []UnanchoredFinding `json:"unanchored,omitempty"`
+	// Docstrings carries opt-in deterministic Go docstring suggestions for
+	// changed functions. They are review data only; DiffOtter never edits,
+	// commits or pushes them.
+	Docstrings []DocstringSuggestion `json:"docstrings,omitempty"`
 }
 
 // UnanchoredFinding records one external result that could not be anchored to
@@ -393,6 +397,14 @@ func Validate(r Result) error {
 	}
 	if !validPublicationState(r.Publication.State) {
 		add("publication.state %q is not supported", r.Publication.State)
+	}
+	if len(r.Docstrings) > MaxDocstringSuggestions {
+		add("docstrings has %d entries (limit %d)", len(r.Docstrings), MaxDocstringSuggestions)
+	}
+	for i, d := range r.Docstrings {
+		if err := d.Validate(); err != nil {
+			add("docstrings[%d]: %v", i, err)
+		}
 	}
 	for i, u := range r.Unanchored {
 		prefix := fmt.Sprintf("unanchored[%d]", i)

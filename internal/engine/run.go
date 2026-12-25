@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Dvorinka/DiffOtter/internal/docstrings"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -316,6 +317,9 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 		r.Findings = suggest.Generate(r.Findings, parsed)
 	}
 	r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
+	if opts.Policy != nil && opts.Policy.Docstrings != nil && opts.Policy.Docstrings.Enabled {
+		r.Docstrings = docstrings.Generate(parsed)
+	}
 	if len(reasons) > 0 {
 		r.State = review.StateIncomplete
 		r.Verdict = review.VerdictUnknown

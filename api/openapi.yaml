@@ -2064,6 +2064,11 @@ components:
           description: External SARIF results that could not be anchored to visible changed lines, with explicit reasons.
           items:
             $ref: '#/components/schemas/UnanchoredFinding'
+        docstrings:
+          type: array
+          description: Opt-in deterministic Go docstring suggestions for changed functions; human review only, never applied automatically.
+          items:
+            $ref: '#/components/schemas/DocstringSuggestion'
         createdAt:
           type: string
           format: date-time
@@ -2104,6 +2109,36 @@ components:
         reason:
           type: string
           example: path_not_in_diff
+
+    DocstringSuggestion:
+      type: object
+      required: [title, summary, path, side, startLine, endLine, symbol, language, docstring, diff]
+      properties:
+        title:
+          type: string
+        summary:
+          type: string
+        path:
+          type: string
+        side:
+          type: string
+          enum: [new, old]
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        symbol:
+          type: string
+        language:
+          type: string
+          example: go
+        signature:
+          type: string
+        docstring:
+          type: string
+        diff:
+          type: string
+          description: Single unified diff hunk inserting the suggested doc comment; human-applied only.
 
     RunPage:
       type: object

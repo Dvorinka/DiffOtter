@@ -258,18 +258,19 @@ type DBStats struct {
 
 // Run is one review execution attached to a snapshot under an effective policy.
 type Run struct {
-	ID                ID                         `json:"id"`
-	SnapshotID        ID                         `json:"snapshotId"`
-	PolicyRevision    string                     `json:"policyRevision"`
-	PolicySource      string                     `json:"policySource,omitempty"`
-	State             review.State               `json:"state"`
-	Verdict           review.Verdict             `json:"verdict"`
-	Coverage          *review.Coverage           `json:"coverage,omitempty"`
-	IncompleteReasons []string                   `json:"incompleteReasons,omitempty"`
-	Unanchored        []review.UnanchoredFinding `json:"unanchored,omitempty"`
-	Usage             *RunUsage                  `json:"usage,omitempty"`
-	CreatedAt         time.Time                  `json:"createdAt"`
-	CompletedAt       *time.Time                 `json:"completedAt,omitempty"`
+	ID                ID                           `json:"id"`
+	SnapshotID        ID                           `json:"snapshotId"`
+	PolicyRevision    string                       `json:"policyRevision"`
+	PolicySource      string                       `json:"policySource,omitempty"`
+	State             review.State                 `json:"state"`
+	Verdict           review.Verdict               `json:"verdict"`
+	Coverage          *review.Coverage             `json:"coverage,omitempty"`
+	IncompleteReasons []string                     `json:"incompleteReasons,omitempty"`
+	Unanchored        []review.UnanchoredFinding   `json:"unanchored,omitempty"`
+	Docstrings        []review.DocstringSuggestion `json:"docstrings,omitempty"`
+	Usage             *RunUsage                    `json:"usage,omitempty"`
+	CreatedAt         time.Time                    `json:"createdAt"`
+	CompletedAt       *time.Time                   `json:"completedAt,omitempty"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are
@@ -643,7 +644,7 @@ type Store interface {
 	// CompleteRun atomically replaces the run's findings and moves it out of
 	// pending with its coverage and incomplete reasons. Re-executing a
 	// pending run replaces findings instead of duplicating them.
-	CompleteRun(ctx Context, runID ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, findings []*Finding) error
+	CompleteRun(ctx Context, runID ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, findings []*Finding) error
 	UpdateRunUsage(ctx Context, runID ID, usage *RunUsage) error
 
 	// Findings

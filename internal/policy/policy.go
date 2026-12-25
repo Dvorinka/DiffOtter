@@ -41,6 +41,14 @@ type Policy struct {
 	Suppressions  []Suppression      `json:"suppressions,omitempty"`
 	Context       *ContextPolicy     `json:"context,omitempty"`
 	Suggestions   *SuggestionsPolicy `json:"suggestions,omitempty"`
+	Docstrings    *DocstringsPolicy  `json:"docstrings,omitempty"`
+}
+
+// DocstringsPolicy opts into deterministic Go docstring suggestions for
+// changed functions. It is off by default. Suggestions are data for human
+// review only: DiffOtter never edits files, commits, or pushes them.
+type DocstringsPolicy struct {
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // Named review profiles. Profiles are opt-in defaults layered through policy
@@ -317,7 +325,7 @@ func Parse(data []byte) (*Policy, error) {
 		}
 		if strings.Contains(err.Error(), "unknown field") {
 			return nil, &ValidationError{Problems: []string{
-				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled)",
+				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled, docstrings with enabled)",
 			}}
 		}
 		return nil, &ValidationError{Problems: []string{"malformed policy JSON: " + err.Error()}}

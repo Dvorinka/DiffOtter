@@ -207,7 +207,7 @@ func (f *commandFixture) seedCompletedReview(headSHA string) string {
 			Evidence: []review.Evidence{{Path: "a.go", Side: review.SideNew, StartLine: 2, EndLine: 2}},
 		},
 	}
-	if err := f.pgStore.CompleteRun(f.ctx, run.ID, review.StateCompleted, review.VerdictNeedsAttention, review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, findings); err != nil {
+	if err := f.pgStore.CompleteRun(f.ctx, run.ID, review.StateCompleted, review.VerdictNeedsAttention, review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, nil, nil, nil, findings); err != nil {
 		f.t.Fatalf("complete run: %v", err)
 	}
 	stored, err := f.pgStore.ListFindings(f.ctx, run.ID)

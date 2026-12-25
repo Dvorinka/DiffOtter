@@ -268,20 +268,21 @@ type RunSummary struct {
 
 // Run is one review execution attached to a snapshot.
 type Run struct {
-	ID                string                     `json:"id"`
-	SnapshotID        string                     `json:"snapshotId"`
-	PolicyRevision    string                     `json:"policyRevision"`
-	PolicySource      string                     `json:"policySource,omitempty"`
-	State             State                      `json:"state"`
-	Verdict           Verdict                    `json:"verdict"`
-	Coverage          *Coverage                  `json:"coverage,omitempty"`
-	IncompleteReasons []string                   `json:"incompleteReasons,omitempty"`
-	Unanchored        []review.UnanchoredFinding `json:"unanchored,omitempty"`
-	Usage             *RunUsage                  `json:"usage,omitempty"`
-	CreatedAt         time.Time                  `json:"createdAt"`
-	CompletedAt       *time.Time                 `json:"completedAt,omitempty"`
-	FindingsCount     int                        `json:"findingsCount"`
-	SuppressedCount   int                        `json:"suppressedCount"`
+	ID                string                       `json:"id"`
+	SnapshotID        string                       `json:"snapshotId"`
+	PolicyRevision    string                       `json:"policyRevision"`
+	PolicySource      string                       `json:"policySource,omitempty"`
+	State             State                        `json:"state"`
+	Verdict           Verdict                      `json:"verdict"`
+	Coverage          *Coverage                    `json:"coverage,omitempty"`
+	IncompleteReasons []string                     `json:"incompleteReasons,omitempty"`
+	Unanchored        []review.UnanchoredFinding   `json:"unanchored,omitempty"`
+	Docstrings        []review.DocstringSuggestion `json:"docstrings,omitempty"`
+	Usage             *RunUsage                    `json:"usage,omitempty"`
+	CreatedAt         time.Time                    `json:"createdAt"`
+	CompletedAt       *time.Time                   `json:"completedAt,omitempty"`
+	FindingsCount     int                          `json:"findingsCount"`
+	SuppressedCount   int                          `json:"suppressedCount"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are
