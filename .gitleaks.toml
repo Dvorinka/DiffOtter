@@ -23,3 +23,17 @@ regexTarget = "secret"
 regexes = [
   '''^test-only-api-token$''',
 ]
+
+[[allowlists]]
+description = "Synthetic secret-redaction test vectors in verify and quality corpus unit tests"
+paths = [
+  '''internal/verify/redact_test\.go''',
+  '''internal/quality/corpus_test\.go''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^sk-1234567890abcdef$''',
+  '''^tok_abcdefgh12345$''',
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''',
+  '''^ghp_aB3xK9mQ7vZ2wR8tY5uI1oP4nS6dF0gH$''',
+]
