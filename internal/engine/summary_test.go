@@ -25,7 +25,7 @@ func TestSummarizeSnapshotRiskAndSubsystems(t *testing.T) {
 		{Severity: review.SeverityError, Category: "security", Path: "internal/auth/webhook.go"},
 		{Severity: review.SeverityWarning, Category: "database", Path: "internal/store/migrations/0009.sql", Suppressed: true},
 	}
-	s := SummarizeSnapshot("snap_1", true, parsed, findings)
+	s := SummarizeSnapshot("snap_1", true, nil, parsed, findings)
 	if s.RiskLevel != "high" {
 		t.Fatalf("riskLevel = %q, want high (score=%d)", s.RiskLevel, s.RiskScore)
 	}
@@ -40,7 +40,7 @@ func TestSummarizeSnapshotRiskAndSubsystems(t *testing.T) {
 	}
 	// Clean snapshot with tests and no findings is low risk.
 	cleanRaw := "diff --git a/docs/readme.md b/docs/readme.md\n--- a/docs/readme.md\n+++ b/docs/readme.md\n@@ -1 +1 @@\n-old\n+new\n"
-	clean := SummarizeSnapshot("snap_2", true, patch.Parse([]byte(cleanRaw)), nil)
+	clean := SummarizeSnapshot("snap_2", true, nil, patch.Parse([]byte(cleanRaw)), nil)
 	if clean.RiskLevel != "low" {
 		t.Fatalf("clean riskLevel = %q, want low (score=%d)", clean.RiskLevel, clean.RiskScore)
 	}

@@ -3,12 +3,10 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,19 +14,15 @@ import (
 
 const DefaultAPIBaseURL = "https://api.github.com"
 
+// APIVersion is the dated GitHub REST API version sent in
+// X-GitHub-Api-Version for GitHub.com and GitHub Enterprise Server calls.
+const APIVersion = "2022-11-28"
+
 const defaultHTTPTimeout = 30 * time.Second
 
 func defaultHTTPClient() *http.Client {
 	return &http.Client{Timeout: defaultHTTPTimeout}
 }
-
-var (
-	ErrPatchTooLarge     = errors.New("patch exceeds size cap")
-	ErrPatchUnavailable  = errors.New("patch unavailable for a changed file")
-	ErrPullChanged       = errors.New("pull request base/head changed during patch fetch")
-	ErrUnexpectedStatus  = errors.New("unexpected GitHub API status")
-	ErrMalformedResponse = errors.New("malformed GitHub API response")
-)
 
 type TokenFunc func(ctx context.Context, installationID int64) (string, error)
 
@@ -37,55 +31,6 @@ type Client struct {
 	HTTP          *http.Client
 	Token         TokenFunc
 	MaxPatchBytes int64
-}
-
-type PullState struct {
-	Number  int
-	Title   string
-	Body    string
-	Author  string
-	HTMLURL string
-	State   string
-	Draft   bool
-	HeadSHA string
-	BaseSHA string
-	HeadRef string
-	BaseRef string
-}
-
-// IssueSummary holds bounded same-repo issue context fetched via GitHub REST.
-type IssueSummary struct {
-	Number      int
-	Title       string
-	State       string
-	HTMLURL     string
-	Labels      []string
-	BodyExcerpt string
-}
-
-var reLinkedIssueRef = regexp.MustCompile(`(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)\s+#([1-9][0-9]*)\b`)
-
-// ExtractLinkedIssueNumbers parses unique same-repo issue references such as
-// "Fixes #42" or "Closes #17" from PR text, capped at maxCount.
-func ExtractLinkedIssueNumbers(text string, maxCount int) []int {
-	if maxCount <= 0 {
-		maxCount = 3
-	}
-	matches := reLinkedIssueRef.FindAllStringSubmatch(text, -1)
-	seen := make(map[int]bool, len(matches))
-	out := make([]int, 0, min(len(matches), maxCount))
-	for _, m := range matches {
-		n, err := strconv.Atoi(m[1])
-		if err != nil || n <= 0 || seen[n] {
-			continue
-		}
-		seen[n] = true
-		out = append(out, n)
-		if len(out) >= maxCount {
-			break
-		}
-	}
-	return out
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -137,7 +82,7 @@ func (c *Client) doGet(ctx context.Context, installationID int64, path string, a
 			return err
 		}
 		req.Header.Set("Accept", accept)
-		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		req.Header.Set("X-GitHub-Api-Version", APIVersion)
 		if c.Token != nil {
 			token, err := c.Token(ctx, installationID)
 			if err != nil {

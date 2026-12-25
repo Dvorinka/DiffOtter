@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/Dvorinka/DiffOtter/internal/changestack"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 )
@@ -47,11 +49,16 @@ type SnapshotSummary struct {
 	TotalAdded       int              `json:"totalAdded"`
 	TotalDeleted     int              `json:"totalDeleted"`
 	Walkthrough      []string         `json:"walkthrough"`
+	// ChangeStack is the additive deterministic change-stack and impact
+	// view computed by the shared changestack function from the stored
+	// snapshot facts and findings. Direct dependents are not_analysed here
+	// because a stored snapshot carries no local checkout root.
+	ChangeStack *review.ChangeStack `json:"changeStack,omitempty"`
 }
 
 // SummarizeSnapshot deterministically groups changed files, evaluates risk
 // signals, and builds concise walkthrough notes without calling any model.
-func SummarizeSnapshot(snapshotID string, complete bool, parsed []patch.File, findings []SummaryFinding) SnapshotSummary {
+func SummarizeSnapshot(snapshotID string, complete bool, incompleteReasons []string, parsed []patch.File, findings []SummaryFinding) SnapshotSummary {
 	subMap := map[string]*SubsystemGroup{}
 	findingByPath := map[string]int{}
 	errorCount, warnCount, suppressedCount := 0, 0, 0
@@ -103,19 +110,18 @@ func SummarizeSnapshot(snapshotID string, complete bool, parsed []patch.File, fi
 			binaryFiles++
 			continue
 		}
-		lower := strings.ToLower(p)
-		if isTestFile(lower) {
+		if IsTestPath(p) {
 			testFiles++
-		} else if isCodeFile(lower) {
+		} else if IsCodePath(p) {
 			codeFiles++
 		}
-		if strings.Contains(lower, "auth") || strings.Contains(lower, "webhook") || strings.Contains(lower, "security") || strings.Contains(lower, "secret") || strings.Contains(lower, "publish") {
+		if IsSensitivePath(p) {
 			securityPaths++
 		}
-		if strings.Contains(lower, "migrations/") || strings.HasSuffix(lower, ".sql") {
+		if IsMigrationPath(p) {
 			migrationPaths++
 		}
-		if strings.Contains(lower, ".github/workflows/") {
+		if strings.Contains(strings.ToLower(p), ".github/workflows/") {
 			workflowPaths++
 		}
 	}
@@ -236,6 +242,21 @@ func SummarizeSnapshot(snapshotID string, complete bool, parsed []patch.File, fi
 		walkthrough = append(walkthrough, "Prioritize reviewing sensitive security/auth/migration paths first.")
 	}
 
+	findingCounts := make(map[string]int, len(findings))
+	for _, f := range findings {
+		if f.Suppressed || f.Path == "" {
+			continue
+		}
+		findingCounts[f.Path]++
+	}
+	stack := changestack.Compute(context.Background(), changestack.Input{
+		Parsed:            parsed,
+		FindingCounts:     findingCounts,
+		Complete:          complete,
+		IncompleteReasons: incompleteReasons,
+		RepoRoot:          "",
+	})
+
 	return SnapshotSummary{
 		SnapshotID:       snapshotID,
 		RiskLevel:        riskLevel,
@@ -247,6 +268,7 @@ func SummarizeSnapshot(snapshotID string, complete bool, parsed []patch.File, fi
 		TotalAdded:       totalAdded,
 		TotalDeleted:     totalDeleted,
 		Walkthrough:      walkthrough,
+		ChangeStack:      &stack,
 	}
 }
 
@@ -270,6 +292,32 @@ func isTestFile(lower string) bool {
 		strings.Contains(lower, ".test.") ||
 		strings.Contains(lower, ".spec.") ||
 		strings.HasPrefix(lower, "tests/")
+}
+
+// IsTestPath reports whether a repository-relative path looks like a test file.
+func IsTestPath(p string) bool {
+	return isTestFile(strings.ToLower(p))
+}
+
+// IsCodePath reports whether a repository-relative path is a supported code file.
+func IsCodePath(p string) bool {
+	return isCodeFile(strings.ToLower(p))
+}
+
+// IsSensitivePath reports whether a repository-relative path touches auth,
+// webhook, security, secret or publish handling.
+func IsSensitivePath(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.Contains(lower, "auth") || strings.Contains(lower, "webhook") ||
+		strings.Contains(lower, "security") || strings.Contains(lower, "secret") ||
+		strings.Contains(lower, "publish")
+}
+
+// IsMigrationPath reports whether a repository-relative path is a database
+// migration or SQL file.
+func IsMigrationPath(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.Contains(lower, "migrations/") || strings.HasSuffix(lower, ".sql")
 }
 
 func isCodeFile(lower string) bool {

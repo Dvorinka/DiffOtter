@@ -15,12 +15,24 @@ func TestWorkspaceValidate(t *testing.T) {
 	if err := w.Validate(); err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
+	days := MinRetentionDays
+	w.RetentionDays = &days
+	if err := w.Validate(); err != nil {
+		t.Fatalf("Validate() with min retention error = %v", err)
+	}
+	days = MaxRetentionDays
+	if err := w.Validate(); err != nil {
+		t.Fatalf("Validate() with max retention error = %v", err)
+	}
 	for _, tc := range []struct {
 		name string
 		w    *Workspace
 	}{
 		{"empty id", &Workspace{Name: "acme"}},
 		{"empty name", &Workspace{ID: "ws_1"}},
+		{"retention below min", &Workspace{ID: "ws_1", Name: "acme", RetentionDays: intPtr(0)}},
+		{"retention negative", &Workspace{ID: "ws_1", Name: "acme", RetentionDays: intPtr(-5)}},
+		{"retention above max", &Workspace{ID: "ws_1", Name: "acme", RetentionDays: intPtr(MaxRetentionDays + 1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.w.Validate(); !errors.Is(err, ErrInvalidInput) {
@@ -29,6 +41,8 @@ func TestWorkspaceValidate(t *testing.T) {
 		})
 	}
 }
+
+func intPtr(v int) *int { return &v }
 
 func TestRepositoryValidate(t *testing.T) {
 	r := &Repository{

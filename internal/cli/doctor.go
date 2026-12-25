@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -24,11 +25,16 @@ const doctorOnlineTimeout = 5 * time.Second
 
 func printDoctorUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter doctor [--online] [--config <path>] [--dsn <dsn>] [--format text|json]",
+		"Usage: diffotter doctor [--online] [--offline] [--config <path>] [--dsn <dsn>] [--format text|json]",
 		"",
 		"Report local Git, policy, database, and provider configuration problems with redacted",
 		"diagnostics. Offline by default; --online adds a reachability dial to the",
 		"configured provider host without sending any request or credentials.",
+		"--offline audits the effective configuration and fails when any outbound",
+		"egress is configured (provider endpoint or key, fallback chain, forge",
+		"tokens or API URL overrides, OIDC issuer, publishing, the Parcelot bridge",
+		"or outbox webhook destinations, or a non-loopback database or API base",
+		"URL). --online and --offline are mutually exclusive.",
 		"--dsn checks Postgres connectivity, migration readiness, and delivery queue depth.",
 		"Exit codes: 0 no failed checks, 1 one or more checks failed, 2 invalid input.",
 	)
@@ -52,6 +58,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { printDoctorUsage(stderr) }
 
 	online := fs.Bool("online", false, "")
+	offline := fs.Bool("offline", false, "")
 	config := fs.String("config", "", "")
 	dsn := fs.String("dsn", "", "")
 	format := fs.String("format", "text", "")
@@ -63,6 +70,10 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	if fs.NArg() != 0 {
 		printf(stderr, "diffotter: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	if *online && *offline {
+		write(stderr, "diffotter: --online and --offline are mutually exclusive")
 		return 2
 	}
 	switch *format {
@@ -157,6 +168,15 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		} else {
 			status, detail := doctorOnlineCheck(endpointURL)
 			add("online", status, detail)
+		}
+	}
+
+	if *offline {
+		findings := doctorEgressFindings(opCfg, dsnValue)
+		if len(findings) == 0 {
+			add("egress", "ok", "no outbound connection configured; deterministic local review has zero egress")
+		} else {
+			add("egress", "fail", "outbound egress configured: "+strings.Join(findings, "; "))
 		}
 	}
 
@@ -281,4 +301,98 @@ func redactDialError(err error) string {
 		return "connection failed"
 	}
 	return "connection or tls handshake failed"
+}
+
+// doctorEgressFindings audits the effective operator configuration (file plus
+// environment) for any configured outbound connection. It returns one
+// redacted finding per configured egress source, naming fields only and never
+// values. Webhook secrets and the SCIM token are inbound-only credentials and
+// are deliberately not flagged.
+func doctorEgressFindings(cfg configstore.Config, dsnOverride string) []string {
+	var findings []string
+	add := func(condition bool, name string) {
+		if condition {
+			findings = append(findings, name)
+		}
+	}
+	add(cfg.ProviderURL != "", "provider endpoint configured")
+	add(cfg.ProviderAPIKey != "", "provider API key set")
+	add(cfg.FallbackURL != "", "fallback provider endpoint configured")
+	add(cfg.FallbackAPIKey != "", "fallback provider API key set")
+	add(len(cfg.FallbackModels) > 0, "fallback models configured")
+	add(cfg.GitHubAppID != "" || cfg.GitHubAppPrivateKey != "", "GitHub App credentials configured")
+	add(os.Getenv("DIFFOTTER_GITHUB_TOKEN") != "", "GitHub static token set")
+	add(cfg.GitHubAPIBaseURL != "", "GitHub API base URL override configured")
+	add(cfg.GitLabToken != "", "GitLab token set")
+	add(cfg.GitLabAPIBaseURL != "", "GitLab API base URL override configured")
+	add(cfg.ForgejoToken != "", "Forgejo token set")
+	add(cfg.ForgejoAPIBaseURL != "", "Forgejo API base URL override configured")
+	add(cfg.BitbucketToken != "", "Bitbucket token set")
+	add(cfg.BitbucketAPIBaseURL != "", "Bitbucket API base URL override configured")
+	add(cfg.AzureDevOpsToken != "", "Azure DevOps token set")
+	add(cfg.AzureDevOpsAPIBaseURL != "", "Azure DevOps API base URL override configured")
+	add(cfg.ParcelotURL != "", "parcelot API URL configured")
+	add(cfg.ParcelotToken != "", "parcelot token set")
+	add(len(cfg.OutboxDestinations) > 0 || strings.TrimSpace(os.Getenv("DIFFOTTER_OUTBOX_DESTINATIONS")) != "" || cfg.OutboxDestinationsErr != "", "outbox webhook destinations configured")
+	add(cfg.OIDCIssuer != "" || cfg.OIDCClientID != "", "OIDC issuer or client configured")
+	add(cfg.PublishEnabled, "publishing enabled")
+	add(cfg.AutoPublishMode != "" && cfg.AutoPublishMode != "off", "worker auto-publish enabled")
+	dsn := cfg.DSN
+	if strings.TrimSpace(dsnOverride) != "" {
+		dsn = dsnOverride
+	}
+	add(!dsnHostIsLocal(dsn), "non-loopback database DSN configured")
+	add(!urlHostIsLocal(cfg.APIBaseURL), "non-loopback API base URL configured")
+	return findings
+}
+
+// dsnHostIsLocal reports whether a libpq DSN targets a loopback host or a
+// local Unix socket. An empty DSN is local (not configured).
+func dsnHostIsLocal(dsn string) bool {
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" {
+		return true
+	}
+	var host string
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		if parsed, err := url.Parse(dsn); err == nil {
+			host = parsed.Hostname()
+		}
+	} else {
+		for _, field := range strings.Fields(dsn) {
+			if value, ok := strings.CutPrefix(field, "host="); ok {
+				host = strings.Trim(value, "'")
+				break
+			}
+		}
+	}
+	return hostIsLocal(host)
+}
+
+// urlHostIsLocal reports whether a URL's host is loopback. An empty URL is
+// local (not configured).
+func urlHostIsLocal(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return hostIsLocal(parsed.Hostname())
+}
+
+func hostIsLocal(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" || strings.HasPrefix(host, "/") {
+		// Empty host means a local Unix socket; a leading slash is a socket
+		// directory in libpq DSNs.
+		return true
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

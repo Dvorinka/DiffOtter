@@ -487,7 +487,7 @@ func TestMigrationsEmptySchemaAndUpgrade(t *testing.T) {
 		}
 		tables = append(tables, name)
 	}
-	want := "deliveries,file_reviews,finding_audits,findings,installations,learned_rules,publish_intents,repositories,review_notes,runs,snapshots,workspaces"
+	want := "audit_events,command_replies,deliveries,file_reviews,finding_audits,findings,installations,learned_rules,memberships,policy_overrides,premerge_check_ignores,principals,publish_intents,queue_saved_views,repositories,review_notes,runs,scim_group_members,scim_groups,snapshots,webhook_outbox,workspaces"
 	if got := strings.Join(tables, ","); got != want {
 		t.Fatalf("tables = %s, want %s", got, want)
 	}
@@ -800,7 +800,7 @@ func TestIssueContextBatchQueriesAndDeleteRepositoryData(t *testing.T) {
 	if st := instStats[inst.ID]; st.ActiveRepos != 1 || st.Snapshots != 1 || st.RunsTerminal != 1 || st.RunsPending != 0 {
 		t.Fatalf("installation stats = %+v", st)
 	}
-	digest, err := s.GetWorkspaceDigestStats(ctx, ws.ID)
+	digest, err := s.GetWorkspaceDigestStats(ctx, ws.ID, store.DigestRange{})
 	if err != nil {
 		t.Fatalf("GetWorkspaceDigestStats: %v", err)
 	}

@@ -155,6 +155,10 @@ func (f *fakeStore) ListFindings(ctx context.Context, runID store.ID) ([]*store.
 	return out, nil
 }
 
+func (f *fakeStore) ListPreMergeCheckIgnores(ctx context.Context, runID store.ID) ([]*store.PreMergeCheckIgnore, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) addInstallation(id int64, login, sel, access string) *store.Installation {
 	in := &store.Installation{
 		ID:                  id,

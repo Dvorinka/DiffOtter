@@ -11,7 +11,7 @@ import (
 
 // Version can be overridden at build time with -ldflags
 // "-X github.com/Dvorinka/DiffOtter/internal/cli.Version=<version>".
-var Version = "1.0.0"
+var Version = "2.0.0"
 
 // BuildSHA can be overridden at build time with -ldflags
 // "-X github.com/Dvorinka/DiffOtter/internal/cli.BuildSHA=<sha>". It is

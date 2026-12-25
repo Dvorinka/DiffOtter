@@ -1,0 +1,37 @@
+# Non-secret configuration for DiffOtter on Kubernetes.
+# Secret values (DSN password, API token, webhook secrets, forge tokens)
+# are NOT stored here; they are referenced from the `diffotter-secrets`
+# Secret via secretKeyRef in the Deployment manifests. Create that Secret
+# out-of-band (see README.md and secrets.example.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: diffotter-config
+  namespace: diffotter
+  labels:
+    app.kubernetes.io/name: diffotter
+    app.kubernetes.io/part-of: diffotter
+data:
+  # Postgres connection settings. The password is injected separately from
+  # the diffotter-secrets Secret; the DSN is assembled by the entrypoint
+  # wrapper from these values plus the secret.
+  POSTGRES_HOST: "postgres.external.example.com"
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: "diffotter"
+  POSTGRES_DBNAME: "diffotter"
+  POSTGRES_SSLMODE: "require"
+
+  # Publishing stays off (shadow mode). Set DIFFOTTER_PUBLISH_ENABLED in the
+  # Secret and change these only after explicit operator approval.
+  DIFFOTTER_PUBLISH_ENABLED: "false"
+  DIFFOTTER_AUTO_PUBLISH_MODE: "off"
+
+  # Deterministic offline review: no model provider is configured by default.
+  # DIFFOTTER_PROVIDER_URL and DIFFOTTER_PROVIDER_API_KEY stay unset.
+
+  # Team mode stays off for single-operator deployments. When enabled, set
+  # DIFFOTTER_TEAM_MODE=true here and provide DIFFOTTER_API_TOKEN via Secret.
+  DIFFOTTER_TEAM_MODE: "false"
+
+  # Worker poll interval when the queue is empty.
+  WORKER_POLL_INTERVAL: "3s"

@@ -1,0 +1,56 @@
+diff --git a/internal/synthetic/noisy/a.go b/internal/synthetic/noisy/a.go
+--- a/internal/synthetic/noisy/a.go
++++ b/internal/synthetic/noisy/a.go
+@@ -1,10 +1,12 @@
+ package noisy
+ 
+ func Alpha() int {
+-	return 1
++	// Synthetic noisy change alpha.
++	return 2
+ }
+ 
+ func Beta() string {
+ 	return "beta"
+ }
++
++func Gamma() bool { return true }
+diff --git a/internal/synthetic/noisy/b.go b/internal/synthetic/noisy/b.go
+--- a/internal/synthetic/noisy/b.go
++++ b/internal/synthetic/noisy/b.go
+@@ -1,8 +1,10 @@
+ package noisy
+ 
+ func Delta() int {
+-	return 4
++	// Synthetic noisy change delta.
++	return 5
+ }
+ 
+ func Epsilon() string {
+ 	return "epsilon"
+ }
++
++func Zeta() bool { return false }
+diff --git a/internal/synthetic/noisy/c.go b/internal/synthetic/noisy/c.go
+--- a/internal/synthetic/noisy/c.go
++++ b/internal/synthetic/noisy/c.go
+@@ -1,6 +1,8 @@
+ package noisy
+ 
+ func Eta() int {
+-	return 7
++	// Synthetic noisy change eta.
++	return 8
+ }
++
++func Theta() string { return "theta" }
+diff --git a/web/synthetic/noisy/ui.js b/web/synthetic/noisy/ui.js
+--- a/web/synthetic/noisy/ui.js
++++ b/web/synthetic/noisy/ui.js
+@@ -1,5 +1,6 @@
+ function renderSynthetic() {
+   const el = document.getElementById("app");
++  debugger;
+   el.textContent = "synthetic";
+ }

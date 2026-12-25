@@ -2,7 +2,7 @@
 
 ## Baselines
 
-Prefer an authorized Mira baseline when available. The current operator deferral of live AI, Proxmox and CLIProxy leaves paired live evaluation open. Use public documentation for competitor workflow comparison; run only free, local, or self-hosted open-source experiments (never paid APIs or commercial hosted services). Do not infer comparative model quality from fixtures or product documentation.
+Prefer an authorized independent baseline ledger when available. The current operator deferral of live AI, Proxmox and CLIProxy leaves paired live evaluation open. Use public documentation for competitor workflow comparison; run only free, local, or self-hosted open-source experiments (never paid APIs or commercial hosted services). Do not infer comparative model quality from fixtures or product documentation.
 
 The local CLI can run an offline evaluation manifest of pinned Git cases: each case captures a real snapshot and reports matched, missed, unexpected and errored outcomes. The harness can also record optional provider runs and compare ledgers. It does not produce human ground truth or turn incomparable inputs into a quality score. See [CLI specification](CLI.md#offline-evaluation).
 
@@ -22,9 +22,9 @@ Two human reviewers independently label actionable findings and missed known iss
 
 1. **Run the local baseline.** Use `diffotter eval --manifest <path> --format json` with synthetic or licensed cases. Pin the checkout and expected base/head separately and retain the result for each case. The in-repo starting fixtures are the manifest scenarios in [eval tests](../internal/cli/eval_test.go) and [result contracts](../internal/review/testdata).
 2. **Replay shadow fixture events.** Use the [synthetic smoke](OPERATIONS.md#run-a-shadow-smoke-without-github-or-a-model) and [DB integration tests](../internal/cli/postgres_test.go) for ingress, duplicate delivery, cancellation and findings. Extend the harness with captured safe response shapes, empty and missing patches, pagination/caps, revoked access, reordered events and partial writes. Keep DB, App and model dependencies explicit per case.
-3. **Pair independent engine runs.** Capture DiffOtter and Mira with the same repository, base, head, patch digest or documented input difference, and authorized model setup. Record incomplete/failed runs in the dataset rather than filtering them away. Baseline labels and adjudication notes are keyed to the case and evidence, so changing either engine preserves them.
+3. **Pair independent engine runs.** Capture DiffOtter and the independent baseline with the same repository, base, head, patch digest or documented input difference, and authorized model setup. Record incomplete/failed runs in the dataset rather than filtering them away. Baseline labels and adjudication notes are keyed to the case and evidence, so changing either engine preserves them.
 4. **Record and adjudicate.** Keep one ledger row per case and engine run with the evidence fields below. Score unique actionable findings and matched misses, then independently label high-severity disagreements. Report what cannot be compared.
-5. **Promote using live evidence.** With approved sandbox access, repeat fresh install, redelivery, head transitions and first inbox review. Verify Mira was the publisher throughout. Keep source scope and local/self-hosted model setup explicit (never paid runs). A green local fixture validates that fixture and leaves the live gate open.
+5. **Promote using live evidence.** With approved sandbox access, repeat fresh install, redelivery, head transitions and first inbox review. Verify external publication stayed disabled or gated as configured throughout. Keep source scope and local/self-hosted model setup explicit (never paid runs). A green local fixture validates that fixture and leaves the live gate open.
 
 | Evidence | Record |
 | --- | --- |
@@ -59,7 +59,7 @@ bin/diffotter pilot compare --format json "$scratch/diffotter.jsonl"
 
 Expect one passing `clean` case, one ledger row and one unpaired case. `--engine` labels the run; changing the label does not run another engine. For a real comparison, provide both independently produced ledgers to `pilot compare` and keep exact base/head/digest, or document a real input difference with `pilot annotate`. A documented difference is not evidence that the inputs matched.
 
-Export only approved metadata and source. Keep App/DB/model credentials, auth headers and private prompts outside exports. R02-06 proves read-only onboarding and lifecycle export; paired-model quality stays under [R03-01/R03-02](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-mira-evaluation).
+Export only approved metadata and source. Keep App/DB/model credentials, auth headers and private prompts outside exports. R02-06 proves read-only onboarding and lifecycle export; paired-model quality stays under [R03-01/R03-02](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-baseline-evaluation).
 
 ## Measurements and proposed gates
 
@@ -67,7 +67,7 @@ Targets are hypotheses. Code quality comparisons require matched scope and cost 
 
 | Measure | Definition | Pilot promotion gate |
 | --- | --- | --- |
-| Actionable precision | Valid and relevant unique findings / triaged unique findings | At least 80% for published warning-or-higher items on the private cohort and improved over or equivalent to Mira with uncertainty reported |
+| Actionable precision | Valid and relevant unique findings / triaged unique findings | At least 80% for published warning-or-higher items on the private cohort and improved over or equivalent to the independent baseline with uncertainty reported |
 | High-severity recall | Found anchor-supported high-severity known issues / labeled high-severity issues | At least 90% of the incumbent's measured recall and at least 70% absolute, with sample sufficiency disclosed. Review every comparative miss |
 | Noise | Duplicate or low-value comments per PR and rate of clean PRs with a warning | Fewer low-value comments than baseline and no duplicate publication in retry fixtures |
 | Evidence integrity | Valid evidence path and old/new range on the correct snapshot | 100% of externally published inline items in test and pilot sample. Unsupported anchors are shown separately |
@@ -80,3 +80,11 @@ Targets are hypotheses. Code quality comparisons require matched scope and cost 
 | Adoption | Repeated usage among invited users and preference after doing the same tasks | At least one real team independently uses it for two weeks and can roll back. Five reports of favorite and missing daily workflows |
 
 Publication progresses from private shadow to opt-in one-repo posts and then wider rollout. Gates fail closed for publication where results are partial or access is stale. Missed measurements remain explicitly pending. An open-source launch can publish honest results even when a baseline performs better. Use the resulting gaps to reorder the roadmap.
+
+## Offline quality corpus and calibration (R30-21)
+
+`diffotter quality report` runs a deterministic calibration report over an embedded synthetic sanitized corpus (`internal/quality/testdata/`, go:embed). The corpus covers 16 cases across 8 kinds: clean diffs, deterministic bugs (debug leftover, TLS bypass, Python bare except, synthetic secret, JS eval, SQL DROP TABLE, Dockerfile :latest), large/noisy diffs, generated/test/docs-only changes, duplicate findings (engine-internal distinct anchors and SARIF duplicate/severity merge), regression guards, unsupported language (PHP reported not_analysed), and intentionally incomplete snapshots. All fixtures are synthetic with clearly fake values (all-zero tokens, reserved domains, TEST-NET IPs); the corpus loader refuses secret-like or PII-like content that is not clearly synthetic.
+
+The calibration engine runs the existing deterministic engine, snapshot construction, SARIF ingestion and prompt renderer offline - no model, provider or network. It measures precision (matched / (matched + unexpected)), false positives on no-actionable cases, expected bug detection (recall), duplicate suppression after deterministic dedup, severity/category labeling accuracy, citation accuracy (every anchor must resolve to a visible changed line), no-actionable rate, unsupported-language not_analysed reporting, incomplete-never-clean honesty, prompt/evidence formatting checks, and token cost (explicitly unknown offline, never zero). Twelve regression gates enforce low-noise behavior and evidence accuracy; `--gate` exits 1 on any failure.
+
+Honesty note: the synthetic corpus measures deterministic-engine behavior against hand-labeled expectations on synthetic fixtures. It is not proof of live review quality, model quality, or comparative performance against other tools. Live quality gates remain in the pilot harness workflow above.

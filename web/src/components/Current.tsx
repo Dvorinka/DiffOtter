@@ -294,7 +294,7 @@ export function RiverBank({
   changedSince: Set<string>;
   selectedPath?: string;
   onSelectFile: (path: string) => void;
-  onToggleRead: (path: string) => void;
+  onToggleRead?: (path: string) => void;
 }): React.ReactElement {
   const heaviest = Math.max(...files.map(weigh));
   return (
@@ -342,7 +342,7 @@ export function RiverBank({
               </span>
               {changedSince.has(file.path) ? <span className="text-[13px] text-amber-ink">Changed since you read it</span> : null}
             </button>
-            {file.binary ? null : (
+            {file.binary || !onToggleRead ? null : (
               <button
                 type="button"
                 aria-pressed={done}

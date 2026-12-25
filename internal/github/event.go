@@ -2,9 +2,11 @@ package github
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 )
 
 const (
@@ -12,128 +14,76 @@ const (
 	maxRefLength        = 255
 	maxRepoNameLength   = 200
 	maxRepositoryLength = 5000
+
+	// maxCommandBodyBytes caps the comment body scanned for commands. GitHub
+	// itself caps comment bodies at 65536 characters; a larger body is
+	// treated as carrying no command rather than scanned without bound.
+	maxCommandBodyBytes = 65536
+	// maxFindingIDLength bounds a finding ID argument.
+	maxFindingIDLength = 64
 )
 
-var (
-	// ErrInvalidEventPayload means a delivery payload is missing required
-	// fields or has invalid field values.
-	ErrInvalidEventPayload = errors.New("invalid GitHub event payload")
-)
+// findingIDPattern is the strictly bounded shape of a finding ID argument:
+// lowercase alphanumerics, underscore and dash only, starting with an
+// alphanumeric. It excludes whitespace, control characters, URL and path
+// separators, Markdown metacharacters and HTML, so an argument can never
+// smuggle prompt text, shell syntax or markup into a reply.
+var findingIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Repository identifies a GitHub repository in a webhook payload.
-type Repository struct {
-	ID       int64  `json:"id"`
-	FullName string `json:"full_name"`
-}
-
-// PullRequest is the bounded pull request state extracted from a delivery.
-type PullRequest struct {
-	Number  int    `json:"number"`
-	Title   string `json:"title,omitempty"`
-	Author  string `json:"author,omitempty"`
-	HTMLURL string `json:"htmlUrl,omitempty"`
-	State   string `json:"state"`
-	Draft   bool   `json:"draft"`
-	Merged  bool   `json:"merged"`
-	BaseRef string `json:"baseRef"`
-	BaseSHA string `json:"baseSha"`
-	HeadRef string `json:"headRef"`
-	HeadSHA string `json:"headSha"`
-}
-
-// PullRequestEvent is the normalized subset of a pull_request delivery.
-type PullRequestEvent struct {
-	Action         string
-	InstallationID int64
-	Repository     Repository
-	PullRequest    PullRequest
-}
-
-// ShouldAutoReview reports whether the event should create a review run under
-// the default lifecycle: opened, reopened, ready for review, or synchronize
-// for an open, non-draft pull request.
-func (e *PullRequestEvent) ShouldAutoReview() bool {
-	if e == nil || e.PullRequest.Draft || e.PullRequest.State != "open" {
-		return false
+// ParseDiffOtterCommand scans a PR comment body for the first recognized
+// /diffotter or @diffotter command starting a plain-text line. Lines inside
+// fenced code blocks (``` or ~~~) are never commands. Matching is
+// case-insensitive and only exact tokens are recognized:
+//
+//   - review, rerun: no argument; any trailing text is ignored (unchanged
+//     legacy behavior).
+//   - summarize: no argument; trailing garbage makes the line unrecognized.
+//   - explain, why: exactly one bounded finding ID argument; a missing,
+//     malformed or extra argument makes the line unrecognized.
+//
+// It returns the command name and its validated argument. Comment text is
+// never executed or interpolated anywhere; the argument is only ever compared
+// against stored finding IDs.
+func ParseDiffOtterCommand(body string) (name, arg string) {
+	if len(body) > maxCommandBodyBytes {
+		return "", ""
 	}
-	switch e.Action {
-	case "opened", "reopened", "ready_for_review", "synchronize":
-		return true
-	default:
-		return false
-	}
-}
-
-// InstallationEvent is the normalized subset of an installation delivery.
-type InstallationEvent struct {
-	Action              string
-	InstallationID      int64
-	AccountLogin        string
-	AccountType         string
-	RepositorySelection string
-	Permissions         map[string]string
-	Repositories        []Repository
-}
-
-// ShouldCancelWork reports whether the installation event removes access to
-// the installation and requires pending work to stop.
-func (e *InstallationEvent) ShouldCancelWork() bool {
-	return e != nil && (e.Action == "deleted" || e.Action == "suspend")
-}
-
-// InstallationRepositoriesEvent is the normalized subset of an
-// installation_repositories delivery (action: added or removed).
-type InstallationRepositoriesEvent struct {
-	Action              string
-	InstallationID      int64
-	RepositorySelection string
-	RepositoriesAdded   []Repository
-	RepositoriesRemoved []Repository
-}
-
-// RepositoryEvent is the normalized subset of a repository delivery
-// (for example renamed or deleted).
-type RepositoryEvent struct {
-	Action         string
-	InstallationID int64
-	Repository     Repository
-	PreviousName   string
-}
-
-// IssueCommentEvent is the normalized subset of an issue_comment delivery on
-// a pull request or issue, used for explicit /diffotter comment commands.
-type IssueCommentEvent struct {
-	Action            string
-	InstallationID    int64
-	Repository        Repository
-	IssueNumber       int
-	IssueState        string
-	IsPullRequest     bool
-	CommentID         int64
-	CommentBody       string
-	AuthorAssociation string
-	SenderLogin       string
-	SenderType        string
-	Command           string
-}
-
-// ExtractDiffOtterCommand finds an explicit /diffotter or @diffotter command
-// (review or rerun) starting a line in a PR comment body.
-func ExtractDiffOtterCommand(body string) string {
+	inFence := false
 	for _, rawLine := range strings.Split(body, "\n") {
 		line := strings.ToLower(strings.TrimSpace(rawLine))
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
 		for _, prefix := range []string{"/diffotter ", "@diffotter "} {
-			if strings.HasPrefix(line, prefix) {
-				rest := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-				token, _, _ := strings.Cut(rest, " ")
-				switch token {
-				case "review", "rerun":
-					return token
+			if !strings.HasPrefix(line, prefix) {
+				continue
+			}
+			rest := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			token, remainder, _ := strings.Cut(rest, " ")
+			switch token {
+			case forge.CommandReview, forge.CommandRerun:
+				return token, ""
+			case forge.CommandSummarize:
+				if strings.TrimSpace(remainder) == "" {
+					return token, ""
 				}
+			case forge.CommandExplain, forge.CommandWhy:
+				candidate := strings.TrimSpace(remainder)
+				if candidate == "" || strings.Contains(candidate, " ") || strings.Contains(candidate, "\t") {
+					continue
+				}
+				if len(candidate) > maxFindingIDLength || !findingIDPattern.MatchString(candidate) {
+					continue
+				}
+				return token, candidate
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // ParseIssueCommentEvent parses and validates an issue_comment delivery body.
@@ -188,6 +138,7 @@ func ParseIssueCommentEvent(body []byte) (*IssueCommentEvent, error) {
 		senderLogin = strings.TrimSpace(raw.Sender.Login)
 		senderType = strings.TrimSpace(raw.Sender.Type)
 	}
+	command, commandArg := ParseDiffOtterCommand(raw.Comment.Body)
 	return &IssueCommentEvent{
 		Action:            raw.Action,
 		InstallationID:    raw.Installation.ID,
@@ -200,7 +151,8 @@ func ParseIssueCommentEvent(body []byte) (*IssueCommentEvent, error) {
 		AuthorAssociation: strings.ToUpper(strings.TrimSpace(raw.Comment.AuthorAssociation)),
 		SenderLogin:       senderLogin,
 		SenderType:        senderType,
-		Command:           ExtractDiffOtterCommand(raw.Comment.Body),
+		Command:           command,
+		CommandArg:        commandArg,
 	}, nil
 }
 

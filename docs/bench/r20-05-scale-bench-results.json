@@ -1,0 +1,155 @@
+{
+  "benchmark": "diffotter-scale-bench",
+  "version": 1,
+  "deliveriesPerRun": 1000,
+  "workerCounts": [
+    1,
+    2,
+    4
+  ],
+  "environment": {
+    "hostname": "tdub",
+    "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+    "python": "3.15.3",
+    "go": "go version go1.27.5 linux/amd64",
+    "postgres": "psql (PostgreSQL) 18.7 (Ubuntu 18.7-0ubuntu0.26.04.1)",
+    "kernel": "7.0.0-56-generic",
+    "cpuCount": 16
+  },
+  "method": {
+    "deliveryType": "synthetic GitHub pull_request.opened webhook payloads",
+    "mode": "shadow (no forge API client, no model provider); each delivery creates an incomplete snapshot and a pending run",
+    "queue": "Postgres deliveries table, ClaimDeliveries with FOR UPDATE SKIP LOCKED, one delivery per claim",
+    "workerCommand": "diffotter worker --dsn <dsn> --watch --poll-interval 50ms",
+    "latencyDefinition": "seconds from delivery created_at to first observed terminal (done/dead) state, polled at 25ms interval",
+    "memoryDefinition": "aggregate VmRSS of all worker processes, sampled every 100ms",
+    "databaseStats": "pg_stat_database cumulative counter deltas, pg_stat_activity connection count, pg_locks count",
+    "warmup": "none; each run uses a fresh database with migrations applied during seed",
+    "cleanup": "per-run database dropped after each iteration; disposable Postgres stopped at exit"
+  },
+  "results": [
+    {
+      "workers": 1,
+      "deliveries": 1000,
+      "wallSeconds": 4.285,
+      "throughputPerSecond": 233.35,
+      "latency": {
+        "deliveriesWithLatency": 1000,
+        "expectedDeliveries": 1000,
+        "p50Seconds": 2.5546,
+        "p95Seconds": 4.1365,
+        "p99Seconds": 4.2902,
+        "minSeconds": 0.1636,
+        "maxSeconds": 4.3416,
+        "meanSeconds": 2.1751
+      },
+      "memory": {
+        "maxAggregateRssKiB": 22228,
+        "meanAggregateRssKiB": 21102,
+        "maxAggregateRssMiB": 21.7,
+        "meanAggregateRssMiB": 20.6,
+        "samples": 31
+      },
+      "database": {
+        "xactCommitDelta": 7252,
+        "xactRollbackDelta": 0,
+        "tupInsertedDelta": 2000,
+        "tupUpdatedDelta": 2000,
+        "tupDeletedDelta": 0,
+        "tupFetchedDelta": 1029215,
+        "blksReadDelta": 5,
+        "blksHitDelta": 248196,
+        "deadlocksDelta": 0,
+        "conflictsDelta": 0,
+        "connectionsAfter": 0,
+        "locksAfter": 1,
+        "finalDeliveryStates": {
+          "done": 1000
+        }
+      },
+      "seedWallSeconds": 0.078819031
+    },
+    {
+      "workers": 2,
+      "deliveries": 1000,
+      "wallSeconds": 1.53,
+      "throughputPerSecond": 653.74,
+      "latency": {
+        "deliveriesWithLatency": 999,
+        "expectedDeliveries": 1000,
+        "p50Seconds": 0.6595,
+        "p95Seconds": 1.4653,
+        "p99Seconds": 1.5416,
+        "minSeconds": 0.1455,
+        "maxSeconds": 1.5673,
+        "meanSeconds": 0.7138
+      },
+      "memory": {
+        "maxAggregateRssKiB": 43104,
+        "meanAggregateRssKiB": 40413,
+        "maxAggregateRssMiB": 42.1,
+        "meanAggregateRssMiB": 39.5,
+        "samples": 11
+      },
+      "database": {
+        "xactCommitDelta": 7118,
+        "xactRollbackDelta": 0,
+        "tupInsertedDelta": 2000,
+        "tupUpdatedDelta": 2000,
+        "tupDeletedDelta": 0,
+        "tupFetchedDelta": 1017678,
+        "blksReadDelta": 5,
+        "blksHitDelta": 678938,
+        "deadlocksDelta": 0,
+        "conflictsDelta": 0,
+        "connectionsAfter": 0,
+        "locksAfter": 1,
+        "finalDeliveryStates": {
+          "done": 1000
+        }
+      },
+      "seedWallSeconds": 0.069153069
+    },
+    {
+      "workers": 4,
+      "deliveries": 1000,
+      "wallSeconds": 2.008,
+      "throughputPerSecond": 497.99,
+      "latency": {
+        "deliveriesWithLatency": 1000,
+        "expectedDeliveries": 1000,
+        "p50Seconds": 0.5623,
+        "p95Seconds": 1.25,
+        "p99Seconds": 1.3584,
+        "minSeconds": 0.1694,
+        "maxSeconds": 1.9898,
+        "meanSeconds": 0.613
+      },
+      "memory": {
+        "maxAggregateRssKiB": 85428,
+        "meanAggregateRssKiB": 81943,
+        "maxAggregateRssMiB": 83.4,
+        "meanAggregateRssMiB": 80.0,
+        "samples": 13
+      },
+      "database": {
+        "xactCommitDelta": 7188,
+        "xactRollbackDelta": 0,
+        "tupInsertedDelta": 2000,
+        "tupUpdatedDelta": 2000,
+        "tupDeletedDelta": 0,
+        "tupFetchedDelta": 1024445,
+        "blksReadDelta": 5,
+        "blksHitDelta": 735655,
+        "deadlocksDelta": 0,
+        "conflictsDelta": 0,
+        "connectionsAfter": 0,
+        "locksAfter": 1,
+        "finalDeliveryStates": {
+          "done": 1000
+        }
+      },
+      "seedWallSeconds": 0.0677294
+    }
+  ]
+}

@@ -127,6 +127,161 @@ OUT_D="$($AB eval "(() => { const s = document.documentElement.scrollWidth, w = 
 echo "overflow[local-mode-desk-dark]: $OUT_D"
 $AB screenshot --full "$OUT_DIR/local-mode-desk-dark.png"
 
+# --- R11-06: Open in editor links (local mode only) ---
+# agent-browser eval JSON-quotes string results; strip the surrounding quotes.
+ab_eval_str() {
+  $AB eval "$1" | sed -e 's/^"//' -e 's/"$//'
+}
+
+EXPECTED_ROOT="$(cd "$TMP_REPO" && git rev-parse --show-toplevel)"
+META_JSON="$(curl -sf "${BASE_URL}/v1/meta")"
+if ! echo "$META_JSON" | grep -qF "\"localRoot\":\"${EXPECTED_ROOT}\""; then
+  echo "FAIL: local /v1/meta missing localRoot=$EXPECTED_ROOT: $META_JSON" >&2
+  exit 1
+fi
+echo "local_meta_root: OK"
+
+$AB wait '[data-testid="open-in-editor"]' >/dev/null
+HREF_VSCODE="$(ab_eval_str "document.querySelector('[data-testid=\"open-in-editor\"]').getAttribute('href')")"
+echo "editor_href_vscode: $HREF_VSCODE"
+case "$HREF_VSCODE" in
+  "vscode://file${EXPECTED_ROOT}/"*) : ;;
+  *) echo "FAIL: unexpected VS Code editor href: $HREF_VSCODE" >&2; exit 1 ;;
+esac
+if ! [[ "$HREF_VSCODE" =~ :[0-9]+:1$ ]]; then
+  echo "FAIL: editor href missing line:column suffix: $HREF_VSCODE" >&2
+  exit 1
+fi
+$AB eval "(() => { const a = document.querySelector('[data-testid=\"open-in-editor\"]'); if (!a || a.tagName !== 'A') throw new Error('open-in-editor is not an anchor'); const r = a.getBoundingClientRect(); if (r.width < 24 || r.height < 24) throw new Error('touch target below 24px: ' + r.width + 'x' + r.height); if (!a.getAttribute('aria-label')) throw new Error('missing aria-label'); return 'OK'; })()" >/dev/null
+echo "editor_link_a11y: OK"
+
+# Editor preset preferences in the display popover.
+$AB click '[data-testid="display-prefs-btn"]' >/dev/null
+$AB wait '[data-testid="display-prefs-popover"]' >/dev/null
+
+$AB click '[data-testid="prefs-editor-jetbrains"]' >/dev/null
+$AB wait 250 >/dev/null
+HREF_JB="$(ab_eval_str "document.querySelector('[data-testid=\"open-in-editor\"]').getAttribute('href')")"
+echo "editor_href_jetbrains: $HREF_JB"
+case "$HREF_JB" in
+  "jetbrains://idea/open?file=${EXPECTED_ROOT}/"*"&line="*"&column=1") : ;;
+  *) echo "FAIL: unexpected JetBrains editor href: $HREF_JB" >&2; exit 1 ;;
+esac
+
+$AB click '[data-testid="prefs-editor-custom"]' >/dev/null
+$AB wait '[data-testid="prefs-editor-template-input"]' >/dev/null
+$AB fill '[data-testid="prefs-editor-template-input"]' 'https://editor.example.com/open?file={path}&line={line}' >/dev/null
+$AB wait 250 >/dev/null
+HREF_CUSTOM="$(ab_eval_str "document.querySelector('[data-testid=\"open-in-editor\"]').getAttribute('href')")"
+echo "editor_href_custom: $HREF_CUSTOM"
+case "$HREF_CUSTOM" in
+  "https://editor.example.com/open?file=${EXPECTED_ROOT}/"*"&line="*) : ;;
+  *) echo "FAIL: unexpected custom editor href: $HREF_CUSTOM" >&2; exit 1 ;;
+esac
+
+# Unsafe schemes are rejected with a visible error and a safe fallback.
+$AB fill '[data-testid="prefs-editor-template-input"]' 'javascript:alert(1)' >/dev/null
+$AB wait '[data-testid="prefs-editor-template-error"]' >/dev/null
+echo "editor_template_error_shown: OK"
+HREF_UNSAFE="$(ab_eval_str "document.querySelector('[data-testid=\"open-in-editor\"]').getAttribute('href')")"
+case "$HREF_UNSAFE" in
+  "vscode://file${EXPECTED_ROOT}/"*) : ;;
+  *) echo "FAIL: unsafe template did not fall back to VS Code: $HREF_UNSAFE" >&2; exit 1 ;;
+esac
+echo "editor_unsafe_template_fallback: OK"
+
+$AB click '[data-testid="prefs-reset-btn"]' >/dev/null
+$AB wait 250 >/dev/null
+HREF_RESET="$(ab_eval_str "document.querySelector('[data-testid=\"open-in-editor\"]').getAttribute('href')")"
+case "$HREF_RESET" in
+  "vscode://file${EXPECTED_ROOT}/"*) : ;;
+  *) echo "FAIL: reset did not restore VS Code links: $HREF_RESET" >&2; exit 1 ;;
+esac
+$AB press Escape >/dev/null
+$AB wait 250 >/dev/null
+if [[ "$($AB eval "Boolean(document.querySelector('[data-testid=\"display-prefs-popover\"]'))")" == "true" ]]; then
+  echo "FAIL: display prefs popover did not close on Escape" >&2
+  exit 1
+fi
+echo "editor_prefs_reset: OK"
+
+# Helper-level checks: compile editorLinks.ts standalone and drive it in the
+# page, covering traversal rejection and template validation directly.
+ESBUILD_PKG="$(find "$ROOT/web/node_modules/.pnpm" -maxdepth 1 -type d -name 'esbuild@*' 2>/dev/null | head -n1)/node_modules/esbuild"
+if [[ -d "$ESBUILD_PKG" ]]; then
+  HELPER_JS="$OUT_DIR/editor-links-helper.js"
+  node -e "
+    const esbuild = require(process.argv[1]);
+    esbuild.buildSync({
+      entryPoints: [process.argv[2]],
+      bundle: true,
+      format: 'iife',
+      globalName: 'EditorLinks',
+      outfile: process.argv[3],
+    });
+  " "$ESBUILD_PKG" "$ROOT/web/src/lib/editorLinks.ts" "$HELPER_JS"
+  printf '\n;window.EditorLinks = EditorLinks;\n' >> "$HELPER_JS"
+  $AB eval --stdin < "$HELPER_JS" >/dev/null
+
+  helper_check() {
+    local label="$1" expr="$2" want="$3" got
+    got="$(ab_eval_str "$expr")"
+    if [[ "$got" != "$want" ]]; then
+      echo "FAIL: helper $label: got '$got', want '$want'" >&2
+      exit 1
+    fi
+    echo "helper[$label]: OK"
+  }
+
+  helper_check vscode_default \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', 'src/app.go', 7, 3))" \
+    'vscode://file/tmp/repo/src/app.go:7:3'
+  helper_check jetbrains_default \
+    "String(window.EditorLinks.buildEditorUrl({preset:'jetbrains',customTemplate:''}, '/tmp/repo', 'src/app.go', 7, 3))" \
+    'jetbrains://idea/open?file=/tmp/repo/src/app.go&line=7&column=3'
+  helper_check custom_relpath_encoded \
+    "String(window.EditorLinks.buildEditorUrl({preset:'custom',customTemplate:'https://e.test/open?p={relPath}&l={line}'}, '/tmp/repo', 'src/a b.go', 4, 1))" \
+    'https://e.test/open?p=src/a%20b.go&l=4'
+  helper_check unsafe_scheme_fallback \
+    "String(window.EditorLinks.buildEditorUrl({preset:'custom',customTemplate:'javascript:alert(1)'}, '/tmp/repo', 'src/app.go', 1, 1))" \
+    'vscode://file/tmp/repo/src/app.go:1:1'
+  helper_check reject_parent_traversal \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', '../etc/passwd', 1, 1))" \
+    'null'
+  helper_check reject_absolute_path \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', '/etc/passwd', 1, 1))" \
+    'null'
+  helper_check reject_drive_path \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', 'C:/windows/win.ini', 1, 1))" \
+    'null'
+  helper_check reject_mid_traversal \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', 'a/../../b', 1, 1))" \
+    'null'
+  helper_check reject_nul_byte \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', 'a\u0000b.go', 1, 1))" \
+    'null'
+  helper_check reject_backslash \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', 'a\\\\b.go', 1, 1))" \
+    'null'
+  helper_check reject_empty_path \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/repo', '', 1, 1))" \
+    'null'
+  helper_check reject_escaping_root \
+    "String(window.EditorLinks.buildEditorUrl({preset:'vscode',customTemplate:''}, '/tmp/../etc', 'a.go', 1, 1))" \
+    'null'
+  helper_check template_unknown_placeholder \
+    "String(window.EditorLinks.validateEditorTemplate('vscode://file{file}').ok)" \
+    'false'
+  helper_check template_ok \
+    "String(window.EditorLinks.validateEditorTemplate('vscode://file{path}:{line}:{column}').ok)" \
+    'true'
+  helper_check template_bad_scheme \
+    "String(window.EditorLinks.validateEditorTemplate('file:///etc/passwd').ok)" \
+    'false'
+else
+  echo "WARN: esbuild not found; skipping editor helper checks" >&2
+fi
+
 # Edit working tree file on disk, switch to working_tree and click Re-capture
 printf '\nfunc badTLS() { /* InsecureSkipVerify: true */ }\n' >> "$TMP_REPO/app.go"
 $AB click '[data-testid="local-scope-working_tree"]' >/dev/null

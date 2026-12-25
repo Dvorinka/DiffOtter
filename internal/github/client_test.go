@@ -403,3 +403,149 @@ func TestExtractLinkedIssueNumbersAndFetchIssue(t *testing.T) {
 		t.Fatalf("expected nil for PR response, got %+v", prResp)
 	}
 }
+
+func TestGHESBasePathPaginationAndServerHostLinks(t *testing.T) {
+	var srvURL string
+	var fileRequests atomic.Int32
+	firstPage := make([]pullFile, 100)
+	for i := range firstPage {
+		hunk := fmt.Sprintf("@@ -1 +1 @@\n-old %d\n+new %d", i, i)
+		firstPage[i] = pullFile{Filename: fmt.Sprintf("page1-%d.go", i), Status: "modified", Patch: &hunk}
+	}
+	lastHunk := "@@ -1 +1 @@\n-old last\n+new last"
+	lastPage := []pullFile{{Filename: "last.go", Status: "added", Patch: &lastHunk}}
+
+	checkHeaders := func(r *http.Request) bool {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("%s missing auth header: %q", r.URL.Path, r.Header.Get("Authorization"))
+			return false
+		}
+		if r.Header.Get("X-GitHub-Api-Version") != APIVersion {
+			t.Errorf("%s API version = %q, want %q", r.URL.Path, r.Header.Get("X-GitHub-Api-Version"), APIVersion)
+			return false
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/v3/") {
+			t.Errorf("request escaped GHES base path: %s", r.URL.Path)
+			return false
+		}
+		return true
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v3/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		if !checkHeaders(r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"number":42,"title":"GHES PR","body":"Fixes #12","html_url":%q,"user":{"login":"alice"},"state":"open","draft":false,"head":{"sha":"2222222222222222222222222222222222222222","ref":"feature"},"base":{"sha":"1111111111111111111111111111111111111111","ref":"main"}}`, srvURL+"/octo/example/pull/42")
+	})
+	mux.HandleFunc("GET /api/v3/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		if !checkHeaders(r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if got := r.URL.Query().Get("per_page"); got != "100" {
+			t.Errorf("per_page = %q, want 100", got)
+		}
+		fileRequests.Add(1)
+		switch r.URL.Query().Get("page") {
+		case "1":
+			_ = json.NewEncoder(w).Encode(firstPage)
+		case "2":
+			_ = json.NewEncoder(w).Encode(lastPage)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	mux.HandleFunc("GET /api/v3/repos/octo/example/issues/12", func(w http.ResponseWriter, r *http.Request) {
+		if !checkHeaders(r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"number": 12, "title": "Timeout on GHES", "state": "open",
+			"html_url": srvURL + "/octo/example/issues/12", "body": "bounded body",
+			"labels": []map[string]string{{"name": "bug"}},
+		})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request outside GHES API base: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	srvURL = srv.URL
+
+	client := testClient(srv.URL + "/api/v3/")
+	ctx := context.Background()
+	pull, err := client.FetchPull(ctx, 99, "octo", "example", 42)
+	if err != nil {
+		t.Fatalf("FetchPull: %v", err)
+	}
+	if pull.HTMLURL != srvURL+"/octo/example/pull/42" || pull.Number != 42 || pull.Author != "alice" {
+		t.Fatalf("pull = %+v, want server-host PR link", pull)
+	}
+	patch, err := client.FetchPullPatch(ctx, 99, "octo", "example", 42, "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222")
+	if err != nil {
+		t.Fatalf("FetchPullPatch: %v", err)
+	}
+	if !strings.Contains(string(patch), "diff --git a/page1-0.go b/page1-0.go") || !strings.Contains(string(patch), "diff --git a/last.go b/last.go") || fileRequests.Load() != 2 {
+		t.Fatalf("pagination over GHES base path failed: requests=%d patchLen=%d", fileRequests.Load(), len(patch))
+	}
+	issue, err := client.FetchIssue(ctx, 99, "octo", "example", 12)
+	if err != nil {
+		t.Fatalf("FetchIssue: %v", err)
+	}
+	if issue == nil || issue.HTMLURL != srvURL+"/octo/example/issues/12" || issue.Number != 12 {
+		t.Fatalf("issue = %+v, want server-host issue link", issue)
+	}
+}
+
+func TestAppTokenSourceGHESBasePath(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	parsed, err := ParseAppPrivateKey(pemBytes)
+	if err != nil {
+		t.Fatalf("ParseAppPrivateKey: %v", err)
+	}
+	var calls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v3/app/installations/99/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || len(r.Header.Get("Authorization")) <= len("Bearer ") {
+			t.Errorf("Authorization = %q, want Bearer JWT", r.Header.Get("Authorization"))
+		}
+		if r.Header.Get("X-GitHub-Api-Version") != APIVersion {
+			t.Errorf("API version = %q, want %q", r.Header.Get("X-GitHub-Api-Version"), APIVersion)
+		}
+		if r.Header.Get("Accept") != "application/vnd.github+json" {
+			t.Errorf("Accept = %q", r.Header.Get("Accept"))
+		}
+		_, _ = w.Write([]byte(`{"token":"ghes-installation-token","expires_at":"2999-01-01T00:00:00Z"}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected GHES token request: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	source := &AppTokenSource{BaseURL: srv.URL + "/api/v3/", AppID: "12345", PrivateKey: parsed}
+	tok, err := source.Token(context.Background(), 99)
+	if err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	if tok != "ghes-installation-token" {
+		t.Fatalf("token = %q", tok)
+	}
+	tok2, err := source.Token(context.Background(), 99)
+	if err != nil || tok2 != tok {
+		t.Fatalf("cached Token = %q, %v", tok2, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("token requests = %d, want 1 (cached)", calls.Load())
+	}
+}

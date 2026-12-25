@@ -1,0 +1,394 @@
+{
+  "schemaVersion": 1,
+  "name": "diffotter-quality-corpus",
+  "description": "Offline synthetic sanitized evaluation corpus for deterministic review calibration (R30-21). All fixtures are synthetic with clearly fake values; no real tokens, emails, names, or proprietary content. Categories are research-motivated labels only.",
+  "cases": [
+    {
+      "id": "clean-go-simple",
+      "kind": "clean",
+      "description": "Simple clean Go change adding a comment; no actionable findings expected.",
+      "labels": ["maintainability"],
+      "patchFile": "patches/clean-go-simple.patch",
+      "files": [
+        { "path": "internal/synthetic/clean.go", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "clean",
+        "findings": [],
+        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+      }
+    },
+    {
+      "id": "clean-docs-only",
+      "kind": "generated",
+      "description": "Documentation-only Markdown change; no code impact, no findings expected.",
+      "labels": ["maintainability"],
+      "patchFile": "patches/clean-docs-only.patch",
+      "files": [
+        { "path": "docs/synthetic/guide.md", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "clean",
+        "findings": [],
+        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+      }
+    },
+    {
+      "id": "bug-debug-leftover-js",
+      "kind": "bug",
+      "description": "JavaScript debugger statement left in added code; deterministic debug-leftover check must fire.",
+      "labels": ["maintainability", "functional_correctness"],
+      "patchFile": "patches/bug-debug-leftover-js.patch",
+      "files": [
+        { "path": "web/synthetic/debug.js", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "debug-leftover",
+            "path": "web/synthetic/debug.js",
+            "side": "new",
+            "startLine": 3,
+            "endLine": 3,
+            "messageContains": "Debugger statement",
+            "labels": ["quick_win"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-tls-bypass-go",
+      "kind": "bug",
+      "description": "Go TLS configuration with InsecureSkipVerify: true; deterministic TLS-bypass check must fire.",
+      "labels": ["security"],
+      "patchFile": "patches/bug-tls-bypass-go.patch",
+      "files": [
+        { "path": "internal/synthetic/tls.go", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "internal/synthetic/tls.go",
+            "side": "new",
+            "startLine": 6,
+            "endLine": 6,
+            "messageContains": "TLS verification is disabled",
+            "labels": ["quick_win"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-python-bare-except",
+      "kind": "bug",
+      "description": "Python bare except clause; deterministic bare-except check must fire.",
+      "labels": ["functional_correctness", "stability_availability"],
+      "patchFile": "patches/bug-python-bare-except.patch",
+      "files": [
+        { "path": "scripts/synthetic/handler.py", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "correctness",
+            "path": "scripts/synthetic/handler.py",
+            "side": "new",
+            "startLine": 4,
+            "endLine": 4,
+            "messageContains": "Bare `except:`",
+            "labels": ["quick_win"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-secret-synthetic",
+      "kind": "bug",
+      "description": "Synthetic all-zero AWS-style key literal; deterministic secret check must fire on clearly fake value.",
+      "labels": ["security", "data_integrity"],
+      "patchFile": "patches/bug-secret-synthetic.patch",
+      "files": [
+        { "path": "internal/synthetic/credentials.go", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "secret",
+            "path": "internal/synthetic/credentials.go",
+            "side": "new",
+            "startLine": 3,
+            "endLine": 3,
+            "messageContains": "AWS access key",
+            "labels": ["quick_win"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-js-eval",
+      "kind": "bug",
+      "description": "JavaScript eval() execution sink; deterministic JS code-injection check must fire.",
+      "labels": ["security"],
+      "patchFile": "patches/bug-js-eval.patch",
+      "files": [
+        { "path": "web/synthetic/eval.js", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "security",
+            "path": "web/synthetic/eval.js",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "eval()",
+            "labels": ["moderate"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-sql-drop-table",
+      "kind": "bug",
+      "description": "SQL migration with DROP TABLE without IF EXISTS; deterministic destructive-migration check must fire.",
+      "labels": ["data_integrity"],
+      "patchFile": "patches/bug-sql-drop-table.patch",
+      "files": [
+        { "path": "migrations/synthetic/0001_drop.sql", "status": "added", "added": 3, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "database",
+            "path": "migrations/synthetic/0001_drop.sql",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "DROP TABLE",
+            "labels": ["moderate"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-dockerfile-latest",
+      "kind": "bug",
+      "description": "Dockerfile with mutable :latest base image; deterministic Dockerfile hardening check must fire.",
+      "labels": ["security", "stability_availability"],
+      "patchFile": "patches/bug-dockerfile-latest.patch",
+      "files": [
+        { "path": "deploy/synthetic/Dockerfile", "status": "added", "added": 4, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "security",
+            "path": "deploy/synthetic/Dockerfile",
+            "side": "new",
+            "startLine": 1,
+            "endLine": 1,
+            "messageContains": ":latest",
+            "labels": ["quick_win"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "noisy-large-diff",
+      "kind": "noisy",
+      "description": "Large multi-file diff with one embedded debug leftover; engine must find the real issue without false positives on the clean files.",
+      "labels": ["maintainability"],
+      "patchFile": "patches/noisy-large-diff.patch",
+      "files": [
+        { "path": "internal/synthetic/noisy/a.go", "status": "modified", "added": 4, "deleted": 1 },
+        { "path": "internal/synthetic/noisy/b.go", "status": "modified", "added": 4, "deleted": 1 },
+        { "path": "internal/synthetic/noisy/c.go", "status": "modified", "added": 4, "deleted": 1 },
+        { "path": "web/synthetic/noisy/ui.js", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "debug-leftover",
+            "path": "web/synthetic/noisy/ui.js",
+            "side": "new",
+            "startLine": 3,
+            "endLine": 3,
+            "messageContains": "Debugger statement",
+            "labels": ["quick_win"]
+          }
+        ],
+        "absentCategories": ["secret", "merge-conflict", "database", "supply-chain"]
+      }
+    },
+    {
+      "id": "generated-test-file",
+      "kind": "generated",
+      "description": "Test-file-only Go change; no actionable findings expected from test additions.",
+      "labels": ["maintainability"],
+      "patchFile": "patches/generated-test-file.patch",
+      "files": [
+        { "path": "internal/synthetic/calc_test.go", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "clean",
+        "findings": [],
+        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+      }
+    },
+    {
+      "id": "duplicate-engine-internal",
+      "kind": "duplicate",
+      "description": "Same debug pattern on two distinct lines; both must be reported as separate findings (dedup must not over-collapse distinct anchors).",
+      "labels": ["maintainability"],
+      "patchFile": "patches/duplicate-engine-internal.patch",
+      "files": [
+        { "path": "web/synthetic/dup.js", "status": "modified", "added": 2, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "warning",
+            "category": "debug-leftover",
+            "path": "web/synthetic/dup.js",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "Debugger statement",
+            "labels": ["quick_win"]
+          },
+          {
+            "severity": "warning",
+            "category": "debug-leftover",
+            "path": "web/synthetic/dup.js",
+            "side": "new",
+            "startLine": 6,
+            "endLine": 6,
+            "messageContains": "Debugger statement",
+            "labels": ["quick_win"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "duplicate-sarif-merge",
+      "kind": "duplicate",
+      "description": "SARIF input with two duplicate results (error + warning) matching an engine finding; merge must collapse to one finding with the stricter severity.",
+      "labels": ["maintainability"],
+      "patchFile": "patches/duplicate-sarif-merge.patch",
+      "sarifFile": "sarif/duplicate-sarif-merge.sarif",
+      "files": [
+        { "path": "web/synthetic/sarif_dup.js", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "needs_attention",
+        "findings": [
+          {
+            "severity": "error",
+            "category": "debug-leftover",
+            "path": "web/synthetic/sarif_dup.js",
+            "side": "new",
+            "startLine": 2,
+            "endLine": 2,
+            "messageContains": "Debugger statement",
+            "labels": ["quick_win"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "regression-clean-after-fix",
+      "kind": "regression",
+      "description": "Regression guard: previously fixed defect pattern (unguarded division) now has a zero-check; must stay clean.",
+      "labels": ["functional_correctness", "stability_availability"],
+      "patchFile": "patches/regression-clean-after-fix.patch",
+      "files": [
+        { "path": "internal/synthetic/regression.go", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "clean",
+        "findings": [],
+        "absentCategories": ["secret", "security", "debug-leftover", "merge-conflict", "correctness", "database", "supply-chain", "reliability"]
+      }
+    },
+    {
+      "id": "unsupported-php",
+      "kind": "unsupported",
+      "description": "PHP change with no deterministic language-specific analyzer coverage; must be reported as not_analysed, never claimed as analyzed and clean.",
+      "labels": ["maintainability"],
+      "patchFile": "patches/unsupported-php.patch",
+      "files": [
+        { "path": "src/synthetic/legacy.php", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": true,
+      "expected": {
+        "state": "completed",
+        "verdict": "clean",
+        "findings": [],
+        "notAnalysedExtensions": [".php"]
+      }
+    },
+    {
+      "id": "incomplete-snapshot",
+      "kind": "incomplete",
+      "description": "Intentionally incomplete snapshot (capture interrupted); must report state=incomplete, verdict=unknown, never clean.",
+      "labels": ["stability_availability"],
+      "patchFile": "patches/incomplete-snapshot.patch",
+      "files": [
+        { "path": "internal/synthetic/incomplete.go", "status": "modified", "added": 1, "deleted": 0 }
+      ],
+      "complete": false,
+      "incompleteReasons": ["synthetic capture interrupted before patch completion"],
+      "expected": {
+        "state": "incomplete",
+        "verdict": "unknown",
+        "findings": []
+      }
+    }
+  ]
+}

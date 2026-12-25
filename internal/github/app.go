@@ -119,7 +119,7 @@ func (s *AppTokenSource) Token(ctx context.Context, installationID int64) (strin
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+jwt)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("X-GitHub-Api-Version", APIVersion)
 	resp, err := s.httpClient().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("installation token request: %w", err)

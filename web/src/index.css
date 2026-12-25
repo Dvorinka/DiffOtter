@@ -3,8 +3,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
 
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
@@ -43,7 +43,7 @@
 }
 
 /* Riverbed. Amber means "a human is needed here" and nothing else.
-   Rules and grammar: .claude/skills/riverbed-design/SKILL.md */
+   Rules and grammar: docs/DESIGN.md */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --code-font-size: 12.5px;
@@ -545,5 +545,20 @@
   * {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+}
+
+/* Public landing/sign-in surface: quiet blueprint grid against the canvas. */
+.landing-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  background-position: center top;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-grid * {
+    scroll-behavior: auto !important;
   }
 }

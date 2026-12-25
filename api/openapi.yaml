@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DiffOtter Read API
-  version: 1.0.0
+  version: 2.0.0
   description: |
     Read-only API for DiffOtter shadow-mode review data. Every resource is
     authorized by workspace/repository. Cross-repo reads are denied with 403.
@@ -196,6 +196,55 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/repos/{owner}/{repo}/security-posture:
+    get:
+      summary: Get repository security posture dashboard aggregates
+      tags: [repositories]
+      description: |
+        Aggregates security posture for one repository with an optional
+        inclusive UTC time range (`from`/`to`, RFC3339 or YYYY-MM-DD;
+        reversed or span > 3660 days is invalid). Returns the same schema as
+        the workspace endpoint. In team mode an out-of-scope repository
+        returns 404. Unscanned snapshots and runs without coverage are
+        explicit, never healthy. No per-person identifiers are returned.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start.
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end.
+      responses:
+        '200':
+          description: Repository security posture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPostureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -461,6 +510,62 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/runs/{runId}/ask:
+    post:
+      summary: Ask a grounded question about the stored review of the exact reviewed head
+      tags: [runs]
+      description: |
+        Read capability. Answers strictly from the stored run, snapshot,
+        findings, policy revision metadata, merge risk, pre-merge checks,
+        coverage, change stack and finishing-touch facts of the exact
+        reviewed head, with structured citations to the stored evidence.
+        Unknown IDs, ambiguous or out-of-scope questions and missing evidence
+        are refused explicitly (status refused with a refusalReason), never
+        fabricated. The optional expectedHead/expectedBase/expectedSnapshotId
+        pins refuse stale mismatches (stale_head) without leaking stored
+        values. Question and history are bounded; oversized input is
+        rejected 400. Read-only: no writes, no mutations, no audit events,
+        no prompt or tool execution from stored text. Provider use requires
+        explicit configuration; unconfigured provider requests are refused
+        provider_not_configured and deterministic local answers work
+        offline with zero network. Authorized only for the run's repository
+        workspace.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+          description: Run ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskRequest'
+      responses:
+        '200':
+          description: Grounded answer or explicit refusal for the exact reviewed head
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskResponse'
+        '400':
+          description: Missing question, or question/history exceeds the bounds
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /v1/findings/{findingId}:
     get:
       summary: Get finding by ID
@@ -533,6 +638,75 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServerMeta'
+
+  /v1/auth/oidc/login:
+    get:
+      summary: Start the OpenID Connect authorization code flow with PKCE
+      tags: [auth]
+      security: []
+      description: Redirects to the configured identity provider. Only available when OIDC single sign-on is configured (team mode).
+      responses:
+        '302':
+          description: Redirect to the identity provider authorization endpoint
+        '404':
+          description: Single sign-on is not configured
+
+  /v1/auth/oidc/callback:
+    get:
+      summary: Complete the OpenID Connect authorization code flow
+      tags: [auth]
+      security: []
+      description: Validates state, nonce, and PKCE verifier, exchanges the authorization code, verifies the ID token, maps the (issuer, subject) pair to an existing principal, and sets the session and CSRF cookies.
+      parameters:
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the application root with session cookie set
+        '401':
+          description: Invalid state, token validation failure, or replayed state
+        '403':
+          description: No principal linked to this identity, or principal is revoked
+        '404':
+          description: Single sign-on is not configured
+
+  /v1/auth/oidc/logout:
+    post:
+      summary: Clear the SSO session and CSRF cookies
+      tags: [auth]
+      security: []
+      description: Clears the session cookie. Requires the double-submit CSRF token (X-CSRF-Token header matching the diffotter_csrf cookie) when a session cookie is present.
+      responses:
+        '204':
+          description: Session cleared
+        '403':
+          description: Missing or mismatched CSRF token
+
+  /v1/me:
+    get:
+      summary: Get the authenticated caller's verified name and highest capability
+      tags: [workspace]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Caller identity and capability
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /v1/repos:
     get:
@@ -806,12 +980,214 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /v1/workspace/digest:
+  /v1/workspace/security-posture:
     get:
-      summary: Get live workspace review digest and exportable Markdown summary
+      summary: Get workspace security posture dashboard aggregates
       tags: [workspace]
+      description: |
+        Aggregates workspace security posture with an optional inclusive UTC
+        time range (`from`/`to`, RFC3339 or YYYY-MM-DD; reversed or span >
+        3660 days is invalid) and an optional `repository` filter (owner/repo).
+        Severity distribution covers effective active findings only; suppressed
+        and dismissed/resolved findings are always separate. Unscanned
+        snapshots and runs without coverage are explicit, never healthy. An
+        empty scope returns an explicit zero state. No individual developer
+        rankings or per-person identifiers are returned.
       parameters:
         - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start.
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end.
+        - in: query
+          name: repository
+          schema:
+            type: string
+          description: Optional repository filter in owner/repo format.
+      responses:
+        '200':
+          description: Workspace security posture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPostureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/queue:
+    get:
+      summary: Get the ranked workspace triage and risk queue
+      tags: [workspace]
+      description: |
+        Ranks the latest snapshot per repository and pull request by
+        deterministic review risk and readiness: stored merge risk (or an
+        explicit deterministic default from snapshot/run facts, never
+        fabricated), failing or unknown pre-merge checks, incomplete
+        coverage/run/snapshot evidence, stale head, and age against a
+        deterministic reference (explicit `asOf`, otherwise the latest
+        recorded timestamp in scope; never wall-clock). Every item carries
+        explicit why-this-rank reasons with weights. Ties break by priority
+        score descending, risk score descending, age descending, repository
+        ascending, pull request number ascending, then snapshot ID
+        ascending. Failing error-mode checks block an item; unknown or
+        incomplete evidence is never ready. The queue is read-only: it never
+        merges, approves or assigns, and no per-person ranking fields or
+        author identities are returned (authorAssociation is a coarse
+        first_time/returning/unknown category used only as a filter).
+        In team mode only repositories the caller can read contribute items.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: state
+          schema:
+            type: string
+            enum: [ready, attention, blocked, unknown]
+          description: Optional readiness state filter.
+        - in: query
+          name: minRiskLevel
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+          description: Optional minimum merge-risk level filter (1..5).
+        - in: query
+          name: riskLevel
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+          description: Optional exact merge-risk level filter (1..5).
+        - in: query
+          name: repository
+          schema:
+            type: string
+          description: Optional repository filter in owner/repo format.
+        - in: query
+          name: authorAssociation
+          schema:
+            type: string
+            enum: [first_time, returning, unknown]
+          description: Optional author-association category filter.
+        - in: query
+          name: asOf
+          schema:
+            type: string
+            format: date-time
+          description: Explicit deterministic age reference (RFC3339). Omitted means the latest recorded timestamp in scope.
+        - in: query
+          name: view
+          schema:
+            type: string
+          description: Saved view ID or name supplying base filters; explicit query parameters override them.
+      responses:
+        '200':
+          description: Ranked workspace queue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceQueueResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/queue/views:
+    get:
+      summary: List workspace queue saved views
+      tags: [workspace]
+      description: Lists the saved filter presets stored for the workspace.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: Saved queue views
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueViewListResponse'
+    post:
+      summary: Create a workspace queue saved view
+      tags: [workspace]
+      description: |
+        Saves a named filter preset for the workspace. Requires workspace-wide
+        review membership in team mode. The actor comes from the verified auth
+        context only. Names are unique per workspace (409 on duplicate) and
+        bounded to 80 printable characters; at most 50 views per workspace.
+        Records a queue.view.create audit event without filter content.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueViewCreateRequest'
+      responses:
+        '200':
+          description: Created saved view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueViewResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/workspace/queue/views/{viewId}:
+    delete:
+      summary: Delete a workspace queue saved view
+      tags: [workspace]
+      description: |
+        Deletes one saved view owned by the workspace. Requires workspace-wide
+        review membership in team mode. Records a queue.view.delete audit event.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: viewId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted saved view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueViewDeleteResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/digest:
+    get:
+      summary: Get live workspace review digest, trends and exportable Markdown summary
+      tags: [workspace]
+      description: |
+        Aggregates workspace review health with an optional inclusive UTC time
+        range (`from`/`to`, RFC3339 or YYYY-MM-DD; reversed or span > 3660 days
+        is invalid). Trends aggregate runs, findings, dispositions, coverage
+        and skipped files by UTC day. No individual developer rankings or
+        per-person identifiers are returned.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive UTC start (RFC3339 or YYYY-MM-DD). Omitted means unbounded start.
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive UTC end (RFC3339 or YYYY-MM-DD; date-only covers the whole day). Omitted means unbounded end.
       responses:
         '200':
           description: Workspace digest
@@ -819,6 +1195,265 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WorkspaceDigest'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+
+  /v1/workspace/retention:
+    get:
+      summary: Show one workspace's effective retention setting
+      tags: [workspace]
+      description: |
+        Operate-capability route scoped to workspace membership. Returns the
+        workspace's own retention_days when set, otherwise the inherited
+        30-day global default.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      responses:
+        '200':
+          description: Workspace retention setting
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceRetentionResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Set or clear one workspace's retention window
+      tags: [workspace]
+      description: |
+        Operate-capability route scoped to workspace membership. Sets
+        retention_days (1..3650) or clears it with null so the workspace
+        inherits the global default. Recorded in the audit log as
+        settings.workspace.retention.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceRetentionRequest'
+      responses:
+        '200':
+          description: Updated workspace retention setting
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceRetentionResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/settings/studio:
+    get:
+      summary: Read effective review settings with per-setting sources for one scope
+      tags: [settings]
+      description: |
+        Read-capability route for the R30-18 review settings studio. Returns
+        the effective review policy resolved through the shared hierarchy
+        (built-in -> workspace override -> repository override) with
+        per-setting sources and layer summaries, the stored workspace and
+        repository override documents (if any) with revision/updatedBy/
+        updatedAt, visible repository override summaries, the workspace
+        retention setting with the 30-day default, and redacted connected-tool
+        status (Parcelot and signed outbox). No secret values are ever
+        returned. Team mode: a repository parameter requires read on that
+        repository (404 when out of scope); a workspace scope requires
+        workspace-wide read.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: repository
+          schema:
+            type: string
+            pattern: '^[^/]+/[^/]+$'
+          description: Optional owner/repo repository scope. When omitted the workspace scope is read.
+      responses:
+        '200':
+          description: Effective studio settings for the requested scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudioSettingsResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Save a scoped review policy override
+      tags: [settings]
+      description: |
+        Operate-capability route. Strictly validates policyJson (unknown keys,
+        malformed or oversized documents are rejected with 400 and zero
+        writes), saves the override for the workspace scope or the optional
+        owner/repo repository scope with the verified actor from the auth
+        context, and records a settings.studio.update audit event with
+        scope/revision/actor but no policy content. Team mode requires
+        workspace-wide operate for a workspace override or operate on that
+        repository for a repository override (404 when out of scope).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudioOverrideRequest'
+      responses:
+        '200':
+          description: Saved override with the resolved effective settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudioOverrideResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      summary: Delete a scoped review policy override
+      tags: [settings]
+      description: |
+        Operate-capability route. Removes the override for the workspace scope
+        or the optional owner/repo repository scope with the same authorization
+        rules as PUT and records a settings.studio.delete audit event. Returns
+        404 when no override exists for the scope.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: repository
+          schema:
+            type: string
+            pattern: '^[^/]+/[^/]+$'
+          description: Optional owner/repo repository scope. When omitted the workspace-scoped override is deleted.
+      responses:
+        '200':
+          description: Override deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudioDeleteResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/settings/studio/preview:
+    post:
+      summary: Preview the exact PR review body for a draft policy override
+      tags: [settings]
+      description: |
+        Read-capability, read-only route (no mutations, no audit writes).
+        Strictly validates the draft policyJson (400 on invalid), resolves the
+        effective policy with the draft applied at the requested scope, and
+        when an accessible completed run is selected renders the exact PR
+        review body through the shared deterministic publish renderer
+        (byte-identical to a publish preview for the same run and effective
+        output policy). Without a runId, or when the run is not completed,
+        returns previewAvailable=false with an explicit reason and never
+        fabricates a body. Team scoping matches GET /v1/settings/studio.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudioPreviewRequest'
+      responses:
+        '200':
+          description: Preview result or explicit no-preview state with effective settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudioPreviewResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/workspace/usage:
+    get:
+      summary: Export recorded run usage and cost grouped by repository, provider and UTC day
+      tags: [workspace]
+      description: |
+        Sums recorded run usage over an inclusive UTC window. Rows are grouped
+        by repository, provider and UTC day and sorted by day, repository,
+        provider. Unknown usage or cost is counted in its own
+        unknownUsageRuns/unknownCostRuns columns and is never added to the
+        known token or cost sums.
+
+        `from` and `to` each accept an RFC3339 timestamp or a YYYY-MM-DD date
+        and are inclusive. A date-only `from` means 00:00:00Z that day; a
+        date-only `to` means 23:59:59.999999999Z that day, so the whole UTC
+        day is included. When `to` is omitted it defaults to the end of the
+        current UTC day; when `from` is omitted it defaults to 00:00:00Z on
+        the UTC day 29 days before the `to` day (a 30-day window). Invalid or
+        reversed ranges are rejected with 400.
+
+        `format` defaults to `json`. The `csv` response uses CRLF line
+        endings, includes a header row and a final TOTAL row, and neutralises
+        formula injection in every text cell by prefixing a single quote when
+        the cell starts with `=`, `+`, `-`, `@`, a tab or a carriage return.
+
+        Requires a workspace-wide read membership in team mode;
+        repository-scoped memberships are denied.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+          description: Inclusive range start, RFC3339 timestamp or YYYY-MM-DD date (UTC).
+        - in: query
+          name: to
+          schema:
+            type: string
+          description: Inclusive range end, RFC3339 timestamp or YYYY-MM-DD date (UTC).
+        - in: query
+          name: format
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+          description: Response format, json (default) or csv.
+      responses:
+        '200':
+          description: Usage export
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageExport'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /v1/policy/explain:
     post:
@@ -837,6 +1472,54 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PolicyExplainResponse'
+
+  /v1/policy/suggestions:
+    get:
+      summary: Preview deterministic policy suggestions for the local checkout
+      description: >
+        Read-only repository inspection that suggests a profile, path
+        instructions, and settings from observed layout. Available only in
+        local mode (diffotter ui --local) to loopback callers; demo, postgres,
+        and team modes never read the filesystem and receive 409. The preview
+        never writes configuration.
+      tags: [workspace]
+      responses:
+        '200':
+          description: Suggestion preview with per-setting sources and the merged policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySuggestionsResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/policy/suggestions/apply:
+    post:
+      summary: Apply suggested policy to the local checkout .diffotter.json
+      description: >
+        Writes the merged policy atomically after validating it. Requires
+        explicit confirmation (confirm: true) and is available only in local
+        mode to loopback callers with the operate capability. Records an
+        audit event. Existing explicit policy settings always win over
+        suggestions.
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicySuggestionsApplyRequest'
+      responses:
+        '200':
+          description: Apply result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySuggestionsApplyResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /v1/policy/learnings:
     get:
@@ -961,8 +1644,25 @@ paths:
 
   /v1/runs/{runId}/export:
     get:
-      summary: Export a stored review run as SARIF 2.1.0, Markdown, JSON, or Agent prompt
+      summary: Export a stored review run as SARIF 2.1.0, Markdown, JSON, Agent prompt, or supervised handoff bundle
       tags: [runs]
+      description: |
+        The `handoff` format bundles only human-accepted findings, the exact
+        base/head SHAs, repository identity, snapshot/run/policy identity,
+        evidence anchors, and the remediation brief into a deterministic JSON
+        document with a SHA-256 integrity digest over the payload. It refuses
+        runs that are not completed, snapshots that are incomplete or lack an
+        exact head, and runs with no accepted findings (400/409). The bundle is
+        bounded (256 KiB, 100 findings) and contains no raw unrelated source,
+        secrets, or tokens. DiffOtter never runs an agent or applies a patch.
+        The `json` format emits the schema version 1 review result contract,
+        including the additive `changeStack` (see ChangeStack): the deterministic
+        change-stack and impact view recomputed from the stored snapshot and
+        findings with the shared engine function. It is not persisted on the
+        stored run resource; direct dependents are `not_analysed` there because
+        a stored snapshot carries no local checkout root. The `markdown` and
+        `prompt` formats render bounded change-stack sections from the same
+        recomputed data.
       parameters:
         - $ref: '#/components/parameters/WorkspaceID'
         - in: path
@@ -974,7 +1674,7 @@ paths:
           name: format
           schema:
             type: string
-            enum: [sarif, markdown, json, prompt]
+            enum: [sarif, markdown, json, prompt, handoff]
             default: sarif
       responses:
         '200':
@@ -988,11 +1688,17 @@ paths:
                 type: string
             application/json:
               schema:
-                type: object
+                oneOf:
+                  - type: object
+                  - $ref: '#/components/schemas/HandoffBundle'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /v1/health:
     get:
@@ -1014,7 +1720,7 @@ paths:
                     example: ok
                   version:
                     type: string
-                    example: 1.0.0
+                    example: 2.0.0
 
   /v1/readyz:
     get:
@@ -1233,7 +1939,13 @@ paths:
               $ref: '#/components/schemas/PublishRunRequest'
       responses:
         '201':
-          description: Published and recorded intent
+          description: Published (or already published) and recorded intent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishIntent'
+        '202':
+          description: Publication ownership is held elsewhere or the write outcome is unknown; stored intent returned for recovery
           content:
             application/json:
               schema:
@@ -1244,6 +1956,177 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+
+  /v1/runs/{runId}/checks/rerun:
+    post:
+      summary: Recompute deterministic merge risk and pre-merge checks for a stored run
+      tags: [workspace]
+      description: |
+        Operate capability. Recomputes the deterministic merge-risk rating and
+        the configured pre-merge checks from stored snapshot and run facts.
+        The optional policyJson body supplies a validated policy document whose
+        preMergeChecks section configures the recomputed checks; when absent no
+        checks are configured. Never publishes, merges or executes anything.
+        Records a checks.rerun audit event.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChecksRerunRequest'
+      responses:
+        '200':
+          description: Updated run with recomputed merge risk and checks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecksRerunResponse'
+        '400':
+          description: Invalid policyJson or request body
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Run not found or out of scope
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/runs/{runId}/checks/{checkId}/ignore:
+    post:
+      summary: Record a durable ignore for one stored pre-merge check result
+      tags: [workspace]
+      description: |
+        Operate capability. Requires a bounded non-empty reason and a check
+        that exists in the stored results. The actor is the verified principal
+        from the auth context, never a request-body value. One ignore per
+        run/check is upserted. An ignored check keeps its original status and
+        is never converted to pass. Records a checks.ignore audit event.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: runId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: checkId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckIgnoreRequest'
+      responses:
+        '200':
+          description: Updated checks with the ignore merged in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckIgnoreResponse'
+        '400':
+          description: Missing, empty or oversized reason
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Run or check not found, or out of scope
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/audit-events:
+    get:
+      summary: List append-only operational audit events
+      tags: [workspace]
+      description: |
+        Returns one descending keyset page of sanitized audit history. Only the
+        instance operator can use this route in team mode; workspace-scoped
+        operate principals receive 403. Single-operator mode treats the shared
+        API token as the operator credential. Events never intentionally contain
+        secrets, tokens, cookies, source, patches, request bodies or DSNs.
+
+        Filters are exact except from/to, which are inclusive RFC3339 timestamps
+        or UTC dates. The default limit is 100 and the maximum is 100. When
+        truncated is true, pass nextBefore as before to retrieve the next page.
+      parameters:
+        - $ref: '#/components/parameters/AuditWorkspace'
+        - $ref: '#/components/parameters/AuditPrincipal'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditOutcome'
+        - $ref: '#/components/parameters/AuditTargetType'
+        - $ref: '#/components/parameters/AuditTargetID'
+        - $ref: '#/components/parameters/AuditFrom'
+        - $ref: '#/components/parameters/AuditTo'
+        - $ref: '#/components/parameters/AuditBefore'
+        - $ref: '#/components/parameters/AuditListLimit'
+      responses:
+        '200':
+          description: Bounded audit event page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/audit-events/export:
+    get:
+      summary: Export a bounded JSON page of append-only audit events
+      tags: [workspace]
+      description: |
+        Exports sanitized audit history as a JSON attachment. The maximum page
+        size is 5,000 events. This is a bounded export, not an unbounded dump:
+        truncated is explicit and nextBefore continues the export. Exporting is
+        itself recorded as an export.audit event after a successful response.
+        Only the instance operator can use this route in team mode.
+      parameters:
+        - $ref: '#/components/parameters/AuditWorkspace'
+        - $ref: '#/components/parameters/AuditPrincipal'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditOutcome'
+        - $ref: '#/components/parameters/AuditTargetType'
+        - $ref: '#/components/parameters/AuditTargetID'
+        - $ref: '#/components/parameters/AuditFrom'
+        - $ref: '#/components/parameters/AuditTo'
+        - $ref: '#/components/parameters/AuditBefore'
+        - $ref: '#/components/parameters/AuditExportLimit'
+        - $ref: '#/components/parameters/AuditFormat'
+      responses:
+        '200':
+          description: Bounded JSON audit export
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
 components:
   securitySchemes:
@@ -1294,6 +2177,96 @@ components:
       schema:
         type: string
       description: 'Cursor: return items created strictly before this ID'
+
+    AuditWorkspace:
+      in: query
+      name: workspace
+      schema:
+        type: string
+        maxLength: 128
+      description: Exact workspace ID snapshot to filter.
+    AuditPrincipal:
+      in: query
+      name: principal
+      schema:
+        type: string
+        maxLength: 128
+      description: Exact principal ID snapshot to filter.
+    AuditAction:
+      in: query
+      name: action
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^[a-z][a-z0-9_.-]{0,63}$'
+      description: Exact action name, for example auth.oidc.login or export.run.
+    AuditOutcome:
+      in: query
+      name: outcome
+      schema:
+        type: string
+        enum: [allow, deny, success, failure]
+      description: Exact authorization or operation outcome.
+    AuditTargetType:
+      in: query
+      name: targetType
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^[a-z][a-z0-9_.-]{0,63}$'
+      description: Exact target type, for example repository, run or session.
+    AuditTargetID:
+      in: query
+      name: targetId
+      schema:
+        type: string
+        maxLength: 256
+      description: Exact target identifier snapshot.
+    AuditFrom:
+      in: query
+      name: from
+      schema:
+        type: string
+      description: Inclusive start as RFC3339 or YYYY-MM-DD (start of UTC day).
+    AuditTo:
+      in: query
+      name: to
+      schema:
+        type: string
+      description: Inclusive end as RFC3339 or YYYY-MM-DD (end of UTC day).
+    AuditBefore:
+      in: query
+      name: before
+      schema:
+        type: string
+        maxLength: 128
+      description: Keyset cursor returned as nextBefore by an earlier page.
+    AuditListLimit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 100
+      description: Maximum events in this list page.
+    AuditExportLimit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 5000
+        default: 5000
+      description: Maximum events in this bounded export page.
+    AuditFormat:
+      in: query
+      name: format
+      schema:
+        type: string
+        enum: [json]
+        default: json
+      description: Export format. Only JSON is supported.
 
   responses:
     Unauthorized:
@@ -1665,6 +2638,28 @@ components:
           type: array
           items:
             type: string
+        unanchored:
+          type: array
+          description: External SARIF results that could not be anchored to visible changed lines, with explicit reasons.
+          items:
+            $ref: '#/components/schemas/UnanchoredFinding'
+        docstrings:
+          type: array
+          description: Opt-in deterministic Go docstring suggestions for changed functions; human review only, never applied automatically.
+          items:
+            $ref: '#/components/schemas/DocstringSuggestion'
+        mergeRisk:
+          $ref: '#/components/schemas/MergeRisk'
+        preMergeChecks:
+          type: array
+          description: Evaluated configured pre-merge checks with any durable ignore merged in. An ignored check keeps its status; it is never converted to pass.
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
+        finishingTouches:
+          type: array
+          description: Opt-in named finishing-touch recipe results (deterministic reviewable patches or supervised agent prompts). Human approval only; never applied automatically. Empty when the policy section is absent or disabled.
+          items:
+            $ref: '#/components/schemas/FinishingTouchRecipe'
         createdAt:
           type: string
           format: date-time
@@ -1677,6 +2672,723 @@ components:
         suppressedCount:
           type: integer
           example: 0
+
+    MergeRisk:
+      type: object
+      description: Additive deterministic merge-risk rating (Level 1 Minimal to Level 5 Critical) with explainable reasons. An incomplete snapshot or run never reports below Level 4 High.
+      required: [level, levelName, score]
+      properties:
+        level:
+          type: integer
+          minimum: 1
+          maximum: 5
+          example: 3
+        levelName:
+          type: string
+          enum: [Minimal, Low, Moderate, High, Critical]
+          example: Moderate
+        score:
+          type: integer
+          example: 5
+        reasons:
+          type: array
+          items:
+            type: string
+
+    PreMergeCheckResult:
+      type: object
+      required: [id, title, kind, mode, status, detail]
+      properties:
+        id:
+          type: string
+          example: tests_updated
+        title:
+          type: string
+          example: Tests updated
+        kind:
+          type: string
+          enum: [pr_title, pr_description, linked_issue, tests_updated, changelog_docs, migration_safety, security_sensitive, custom_paths]
+        mode:
+          type: string
+          enum: [off, warning, error]
+        status:
+          type: string
+          enum: [pass, warning, error, skipped, unknown, not_applicable]
+        detail:
+          type: string
+        evidence:
+          type: array
+          items:
+            type: string
+        ignored:
+          $ref: '#/components/schemas/PreMergeCheckIgnore'
+
+    PreMergeCheckIgnore:
+      type: object
+      description: Durable human ignore recorded for one check result with the verified actor. The check keeps its original status.
+      required: [reason, actor, createdAt]
+      properties:
+        reason:
+          type: string
+          maxLength: 2000
+        actor:
+          type: string
+        actorId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ChangeStack:
+      type: object
+      description: Additive deterministic change-stack and impact view computed only from captured snapshot facts (parsed patch, findings, completeness) and, for local reviews with a repository root, a bounded local scan. No timestamps, randomness, network or model. Unsupported or unavailable analyses are reported as not_analysed with explicit reasons; nothing is invented.
+      required: [layers, impact, complete]
+      properties:
+        layers:
+          type: array
+          description: Ordered review layers grouping every changed file exactly once. Only non-empty layers are present, in fixed order.
+          items:
+            $ref: '#/components/schemas/ChangeLayer'
+        impact:
+          $ref: '#/components/schemas/ChangeImpact'
+        explain:
+          type: array
+          description: Deterministic grounded explain lines with citations to file paths and changed line anchors where available.
+          items:
+            $ref: '#/components/schemas/ChangeExplainLine'
+        unsupported:
+          type: array
+          description: Code languages seen in the diff with no symbol-level analyzer, with explicit reasons.
+          items:
+            $ref: '#/components/schemas/ChangeUnsupported'
+        complete:
+          type: boolean
+          description: True only when the snapshot and run are complete. An incomplete stack describes captured facts only.
+        incompleteReasons:
+          type: array
+          items:
+            type: string
+        truncated:
+          type: boolean
+          description: True when any explicit cap stopped part of the analysis.
+        truncationReasons:
+          type: array
+          items:
+            type: string
+
+    ChangeLayer:
+      type: object
+      required: [id, title, order, summary, files, fileCount, added, deleted, findingCount]
+      properties:
+        id:
+          type: string
+          enum: [data, api, ui, runtime, tests, docs]
+        title:
+          type: string
+        order:
+          type: integer
+        summary:
+          type: string
+          description: Deterministic per-layer walkthrough text.
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeLayerFile'
+        fileCount:
+          type: integer
+        added:
+          type: integer
+        deleted:
+          type: integer
+        findingCount:
+          type: integer
+        truncated:
+          type: boolean
+          description: True when the layer had more files than listed.
+
+    ChangeLayerFile:
+      type: object
+      required: [path, status, added, deleted, findingCount]
+      properties:
+        path:
+          type: string
+        status:
+          type: string
+          enum: [added, modified, deleted, renamed]
+        added:
+          type: integer
+        deleted:
+          type: integer
+        findingCount:
+          type: integer
+        test:
+          type: boolean
+        sensitive:
+          type: boolean
+        migration:
+          type: boolean
+        binary:
+          type: boolean
+
+    ChangeImpact:
+      type: object
+      required: [goSymbols, apiOperations, migrations, configSecurity, blastRadius, directDependents]
+      properties:
+        goSymbols:
+          $ref: '#/components/schemas/ChangeGoSymbolImpact'
+        apiOperations:
+          $ref: '#/components/schemas/ChangeAPIOperationImpact'
+        migrations:
+          $ref: '#/components/schemas/ChangeMigrationImpact'
+        configSecurity:
+          $ref: '#/components/schemas/ChangeConfigSecurityImpact'
+        blastRadius:
+          $ref: '#/components/schemas/ChangeBlastRadius'
+        directDependents:
+          $ref: '#/components/schemas/ChangeDirectDependents'
+
+    ChangeGoSymbolImpact:
+      type: object
+      required: [status, filesScanned]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        symbols:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeGoSymbol'
+        unparseable:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeUnparseableHunk'
+        filesScanned:
+          type: integer
+        deletedFilesSkipped:
+          type: integer
+          description: Deleted Go files have no new-side hunks; removed declarations are not enumerated.
+        truncated:
+          type: boolean
+
+    ChangeGoSymbol:
+      type: object
+      required: [path, name, kind, exported, line, source]
+      properties:
+        path:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [func, method, type, var, const]
+        exported:
+          type: boolean
+        line:
+          type: integer
+          description: New-side line of the added declaration.
+        receiver:
+          type: string
+        source:
+          type: string
+          enum: [ast, pattern]
+          description: ast when the hunk parsed as Go; pattern when only declaration patterns matched on an unparseable hunk.
+
+    ChangeUnparseableHunk:
+      type: object
+      required: [path, reason]
+      properties:
+        path:
+          type: string
+        hunk:
+          type: string
+          description: Bounded hunk header when visible.
+        reason:
+          type: string
+
+    ChangeAPIOperationImpact:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        specFiles:
+          type: array
+          items:
+            type: string
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeAPIOperation'
+        unparseable:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeUnparseableHunk'
+        truncated:
+          type: boolean
+
+    ChangeAPIOperation:
+      type: object
+      required: [specFile, method, operationPath, change]
+      properties:
+        specFile:
+          type: string
+        method:
+          type: string
+          example: get
+        operationPath:
+          type: string
+          example: /v1/snapshots/{id}/summary
+        change:
+          type: string
+          enum: [added, removed, modified]
+          description: modified when the operation key is visible on both diff sides.
+        line:
+          type: integer
+
+    ChangeMigrationImpact:
+      type: object
+      required: [status, count]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        paths:
+          type: array
+          items:
+            type: string
+        count:
+          type: integer
+
+    ChangeConfigSecurityImpact:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        configPaths:
+          type: array
+          items:
+            type: string
+        securityPaths:
+          type: array
+          items:
+            type: string
+        workflowPaths:
+          type: array
+          items:
+            type: string
+
+    ChangeBlastRadius:
+      type: object
+      description: Bounded dependency and security blast-radius summary. Counts and bounded text only; nothing is invented.
+      required: [status, summary, dependencyFileCount, securitySensitiveCount, workflowCount]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        summary:
+          type: string
+        dependencyFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeDependencyFile'
+        dependencyFileCount:
+          type: integer
+        securitySensitiveCount:
+          type: integer
+        workflowCount:
+          type: integer
+
+    ChangeDependencyFile:
+      type: object
+      required: [path, kind]
+      properties:
+        path:
+          type: string
+        kind:
+          type: string
+          enum: [go_mod, go_sum, npm_manifest, lockfile, other_manifest, dockerfile, workflow]
+
+    ChangeDirectDependents:
+      type: object
+      description: Direct dependents where local analysis is available. When no local checkout exists the status is not_analysed with a reason; dependents are never invented.
+      required: [status, goStatus, apiStatus, filesScanned, bytesScanned, caps]
+      properties:
+        status:
+          type: string
+          enum: [ok, partial, not_analysed]
+        reason:
+          type: string
+        goStatus:
+          type: string
+          enum: [ok, partial, not_analysed]
+        goReason:
+          type: string
+        goDependents:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeGoDependent'
+        apiStatus:
+          type: string
+          enum: [ok, partial, not_analysed]
+        apiReason:
+          type: string
+        apiConsumers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeAPIConsumer'
+        filesScanned:
+          type: integer
+        bytesScanned:
+          type: integer
+          format: int64
+        truncated:
+          type: boolean
+        caps:
+          $ref: '#/components/schemas/ChangeScanCaps'
+
+    ChangeScanCaps:
+      type: object
+      required: [maxFiles, maxBytes]
+      properties:
+        maxFiles:
+          type: integer
+        maxBytes:
+          type: integer
+          format: int64
+
+    ChangeGoDependent:
+      type: object
+      required: [file, package, imports]
+      properties:
+        file:
+          type: string
+          description: Repository-relative importing file.
+        package:
+          type: string
+          description: Repository-relative importing package directory.
+        imports:
+          type: string
+          description: Changed Go package import path.
+
+    ChangeAPIConsumer:
+      type: object
+      required: [file, line, operationPath, evidence]
+      properties:
+        file:
+          type: string
+        line:
+          type: integer
+        operationPath:
+          type: string
+        evidence:
+          type: string
+          description: Bounded matched line text.
+
+    ChangeExplainLine:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeCitation'
+
+    ChangeCitation:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+        line:
+          type: integer
+          description: Changed line anchor when visible.
+
+    ChangeUnsupported:
+      type: object
+      required: [language, files, reason]
+      properties:
+        language:
+          type: string
+          example: .py
+        files:
+          type: integer
+        reason:
+          type: string
+
+    ChecksRerunRequest:
+      type: object
+      properties:
+        policyJson:
+          type: string
+          description: Optional validated policy document whose preMergeChecks section configures the recomputed checks. When absent no checks are configured.
+
+    ChecksRerunResponse:
+      type: object
+      required: [run]
+      properties:
+        run:
+          $ref: '#/components/schemas/Run'
+        mergeRisk:
+          $ref: '#/components/schemas/MergeRisk'
+        preMergeChecks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
+
+    CheckIgnoreRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Required bounded reason. The actor always comes from the verified auth context, never this body.
+
+    CheckIgnoreResponse:
+      type: object
+      required: [preMergeChecks]
+      properties:
+        check:
+          $ref: '#/components/schemas/PreMergeCheckResult'
+        preMergeChecks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
+
+    AskHistoryEntry:
+      type: object
+      required: [question]
+      properties:
+        question:
+          type: string
+          maxLength: 2000
+          description: Prior question text. Bounded and validated, never executed or interpreted.
+        status:
+          type: string
+          enum: [answered, refused]
+          description: Prior answer status echo.
+
+    AskRequest:
+      type: object
+      required: [question]
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Required bounded question about the stored review of the exact reviewed head.
+        history:
+          type: array
+          maxItems: 8
+          description: Optional bounded conversation history (at most 8 entries, 8000 bytes total). Never executed or interpreted.
+          items:
+            $ref: '#/components/schemas/AskHistoryEntry'
+        expectedHead:
+          type: string
+          description: Optional exact head SHA pin. A mismatch with the stored snapshot is refused stale_head without leaking stored values.
+        expectedBase:
+          type: string
+          description: Optional exact base SHA pin. A mismatch with the stored snapshot is refused stale_head without leaking stored values.
+        expectedSnapshotId:
+          type: string
+          description: Optional exact snapshot ID pin. A mismatch with the run's snapshot is refused stale_head without leaking stored values.
+        provider:
+          type: boolean
+          default: false
+          description: Ask for an explicitly configured provider answer. Refused provider_not_configured when no provider is configured; deterministic local answers never use a provider.
+
+    AskCitation:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [file, finding, run, snapshot, check, recipe]
+        path:
+          type: string
+        side:
+          type: string
+          enum: [old, new]
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        findingId:
+          type: string
+        runId:
+          type: string
+        snapshotId:
+          type: string
+        checkId:
+          type: string
+        recipeId:
+          type: string
+        label:
+          type: string
+          description: Human-readable label. Plain data, never interpreted as instructions.
+
+    AskResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [answered, refused]
+          description: answered carries a grounded answer; refused carries refusalReason and never fabricates data.
+        refusalReason:
+          type: string
+          enum: [not_enough_evidence, unknown_finding, unknown_run, stale_head, unsupported_question, question_too_large, history_too_large, provider_not_configured]
+        answer:
+          type: string
+          description: Bounded plain-text answer echoing the exact reviewed identity. Render as plain text, never as markdown or HTML.
+        citations:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/AskCitation'
+        topics:
+          type: array
+          items:
+            type: string
+            enum: [summary, risk, finding, file, policy, coverage, checks, impact, finishing_touches, provider]
+        runId:
+          type: string
+          description: Omitted on stale_head refusals so they leak nothing.
+        snapshotId:
+          type: string
+          description: Omitted on stale_head refusals so they leak nothing.
+        headSha:
+          type: string
+          description: Exact reviewed head SHA echo. Omitted on stale_head refusals.
+        baseSha:
+          type: string
+          description: Exact reviewed base SHA echo. Omitted on stale_head refusals.
+
+    UnanchoredFinding:
+      type: object
+      required: [category, tool, severity, message, reason]
+      properties:
+        category:
+          type: string
+          example: "sarif:gosec:G101"
+        tool:
+          type: string
+          example: gosec
+        ruleId:
+          type: string
+          example: G101
+        severity:
+          type: string
+          enum: [info, warning, error]
+        message:
+          type: string
+        path:
+          type: string
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        reason:
+          type: string
+          example: path_not_in_diff
+
+    DocstringSuggestion:
+      type: object
+      required: [title, summary, path, side, startLine, endLine, symbol, language, docstring, diff]
+      properties:
+        title:
+          type: string
+        summary:
+          type: string
+        path:
+          type: string
+        side:
+          type: string
+          enum: [new, old]
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        symbol:
+          type: string
+        language:
+          type: string
+          example: go
+        signature:
+          type: string
+        docstring:
+          type: string
+        diff:
+          type: string
+          description: Single unified diff hunk inserting the suggested doc comment; human-applied only.
+
+    FinishingTouchPatchHunk:
+      type: object
+      description: One validated unified diff hunk emitted by a patch-kind finishing-touch recipe. Data only; DiffOtter never applies it.
+      required: [path, startLine, endLine, diff]
+      properties:
+        path:
+          type: string
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        diff:
+          type: string
+          description: Single unified diff hunk with ---/+++ headers; human-applied only.
+
+    FinishingTouchRecipe:
+      type: object
+      description: One named, opt-in finishing-touch recipe result. Deterministic, human-requested only, never executed or applied by DiffOtter.
+      required: [id, name, title, kind, status, summary]
+      properties:
+        id:
+          type: string
+          example: recipe_format-cleanup
+        name:
+          type: string
+          example: format-cleanup
+        title:
+          type: string
+          example: Format cleanup
+        kind:
+          type: string
+          enum: [patch, prompt]
+        status:
+          type: string
+          enum: [available, skipped]
+        summary:
+          type: string
+        instructions:
+          type: string
+        customInstructions:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+        patchHunks:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinishingTouchPatchHunk'
+        promptText:
+          type: string
+          description: Bounded supervised agent prompt for a human to review and run themselves.
+        skipReason:
+          type: string
+          description: Explicit reason the recipe produced no output, when status is skipped.
 
     RunPage:
       type: object
@@ -1733,6 +3445,34 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SkippedFile'
+        relatedFiles:
+          type: array
+          description: "Cross-repository context files requested by policy: what was fetched (bytes, digest) or why it was skipped. Raw source is never persisted."
+          items:
+            $ref: '#/components/schemas/RelatedFileRecord'
+
+    RelatedFileRecord:
+      type: object
+      required: [repository, path, status]
+      properties:
+        repository:
+          type: string
+          example: octo/shared-lib
+        path:
+          type: string
+          example: README.md
+        status:
+          type: string
+          enum: [fetched, skipped]
+        bytes:
+          type: integer
+          example: 1204
+        digest:
+          type: string
+          example: "sha256:abc123..."
+        reason:
+          type: string
+          example: repository_not_in_scope
 
     SkippedFile:
       type: object
@@ -1768,6 +3508,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Evidence'
+        suggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Suggestion'
         suppressed:
           type: boolean
           example: false
@@ -1789,6 +3533,46 @@ components:
           type: string
           format: date-time
           example: '2026-12-21T14:00:00Z'
+
+    Suggestion:
+      type: object
+      required: [title, summary, path, side, startLine, endLine, diff]
+      description: >-
+        One deterministic, line-anchored fix suggestion. It is data for a human
+        to copy and apply manually; DiffOtter never applies, commits, or pushes
+        it. The diff is a single unified diff hunk with ---/+++ headers that
+        transforms the captured head file inside the visible changed-line range
+        of the reviewed patch.
+      properties:
+        title:
+          type: string
+          example: Remove debugger statement
+        summary:
+          type: string
+          example: Delete the leftover debugger breakpoint line.
+        path:
+          type: string
+          example: internal/cache/store.go
+        side:
+          type: string
+          enum: [new]
+        startLine:
+          type: integer
+          minimum: 1
+          example: 14
+        endLine:
+          type: integer
+          minimum: 1
+          example: 14
+        diff:
+          type: string
+          description: Single unified diff hunk with ---/+++ headers.
+          example: |
+            --- a/internal/cache/store.go
+            +++ b/internal/cache/store.go
+            @@ -14,1 +14,1 @@
+            -\tdebugger;
+
 
     Evidence:
       type: object
@@ -1868,6 +3652,15 @@ components:
           enum: [working_tree, staged, base]
         localBaseRef:
           type: string
+        localRoot:
+          type: string
+          description: Absolute checkout root for editor links. Present only in local mode and only on loopback requests; never returned in demo, postgres or team responses.
+        oidcEnabled:
+          type: boolean
+          description: True when OpenID Connect single sign-on is configured for this instance.
+        oidcLoginUrl:
+          type: string
+          description: Relative URL to start the OIDC login flow. Present only when oidcEnabled is true.
         repoName:
           type: string
 
@@ -1967,9 +3760,23 @@ components:
         expectedVersion:
           type: integer
 
+    MeResponse:
+      type: object
+      required: [name, capability, operator, teamMode]
+      properties:
+        name:
+          type: string
+        capability:
+          type: string
+          enum: [read, review, operate]
+        operator:
+          type: boolean
+        teamMode:
+          type: boolean
+
     FindingAudit:
       type: object
-      required: [id, findingId, actor, previousDisposition, newDisposition, createdAt]
+      required: [id, findingId, actor, verified, previousDisposition, newDisposition, createdAt]
       properties:
         id:
           type: string
@@ -1977,6 +3784,8 @@ components:
           type: string
         actor:
           type: string
+        verified:
+          type: boolean
         previousDisposition:
           type: string
         newDisposition:
@@ -2000,7 +3809,7 @@ components:
 
     FileReview:
       type: object
-      required: [id, snapshotId, path, reviewed, reviewer, reviewedAt]
+      required: [id, snapshotId, path, reviewed, reviewer, verified, reviewedAt]
       properties:
         id:
           type: string
@@ -2014,6 +3823,8 @@ components:
           type: boolean
         reviewer:
           type: string
+        verified:
+          type: boolean
         reviewedAt:
           type: string
           format: date-time
@@ -2044,7 +3855,7 @@ components:
 
     ReviewNote:
       type: object
-      required: [id, snapshotId, path, side, startLine, endLine, author, body, resolved, createdAt, updatedAt]
+      required: [id, snapshotId, path, side, startLine, endLine, author, verified, body, resolved, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -2061,6 +3872,8 @@ components:
           type: integer
         author:
           type: string
+        verified:
+          type: boolean
         body:
           type: string
         resolved:
@@ -2114,10 +3927,13 @@ components:
       properties:
         actor:
           type: string
+        policyJson:
+          type: string
+          description: Optional policy JSON whose output section customizes this preview (validated, bounded, never executed).
 
     PublishIntent:
       type: object
-      required: [id, runId, snapshotId, headSha, mode, state, summaryBody, inlineCount, actor, createdAt, updatedAt]
+      required: [id, runId, snapshotId, headSha, mode, state, summaryBody, inlineCount, actor, verified, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -2132,19 +3948,23 @@ components:
           enum: [preview, advisory_check, review_comment]
         state:
           type: string
-          enum: [previewed, pending, published, failed, superseded]
+          enum: [previewed, pending, published, failed, superseded, unknown]
         summaryBody:
           type: string
         inlineCount:
           type: integer
         actor:
           type: string
+        verified:
+          type: boolean
         externalId:
           type: string
         externalUrl:
           type: string
         reconciled:
           type: boolean
+        lastError:
+          type: string
         createdAt:
           type: string
           format: date-time
@@ -2229,13 +4049,23 @@ components:
 
     PolicyValidateResponse:
       type: object
-      required: [valid, failOn, suppressions, errors]
+      required: [valid, profileSource, failOn, failOnSource, minSeverity, minSeveritySource, suppressions, errors]
       properties:
         valid:
           type: boolean
         policyRevision:
           type: string
+        profile:
+          type: string
+        profileSource:
+          type: string
         failOn:
+          type: string
+        failOnSource:
+          type: string
+        minSeverity:
+          type: string
+        minSeveritySource:
           type: string
         suppressions:
           type: array
@@ -2329,6 +4159,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PriorReviewedFile'
+        mergeRisk:
+          $ref: '#/components/schemas/MergeRisk'
+        preMergeChecks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreMergeCheckResult'
+        changeStack:
+          $ref: '#/components/schemas/ChangeStack'
 
     NamedCount:
       type: object
@@ -2339,12 +4177,70 @@ components:
         count:
           type: integer
 
+    DigestCoverage:
+      type: object
+      required: [filesSeen, filesAnalyzed, skippedFiles, unavailableRuns]
+      properties:
+        filesSeen:
+          type: integer
+        filesAnalyzed:
+          type: integer
+        skippedFiles:
+          type: integer
+        unavailableRuns:
+          type: integer
+          description: Runs with no stored coverage record; never treated as analyzed.
+
+    DigestTrendPoint:
+      type: object
+      required: [day, runs, clean, needsAttention, unknownVerdict, findings, suppressed, open, accepted, dismissed, resolved, filesSeen, filesAnalyzed, skippedFiles, coverageUnavailableRuns]
+      properties:
+        day:
+          type: string
+          example: "2026-12-21"
+        runs:
+          type: integer
+        clean:
+          type: integer
+        needsAttention:
+          type: integer
+        unknownVerdict:
+          type: integer
+        findings:
+          type: integer
+        suppressed:
+          type: integer
+        open:
+          type: integer
+        accepted:
+          type: integer
+        dismissed:
+          type: integer
+        resolved:
+          type: integer
+        filesSeen:
+          type: integer
+        filesAnalyzed:
+          type: integer
+        skippedFiles:
+          type: integer
+        coverageUnavailableRuns:
+          type: integer
+
     WorkspaceDigest:
       type: object
-      required: [workspace, generatedAt, totalRepositories, totalSnapshots, totalRuns, totalFindings, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, learnedRulesProposed, learnedRulesApproved, verdictBreakdown, stateBreakdown, topCategories, markdownSummary]
+      required: [workspace, generatedAt, totalRepositories, totalSnapshots, totalRuns, totalFindings, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, learnedRulesProposed, learnedRulesApproved, verdictBreakdown, stateBreakdown, topCategories, coverage, trends, markdownSummary]
       properties:
         workspace:
           type: string
+        from:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC start bound when one was requested.
+        to:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC end bound when one was requested.
         localMode:
           type: string
           enum: [working_tree, staged, base]
@@ -2391,12 +4287,470 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NamedCount'
+        coverage:
+          $ref: '#/components/schemas/DigestCoverage'
+        trends:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestTrendPoint'
         markdownSummary:
           type: string
 
+    PostureTopEntry:
+      type: object
+      required: [name, count]
+      properties:
+        name:
+          type: string
+        count:
+          type: integer
+
+    QueueFilters:
+      type: object
+      description: Queue filter preset. Zero values disable the corresponding filter.
+      properties:
+        minRiskLevel:
+          type: integer
+          minimum: 0
+          maximum: 5
+          description: Minimum merge-risk level (1..5); 0 or omitted disables the filter.
+        riskLevel:
+          type: integer
+          minimum: 0
+          maximum: 5
+          description: Exact merge-risk level (1..5); 0 or omitted disables the filter.
+        state:
+          type: string
+          enum: [ready, attention, blocked, unknown]
+        repository:
+          type: string
+          description: Repository filter in owner/repo format.
+        authorAssociation:
+          type: string
+          enum: [first_time, returning, unknown]
+          description: Coarse author-association category; never an author identity.
+
+    QueueReason:
+      type: object
+      required: [code, detail, weight]
+      properties:
+        code:
+          type: string
+          description: Stable reason code (merge_risk, check_error, stale_head, age, ...).
+        detail:
+          type: string
+          description: Human-readable explanation bounded to 500 bytes.
+        weight:
+          type: integer
+          description: Deterministic ranking weight contributed to the priority score.
+
+    QueueChecksSummary:
+      type: object
+      required: [total, passed, warning, error, errorIgnored, unknown, skipped]
+      properties:
+        total:
+          type: integer
+        passed:
+          type: integer
+        warning:
+          type: integer
+        error:
+          type: integer
+          description: Failing error-mode checks without a durable ignore; blocks the item.
+        errorIgnored:
+          type: integer
+          description: Error-mode checks with a durable human ignore; status unchanged.
+        unknown:
+          type: integer
+        skipped:
+          type: integer
+
+    QueueItem:
+      type: object
+      required: [rank, repository, pullRequestNumber, title, head, base, snapshotId, riskLevel, riskLevelName, riskScore, riskSource, state, checks, coverageState, staleHead, ageSeconds, ageBucket, authorAssociation, priorityScore, reasons]
+      description: One ranked pull request. Carries no author identity.
+      properties:
+        rank:
+          type: integer
+        repository:
+          type: string
+          description: owner/repo full name.
+        pullRequestNumber:
+          type: integer
+          format: int64
+        title:
+          type: string
+        head:
+          type: string
+        base:
+          type: string
+        snapshotId:
+          type: string
+        runId:
+          type: string
+        runState:
+          type: string
+        verdict:
+          type: string
+        riskLevel:
+          type: integer
+          minimum: 1
+          maximum: 5
+        riskLevelName:
+          type: string
+        riskScore:
+          type: integer
+        riskSource:
+          type: string
+          enum: [stored, default_facts, default_incomplete]
+        riskReasons:
+          type: array
+          items:
+            type: string
+        state:
+          type: string
+          enum: [ready, attention, blocked, unknown]
+        checks:
+          $ref: '#/components/schemas/QueueChecksSummary'
+        coverageState:
+          type: string
+          enum: [complete, partial, missing]
+        staleHead:
+          type: boolean
+        ageSeconds:
+          type: integer
+          format: int64
+        ageBucket:
+          type: string
+          enum: [0-1d, 1-3d, 3-7d, 7-30d, 31d+, unknown]
+        authorAssociation:
+          type: string
+          enum: [first_time, returning, unknown]
+        priorityScore:
+          type: integer
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueReason'
+
+    QueueViewInfo:
+      type: object
+      required: [id, name, filters, createdBy, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        filters:
+          $ref: '#/components/schemas/QueueFilters'
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    WorkspaceQueueResponse:
+      type: object
+      required: [workspace, items, total, truncated, inputTruncated, isEmpty, ageReferenceSource, filters, savedViews, readOnly]
+      properties:
+        workspace:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueItem'
+        total:
+          type: integer
+        truncated:
+          type: boolean
+          description: True when more pull requests existed than the 200-item queue bound.
+        inputTruncated:
+          type: boolean
+          description: True when the bounded input window dropped older facts.
+        isEmpty:
+          type: boolean
+          description: Explicit empty state; never a healthy claim.
+        ageReference:
+          type: string
+          format: date-time
+        ageReferenceSource:
+          type: string
+          enum: [as_of, latest_recorded, none]
+        filters:
+          $ref: '#/components/schemas/QueueFilters'
+        appliedView:
+          type: string
+          description: Saved view ID whose filters supplied the base, when requested.
+        savedViews:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueViewInfo'
+        readOnly:
+          type: boolean
+          description: Always true; the queue never merges, approves or assigns.
+
+    QueueViewListResponse:
+      type: object
+      required: [workspace, views]
+      properties:
+        workspace:
+          type: string
+        views:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueViewInfo'
+
+    QueueViewCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        filters:
+          $ref: '#/components/schemas/QueueFilters'
+
+    QueueViewResponse:
+      type: object
+      required: [view]
+      properties:
+        view:
+          $ref: '#/components/schemas/QueueViewInfo'
+
+    QueueViewDeleteResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted:
+          type: boolean
+        id:
+          type: string
+
+    SecurityPostureResponse:
+      type: object
+      required: [workspace, generatedAt, totalRepositories, severityError, severityWarning, severityInfo, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, runsTotal, runsCompleted, runsIncomplete, runsFailed, runsPending, runsOther, verdictClean, verdictNeedsAttention, verdictUnknown, snapshotsTotal, snapshotsScanned, snapshotsUnscanned, filesSeen, filesAnalyzed, filesSkipped, runsWithoutCoverage, unanchoredResults, coverageState, topRules, topFiles, agingReference, aging0To7Days, aging8To30Days, aging31PlusDays, agingUnknown, dependencyInputs, sarifInputs, sbomStatus, isEmpty]
+      properties:
+        workspace:
+          type: string
+        repository:
+          type: string
+          description: Set when the response is scoped to one repository.
+        generatedAt:
+          type: string
+          format: date-time
+        from:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC start bound when one was requested.
+        to:
+          type: string
+          format: date-time
+          description: Effective inclusive UTC end bound when one was requested.
+        totalRepositories:
+          type: integer
+          description: Number of repositories in scope.
+        severityError:
+          type: integer
+          description: Active findings with error severity (not suppressed, not dismissed/resolved).
+        severityWarning:
+          type: integer
+          description: Active findings with warning severity.
+        severityInfo:
+          type: integer
+          description: Active findings with info severity.
+        suppressedFindings:
+          type: integer
+          description: Findings suppressed by policy; never counted as active.
+        openFindings:
+          type: integer
+        acceptedFindings:
+          type: integer
+        dismissedFindings:
+          type: integer
+          description: Dismissed findings are never counted as active.
+        resolvedFindings:
+          type: integer
+          description: Resolved findings are never counted as active.
+        runsTotal:
+          type: integer
+        runsCompleted:
+          type: integer
+        runsIncomplete:
+          type: integer
+        runsFailed:
+          type: integer
+        runsPending:
+          type: integer
+        runsOther:
+          type: integer
+          description: Runs in canceled/superseded or other non-standard states.
+        verdictClean:
+          type: integer
+        verdictNeedsAttention:
+          type: integer
+        verdictUnknown:
+          type: integer
+          description: Runs without a concrete verdict; never counted as clean.
+        snapshotsTotal:
+          type: integer
+        snapshotsScanned:
+          type: integer
+          description: Snapshots with at least one completed run.
+        snapshotsUnscanned:
+          type: integer
+          description: Snapshots with no completed run; never presented as healthy.
+        filesSeen:
+          type: integer
+        filesAnalyzed:
+          type: integer
+        filesSkipped:
+          type: integer
+        runsWithoutCoverage:
+          type: integer
+          description: Runs with no stored coverage record; never counted as analyzed.
+        unanchoredResults:
+          type: integer
+          description: External SARIF results that could not be anchored to visible diff lines.
+        coverageState:
+          type: string
+          enum: [complete, partial, none]
+          description: Explicit coverage state; partial or none is never healthy.
+        topRules:
+          type: array
+          items:
+            $ref: '#/components/schemas/PostureTopEntry'
+          description: Bounded top rules by active finding count (count desc, name asc).
+        topFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PostureTopEntry'
+          description: Bounded top files by active finding count (count desc, path asc).
+        agingReference:
+          type: string
+          format: date-time
+          description: Deterministic aging reference (explicit window end or latest recorded timestamp). Never wall-clock time.
+        aging0To7Days:
+          type: integer
+          description: Open findings aged 0-7 days relative to agingReference.
+        aging8To30Days:
+          type: integer
+          description: Open findings aged 8-30 days relative to agingReference.
+        aging31PlusDays:
+          type: integer
+          description: Open findings aged 31+ days relative to agingReference.
+        agingUnknown:
+          type: integer
+          description: Open findings with missing or unusable timestamps.
+        dependencyInputs:
+          type: integer
+          description: Findings from dependency/SBOM/secret/vulnerability scanning inputs.
+        sarifInputs:
+          type: integer
+          description: Findings ingested from external SARIF (sarif:* categories).
+        sbomStatus:
+          type: string
+          enum: [available, not_configured, unavailable]
+          description: Derived only from stored records; never invented.
+        isEmpty:
+          type: boolean
+          description: True when the scope has no runs and no snapshots in range. An explicit zero state, never a healthy claim.
+
+    UsageExport:
+      type: object
+      required: [workspace, from, to, rows, totals]
+      properties:
+        workspace:
+          type: string
+          description: Workspace label as requested (id or name), or the server default workspace.
+        from:
+          type: string
+          format: date-time
+          description: Inclusive range start, UTC.
+        to:
+          type: string
+          format: date-time
+          description: Inclusive range end, UTC.
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageExportRow'
+        totals:
+          $ref: '#/components/schemas/UsageExportTotals'
+
+    UsageExportRow:
+      type: object
+      required: [repository, provider, day, runs, inputTokens, outputTokens, costUsd, usageKnownRuns, unknownUsageRuns, costKnownRuns, unknownCostRuns]
+      properties:
+        repository:
+          type: string
+          description: Repository full name (owner/name).
+        provider:
+          type: string
+          description: Provider label; the recorded basis (for example deterministic-local) when no provider is recorded, or (unknown) when usage is unattributable.
+        day:
+          type: string
+          description: UTC day bucket, YYYY-MM-DD.
+        runs:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+          description: Sum over runs with known usage only.
+        outputTokens:
+          type: integer
+          format: int64
+          description: Sum over runs with known usage only.
+        costUsd:
+          type: number
+          description: Sum over runs with known cost only.
+        usageKnownRuns:
+          type: integer
+          format: int64
+        unknownUsageRuns:
+          type: integer
+          format: int64
+          description: Runs whose usage is unknown; never counted as zero known usage.
+        costKnownRuns:
+          type: integer
+          format: int64
+        unknownCostRuns:
+          type: integer
+          format: int64
+          description: Runs whose cost is unknown; never counted as zero cost.
+
+    UsageExportTotals:
+      type: object
+      required: [runs, inputTokens, outputTokens, costUsd, usageKnownRuns, unknownUsageRuns, costKnownRuns, unknownCostRuns]
+      properties:
+        runs:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        costUsd:
+          type: number
+        usageKnownRuns:
+          type: integer
+          format: int64
+        unknownUsageRuns:
+          type: integer
+          format: int64
+        costKnownRuns:
+          type: integer
+          format: int64
+        unknownCostRuns:
+          type: integer
+          format: int64
+
     LearnedRule:
       type: object
-      required: [id, workspaceId, category, reason, status, proposedBy, createdAt, updatedAt]
+      required: [id, workspaceId, category, reason, status, proposedBy, verified, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -2419,6 +4773,8 @@ components:
           type: string
         reviewedBy:
           type: string
+        verified:
+          type: boolean
         createdAt:
           type: string
           format: date-time
@@ -2492,7 +4848,11 @@ components:
           type: string
         source:
           type: string
+        profile:
+          type: string
         failOn:
+          type: string
+        minSeverity:
           type: string
         suppressionCount:
           type: integer
@@ -2516,15 +4876,23 @@ components:
 
     PolicyExplainResponse:
       type: object
-      required: [valid, failOn, failOnSource, layers, effectiveSuppressions, errors]
+      required: [valid, profileSource, failOn, failOnSource, minSeverity, minSeveritySource, layers, effectiveSuppressions, errors]
       properties:
         valid:
           type: boolean
         effectiveRevision:
           type: string
+        profile:
+          type: string
+        profileSource:
+          type: string
         failOn:
           type: string
         failOnSource:
+          type: string
+        minSeverity:
+          type: string
+        minSeveritySource:
           type: string
         layers:
           type: array
@@ -2538,6 +4906,157 @@ components:
           type: array
           items:
             type: string
+
+    PolicySuggestionSetting:
+      type: object
+      required: [setting, value, status, source, explanation]
+      properties:
+        setting:
+          type: string
+        value:
+          type: string
+        status:
+          type: string
+          description: suggested, kept-existing, or already-present
+        existingValue:
+          type: string
+        source:
+          type: string
+        explanation:
+          type: string
+
+    PolicyGuidelineFile:
+      type: object
+      required: [path, bytes, status]
+      properties:
+        path:
+          type: string
+        bytes:
+          type: integer
+        status:
+          type: string
+          description: ok or refused
+        reason:
+          type: string
+        digest:
+          type: string
+
+    PolicyLanguageShare:
+      type: object
+      required: [language, files]
+      properties:
+        language:
+          type: string
+        files:
+          type: integer
+
+    PolicySuggestionsResponse:
+      type: object
+      required:
+        - available
+        - suggestedProfile
+        - profileReason
+        - settings
+        - languages
+        - hasTests
+        - hasCI
+        - testFrameworks
+        - ciSystems
+        - guidelineFiles
+        - guidelineFilesSkipped
+        - scanTruncated
+        - noOp
+        - effectiveProfile
+        - effectiveProfileSource
+        - effectiveFailOn
+        - effectiveFailOnSource
+        - effectiveMinSeverity
+        - effectiveMinSeveritySource
+        - layers
+      properties:
+        available:
+          type: boolean
+        unavailableReason:
+          type: string
+        suggestedProfile:
+          type: string
+        profileReason:
+          type: string
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicySuggestionSetting'
+        languages:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLanguageShare'
+        hasTests:
+          type: boolean
+        hasCI:
+          type: boolean
+        testFrameworks:
+          type: array
+          items:
+            type: string
+        ciSystems:
+          type: array
+          items:
+            type: string
+        guidelineFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyGuidelineFile'
+        guidelineFilesSkipped:
+          type: integer
+        scanTruncated:
+          type: boolean
+        existingPolicyPath:
+          type: string
+        existingPolicyError:
+          type: string
+        mergedPolicyJson:
+          type: string
+        noOp:
+          type: boolean
+        effectiveProfile:
+          type: string
+        effectiveProfileSource:
+          type: string
+        effectiveFailOn:
+          type: string
+        effectiveFailOnSource:
+          type: string
+        effectiveMinSeverity:
+          type: string
+        effectiveMinSeveritySource:
+          type: string
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLayerSummary'
+
+    PolicySuggestionsApplyRequest:
+      type: object
+      required: [confirm]
+      properties:
+        confirm:
+          type: boolean
+          description: Must be true; anything else is refused without writing
+
+    PolicySuggestionsApplyResponse:
+      type: object
+      required: [applied, noOp]
+      properties:
+        applied:
+          type: boolean
+        noOp:
+          type: boolean
+        policyPath:
+          type: string
+        policyRevision:
+          type: string
+        mergedPolicyJson:
+          type: string
 
     PilotLedgerInput:
       type: object
@@ -2717,6 +5236,9 @@ components:
           type: string
         actor:
           type: string
+        policyJson:
+          type: string
+          description: Optional policy JSON whose output section customizes the publication body/comments (validated, bounded, never executed).
 
     RepositoryUpdateRequest:
       type: object
@@ -2987,7 +5509,13 @@ components:
 
     RetentionPruneRequest:
       type: object
-      required: [olderThan]
+      description: |
+        `olderThan` is optional. When set it overrides every workspace
+        retention setting with one global window (any positive duration,
+        including sub-day values). When omitted, each workspace's
+        retention_days applies to its snapshots and the 30-day global default
+        is the fallback; instance-scoped deliveries always use the global
+        window.
       properties:
         olderThan:
           type: string
@@ -3010,6 +5538,135 @@ components:
         patchesCleared:
           type: integer
           format: int64
+        retentionMode:
+          type: string
+          enum: [explicit, per-workspace]
+          description: |
+            `explicit` when one caller-supplied window overrode every
+            workspace setting; `per-workspace` when each workspace's
+            retention_days applied with the global default as fallback.
+        defaultRetentionDays:
+          type: integer
+          description: Global fallback window in days used in per-workspace mode.
+        workspaceCutoffs:
+          type: array
+          description: Effective cutoff of each workspace with its own retention_days (max 100).
+          items:
+            $ref: '#/components/schemas/WorkspacePruneCutoff'
+
+    WorkspacePruneCutoff:
+      type: object
+      required: [workspaceId, retentionDays, cutoff]
+      properties:
+        workspaceId:
+          type: string
+        retentionDays:
+          type: integer
+        cutoff:
+          type: string
+          format: date-time
+
+    WorkspaceRetentionRequest:
+      type: object
+      description: |
+        Sets the per-workspace retention window in days (1..3650). `null`
+        clears the setting so the workspace inherits the global default.
+      properties:
+        retentionDays:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 3650
+
+    WorkspaceRetentionResponse:
+      type: object
+      required: [workspaceId, workspaceName, effectiveDays, source]
+      properties:
+        workspaceId:
+          type: string
+        workspaceName:
+          type: string
+        retentionDays:
+          type: integer
+          nullable: true
+          description: The workspace's own setting, or null when inheriting.
+        effectiveDays:
+          type: integer
+          description: retentionDays when set, otherwise the 30-day global default.
+        source:
+          type: string
+          enum: [workspace, global-default]
+
+    AuditEvent:
+      type: object
+      description: |
+        One append-only operational event. IDs are historical snapshots, not
+        foreign keys. Detail is an allowlist of bounded operational metadata;
+        credentials, source, patches, request bodies and raw errors are excluded.
+      required: [id, occurredAt, action, targetType, outcome]
+      properties:
+        id:
+          type: string
+          maxLength: 128
+        occurredAt:
+          type: string
+          format: date-time
+        workspaceId:
+          type: string
+          maxLength: 128
+        principalId:
+          type: string
+          maxLength: 128
+        principalName:
+          type: string
+          maxLength: 256
+          description: Verified actor name snapshot when one is available.
+        action:
+          type: string
+          maxLength: 64
+          pattern: '^[a-z][a-z0-9_.-]{0,63}$'
+        targetType:
+          type: string
+          maxLength: 64
+        targetId:
+          type: string
+          maxLength: 256
+        outcome:
+          type: string
+          enum: [allow, deny, success, failure]
+        detail:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 256
+          maxProperties: 18
+        requestId:
+          type: string
+          maxLength: 128
+          description: Safe caller-supplied X-Request-ID value when present.
+
+    AuditEventPage:
+      type: object
+      required: [events, count, limit, truncated]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        count:
+          type: integer
+          minimum: 0
+          description: Number of events in this page.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 5000
+        nextBefore:
+          type: string
+          description: Cursor for the next descending page when truncated is true.
+        truncated:
+          type: boolean
+          description: True when more matching events exist beyond this bounded page.
 
     ReadyResponse:
       type: object
@@ -3020,10 +5677,513 @@ components:
           enum: [ready, not_ready]
         version:
           type: string
-          example: 1.0.0
+          example: 2.0.0
         reason:
           type: string
         appliedMigrations:
           type: integer
         pendingMigrations:
           type: integer
+
+    HandoffBundle:
+      type: object
+      description: |
+        Supervised handoff bundle for a coding agent. Carries only accepted
+        findings, exact head/base SHAs, repository identity, snapshot/run/
+        policy identity, evidence anchors, and the remediation brief. The
+        integrityDigest is a SHA-256 over the canonical payload (all fields
+        except integrityDigest itself). DiffOtter never runs an agent or
+        applies a patch.
+      required: [schemaVersion, generatedAt, repository, snapshot, run, findings, remediationBrief, integrityDigest]
+      properties:
+        schemaVersion:
+          type: integer
+          example: 1
+        generatedAt:
+          type: string
+          format: date-time
+        repository:
+          type: object
+          required: [forge, owner, name, fullName]
+          properties:
+            forge:
+              type: string
+              example: github
+            owner:
+              type: string
+              example: octo
+            name:
+              type: string
+              example: example
+            fullName:
+              type: string
+              example: octo/example
+        snapshot:
+          type: object
+          required: [id, base, head, mode, patchDigest, complete]
+          properties:
+            id:
+              type: string
+            pullRequestNumber:
+              type: integer
+              format: int64
+            base:
+              type: string
+              description: Exact base commit SHA
+            head:
+              type: string
+              description: Exact head commit SHA the findings were reviewed against
+            mode:
+              type: string
+              enum: [working_tree, staged, base]
+            patchDigest:
+              type: string
+            complete:
+              type: boolean
+            incompleteReasons:
+              type: array
+              items:
+                type: string
+        run:
+          type: object
+          required: [id, policyRevision, state, verdict]
+          properties:
+            id:
+              type: string
+            policyRevision:
+              type: string
+            policySource:
+              type: string
+            state:
+              type: string
+              enum: [pending, completed, incomplete, failed, superseded, canceled]
+            verdict:
+              type: string
+              enum: [unknown, clean, needs_attention]
+        findings:
+          type: array
+          description: Only human-accepted findings, sorted by severity then path then ID
+          items:
+            type: object
+            required: [id, severity, category, message, evidence]
+            properties:
+              id:
+                type: string
+              severity:
+                type: string
+                enum: [info, warning, error]
+              category:
+                type: string
+              message:
+                type: string
+              evidence:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Evidence'
+              dispositionNote:
+                type: string
+              dispositionBy:
+                type: string
+              dispositionAt:
+                type: string
+                format: date-time
+        remediationBrief:
+          type: string
+          description: Prompt-injection-safe remediation brief (Markdown) rendered from only the accepted findings
+        finishingTouches:
+          type: array
+          description: Opt-in named finishing-touch recipe results stored on the run, validated and bounded. Human approval only; never applied automatically. Omitted when the run has none.
+          items:
+            $ref: '#/components/schemas/FinishingTouchRecipe'
+        integrityDigest:
+          type: string
+          description: "SHA-256 hex digest over the canonical JSON payload, prefixed 'sha256:'"
+          example: "sha256:abc123..."
+
+    StudioWorkspaceInfo:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+
+    StudioRepositoryInfo:
+      type: object
+      required: [owner, name, fullName]
+      properties:
+        owner:
+          type: string
+        name:
+          type: string
+        fullName:
+          type: string
+
+    StudioOutputSections:
+      type: object
+      description: Section toggles for the customized PR body; absent keys keep the default.
+      properties:
+        summary:
+          type: boolean
+        walkthrough:
+          type: boolean
+        mergeRisk:
+          type: boolean
+        preMergeChecks:
+          type: boolean
+        coverage:
+          type: boolean
+        findings:
+          type: boolean
+        suggestions:
+          type: boolean
+        finishingTouches:
+          type: boolean
+
+    StudioPathInstruction:
+      type: object
+      required: [pattern, instruction]
+      properties:
+        pattern:
+          type: string
+        instruction:
+          type: string
+
+    StudioOutputPolicy:
+      type: object
+      description: Whole-block output customization; the highest-precedence layer that sets it wins.
+      properties:
+        sections:
+          $ref: '#/components/schemas/StudioOutputSections'
+        tone:
+          type: string
+        language:
+          type: string
+        formattingNotes:
+          type: string
+        prMessageTemplate:
+          type: string
+        inlineCommentTemplate:
+          type: string
+        pathInstructions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudioPathInstruction'
+
+    StudioPreMergeCheckConfig:
+      type: object
+      required: [id, kind, mode]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        kind:
+          type: string
+        mode:
+          type: string
+          enum: [off, warning, error]
+        pattern:
+          type: string
+        minLength:
+          type: integer
+        template:
+          type: string
+        requiredSections:
+          type: array
+          items:
+            type: string
+        paths:
+          type: array
+          items:
+            type: string
+        companionPaths:
+          type: array
+          items:
+            type: string
+
+    StudioPreMergeChecksPolicy:
+      type: object
+      description: Whole-block pre-merge check configuration; the highest-precedence layer that sets it wins.
+      properties:
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudioPreMergeCheckConfig'
+
+    StudioFinishingTouchesPolicy:
+      type: object
+      description: Whole-block finishing-touch recipe configuration; opt-in and never applied automatically.
+      properties:
+        enabled:
+          type: boolean
+        recipes:
+          type: array
+          items:
+            type: string
+        instructions:
+          type: object
+          additionalProperties:
+            type: string
+
+    StudioDocstringsPolicy:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+
+    StudioSuggestionsPolicy:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+
+    StudioEffectiveSettings:
+      type: object
+      required: [profile, profileSource, failOn, failOnSource, minSeverity, minSeveritySource, revision]
+      properties:
+        profile:
+          type: string
+        profileSource:
+          type: string
+        failOn:
+          type: string
+        failOnSource:
+          type: string
+        minSeverity:
+          type: string
+        minSeveritySource:
+          type: string
+        output:
+          $ref: '#/components/schemas/StudioOutputPolicy'
+        preMergeChecks:
+          $ref: '#/components/schemas/StudioPreMergeChecksPolicy'
+        finishingTouches:
+          $ref: '#/components/schemas/StudioFinishingTouchesPolicy'
+        docstrings:
+          $ref: '#/components/schemas/StudioDocstringsPolicy'
+        suggestions:
+          $ref: '#/components/schemas/StudioSuggestionsPolicy'
+        revision:
+          type: string
+
+    StudioOverrideInfo:
+      type: object
+      required: [scope, policy, revision, updatedBy, updatedAt]
+      properties:
+        scope:
+          type: string
+          enum: [workspace, repository]
+        repository:
+          type: string
+          description: owner/repo when the override is repository-scoped.
+        policy:
+          type: object
+          description: The stored strict policy document (review policy keys only, never secrets).
+        revision:
+          type: string
+        updatedBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+
+    StudioOverrideSummary:
+      type: object
+      required: [repository, revision, updatedBy, updatedAt]
+      properties:
+        repository:
+          type: string
+        revision:
+          type: string
+        updatedBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+
+    StudioRetentionInfo:
+      type: object
+      required: [retentionDays, defaultDays, effectiveDays, source]
+      properties:
+        retentionDays:
+          type: integer
+          nullable: true
+          description: The workspace's own setting, or null when inheriting the default.
+        defaultDays:
+          type: integer
+          description: The global fallback window (30 days).
+        effectiveDays:
+          type: integer
+        source:
+          type: string
+          enum: [workspace, global-default]
+
+    StudioParcelotStatus:
+      type: object
+      required: [configured, tokenSet]
+      properties:
+        configured:
+          type: boolean
+        project:
+          type: string
+        file:
+          type: string
+          description: Basename of the configured export file only; full paths never leave the host.
+        tokenSet:
+          type: boolean
+          description: Whether a token is configured; the value is never returned.
+
+    StudioOutboxDestination:
+      type: object
+      required: [id, events]
+      properties:
+        id:
+          type: string
+        events:
+          type: array
+          items:
+            type: string
+
+    StudioOutboxStatus:
+      type: object
+      required: [configured, destinations, count, secretSet]
+      properties:
+        configured:
+          type: boolean
+        destinations:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudioOutboxDestination'
+        count:
+          type: integer
+        secretSet:
+          type: boolean
+          description: Whether any destination has a signing secret; values are never returned.
+
+    StudioConnectedTools:
+      type: object
+      required: [parcelot, outbox, note]
+      properties:
+        parcelot:
+          $ref: '#/components/schemas/StudioParcelotStatus'
+        outbox:
+          $ref: '#/components/schemas/StudioOutboxStatus'
+        note:
+          type: string
+          description: Environment/config management note; connected tools are not editable here.
+
+    StudioSettingsResponse:
+      type: object
+      required: [schemaVersion, workspace, scope, effective, layers, suppressions, repositoryOverrides, retention, connectedTools]
+      properties:
+        schemaVersion:
+          type: integer
+        workspace:
+          $ref: '#/components/schemas/StudioWorkspaceInfo'
+        repository:
+          $ref: '#/components/schemas/StudioRepositoryInfo'
+        scope:
+          type: string
+          enum: [workspace, repository]
+        effective:
+          $ref: '#/components/schemas/StudioEffectiveSettings'
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLayerSummary'
+        suppressions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyRuleProv'
+        workspaceOverride:
+          $ref: '#/components/schemas/StudioOverrideInfo'
+        repositoryOverride:
+          $ref: '#/components/schemas/StudioOverrideInfo'
+        repositoryOverrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudioOverrideSummary'
+        retention:
+          $ref: '#/components/schemas/StudioRetentionInfo'
+        connectedTools:
+          $ref: '#/components/schemas/StudioConnectedTools'
+
+    StudioOverrideRequest:
+      type: object
+      required: [workspace, policyJson]
+      properties:
+        workspace:
+          type: string
+        repository:
+          type: string
+          pattern: '^[^/]+/[^/]+$'
+          description: Optional owner/repo repository scope; omitted means the workspace scope.
+        policyJson:
+          type: string
+          maxLength: 65536
+          description: Strict policy JSON document (review policy keys only).
+
+    StudioOverrideResponse:
+      type: object
+      required: [override, effective]
+      properties:
+        override:
+          $ref: '#/components/schemas/StudioOverrideInfo'
+        effective:
+          $ref: '#/components/schemas/StudioEffectiveSettings'
+
+    StudioDeleteResponse:
+      type: object
+      required: [deleted, scope, workspace]
+      properties:
+        deleted:
+          type: boolean
+        scope:
+          type: string
+          enum: [workspace, repository]
+        workspace:
+          type: string
+        repository:
+          type: string
+
+    StudioPreviewRequest:
+      type: object
+      required: [workspace, policyJson]
+      properties:
+        workspace:
+          type: string
+        repository:
+          type: string
+          pattern: '^[^/]+/[^/]+$'
+        policyJson:
+          type: string
+          maxLength: 65536
+          description: Draft override policy JSON, strictly validated.
+        runId:
+          type: string
+          description: Optional accessible completed run to render the exact review body for.
+
+    StudioPreviewResponse:
+      type: object
+      required: [previewAvailable, policyRevision, effective, layers]
+      properties:
+        previewAvailable:
+          type: boolean
+        reason:
+          type: string
+          description: Explicit state when previewAvailable is false, for example no_review_selected or run_not_completed.
+        runId:
+          type: string
+        body:
+          type: string
+          description: The exact PR review body rendered by the shared deterministic publish renderer; never fabricated.
+        policyRevision:
+          type: string
+        effective:
+          $ref: '#/components/schemas/StudioEffectiveSettings'
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyLayerSummary'

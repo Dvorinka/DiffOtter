@@ -388,6 +388,7 @@ export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElem
               <Alert variant="danger">
                 <p className="font-semibold">The patch could not be checked</p>
                 <p className="break-words text-[13px] text-ink-muted">{error}</p>
+                <p className="text-[13px] text-ink-muted">Adjust the diff or policy, then choose Analyze patch to try again.</p>
               </Alert>
             ) : null}
           </div>

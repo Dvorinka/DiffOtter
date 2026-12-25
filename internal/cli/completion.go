@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots installations migrate retention api ui status version completion help"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp quality version completion help"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -39,17 +39,17 @@ _diffotter() {
       COMPREPLY=( $(compgen -W "--staged --base --help" -- "${cur}") )
       ;;
     init)
-      COMPREPLY=( $(compgen -W "--output --preset --fail-on --force --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "--output --preset --profile --fail-on --min-severity --force --help" -- "${cur}") )
       ;;
     config)
       if [[ ${COMP_CWORD} -eq 2 ]]; then
-        COMPREPLY=( $(compgen -W "validate help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "validate suggest explain help" -- "${cur}") )
       else
-        COMPREPLY=( $(compgen -W "--config --format --help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "--config --repo --format --apply --confirm --yes --help" -- "${cur}") )
       fi
       ;;
     doctor)
-      COMPREPLY=( $(compgen -W "--online --config --dsn --format --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "--online --offline --config --dsn --format --help" -- "${cur}") )
       ;;
     setup)
       COMPREPLY=( $(compgen -W "--format --dsn --github-installation-id --config --interactive --write-config --help" -- "${cur}") )
@@ -69,11 +69,35 @@ _diffotter() {
     snapshots|installations|migrate)
       COMPREPLY=( $(compgen -W "--dsn --config --format --help" -- "${cur}") )
       ;;
+    usage)
+      COMPREPLY=( $(compgen -W "--dsn --config --workspace --from --to --format --help" -- "${cur}") )
+      ;;
+    audit)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "list export help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--dsn --config --workspace --principal --action --outcome --target-type --target-id --from --to --before --limit --format --help" -- "${cur}") )
+      fi
+      ;;
+    deliveries)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "retry help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--dsn --config --help" -- "${cur}") )
+      fi
+      ;;
+    principal)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "create grant list revoke link unlink help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--dsn --config --workspace --repo --capability --format --oidc-issuer --oidc-subject --help" -- "${cur}") )
+      fi
+      ;;
     retention)
       if [[ ${COMP_CWORD} -eq 2 ]]; then
-        COMPREPLY=( $(compgen -W "prune export delete-repo help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "prune set show export delete-repo help" -- "${cur}") )
       else
-        COMPREPLY=( $(compgen -W "--dsn --config --older-than --apply --repo --confirm --format --help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "--dsn --config --older-than --apply --workspace --days --repo --confirm --format --help" -- "${cur}") )
       fi
       ;;
     api|ui)
@@ -81,6 +105,63 @@ _diffotter() {
       ;;
     status)
       COMPREPLY=( $(compgen -W "--dsn --api-url --config --format --help" -- "${cur}") )
+      ;;
+    handoff)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "export verify help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--run --dsn --config --output --format --head --repo --help" -- "${cur}") )
+      fi
+      ;;
+    impact)
+      COMPREPLY=( $(compgen -W "--base --head --repo --format --help" -- "${cur}") )
+      ;;
+    release-notes)
+      COMPREPLY=( $(compgen -W "--from --to --repo --dsn --config --format --help" -- "${cur}") )
+      ;;
+    checks)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "rerun ignore help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--run --check --reason --policy --dsn --config --format --help" -- "${cur}") )
+      fi
+      ;;
+    verify)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "suggest run help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--scenario --config --repo --format --output --allow-network --expect-head --base --snapshot --dsn --help" -- "${cur}") )
+      fi
+      ;;
+    tools)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "parcelot help" -- "${cur}") )
+      elif [[ ${COMP_CWORD} -eq 3 ]]; then
+        COMPREPLY=( $(compgen -W "fetch help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--project --file --format --output --config --help" -- "${cur}") )
+      fi
+      ;;
+    outbox)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "list drain retry help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--dsn --config --format --limit --help" -- "${cur}") )
+      fi
+      ;;
+    mcp)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "serve help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--dsn --demo --config --workspace --allow-write-proposals --help" -- "${cur}") )
+      fi
+      ;;
+    quality)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "report help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--format --output --gate --corpus --measure-latency --help" -- "${cur}") )
+      fi
       ;;
     completion)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
@@ -101,7 +182,7 @@ _diffotter() {
     'init:Create a starter .diffotter.json policy file'
     'diff:Write a unified diff for local changes'
     'review:Review local changes or a PR via API'
-    'config:Validate the local review policy'
+    'config:Validate, explain, or suggest the local review policy'
     'doctor:Check local Git, policy, DB, and provider setup'
     'setup:Configure or verify a DiffOtter instance'
     'eval:Run an offline evaluation manifest'
@@ -109,12 +190,25 @@ _diffotter() {
     'webhook:Run the GitHub webhook ingress endpoint'
     'worker:Process stored GitHub webhook deliveries'
     'snapshots:List stored snapshots with latest run state'
+    'usage:Export recorded run usage and cost by repository, provider and day'
+    'audit:List or export append-only operational audit events'
     'installations:List registered GitHub App installations'
+    'deliveries:Retry a dead stored delivery'
+    'principal:Manage team principals and memberships'
     'migrate:Apply embedded Postgres migrations'
     'retention:Prune, export, or delete repository data'
     'api:Serve the HTTP API and Review Desk'
     'ui:Launch the embedded Review Desk web UI'
     'status:Inspect a review run'
+    'handoff:Export or verify a supervised handoff bundle'
+    'impact:Report change impact between two local Git refs'
+    'release-notes:Write deterministic release notes between two tags'
+    'checks:Rerun merge risk and pre-merge checks, or ignore a check'
+    'verify:Run opt-in local verification scenarios'
+    'tools:Opt-in tool bridges (parcelot fetch)'
+    'outbox:List, drain or retry the signed outbound webhook outbox'
+    'mcp:Run the opt-in local stdio MCP review server'
+    'quality:Run the offline synthetic review-quality calibration report'
     'version:Print version and schema compatibility'
     'completion:Generate shell completion scripts'
     'help:Show command help'
@@ -129,14 +223,102 @@ _diffotter() {
     completion)
       _values 'shell' bash zsh fish
       ;;
+    config)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' validate suggest explain
+      else
+        _arguments '--config[config path]:file:_files' '--repo[repository path]:dir:_files' '--format[format]:format:(text json)' '--apply' '--confirm' '--yes' '--help'
+      fi
+      ;;
     review)
       _arguments '--working-tree' '--staged' '--base[base ref]:ref:' '--pr[pull request URL or owner/repo#n]:pr:' '--api-url[API URL]:url:' '--workspace[workspace]:ws:' '--rerun' '--format[output format]:format:(text json markdown sarif prompt)' '--fail-on[threshold]:sev:(none info warning error)' '--config[config path]:file:_files' '--model[provider model]:model:' '--mira' '--quiet' '-q' '--help'
       ;;
+    audit)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' list export
+      else
+        _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--workspace[workspace id]:ws:' '--principal[principal id]:principal:' '--action[audit action]:action:' '--outcome[outcome]:outcome:(allow deny success failure)' '--target-type[target type]:type:' '--target-id[target id]:id:' '--from[range start (RFC3339 or YYYY-MM-DD)]:date:' '--to[range end (RFC3339 or YYYY-MM-DD)]:date:' '--before[page cursor]:cursor:' '--limit[page limit]:limit:' '--format[format]:format:(text json)' '--help'
+      fi
+      ;;
     retention)
       if (( CURRENT == 3 )); then
-        _values 'subcommand' prune export delete-repo
+        _values 'subcommand' prune set show export delete-repo
       else
-        _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--older-than[duration]:dur:' '--apply' '--repo[owner/repo]:repo:' '--confirm[confirm owner/repo]:repo:' '--format[format]:format:(text json)' '--help'
+        _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--older-than[duration]:dur:' '--apply' '--workspace[workspace id or name]:ws:' '--days[retention days or off]:days:' '--repo[owner/repo]:repo:' '--confirm[confirm owner/repo]:repo:' '--format[format]:format:(text json)' '--help'
+      fi
+      ;;
+    deliveries)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' retry
+      else
+        _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--help'
+      fi
+      ;;
+    principal)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' create grant list revoke link unlink
+      else
+        _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--workspace[workspace id or name]:ws:' '--repo[owner/repo]:repo:' '--capability[read|review|operate]:cap:' '--format[format]:format:(text json)' '--oidc-issuer[OIDC issuer URL]:issuer:' '--oidc-subject[OIDC subject]:subject:' '--help'
+      fi
+      ;;
+    usage)
+      _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--workspace[workspace id or name]:ws:' '--from[range start (RFC3339 or YYYY-MM-DD)]:date:' '--to[range end (RFC3339 or YYYY-MM-DD)]:date:' '--format[format]:format:(json csv)' '--help'
+      ;;
+    handoff)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' export verify
+      else
+        _arguments '--run[run id]:run:' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--output[output path]:file:_files' '--head[expected head SHA]:sha:' '--repo[local checkout path]:dir:_files' '--format[format]:format:(text json)' '--help'
+      fi
+      ;;
+    impact)
+      _arguments '--base[base ref]:ref:' '--head[head ref]:ref:' '--repo[local checkout path]:dir:_files' '--format[format]:format:(text json)' '--help'
+      ;;
+    release-notes)
+      _arguments '--from[from tag]:tag:' '--to[to tag]:tag:' '--repo[local checkout path]:dir:_files' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text markdown json)' '--help'
+      ;;
+    checks)
+      if (( CURRENT == 3 )); then
+        _values 'checks subcommand' rerun ignore
+      else
+        _arguments '--run[run id]:run:' '--check[check id]:check:' '--reason[ignore reason]:reason:' '--policy[policy file]:file:_files' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--help'
+      fi
+      ;;
+    verify)
+      if (( CURRENT == 3 )); then
+        _values 'verify subcommand' suggest run
+      else
+        _arguments '--scenario[scenario id]:id:' '--config[config path]:file:_files' '--repo[local checkout path]:dir:_files' '--format[format]:format:(text json)' '--output[output path]:file:_files' '--allow-network' '--expect-head[expected head SHA]:sha:' '--base[base ref]:ref:' '--snapshot[snapshot id]:id:' '--dsn[Postgres DSN]:dsn:' '--help'
+      fi
+      ;;
+    tools)
+      if (( CURRENT == 3 )); then
+        _values 'tools subcommand' parcelot
+      elif (( CURRENT == 4 )); then
+        _values 'parcelot subcommand' fetch
+      else
+        _arguments '--project[parcelot project id]:id:' '--file[export file path]:file:_files' '--format[format]:format:(sarif json)' '--output[output path]:file:_files' '--config[config path]:file:_files' '--help'
+      fi
+      ;;
+    outbox)
+      if (( CURRENT == 3 )); then
+        _values 'outbox subcommand' list drain retry
+      else
+        _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--limit[item limit]:limit:' '--help'
+      fi
+      ;;
+    mcp)
+      if (( CURRENT == 3 )); then
+        _values 'mcp subcommand' serve
+      else
+        _arguments '--dsn[Postgres DSN]:dsn:' '--demo[Use synthetic demo data]' '--config[config path]:file:_files' '--workspace[workspace id or name]:ws:' '--allow-write-proposals[Enable proposal tool (default off)]' '--help'
+      fi
+      ;;
+    quality)
+      if (( CURRENT == 3 )); then
+        _values 'quality subcommand' report
+      else
+        _arguments '--format[output format]:format:(text json)' '--output[output path]:file:_files' '--gate[exit 1 on gate failure]' '--corpus[custom corpus directory]:dir:_files' '--measure-latency[attach wall-clock measurements]' '--help'
       fi
       ;;
     *)
@@ -148,12 +330,12 @@ compdef _diffotter diffotter
 `
 
 const fishCompletionScript = `# fish completion for diffotter
-set -l commands init diff review config doctor setup eval pilot webhook worker snapshots installations migrate retention api ui status version completion help
+set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp quality version completion help
 
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a review -d "Review local changes or a PR via API"
-complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a config -d "Validate the local review policy"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a config -d "Validate, explain, or suggest the local review policy"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a doctor -d "Check Git, policy, DB, and provider setup"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a setup -d "Configure or verify a DiffOtter instance"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a eval -d "Run an offline evaluation manifest"
@@ -161,20 +343,114 @@ complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a pilot
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a webhook -d "Run the GitHub webhook ingress"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a worker -d "Process stored webhook deliveries"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a snapshots -d "List stored snapshots"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a usage -d "Export recorded run usage and cost"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a audit -d "List or export audit events"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a installations -d "List GitHub App installations"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a deliveries -d "Retry a dead stored delivery"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a principal -d "Manage team principals and memberships"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a migrate -d "Apply embedded Postgres migrations"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a retention -d "Prune, export, or delete repository data"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a api -d "Serve the HTTP API and Review Desk"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a ui -d "Launch the embedded Review Desk web UI"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a status -d "Inspect a review run"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a handoff -d "Export or verify a supervised handoff bundle"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a impact -d "Report change impact between two local Git refs"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a release-notes -d "Write deterministic release notes between two tags"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a checks -d "Rerun merge risk and pre-merge checks, or ignore a check"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a verify -d "Run opt-in local verification scenarios"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a tools -d "Opt-in tool bridges (parcelot fetch)"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a outbox -d "List, drain or retry the signed outbound webhook outbox"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a mcp -d "Run the opt-in local stdio MCP review server"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a quality -d "Run the offline synthetic review-quality calibration report"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a version -d "Print version info"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a completion -d "Generate shell completion script"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a help -d "Show command help"
 
 complete -c diffotter -f -n "__fish_seen_subcommand_from completion" -a "bash zsh fish"
-complete -c diffotter -f -n "__fish_seen_subcommand_from retention" -a "prune export delete-repo"
+complete -c diffotter -f -n "__fish_seen_subcommand_from retention" -a "prune set show export delete-repo"
+complete -c diffotter -f -n "__fish_seen_subcommand_from audit" -a "list export"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l workspace -d "Workspace id"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l principal -d "Principal id"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l action -d "Audit action"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l outcome -a "allow deny success failure"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l target-type -d "Target type"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l target-id -d "Target id"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l from -d "Range start"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l to -d "Range end"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l before -d "Page cursor"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l limit -d "Page limit"
+complete -c diffotter -n "__fish_seen_subcommand_from audit" -l format -a "text json"
+complete -c diffotter -f -n "__fish_seen_subcommand_from deliveries" -a "retry"
+complete -c diffotter -f -n "__fish_seen_subcommand_from principal" -a "create grant list revoke link unlink"
+complete -c diffotter -f -n "__fish_seen_subcommand_from handoff" -a "export verify"
+complete -c diffotter -n "__fish_seen_subcommand_from impact" -l base -d "Base ref"
+complete -c diffotter -n "__fish_seen_subcommand_from impact" -l head -d "Head ref"
+complete -c diffotter -n "__fish_seen_subcommand_from impact" -l repo -d "Local checkout path"
+complete -c diffotter -n "__fish_seen_subcommand_from impact" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l from -d "From tag"
+complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l to -d "To tag"
+complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l repo -d "Local checkout path"
+complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from release-notes" -l format -a "text markdown json"
+complete -c diffotter -f -n "__fish_seen_subcommand_from checks" -a "rerun ignore"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l run -d "Run id"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l check -d "Check id"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l reason -d "Ignore reason"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l policy -d "Policy file"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from checks" -l format -a "text json"
+complete -c diffotter -f -n "__fish_seen_subcommand_from verify" -a "suggest run"
+complete -c diffotter -f -n "__fish_seen_subcommand_from tools" -a "parcelot"
+complete -c diffotter -f -n "__fish_seen_subcommand_from tools; and __fish_seen_subcommand_from parcelot" -a "fetch"
+complete -c diffotter -n "__fish_seen_subcommand_from tools" -l project -d "Parcelot project id"
+complete -c diffotter -n "__fish_seen_subcommand_from tools" -l file -d "Parcelot export file"
+complete -c diffotter -n "__fish_seen_subcommand_from tools" -l output -d "Output path"
+complete -c diffotter -f -n "__fish_seen_subcommand_from outbox" -a "list drain retry"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l limit -d "Item limit"
+complete -c diffotter -f -n "__fish_seen_subcommand_from mcp" -a "serve"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l demo -d "Use synthetic demo data"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l workspace -d "Workspace id or name"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l allow-write-proposals -d "Enable proposal tool (default off)"
+complete -c diffotter -f -n "__fish_seen_subcommand_from quality" -a "report"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l output -d "Output path"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l gate -d "Exit 1 on gate failure"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l corpus -d "Custom corpus directory"
+complete -c diffotter -n "__fish_seen_subcommand_from quality" -l measure-latency -d "Attach wall-clock measurements"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l scenario -d "Scenario id"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l repo -d "Local checkout path"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l output -d "Output path"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l allow-network -d "Allow network scenarios"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l expect-head -d "Expected head SHA"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l base -d "Base ref"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l snapshot -d "Snapshot id"
+complete -c diffotter -n "__fish_seen_subcommand_from verify" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from deliveries" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from deliveries" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from usage" -l dsn -d "Postgres DSN"
+complete -c diffotter -n "__fish_seen_subcommand_from usage" -l config -d "Config file"
+complete -c diffotter -n "__fish_seen_subcommand_from usage" -l workspace -d "Workspace id or name"
+complete -c diffotter -n "__fish_seen_subcommand_from usage" -l from -d "Range start (RFC3339 or YYYY-MM-DD)"
+complete -c diffotter -n "__fish_seen_subcommand_from usage" -l to -d "Range end (RFC3339 or YYYY-MM-DD)"
+complete -c diffotter -n "__fish_seen_subcommand_from usage" -l format -a "json csv"
 complete -c diffotter -f -n "__fish_seen_subcommand_from pilot" -a "pair compare annotate"
-complete -c diffotter -f -n "__fish_seen_subcommand_from config" -a "validate"
+complete -c diffotter -f -n "__fish_seen_subcommand_from config" -a "validate suggest explain"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l repo -d "Repository path"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l format -a "text json"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l apply -d "Apply suggestions (requires --confirm)"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l confirm -d "Confirm applying suggestions"
+complete -c diffotter -n "__fish_seen_subcommand_from config" -l yes -d "Confirm applying suggestions"
 complete -c diffotter -f -n "__fish_seen_subcommand_from webhook" -a "serve"
 complete -c diffotter -f -n "__fish_seen_subcommand_from api" -a "serve"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l format -a "text json markdown sarif prompt"

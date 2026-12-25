@@ -14,7 +14,9 @@ type PolicyLayer struct {
 type LayerSummary struct {
 	Scope            string `json:"scope"`
 	Source           string `json:"source"`
+	Profile          string `json:"profile,omitempty"`
 	FailOn           string `json:"failOn,omitempty"`
+	MinSeverity      string `json:"minSeverity,omitempty"`
 	SuppressionCount int    `json:"suppressionCount"`
 	Revision         string `json:"revision"`
 }
@@ -32,8 +34,12 @@ type AttributedSuppression struct {
 type PolicyExplanation struct {
 	EffectivePolicy       *Policy                 `json:"effectivePolicy"`
 	EffectiveRevision     string                  `json:"effectiveRevision"`
+	Profile               string                  `json:"profile"`
+	ProfileSource         string                  `json:"profileSource"`
 	FailOn                string                  `json:"failOn"`
 	FailOnSource          string                  `json:"failOnSource"`
+	MinSeverity           string                  `json:"minSeverity"`
+	MinSeveritySource     string                  `json:"minSeveritySource"`
 	Layers                []LayerSummary          `json:"layers"`
 	EffectiveSuppressions []AttributedSuppression `json:"effectiveSuppressions"`
 }
@@ -45,6 +51,8 @@ type PolicyExplanation struct {
 func ResolveHierarchy(layers ...PolicyLayer) PolicyExplanation {
 	effective := &Policy{SchemaVersion: SchemaVersion}
 	failOnSource := "built-in"
+	minSeveritySource := "built-in"
+	profileSource := "built-in"
 	summaries := make([]LayerSummary, 0, len(layers))
 	type key struct{ cat, path string }
 	suppMap := make(map[key]AttributedSuppression)
@@ -62,16 +70,71 @@ func ResolveHierarchy(layers ...PolicyLayer) PolicyExplanation {
 		if src == "" {
 			src = scope
 		}
+		spec, hasProfile := Profile(layer.Policy.Profile)
+		resolvedFailOn := layer.Policy.FailOn
+		if resolvedFailOn == "" && hasProfile {
+			resolvedFailOn = spec.FailOn
+		}
+		resolvedMinSeverity := layer.Policy.MinSeverity
+		if resolvedMinSeverity == "" && hasProfile {
+			resolvedMinSeverity = spec.MinSeverity
+		}
 		summaries = append(summaries, LayerSummary{
 			Scope:            scope,
 			Source:           src,
-			FailOn:           layer.Policy.FailOn,
+			Profile:          layer.Policy.Profile,
+			FailOn:           resolvedFailOn,
+			MinSeverity:      resolvedMinSeverity,
 			SuppressionCount: len(layer.Policy.Suppressions),
 			Revision:         layer.Policy.Revision(),
 		})
 		if layer.Policy.FailOn != "" {
 			effective.FailOn = layer.Policy.FailOn
 			failOnSource = scope + ":" + src
+		} else if hasProfile {
+			effective.FailOn = spec.FailOn
+			failOnSource = scope + ":" + src + ":profile." + layer.Policy.Profile
+		}
+		if layer.Policy.MinSeverity != "" {
+			effective.MinSeverity = layer.Policy.MinSeverity
+			minSeveritySource = scope + ":" + src
+		} else if hasProfile {
+			effective.MinSeverity = spec.MinSeverity
+			minSeveritySource = scope + ":" + src + ":profile." + layer.Policy.Profile
+		}
+		if layer.Policy.Profile != "" {
+			effective.Profile = layer.Policy.Profile
+			profileSource = scope + ":" + src
+		}
+		if layer.Policy.Context != nil {
+			// The highest-precedence layer that names context wins, matching
+			// failOn semantics; lower layers never merge repository lists.
+			effective.Context = layer.Policy.Context
+		}
+		if layer.Policy.Output != nil {
+			// Output customization is a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.Output = layer.Policy.Output
+		}
+		if layer.Policy.PreMergeChecks != nil {
+			// Pre-merge checks are a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.PreMergeChecks = layer.Policy.PreMergeChecks
+		}
+		if layer.Policy.FinishingTouches != nil {
+			// Finishing-touch recipes are a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.FinishingTouches = layer.Policy.FinishingTouches
+		}
+		if layer.Policy.Suggestions != nil {
+			// Fix suggestions are a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.Suggestions = layer.Policy.Suggestions
+		}
+		if layer.Policy.Docstrings != nil {
+			// Docstring suggestions are a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.Docstrings = layer.Policy.Docstrings
 		}
 		for _, s := range layer.Policy.Suppressions {
 			k := key{cat: s.Category, path: s.Path}
@@ -102,8 +165,12 @@ func ResolveHierarchy(layers ...PolicyLayer) PolicyExplanation {
 	return PolicyExplanation{
 		EffectivePolicy:       effective,
 		EffectiveRevision:     effective.Revision(),
+		Profile:               effective.Profile,
+		ProfileSource:         profileSource,
 		FailOn:                effective.EffectiveFailOn(),
 		FailOnSource:          failOnSource,
+		MinSeverity:           effective.EffectiveMinSeverity(),
+		MinSeveritySource:     minSeveritySource,
 		Layers:                summaries,
 		EffectiveSuppressions: attributed,
 	}

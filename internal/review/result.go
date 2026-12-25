@@ -103,13 +103,77 @@ type Result struct {
 	Publication       Publication         `json:"publication"`
 	Usage             *Usage              `json:"usage,omitempty"`
 	IncompleteReasons []string            `json:"incompleteReasons,omitempty"`
+	// Unanchored reports external SARIF results that could not be anchored to
+	// visible changed lines, with the reason. They are evidence-only records,
+	// never active findings and never silently treated as clean.
+	Unanchored []UnanchoredFinding `json:"unanchored,omitempty"`
+	// Docstrings carries opt-in deterministic Go docstring suggestions for
+	// changed functions. They are review data only; DiffOtter never edits,
+	// commits or pushes them.
+	Docstrings []DocstringSuggestion `json:"docstrings,omitempty"`
+	// MergeRisk is the additive deterministic merge-risk rating (Level 1
+	// Minimal to Level 5 Critical) with explainable reasons. An incomplete
+	// snapshot or run never reports below Level 4 High.
+	MergeRisk *MergeRisk `json:"mergeRisk,omitempty"`
+	// PreMergeChecks carries the evaluated configured pre-merge checks.
+	// Empty when no checks are configured; an incomplete run reports every
+	// configured check as unknown, never pass.
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	// ChangeStack is the additive deterministic change-stack and impact
+	// view computed from the captured snapshot facts. It groups every
+	// changed file into ordered review layers and reports bounded impact
+	// analysis; unsupported or unavailable analyses are explicit.
+	ChangeStack *ChangeStack `json:"changeStack,omitempty"`
+	// FinishingTouches carries opt-in named finishing-touch recipe results
+	// (deterministic reviewable patches or supervised agent prompts).
+	// Empty when the policy section is absent or disabled; recipes are data
+	// for human approval only and are never applied automatically.
+	FinishingTouches []FinishingTouchRecipe `json:"finishingTouches,omitempty"`
+}
+
+// UnanchoredFinding records one external result that could not be anchored to
+// a visible diff line. It stays explicit instead of being dropped or forced
+// onto an unrelated line.
+type UnanchoredFinding struct {
+	Category  string   `json:"category"`
+	Tool      string   `json:"tool"`
+	RuleID    string   `json:"ruleId,omitempty"`
+	Severity  Severity `json:"severity"`
+	Message   string   `json:"message"`
+	Path      string   `json:"path,omitempty"`
+	StartLine int      `json:"startLine,omitempty"`
+	EndLine   int      `json:"endLine,omitempty"`
+	Reason    string   `json:"reason"`
 }
 
 // Coverage accounts for every file seen in the snapshot.
 type Coverage struct {
-	FilesSeen     int           `json:"filesSeen"`
-	FilesAnalyzed int           `json:"filesAnalyzed"`
-	Skipped       []SkippedFile `json:"skipped"`
+	FilesSeen     int                 `json:"filesSeen"`
+	FilesAnalyzed int                 `json:"filesAnalyzed"`
+	Skipped       []SkippedFile       `json:"skipped"`
+	RelatedFiles  []RelatedFileRecord `json:"relatedFiles,omitempty"`
+}
+
+// Related file statuses recorded in run coverage.
+const (
+	// RelatedFileFetched marks a related-context file that was fetched and
+	// passed to the review engine under untrusted delimiters.
+	RelatedFileFetched = "fetched"
+	// RelatedFileSkipped marks a related-context file that was not fetched;
+	// Reason records why.
+	RelatedFileSkipped = "skipped"
+)
+
+// RelatedFileRecord records one cross-repository context file requested by
+// policy: what was fetched (byte count and digest) or why it was skipped.
+// Raw source is never persisted, only this bounded evidence.
+type RelatedFileRecord struct {
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Status     string `json:"status"`
+	Bytes      int    `json:"bytes,omitempty"`
+	Digest     string `json:"digest,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // SkippedFile names a file that was seen but not analyzed.
@@ -120,11 +184,12 @@ type SkippedFile struct {
 
 // Finding is one anchored review observation.
 type Finding struct {
-	ID       string     `json:"id"`
-	Severity Severity   `json:"severity"`
-	Category string     `json:"category"`
-	Message  string     `json:"message"`
-	Evidence []Evidence `json:"evidence"`
+	ID          string       `json:"id"`
+	Severity    Severity     `json:"severity"`
+	Category    string       `json:"category"`
+	Message     string       `json:"message"`
+	Evidence    []Evidence   `json:"evidence"`
+	Suggestions []Suggestion `json:"suggestions,omitempty"`
 }
 
 // SuppressedFinding is a finding withheld by policy with the matching reason.
@@ -253,6 +318,29 @@ func Validate(r Result) error {
 			)
 		}
 	}
+	for i, rf := range r.Coverage.RelatedFiles {
+		if strings.TrimSpace(rf.Repository) == "" {
+			add("coverage.relatedFiles[%d].repository is required", i)
+		}
+		if strings.TrimSpace(rf.Path) == "" {
+			add("coverage.relatedFiles[%d].path is required", i)
+		}
+		switch rf.Status {
+		case RelatedFileFetched:
+			if strings.TrimSpace(rf.Digest) == "" {
+				add("coverage.relatedFiles[%d].digest is required for a fetched file", i)
+			}
+			if rf.Bytes < 0 {
+				add("coverage.relatedFiles[%d].bytes must not be negative", i)
+			}
+		case RelatedFileSkipped:
+			if strings.TrimSpace(rf.Reason) == "" {
+				add("coverage.relatedFiles[%d].reason is required for a skipped file", i)
+			}
+		default:
+			add("coverage.relatedFiles[%d].status %q is not supported (want %q or %q)", i, rf.Status, RelatedFileFetched, RelatedFileSkipped)
+		}
+	}
 
 	seenFindingIDs := make(map[string]struct{}, len(r.Findings)+len(r.Suppressed))
 	hasAttentionSeverity := false
@@ -296,6 +384,17 @@ func Validate(r Result) error {
 				)
 			}
 		}
+		if len(finding.Suggestions) > MaxSuggestionsPerFinding {
+			add("%s.suggestions has %d entries (limit %d)", prefix, len(finding.Suggestions), MaxSuggestionsPerFinding)
+		}
+		for j, suggestion := range finding.Suggestions {
+			if err := suggestion.Validate(); err != nil {
+				add("%s.suggestions[%d]: %v", prefix, j, err)
+			}
+			if len(finding.Evidence) > 0 && suggestion.Path != finding.Evidence[0].Path {
+				add("%s.suggestions[%d].path %q does not match the finding evidence path %q", prefix, j, suggestion.Path, finding.Evidence[0].Path)
+			}
+		}
 	}
 	for i, finding := range r.Findings {
 		validateFinding(fmt.Sprintf("findings[%d]", i), finding, true)
@@ -316,6 +415,60 @@ func Validate(r Result) error {
 	}
 	if !validPublicationState(r.Publication.State) {
 		add("publication.state %q is not supported", r.Publication.State)
+	}
+	if len(r.Docstrings) > MaxDocstringSuggestions {
+		add("docstrings has %d entries (limit %d)", len(r.Docstrings), MaxDocstringSuggestions)
+	}
+	for i, d := range r.Docstrings {
+		if err := d.Validate(); err != nil {
+			add("docstrings[%d]: %v", i, err)
+		}
+	}
+	for i, u := range r.Unanchored {
+		prefix := fmt.Sprintf("unanchored[%d]", i)
+		if strings.TrimSpace(u.Category) == "" {
+			add("%s.category is required", prefix)
+		}
+		if strings.TrimSpace(u.Message) == "" {
+			add("%s.message is required", prefix)
+		}
+		if !validSeverity(u.Severity) {
+			add("%s.severity %q is not supported", prefix, u.Severity)
+		}
+		if strings.TrimSpace(u.Reason) == "" {
+			add("%s.reason is required", prefix)
+		}
+		if u.StartLine < 0 {
+			add("%s.startLine must not be negative", prefix)
+		}
+		if u.EndLine < 0 {
+			add("%s.endLine must not be negative", prefix)
+		}
+		if u.StartLine > 0 && u.EndLine > 0 && u.EndLine < u.StartLine {
+			add("%s.endLine %d is before startLine %d", prefix, u.EndLine, u.StartLine)
+		}
+	}
+	if err := ValidateMergeRisk(r.MergeRisk); err != nil {
+		add("%v", err)
+	}
+	if len(r.PreMergeChecks) > MaxPreMergeChecks {
+		add("preMergeChecks has %d entries (limit %d)", len(r.PreMergeChecks), MaxPreMergeChecks)
+	}
+	seenCheckIDs := make(map[string]struct{}, len(r.PreMergeChecks))
+	for i, check := range r.PreMergeChecks {
+		if err := ValidatePreMergeCheckResult(check); err != nil {
+			add("preMergeChecks[%d]: %v", i, err)
+		}
+		if _, dup := seenCheckIDs[check.ID]; dup {
+			add("preMergeChecks has duplicate id %q", check.ID)
+		}
+		seenCheckIDs[check.ID] = struct{}{}
+	}
+	if err := ValidateChangeStack(r.ChangeStack); err != nil {
+		add("%v", err)
+	}
+	if err := ValidateFinishingTouches(r.FinishingTouches); err != nil {
+		add("%v", err)
 	}
 
 	return errors.Join(problems...)

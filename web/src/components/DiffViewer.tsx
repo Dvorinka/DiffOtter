@@ -7,6 +7,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  ExternalLink,
   Lightbulb,
   MessageSquarePlus,
   Search,
@@ -139,6 +140,8 @@ interface DiffViewerProps {
     body: string;
   }) => Promise<void>;
   onToggleNoteResolved?: (noteId: string, resolved: boolean) => Promise<void>;
+  /** Editor deep link for this file (local mode only); null hides the action. */
+  editorUrl?: string | null;
 }
 
 interface SplitRow {
@@ -261,6 +264,7 @@ export function DiffViewer({
   onQuickDisposition,
   onCreateNote,
   onToggleNoteResolved,
+  editorUrl = null,
 }: DiffViewerProps): React.ReactElement {
   const narrow = useNarrow();
   // Two columns of code do not fit a phone.
@@ -492,6 +496,7 @@ export function DiffViewer({
               key={f.id}
               onClick={() => onSelectFinding(f.id)}
               data-testid={`inline-finding-${f.id}`}
+              data-selected={isSelected ? "true" : undefined}
               className={cn(
                 "relative w-full max-w-[640px] cursor-pointer break-words rounded-[10px] border bg-surface",
                 isSelected
@@ -600,6 +605,7 @@ export function DiffViewer({
           >
             <div className="flex flex-wrap items-center gap-x-3 text-xs text-ink-subtle">
               <span className="text-[13px] font-semibold text-ink">{n.author}</span>
+              {!n.verified ? <span className="text-[11px] text-ink-subtle">(unverified)</span> : null}
               <span>
                 {n.resolved ? "Resolved note" : "Note"} on {n.side} line {n.startLine}
               </span>
@@ -683,6 +689,17 @@ export function DiffViewer({
           >
             {copiedPath ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
           </button>
+          {editorUrl ? (
+            <a
+              href={editorUrl}
+              data-testid="open-in-editor"
+              aria-label={`Open ${file.path} in editor`}
+              title="Open in editor"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-surface-hover hover:text-ink"
+            >
+              <ExternalLink className="size-3.5" />
+            </a>
+          ) : null}
           <Churn added={file.added} deleted={file.deleted} className="shrink-0 text-xs" />
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -943,7 +960,7 @@ export function DiffViewer({
                                   }
                                 : {})}
                               className={cn(
-                                "w-9 shrink-0 select-none px-1.5 text-right align-top text-ink-subtle tabular-nums bg-code-gutter max-sm:flex max-sm:justify-end sm:w-10",
+                                "min-h-6 w-9 shrink-0 select-none px-1.5 text-right align-top text-ink-subtle tabular-nums bg-code-gutter max-sm:flex max-sm:justify-end sm:w-10",
                                 line.kind === "add" && "bg-add-gutter text-add-ink",
                                 line.kind === "delete" && "bg-del-gutter text-del-ink",
                               )}
@@ -951,7 +968,7 @@ export function DiffViewer({
                               {line.newLine || <span className="sm:hidden">{line.oldLine}</span>}
                             </Gutter>
                             {!readOnly ? (
-                              <span className="hidden w-11 shrink-0 items-center justify-center gap-0.5 sm:flex">
+                              <span className="hidden w-12 shrink-0 items-center justify-center gap-0.5 sm:flex">
                                 {rowLineNo > 0 ? (
                                   <>
                                     <button
@@ -959,12 +976,12 @@ export function DiffViewer({
                                       aria-label={`Copy reference ${file.path}:${rowLineNo}`}
                                       title={`Copy ${file.path}:L${rowLineNo}`}
                                       onClick={() => void copySnippet(`ref-${rowSide}-${rowLineNo}`, `${file.path}:L${rowLineNo}`)}
-                                      className="hidden opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-0.5 text-ink-subtle hover:text-ink cursor-pointer sm:block"
+                                      className="hidden size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100 sm:inline-flex"
                                     >
                                       {copiedKey === `ref-${rowSide}-${rowLineNo}` ? (
-                                        <Check className="size-3 text-ok" />
+                                        <Check className="size-3.5 text-ok" />
                                       ) : (
-                                        <Copy className="size-3" />
+                                        <Copy className="size-3.5" />
                                       )}
                                     </button>
                                     <button
@@ -972,7 +989,7 @@ export function DiffViewer({
                                       aria-label={`Add note on ${rowSide} line ${rowLineNo}`}
                                       data-testid={`add-note-${rowSide}-${rowLineNo}`}
                                       onClick={() => setComposingAt({ side: rowSide, line: rowLineNo })}
-                                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-0.5 text-ink-subtle hover:text-ink cursor-pointer"
+                                      className="inline-flex size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100"
                                     >
                                       <MessageSquarePlus className="size-3.5" />
                                     </button>
@@ -1035,15 +1052,15 @@ export function DiffViewer({
                                 {pair.left?.oldLine || ""}
                               </span>
                               {!readOnly ? (
-                                <span className="w-5 shrink-0 flex items-center justify-center">
+                                <span className="flex w-6 shrink-0 items-center justify-center">
                                   {pair.left?.kind === "delete" && pair.left.oldLine ? (
                                     <button
                                       type="button"
                                       aria-label={`Add note on old line ${pair.left.oldLine}`}
                                       onClick={() => setComposingAt({ side: "old", line: pair.left?.oldLine ?? 1 })}
-                                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-ink-subtle hover:text-ink cursor-pointer"
+                                      className="inline-flex size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100"
                                     >
-                                      <MessageSquarePlus className="size-3" />
+                                      <MessageSquarePlus className="size-3.5" />
                                     </button>
                                   ) : null}
                                 </span>
@@ -1081,15 +1098,15 @@ export function DiffViewer({
                                 {pair.right?.newLine || ""}
                               </span>
                               {!readOnly ? (
-                                <span className="w-5 shrink-0 flex items-center justify-center">
+                                <span className="flex w-6 shrink-0 items-center justify-center">
                                   {pair.right?.newLine ? (
                                     <button
                                       type="button"
                                       aria-label={`Add note on new line ${pair.right.newLine}`}
                                       onClick={() => setComposingAt({ side: "new", line: pair.right?.newLine ?? 1 })}
-                                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-ink-subtle hover:text-ink cursor-pointer"
+                                      className="inline-flex size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100"
                                     >
-                                      <MessageSquarePlus className="size-3" />
+                                      <MessageSquarePlus className="size-3.5" />
                                     </button>
                                   ) : null}
                                 </span>

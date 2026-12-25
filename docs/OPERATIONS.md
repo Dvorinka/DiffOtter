@@ -17,7 +17,7 @@ Local review defaults to offline. `doctor --online` sends a connection probe wit
 
 Set `DIFFOTTER_DSN` to a disposable database's libpq connection string for local rehearsal. Pass `--dsn` explicitly in shared runbooks: service commands and operator setup can resolve the environment or config file, but inspection commands such as `snapshots` and `installations` require the flag. Keep passwords in an operator-managed credential mechanism such as a private password file: process arguments and environment can be inspected on the host.
 
-On a fresh disposable database, use the embedded migrator. The first call applies 10 migrations at v1.0.0; the second applies zero. Do not pass a full migration file to `psql -f`: it contains both Up and Down sections.
+On a fresh disposable database, use the embedded migrator. The first call applies 28 migrations; the second applies zero. Do not pass a full migration file to `psql -f`: it contains both Up and Down sections.
 
 ```sh
 (
@@ -29,21 +29,83 @@ On a fresh disposable database, use the embedded migrator. The first call applie
 )
 ```
 
-The current schema has 12 base tables plus the migration ledger. [Migration 0009](../internal/store/migrations/0009_pr_metadata_and_indexes.sql) adds PR metadata and indexes; [0010](../internal/store/migrations/0010_issue_context.sql) adds bounded issue context. The migrator can baseline supported legacy schemas; take a backup and verify on a disposable copy before relying on this. `api serve`, `webhook serve` and `worker` support `--auto-migrate`.
+The current schema has 22 application tables plus the migration ledger, 23 tables in total. [Migration 0009](../internal/store/migrations/0009_pr_metadata_and_indexes.sql) adds PR metadata and indexes; [0010](../internal/store/migrations/0010_issue_context.sql) adds bounded issue context; [0011](../internal/store/migrations/0011_delivery_retry.sql) adds `deliveries.next_attempt_at` for bounded retry backoff; [0012](../internal/store/migrations/0012_publish_claims.sql) adds publication claims (`idempotency_key` with a partial unique index, `attempts`, `claim_expires_at`, `last_error`) and the `unknown` publish state; [0013](../internal/store/migrations/0013_principals.sql) adds `principals` and `memberships`; [0014](../internal/store/migrations/0014_actor_ids.sql) adds nullable `actor_id` columns to `finding_audits`, `file_reviews`, `review_notes`, `publish_intents` and `learned_rules`; [0015](../internal/store/migrations/0015_forge_columns.sql) adds `forge` columns (default `github`) to installations, repositories and deliveries with forge-scoped uniqueness for installation IDs, provider repository IDs and delivery IDs; [0016](../internal/store/migrations/0016_oidc_principals.sql) adds exact OIDC issuer/subject links to principals; [0017](../internal/store/migrations/0017_scim_provisioning.sql) adds SCIM external ID, display name and update metadata to principals plus durable `scim_groups` and `scim_group_members` tables; [0018](../internal/store/migrations/0018_audit_events.sql) adds the append-only `audit_events` table with no foreign keys, so repository, workspace or principal deletion never cascades into audit history; [0019](../internal/store/migrations/0019_workspace_retention.sql) adds the nullable `workspaces.retention_days` column (bounded 1..3650) for per-workspace retention; [0020](../internal/store/migrations/0020_finding_suggestions.sql) adds the `findings.suggestions` JSONB column (NOT NULL DEFAULT '[]', bounded array check) for opt-in deterministic fix suggestions; [0021](../internal/store/migrations/0021_command_replies.sql) adds the `command_replies` table (no foreign keys) recording deterministic PR command replies with their outcome, state, exact reply body, idempotency key and claim fencing for gated idempotent comment replies. [0022](../internal/store/migrations/0022_run_unanchored.sql) adds `runs.unanchored_results` (JSONB array, bound check) storing external SARIF results that could not be anchored to visible changed lines (with explicit reasons) so exports never silently drop them. [0023](../internal/store/migrations/0023_run_docstrings.sql) adds `runs.docstring_suggestions` (JSONB array, bound check) storing opt-in Go docstring suggestions for human review only. [0024](../internal/store/migrations/0024_run_prereview.sql) adds `snapshots.pr_body` (bounded PR description captured for deterministic pre-merge check reruns), `runs.merge_risk` (nullable JSONB object, bound check) storing the deterministic Level 1-5 merge-risk rating, `runs.premerge_checks` (JSONB array, bound check) storing evaluated configured pre-merge check results, and the `premerge_check_ignores` table (run_id, check_id, actor, nullable actor_id, bounded reason, created_at; primary key (run_id, check_id)) recording durable human check ignores with the verified actor. [0025](../internal/store/migrations/0025_run_finishing_touches.sql) adds `runs.finishing_touches` (JSONB array NOT NULL DEFAULT '[]', bounded array/char_length check) storing opt-in named finishing-touch recipe results (deterministic reviewable patches or supervised agent prompts) for human approval only; recipes are never applied automatically. [0026](../internal/store/migrations/0026_webhook_outbox.sql) adds the `webhook_outbox` table (id, destination_id, destination_url, event_type, bounded `payload` JSONB with a 256 KiB check, `payload_sha256`, unique `dedupe_key`, state pending/delivered/dead, attempts fencing, claim lease, `next_attempt_at` backoff, bounded redacted `last_error`, created/delivered timestamps) backing the opt-in signed outbound webhook outbox (R30-17). [0027](../internal/store/migrations/0027_policy_overrides.sql) adds the `policy_overrides` table (workspace_id, nullable repository_id, bounded `policy` JSONB object with a 64 KiB check, updated_by, nullable actor_id, updated_at; partial unique indexes for the workspace scope and the (workspace, repository) scope) backing the persistent scoped review policy overrides managed by the R30-18 review settings studio. [0028](../internal/store/migrations/0028_queue_saved_views.sql) adds the `queue_saved_views` table (id, workspace_id, name bounded 1..80 chars, bounded `filters` JSONB object with an 8 KiB check, created_by, nullable actor_id, created_at; unique index on (workspace_id, name) and a (workspace_id, created_at) index) backing the workspace triage queue saved filter views (R30-19). The migrator can baseline supported legacy schemas; take a backup and verify on a disposable copy before relying on this. `api serve`, `webhook serve` and `worker` support `--auto-migrate`.
 
 For retention hygiene and scoped data removal:
-- `diffotter retention prune --dsn "$DIFFOTTER_DSN" --older-than 30d` (or `POST /v1/admin/retention/prune`) runs in dry-run mode by default; pass `--apply` (or `apply: true`) to remove old terminal deliveries and clear patch bytes on superseded/canceled snapshots while preserving metadata, findings, and audit history.
+- `diffotter retention prune --dsn "$DIFFOTTER_DSN" [--older-than 30d] [--apply]` (or `POST /v1/admin/retention/prune`) runs in dry-run mode by default; pass `--apply` (or `apply: true`) to remove old terminal deliveries and clear patch bytes on superseded/canceled snapshots while preserving metadata, findings, and audit history. Cutoff precedence: an explicit `--older-than` (any positive duration, including sub-day values) overrides every workspace retention setting with one global window; when omitted, each workspace's `retention_days` applies to its snapshots and the 30-day global default is the fallback. Deliveries are instance-scoped (no workspace foreign key), so they always use the global window: the explicit value when given, otherwise the 30-day default. The report states its `retentionMode` (`explicit` or `per-workspace`) and lists the effective cutoff of each workspace with its own setting.
+- `diffotter retention set --dsn "$DIFFOTTER_DSN" --workspace <id|name> --days <n|off>` (or `PUT /v1/workspace/retention?workspace=<id|name>` with `{"retentionDays": n|null}`) sets or clears a workspace's retention window (1..3650 days; `off`/null restores the inherited global default). `diffotter retention show --dsn "$DIFFOTTER_DSN" --workspace <id|name>` (or `GET /v1/workspace/retention?workspace=<id|name>`) reports the setting, its effective days and its source (`workspace` or `global-default`). Both API routes are operate-capability routes scoped to workspace membership; changes are recorded in the audit log as `settings.workspace.retention`.
 - `diffotter retention export --repo owner/repo --dsn "$DIFFOTTER_DSN"` (or `GET /v1/repos/{owner}/{repo}/export`) outputs a workspace-scoped JSON audit bundle excluding secrets, raw patches, and webhook bodies.
-- `diffotter retention delete-repo --repo owner/repo --confirm owner/repo --dsn "$DIFFOTTER_DSN"` (or `DELETE /v1/repos/{owner}/{repo}/data`) deletes snapshots (cascading runs, findings, notes, reviews, intents) and repo-scoped learned rules while retaining the repository row.
+- `diffotter retention delete-repo --repo owner/repo --confirm owner/repo --dsn "$DIFFOTTER_DSN"` (or `DELETE /v1/repos/{owner}/{repo}/data`) deletes snapshots (cascading runs, findings, notes, reviews, intents) and repo-scoped learned rules while retaining the repository row. Audit events for the repository are preserved with their target identifiers intact.
+
+### Audit log
+
+Migration `0018` adds an append-only `audit_events` table recording sign-in (OIDC success/failure and logout), access denials (CSRF, capability, workspace/repository scope, SCIM credential rejection), settings/policy/setup/SCIM mutations, retention prune/export/delete-repo, data exports (findings, handoff, repository, usage, audit), repository data deletion, and publish preview/intent outcomes. Each event carries occurred_at, nullable workspace and principal IDs plus a principal name snapshot, action, target type/id, outcome (`allow`, `deny`, `success`, `failure`), a detail JSONB object capped at 4096 characters, and an optional request ID. Detail keys are allowlisted, sensitive or source-like values are replaced with `[redacted]`, and values are capped at 256 characters. No secrets, tokens, cookies, source or patch text, request bodies, DSNs or raw errors are recorded.
+
+Operator surfaces, both instance-operator only (team principals receive 403):
+
+- `GET /v1/audit-events` with filters `workspace`, `principal`, `action`, `outcome`, `targetType`, `targetId`, `from`, `to`, `before`, `limit` (default 100, maximum 100 per API list page).
+- `GET /v1/audit-events/export?format=json` (default and maximum 5000 events).
+- `diffotter audit list --dsn "$DIFFOTTER_DSN" [--format text|json]` and `diffotter audit export --dsn "$DIFFOTTER_DSN"` with the same filters (CLI maximum 5000).
+
+Lists are newest first with descending keyset pagination: when `truncated` is true, pass the returned `nextBefore` cursor as `before` to fetch older history. Exports are bounded at 5000 events and report explicit truncation metadata rather than silently dropping history.
+
+Audit appends are best-effort with a 2-second bound: an append failure never changes the primary response, and raw append errors are not logged. Retention prune and repository data deletion do not remove audit events. Append-only is enforced at the application level only (there is no UPDATE or DELETE API); database superusers can still alter or delete rows directly, so protect direct database access. MemStore audit history is volatile and intended for demo, local and test use.
 
 Rehearse backup/restore parity on disposable databases with `bash scripts/backup_restore_drill.sh` (or `just backup-drill`), and generate a CycloneDX 1.5 dependency SBOM with `just sbom`.
 
 Optional API and publication guards:
-- `DIFFOTTER_API_TOKEN`: enables bearer authentication on the API except `/v1/health`, `/v1/readyz`, and `/v1/meta`. Metrics require the token when configured. The web UI keeps it in `sessionStorage`. This is a trusted instance-operator credential, not a per-user or per-workspace token. Restrict API/UI access to operators until [R05-06](COMPLETION.md#r05-06-team-access-and-actor-identity) passes.
+- `DIFFOTTER_API_TOKEN`: enables bearer authentication on the API except `/v1/health`, `/v1/readyz`, and `/v1/meta`. Metrics require the token when configured. The web UI keeps it in `sessionStorage`. This is a trusted instance-operator credential with full access.
+- **Team mode (`DIFFOTTER_TEAM_MODE=true`):** opt-in per-user authorization for Postgres-backed deployments. Startup refuses demo/local storage or a missing operator token. The operator token remains the `operator` principal; named principals authenticate with opaque `dot_` bearer tokens (shown once, stored only as SHA-256 digests) created with `diffotter principal create <name> --dsn "$DIFFOTTER_DSN"`. Grants use `diffotter principal grant <name> --workspace <id|name> [--repo owner/repo] --capability read|review|operate`; `operate` includes `review`, which includes `read`. Lists show only permitted rows and out-of-scope objects return `404` rather than `403`; digest and learned rules require workspace-wide membership; metrics, installations, deliveries, retention and setup remain operator-only. Revoked tokens return `401` on the next request, and `diffotter principal revoke <name>` (or scoped `--workspace --capability [--repo]`) invalidates access. Verified request actors replace any supplied `actor`, `author`, `reviewedBy` or `proposedBy` with the principal name; API responses expose `verified` on audits, file reviews, notes, publish intents and learned rules, and old unverified history stays labeled unverified. `GET /v1/me` returns the caller's name and highest capability. Keep tokens out of command logs and shared files.
+- **Single sign-on (OIDC):** with team mode enabled, set `DIFFOTTER_OIDC_ISSUER`, `DIFFOTTER_OIDC_CLIENT_ID`, and the explicit public callback URL `DIFFOTTER_OIDC_REDIRECT_URL` (plus optional `DIFFOTTER_OIDC_CLIENT_SECRET`, `DIFFOTTER_OIDC_SESSION_TTL_SECONDS`, `DIFFOTTER_OIDC_SESSION_SECRET`) to enable OpenID Connect sign-in. The redirect URL is required and is never derived from request headers, so Host/X-Forwarded-* spoofing cannot change the OAuth callback. The issuer must be HTTPS except on loopback; link-local and cloud metadata hosts are rejected. Link each principal to their identity with `diffotter principal link <name> --oidc-issuer <issuer> --oidc-subject <subject> --dsn "$DIFFOTTER_DSN"` (never by email). Users sign in via `GET /v1/auth/oidc/login` (or the "Sign in with single sign-on" link on the landing page); the callback sets an HttpOnly SameSite=Lax session cookie and a double-submit CSRF cookie. Cookie-authenticated unsafe methods require the `X-CSRF-Token` header matching the CSRF cookie; bearer token automation is unaffected. `POST /v1/auth/oidc/logout` clears the session (CSRF-protected) and the Review Desk calls it on sign-out. Revocation takes effect on the next request. `GET /v1/meta` reports `oidcEnabled` and `oidcLoginUrl`. Without `DIFFOTTER_OIDC_SESSION_SECRET`, sessions use an ephemeral key and do not survive restart (a warning is printed).
 - `DIFFOTTER_PUBLISH_ENABLED`: defaults to `false` (shadow mode). Live publishing (`POST /v1/runs/{runId}/publish`) requires both this global opt-in and per-repository opt-in (`repositories.publish_enabled = TRUE` via `PATCH /v1/repos/{owner}/{repo}`), matching write scopes, and a complete matched snapshot.
 - `DIFFOTTER_PROVIDER_INPUT_COST_PER_1M` / `DIFFOTTER_PROVIDER_OUTPUT_COST_PER_1M`: optional pricing inputs for worker token cost calculation; omitted values keep `costKnown: false`.
+- Worker `--policy <path>` cross-repository context (R11-08, off by default): a policy `context.repositories` section naming up to 3 related repositories in the same workspace and installation makes the worker fetch their explicitly listed files read-only for provider runs (64 KiB per file, 256 KiB per run). Files reach the provider prompt only, labeled untrusted, and are recorded in run coverage (`coverage.relatedFiles`) with bytes and digest or a skip reason; raw source is never persisted. A named repository outside the reviewed repository's workspace and installation scope, inactive, or behind missing recorded permissions is refused with zero fetch, and any skipped file flips a provider run to `incomplete`/`unknown` with the reason. Without a configured provider nothing is fetched. See [CLI](CLI.md#cross-repository-context-opt-in-worker-provider-runs) for the policy schema.
+- Worker `--sarif-in <path>` (R30-04, off by default): reads one bounded external SARIF 2.1.0 file (4 MiB, 500 results) at startup and merges anchored external findings into Postgres worker runs using the deterministic dedup/anchoring rules; malformed input exits 2 at startup. Results that cannot be anchored are stored in `runs.unanchored_results` and shown in API/export output with explicit reasons. DiffOtter never executes tools named in the SARIF file, and `--sarif-in` is rejected without `--dsn` and on `review --pr`. See [CLI](CLI.md#external-sarif-ingestion).
 
-## Readiness, metrics, logging, and security headers (v1.0.0)
+### SCIM 2.0 provisioning
+
+SCIM is opt-in and requires `DIFFOTTER_TEAM_MODE=true`, Postgres selected with `--dsn`, and a separate `DIFFOTTER_SCIM_TOKEN`. Startup refuses the configuration when team mode or Postgres is missing, when the token is shorter than 32 or longer than 512 bytes, when it contains whitespace or control characters, or when it equals `DIFFOTTER_API_TOKEN`. The token is env-only: it is intentionally excluded from operator config JSON, the setup API and generated browser types, and configstore redaction masks it internally. Use a unique high-entropy value and send it only as `Authorization: Bearer <token>` over HTTPS. Operator tokens, principal tokens and OIDC sessions are not accepted on SCIM routes. The SCIM token is rejected on every normal API route, including public metadata routes.
+
+The base URL is `https://<diffotter-host>/scim/v2`. Write requests require `Content-Type: application/scim+json`; responses and errors use the same media type. Request bodies are capped at 256 KiB. Text fields are bounded, list pages default to 50 and allow at most 100 resources, groups allow at most 500 members, and PATCH allows at most 100 operations.
+
+| Resource | Operations |
+| --- | --- |
+| Discovery | `GET /scim/v2/ServiceProviderConfig`, `GET /scim/v2/Schemas`, `GET /scim/v2/ResourceTypes` |
+| Users | `GET\|POST /scim/v2/Users`; `GET\|PUT\|PATCH\|DELETE /scim/v2/Users/{id}` |
+| Groups | `GET\|POST /scim/v2/Groups`; `GET\|PUT\|PATCH\|DELETE /scim/v2/Groups/{id}` |
+
+User `userName` maps to the existing principal name, while `displayName` and `externalId` map to additive principal metadata. Email attributes are ignored and are never used for identity mapping. A SCIM-created principal receives only a random inaccessible credential hash; DiffOtter does not issue a usable bearer token for that principal. SCIM `externalId` is provisioning metadata and does not by itself create an OIDC link. To enable browser sign-in, link the principal to the exact issuer and subject with `diffotter principal link <name> --oidc-issuer <issuer> --oidc-subject <subject> --dsn "$DIFFOTTER_DSN"`; email is never a fallback.
+
+`active=false` sets principal revocation, and `active=true` clears it. User DELETE is deliberately delete-as-deactivate, preserving the principal and historical actor references; it returns 204 and subsequent GET shows `active=false`. Reactivation is supported through PATCH or PUT. PUT without `active` defaults to true, and PATCH `remove` on `active` also restores the default true value. Revocation and reactivation affect existing principal bearer tokens and OIDC session cookies on the next request. User PATCH supports `add`, `replace` and `remove` for `active`, `userName`, `displayName` and `externalId`, except that `userName` cannot be removed.
+
+User list filters support exact `userName eq "value"` and `externalId eq "value"`. Group list filters support `displayName eq "value"` and `externalId eq "value"`. Matching is case-sensitive. `startIndex` is 1-based. Lists read current stored state; there is no watch stream, change log, bulk endpoint or sort support, and unsupported filter operators return a SCIM `invalidFilter` error.
+
+Groups assign access only through the explicit extension below. `displayName` is a label, not an authorization rule. `workspace` accepts an exact workspace ID or name. Optional `repository` accepts a repository ID or `owner/name` inside that workspace. `capability` must be `read`, `review` or `operate`, with the same inheritance as direct memberships. There is no instance-operator capability, and instance-only routes continue to reject every SCIM-provisioned principal.
+
+```json
+{
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group",
+    "urn:ietf:params:scim:schemas:extension:diffotter:2.0:Group"
+  ],
+  "displayName": "Application reviewers",
+  "externalId": "idp-group-123",
+  "urn:ietf:params:scim:schemas:extension:diffotter:2.0:Group": {
+    "workspace": "shadow",
+    "repository": "octo/application",
+    "capability": "review"
+  },
+  "members": [
+    {"value": "pr_01JEXAMPLE"}
+  ]
+}
+```
+
+Omit `repository` for a workspace-wide grant. Group responses return the stored workspace and repository IDs in the extension. Group PATCH supports member `add`, `replace` and `remove`, including `members[value eq "<principal-id>"]` for one member, plus `displayName`, `externalId` and extension mapping changes. Direct memberships managed by `diffotter principal grant|revoke` remain separate. Authentication resolves direct and group-derived effective memberships on every request, so member addition, removal, replacement and group deletion apply on the next request without changing tokens or sessions. Group create and replace/PATCH commit attributes and members atomically, and user metadata/active updates commit in one store operation. Group DELETE removes the group and its derived access; it does not delete principals or direct memberships.
+
+Errors use the SCIM Error schema with a string `status` and optional `scimType`. Common responses are 400 for invalid values, filters or PATCH operations, 401 for missing or wrong SCIM credentials, 404 for unknown resources, 409 for duplicate identities, 413 for oversized bodies and 415 for a wrong content type. Internal store details and credentials are not echoed. SCIM is intentionally documented here rather than added to the normal OpenAPI contract, so no web generation or browser contract change is required. Loopback tests cover the protocol and revocation behavior; no live IdP is required or contacted.
+
+## Readiness, metrics, logging, and security headers
 
 - **Readiness and health probes:** both `diffotter api serve` and `diffotter webhook serve` expose `GET /v1/health` (liveness) and `GET /v1/readyz` (readiness). In Postgres mode readiness returns `200` only when the DB responds and no migrations are pending, and `503` otherwise without echoing raw database errors. The webhook response does not include migration counts; inspect those via the API, metrics or `doctor`. Docker Compose and the image `HEALTHCHECK` probe `/v1/readyz`.
 - **Prometheus metrics:** `GET /v1/metrics` emits Prometheus text exposition (`diffotter_info`, `diffotter_http_requests_total`, `diffotter_migrations_applied`, `diffotter_migrations_pending`, `diffotter_deliveries`, `diffotter_installations_total`, `diffotter_repositories_total`). Protect it with `DIFFOTTER_API_TOKEN` in production:
@@ -62,6 +124,7 @@ scrape_configs:
 - **Structured request logging:** pass `--log-format text|json|off` (default `text`) to `diffotter api serve`. Logs record HTTP method, path only (never query strings, headers, tokens, or bodies), status code, bytes written, and duration in milliseconds.
 - **HTTP security headers:** all API and webhook responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and a strict `Content-Security-Policy` with `script-src 'self'` (the dark-mode bootstrap runs from `/theme-init.js` rather than an inline script).
 - **Large-PR benchmarks:** run `just bench` (`go test -bench=. -benchtime=200ms ./internal/patch ./internal/engine`) to verify parser and engine throughput on 100-file diffs.
+- **Usage and cost export:** `GET /v1/workspace/usage?from=&to=&format=json|csv` (workspace-wide read membership in team mode) and `diffotter usage --dsn <dsn> [--workspace <id|name>] [--from <rfc3339|date>] [--to <rfc3339|date>] [--format json|csv]` sum recorded run usage by repository, provider and UTC day over an inclusive window (default: the last 30 UTC days). Unknown usage or cost is reported in explicit unknown columns and never counted as zero known usage or cost. The CSV export neutralises formula injection in text cells with a single-quote prefix, so it is safe to open in spreadsheet programs. See [CLI](CLI.md#usage-export) for exact bounds and default semantics.
 
 ## Upgrade and rollback runbook
 
@@ -85,7 +148,7 @@ bin/diffotter api serve --dsn "$DIFFOTTER_DSN" --listen 127.0.0.1:8080
 
 For local Compose, create an environment file from [the template](../.env.example) without overwriting an existing one. Set `POSTGRES_PASSWORD` and `DIFFOTTER_API_TOKEN`. The checked-in port mappings publish to host interfaces; bind them to loopback or restrict them with a proxy/firewall. Run `docker compose up --build` for Postgres and the API. For approved shadow work, configure the webhook secret, then use `docker compose --profile shadow up --build` to also run ingress and the continuous worker. API, webhook and worker share the private `/data` config volume and use `--auto-migrate`. Route only the webhook endpoint through the public HTTPS ingress; keep the operator API private.
 
-The [release workflow](../.github/workflows/release.yml) publishes a multi-arch GHCR image. Pin the intended revision by digest and disable unattended `latest` upgrades. For v1.0.0 use `ghcr.io/dvorinka/diffotter:v1.0.0` or its verified digest in [Handoff](HANDOFF.md#current-verification); the signed-suffix build took over the mutable latest channel. See [release verification](../CONTRIBUTING.md#release-distribution).
+The [release workflow](../.github/workflows/release.yml) publishes a multi-arch GHCR image. Pin the intended revision by digest and disable unattended `latest` upgrades. The v2.0.0 deployment manifests reference `ghcr.io/dvorinka/diffotter:v2.0.0`; pin its verified digest in [Handoff](HANDOFF.md#current-verification). See [release verification](../CONTRIBUTING.md#release-distribution).
 
 Provider fallback and publishing environment (worker service in `docker-compose.yml` passes these through):
 
@@ -194,16 +257,174 @@ Expect two delivery records, not three; one installation and one PR event. The w
 
 For a file-mode smoke, create a private temporary directory with `mktemp -d` and replace `--dsn "$DIFFOTTER_DSN"` with `--store "$delivery_dir"` in the listener and worker commands. File mode classifies deliveries only. Use the same signed replay and expect the worker line without snapshot/run IDs.
 
+## PR comment commands and reply inspection
+
+Authorized PR comments (author association OWNER, MEMBER or COLLABORATOR; bots and edited comments ignored) support `/diffotter review`, `/diffotter rerun`, `/diffotter explain <finding-id>`, `/diffotter why <finding-id>` and `/diffotter summarize`, plus `@diffotter` variants. A command must start a plain-text line outside fenced code blocks; finding IDs are bounded to 1-64 lowercase alphanumeric, underscore or dash characters, and comment bodies over 64 KiB carry no command. Comment text is never executed or interpolated into prompts or tools.
+
+`explain`, `why` and `summarize` answer deterministically from the stored run, snapshot, policy revision and finding evidence for the exact current live head SHA of that repository and pull request, with no provider call. If no completed run exists for the exact current head (including when the stored head is stale) or the finding ID is unknown, the reply is a bounded refusal that reveals no old head or finding data.
+
+Reply delivery follows the same publication gates as reviews: global opt-in (`--publish-enabled` / `DIFFOTTER_PUBLISH_ENABLED`), repository opt-in, and issues or pull_requests write permission. Publishing stays off by default. When any gate is closed, or the forge adapter does not implement comment replies, the worker writes nothing externally and records a `previewed` row in `command_replies` (migration 0021) holding the exact reply body that would have been posted, the deterministic outcome (`answered`, `finding_not_found`, `no_completed_run`, `stale_head`) and a `skipped: <reason>` note, plus a `command.reply` audit event. Inspect them with SQL, for example:
+
+```sh
+psql "$DIFFOTTER_DSN" -c "SELECT command, outcome, state, left(reply_body, 120) AS preview, last_error FROM command_replies ORDER BY created_at DESC LIMIT 20;"
+```
+
+When every gate is open, exactly one comment is posted per command, fenced by a durable claim keyed by forge, comment ID, head, command and finding ID; redelivered comments and ambiguous write outcomes reconcile on the embedded marker instead of duplicating. The worker outcome line reports `reply=<outcome>:<state>` and never includes comment or reply text.
+
 ## Egress and operator configuration
+
+Adding a new forge or provider adapter follows the [community adapter guide](ADAPTERS.md): adapters compile into the single binary behind the forge/provider boundary, need the configuration fields and redaction rules listed there, and stay "source complete, not live-verified" until an operator approves a live run.
 
 | Process | Inputs | Runtime behavior |
 | --- | --- | --- |
 | Ingress | `DIFFOTTER_GITHUB_WEBHOOK_SECRET`, `--store` or `--dsn`, optional listener address and cap | Defaults to loopback HTTP. Use a separately managed HTTPS ingress for real deliveries. Stores signed payloads with source-sensitive metadata |
-| Worker GitHub access | `DIFFOTTER_GITHUB_APP_ID` and `DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE` or `DIFFOTTER_GITHUB_APP_PRIVATE_KEY`. Static `DIFFOTTER_GITHUB_TOKEN` is a fallback when App ID is unset. `DIFFOTTER_GITHUB_API_URL` is an operator-controlled override | App exchanges tokens and worker reads PR state/files. Keep the override trusted. For no GitHub egress, unset App ID and static token |
+| Worker GitHub access | `DIFFOTTER_GITHUB_APP_ID` and `DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE` or `DIFFOTTER_GITHUB_APP_PRIVATE_KEY`. Static `DIFFOTTER_GITHUB_TOKEN` is a fallback when App ID is unset. `DIFFOTTER_GITHUB_API_URL` is an operator-controlled override | App exchanges tokens and worker reads PR state/files. Keep the override trusted. For no GitHub egress, unset App ID and static token. The override accepts GitHub Enterprise Server base URLs with a path such as `https://ghes.example.com/api/v3`; every request keeps the base path, sends `X-GitHub-Api-Version: 2022-11-28`, and follows pagination and server-host links. Validation rejects link-local, cloud-metadata and unspecified/multicast addresses and requires HTTPS except on loopback (plain HTTP is also allowed to private IPs only for the DiffOtter API base URL, never for the GitHub API base URL) |
+| Worker GitLab access | `DIFFOTTER_GITLAB_TOKEN` (read-only API token), optional `DIFFOTTER_GITLAB_API_URL` (default `https://gitlab.com/api/v4`; self-managed path prefixes supported; HTTPS required except loopback; metadata hosts rejected). Ingress uses `DIFFOTTER_GITLAB_WEBHOOK_SECRET` | GitLab API v4 read-only MR/issue/diff fetches; auto-registers projects seen in verified merge request webhooks. Publishing stays off; no GitLab writes are implemented. For no GitLab egress, unset token and URL |
+| Worker Forgejo access | `DIFFOTTER_FORGEJO_TOKEN` (read-only API token), `DIFFOTTER_FORGEJO_API_URL` (self-managed, always required for API access; `/api/v1` path; HTTPS required except loopback; metadata hosts rejected). Ingress uses `DIFFOTTER_FORGEJO_WEBHOOK_SECRET` | Forgejo API v1 read-only PR/issue/diff fetches; auto-registers repositories seen in verified pull request webhooks. Publishing stays off; no Forgejo writes are implemented. For no Forgejo egress, unset token and URL |
+| Worker Bitbucket Cloud access | `DIFFOTTER_BITBUCKET_TOKEN` (read-only Bearer token), optional `DIFFOTTER_BITBUCKET_API_URL` (default `https://api.bitbucket.org/2.0`; HTTPS required except loopback; metadata hosts rejected). Ingress uses `DIFFOTTER_BITBUCKET_WEBHOOK_SECRET` | Bitbucket Cloud REST API v2 read-only PR/issue/diffstat/diff fetches; auto-registers repositories seen in verified pull request webhooks. Publishing stays off; no Bitbucket writes are implemented. Bitbucket Data Center is out of scope. For no Bitbucket egress, unset token and URL |
+| Worker Azure DevOps access | `DIFFOTTER_AZUREDEVOPS_TOKEN` (read-only Personal Access Token sent as HTTP Basic) and `DIFFOTTER_AZUREDEVOPS_API_URL` (organization or collection root, e.g. `https://dev.azure.com/org`; HTTPS required except loopback; metadata hosts rejected). Ingress uses `DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET` (Basic and/or HMAC) | Azure DevOps REST API 7.1 read-only pull request, changed-file, item, and work item fetches; auto-registers repositories seen in verified pull request webhooks. Publishing stays off; no Azure DevOps writes are implemented. For no Azure DevOps egress, unset token and URL |
 | Optional model | Local `review --model`, or Postgres `worker --model` / `DIFFOTTER_PROVIDER_MODEL`. Endpoint is `--provider-url` or `DIFFOTTER_PROVIDER_URL`. Optional key is `DIFFOTTER_PROVIDER_API_KEY` | Sends snapshot identifiers and patch to the selected endpoint. Review logs the request scope before use. Worker logs intent at startup. The key stays out of normal output. Unset the worker model environment variable for deterministic-only operation |
+| OIDC single sign-on | `DIFFOTTER_OIDC_ISSUER`, `DIFFOTTER_OIDC_CLIENT_ID`, `DIFFOTTER_OIDC_REDIRECT_URL` (required explicit public callback URL), optional `DIFFOTTER_OIDC_CLIENT_SECRET`, `DIFFOTTER_OIDC_SESSION_TTL_SECONDS`, `DIFFOTTER_OIDC_SESSION_SECRET`. Requires `DIFFOTTER_TEAM_MODE=true` with Postgres | Browser redirects to the configured issuer for authorization code flow with PKCE S256 using the configured redirect URL (never request Host headers). Discovery, JWKS fetch, and token exchange call the issuer URL. Issuer and redirect URL must be HTTPS except loopback; literal link-local and cloud metadata hosts are rejected. Link principals with `diffotter principal link <name> --oidc-issuer <issuer> --oidc-subject <subject>`. For no OIDC egress, leave issuer, client ID and redirect URL unset |
+| SCIM provisioning | `DIFFOTTER_SCIM_TOKEN`, team mode and Postgres | Inbound identity-provider HTTPS requests only. SCIM makes no outbound connections and is disabled when the token is unset |
 | Inspection | `snapshots --dsn`, `installations --dsn` | Reads local stored data. Treat output as potentially private because findings can reference source and installation metadata |
 
-File mode replays historical deliveries without lease coordination. Postgres mode claims pending or expired deliveries in bounded batches, records attempts and supports `--watch`. Until [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) closes, use a single worker per instance and do not assume crash/lease recovery is safe under parallel processing. Until [R02-04d](COMPLETION.md#r02-04d-lost-delivery-outcomes) closes, a delivery can be `done` without a review after a GitHub outage or when it arrives before its installation event. Check for old `pending` runs, and recover with an authorized `/diffotter rerun` comment; GitHub redelivery is deduplicated and will not help. For a live trial, follow [GitHub configuration](GITHUB.md#manual-sandbox-setup) and record evidence in [Evaluation](EVALUATION.md#pilot-harness-workflow).
+File mode replays historical deliveries without lease coordination. Postgres mode claims one pending or expired due delivery at a time under a fenced attempt counter with a five-minute lease, applies 4-minute processing bounds, backs off retries by one minute then five minutes, and stops after three attempts (`dead`); multiple workers may share one instance. A PR event that arrives before its installation retries with that backoff; repository scope deferrals are final `done` outcomes. GitHub fetch failures keep the incomplete snapshot and pending run visible and retry, with the last attempt marking the run `failed` and the delivery `dead`; patch-unavailable and oversized-patch failures finish the run `incomplete` and the delivery `done`. Requeue a dead delivery with `diffotter deliveries retry <delivery-id> --dsn "$DIFFOTTER_DSN"`, which is refused in any other state. For a live trial, follow [GitHub configuration](GITHUB.md#manual-sandbox-setup) and record evidence in [Evaluation](EVALUATION.md#pilot-harness-workflow).
+
+## Air-gap operation, egress audit and residency
+
+### Egress inventory
+
+Every outbound connection the binary can make, its enabling switch, and its default. **Unset or disabled is the default for every row**; deterministic local review (`diff`, `review` without `--model`, `eval`, `ui --local`, `ui --demo`, the Patch Workbench) has zero egress.
+
+| Outbound connection | Enabled by (all optional, default unset/off) | What leaves the host |
+| --- | --- | --- |
+| Model provider (OpenAI-compatible chat completions) | `review --model` / `worker --model` / `DIFFOTTER_PROVIDER_MODEL` with `--provider-url` / `DIFFOTTER_PROVIDER_URL`; optional `DIFFOTTER_PROVIDER_API_KEY` | Snapshot identifiers and the bounded patch to the configured endpoint |
+| Provider fallback chain | `DIFFOTTER_PROVIDER_FALLBACK_MODELS` (ordered models tried after the primary fails), optional `DIFFOTTER_PROVIDER_FALLBACK_URL` and `DIFFOTTER_PROVIDER_FALLBACK_API_KEY` | Same payload to each fallback endpoint in order |
+| GitHub / GHES API (read-only worker fetch, App token exchange, setup verification, gated publishing) | `DIFFOTTER_GITHUB_APP_ID` + `DIFFOTTER_GITHUB_APP_PRIVATE_KEY(_FILE)`, or static `DIFFOTTER_GITHUB_TOKEN`; `DIFFOTTER_GITHUB_API_URL` overrides the base (default `https://api.github.com`, GHES path prefixes supported) | PR state, files, diffs, issue context; token exchange; publish writes only when both publish gates are open |
+| GitLab API v4 (read-only) | `DIFFOTTER_GITLAB_TOKEN`, optional `DIFFOTTER_GITLAB_API_URL` (default `https://gitlab.com/api/v4`) | MR state, diffs, issue context |
+| Forgejo API v1 (read-only) | `DIFFOTTER_FORGEJO_TOKEN` + `DIFFOTTER_FORGEJO_API_URL` (self-managed, always required for API access) | PR state, files, diffs |
+| Bitbucket Cloud API v2 (read-only) | `DIFFOTTER_BITBUCKET_TOKEN`, optional `DIFFOTTER_BITBUCKET_API_URL` (default `https://api.bitbucket.org/2.0`) | PR state, diffstat, diffs |
+| Azure DevOps REST API 7.1 (read-only) | `DIFFOTTER_AZUREDEVOPS_TOKEN` + `DIFFOTTER_AZUREDEVOPS_API_URL` (organization or collection root) | PR state, changed files, file versions, diffs, work item context |
+| Cross-repository context fetch (R11-08) | Policy `context.repositories` opt-in AND a configured provider; resolves only inside the reviewed repository's workspace and installation | Explicitly listed files (64 KiB each, 256 KiB per run) from the same forge API as above |
+| OIDC single sign-on | `DIFFOTTER_OIDC_ISSUER` + `DIFFOTTER_OIDC_CLIENT_ID` (team mode) | Discovery document, JWKS, and authorization-code token exchange with the issuer |
+| Publishing writes | `DIFFOTTER_PUBLISH_ENABLED=true` AND per-repository `publish_enabled` AND matching write scopes; worker auto-publish additionally needs `DIFFOTTER_AUTO_PUBLISH_MODE` | Review bodies, comments and check runs to the forge |
+| `doctor --online` reachability probe | Explicit `--online` flag only | A TCP dial / TLS handshake to the configured provider host; no HTTP request, headers or credentials |
+| `diffotter setup` remote verification | Explicit `setup` invocation (interactive or verify mode) | Read-only GitHub API calls (app, installation) and provider configuration checks |
+| CLI calls to a remote DiffOtter API | `DIFFOTTER_API_URL` / `--api-url` pointing at a non-loopback host (used by `status`, `review --pr`) | Review requests to that API |
+| Postgres connection | `DIFFOTTER_DSN` / `--dsn` pointing at a non-loopback host | SQL traffic to that database |
+| Parcelot / HEXU scan import (R30-17) | `DIFFOTTER_PARCELOT_URL` + `DIFFOTTER_PARCELOT_PROJECT` (pinned self-hosted HTTPS API, optional `DIFFOTTER_PARCELOT_TOKEN` sent only to that URL) or `DIFFOTTER_PARCELOT_FILE` (local export file, no network); used by `worker` review runs and `diffotter tools parcelot fetch` | Bounded GET page requests to the pinned Parcelot API only; the token goes only to that URL and is never logged; the file source makes no network call |
+| Signed outbound webhook outbox (R30-17) | `DIFFOTTER_OUTBOX_DESTINATIONS` (JSON array, at most 4 destinations) or `outboxDestinations` in the operator config file; drained by `worker` passes and `diffotter outbox drain` | HMAC-SHA256-signed bounded JSON payloads (review summary, findings, SARIF facts, handoff facts) POSTed to each configured destination URL; redirects refused; HTTPS required except loopback; metadata/link-local hosts rejected |
+
+Inbound-only surfaces make no outbound connections: webhook ingress (GitHub/GitLab/Forgejo/Bitbucket/Azure DevOps secrets verify signatures or Basic auth locally), SCIM provisioning (`DIFFOTTER_SCIM_TOKEN` authenticates inbound IdP calls), the loopback API/UI listeners, and loopback or Unix-socket Postgres. Local loopback API, UI and database traffic never leaves the host.
+
+There is no runtime "kill switch" that blocks egress after configuration: the guarantee is that every egress path requires explicit operator opt-in, and `doctor --offline` audits that opt-in state. Operators who need a hard network guarantee should enforce it with host firewalling or a network namespace; do not treat any DiffOtter setting as a substitute.
+
+The shared egress URL policy (`configstore.ValidateEndpointURL`) rejects literal link-local, unspecified, multicast and known cloud-metadata addresses/hostnames, requires HTTPS except loopback, and rejects URL credentials/query/fragment parts. It does not perform DNS resolution, so an operator-configured hostname that resolves to `169.254.169.254` or another metadata/link-local address is not blocked by this validation; configure only endpoints you trust and enforce DNS/host firewall policy at the network layer.
+
+### Auditing offline posture with `doctor --offline`
+
+`diffotter doctor --offline` adds an `egress` check that fails (exit 1, `healthy=false`) when any egress above is configured: provider endpoint, key or fallback chain; GitHub App credentials, static token or API URL override; GitLab/Forgejo/Bitbucket/Azure DevOps tokens or API URL overrides; OIDC issuer or client; publishing or auto-publish enabled; the Parcelot bridge URL or token; outbox webhook destinations; a non-loopback database DSN; or a non-loopback API base URL. Findings name fields only, never values. It exits 0 only when no egress is configured. `--online` and `--offline` are mutually exclusive (exit 2); default doctor behavior is unchanged. Webhook secrets and the SCIM token are inbound-only and are deliberately not flagged.
+
+```sh
+bin/diffotter doctor --offline            # exit 0: zero egress configured
+bin/diffotter doctor --offline --format json
+```
+
+### Verifying zero egress in CI
+
+`just test-airgap` (or `go test ./internal/cli -run TestAirgap -count=1 -v`) runs [TestAirgapCaptureReviewAPIAndUIWithEgressGuard](../internal/cli/airgap_test.go): it installs a guard transport that fails any non-loopback HTTP request, proves the guard fires with a negative control, then runs capture (`diff`), deterministic review, `doctor --offline`, the local API (`/v1/health`, `/v1/readyz`, `/v1/meta`) and the embedded UI over loopback, asserting zero blocked attempts. It needs no database and no network. This is a test-process guard, not a host firewall; combine it with `doctor --offline` and host network policy for a hard guarantee.
+
+### Offline install with checksums
+
+[scripts/offline_install.sh](../scripts/offline_install.sh) installs a prebuilt archive with no network access:
+
+```sh
+# On a connected machine: download the release archive and its SHA256SUMS,
+# transfer both to the air-gapped host by approved media, then:
+bash scripts/offline_install.sh \
+  --archive diffotter_2.0.0_linux_amd64.tar.gz \
+  --checksums SHA256SUMS \
+  --prefix /usr/local
+```
+
+The script fails closed: it requires a checksum entry matching the archive basename, verifies the SHA-256 digest before extracting anything, rejects archive members with absolute paths or `..` components, installs exactly one `diffotter` binary to `<prefix>/bin/diffotter` with mode 0755, and runs a smoke `version` check. `--dry-run` verifies and prints the plan without writing; `--help` prints usage. Exit codes: 0 installed/verified, 1 verification or install failure (nothing installed), 2 invalid input. Verify the checksum file itself through your approved channel (signed release, internal mirror) before trusting it. Run the synthetic-archive test suite with `just offline-install-test` ([scripts/offline_install_test.sh](../scripts/offline_install_test.sh): happy path, mismatch, tamper, missing entry, traversal and absolute-path rejection, dry-run, usage errors).
+
+### Residency statement
+
+**The operator chooses the host.** DiffOtter is self-hosted software: you decide which machine, network, region and jurisdiction it runs in, and all data stays on infrastructure you control unless you explicitly configure an outbound integration from the inventory above. DiffOtter makes **no compliance or certification claim** (SOC 2, ISO 27001, HIPAA, FedRAMP or any other): no audit, attestation or certification has been performed, and nothing in this repository should be read as one. Statements here describe only tested behavior: the egress inventory above, the `doctor --offline` audit, the air-gap CI test, and the checksum-verified offline installer.
+
+## Parcelot bridge and signed outbox runbook (R30-17)
+
+Both integrations are opt-in and unset by default: no configuration means zero enqueues, zero network calls and zero behavior change.
+
+**Parcelot scan import.** Set `DIFFOTTER_PARCELOT_URL` (pinned self-hosted HTTPS API base, HTTPS required except loopback; metadata, link-local and credentials-in-URL hosts are rejected) with `DIFFOTTER_PARCELOT_PROJECT`, and optionally `DIFFOTTER_PARCELOT_TOKEN` (sent only to that URL as a Bearer header, never logged), or set `DIFFOTTER_PARCELOT_FILE` to a local export file (no network; mutually exclusive with the URL). The worker then fetches and normalizes the bounded export (schemaVersion 1) into SARIF before each review and merges it through the existing `--sarif-in` ingestion path, so findings flow into runs and the security posture dashboard with categories `sarif:parcelot:<rule>` and dependency entries under `dependency:<name>` rules. A configured but unreachable or invalid source marks each run explicitly `incomplete`/`unknown` with the reason - never silently clean. Preview or export the normalized SARIF with `diffotter tools parcelot fetch [--format sarif|json] [--output <path>]`; it never auto-ingests.
+
+**Signed outbound webhook outbox.** Configure at most 4 destinations via `DIFFOTTER_OUTBOX_DESTINATIONS` (JSON array) or `outboxDestinations` in the operator config file, each `{"id": "...", "url": "https://...", "events": ["review_summary", "findings", "sarif", "handoff"], "secret": "..."}`. URLs must pass the shared egress policy (HTTPS except loopback; metadata/link-local/credentials rejected); secrets are never logged, echoed or returned unredacted. Completed runs enqueue one durable item per subscribed destination/event in `webhook_outbox` (migration 0026) with a unique dedupe key, so retried passes never duplicate deliveries. Worker passes drain due items (bounded at 20 per pass); operators can inspect with `diffotter outbox list --dsn "$DIFFOTTER_DSN"`, deliver on demand with `diffotter outbox drain --dsn "$DIFFOTTER_DSN"`, and requeue a dead-lettered item with `diffotter outbox retry <item-id> --dsn "$DIFFOTTER_DSN"`. Every delivery is HMAC-SHA256-signed over the exact payload bytes (`X-DiffOtter-Signature: sha256=<hex>` plus event/delivery/timestamp headers); receivers verify with the shared secret. Retries back off 1m/5m/15m/30m up to 5 attempts and then dead-letter; definite 4xx refusals dead-letter immediately; redirects are refused; items whose destination was removed or whose URL fails the egress policy dead-letter with an explicit reason. Payloads are deterministic bounded JSON (256 KiB cap) built from stored run/snapshot/finding facts only. The outbox is separate from publishing: it never posts GitHub comments or reviews and does not enable any publishing gate. `doctor --offline` flags configured Parcelot and outbox egress (field names only).
+
+## Scale benchmark (R20-05)
+
+`just scale-bench` (or `bash scripts/scale_bench.sh`) measures worker queue throughput before any architecture change. It seeds 1,000 synthetic `pull_request.opened` deliveries into a disposable PostgreSQL 18 database (Unix socket, `fsync=off`, no network listener) and runs 1, 2 and 4 `diffotter worker --watch` processes concurrently against the same queue. Each delivery deterministically produces an incomplete snapshot and a pending run in shadow mode: no forge API client and no model provider are configured.
+
+The harness captures, per worker count:
+
+- **Throughput**: deliveries/second and total wall time.
+- **Latency**: per-delivery p50/p95/p99 from `created_at` to first observed terminal (`done`/`dead`) state, polled at 25ms via `scripts/scale_bench_seeder.go watch`.
+- **Database load**: pg_stat_database counter deltas (transactions, tuples inserted/updated/fetched, blocks read/hit), active connection count, lock count, deadlocks and conflicts.
+- **Memory**: aggregate VmRSS of all worker processes, sampled every 100ms.
+
+Output is machine-readable JSON plus a summary table. Use `--keep --output-dir <dir>` to retain per-run evidence (worker logs, transition logs, RSS samples, dbstats snapshots). Set `DIFFOTTER_BENCH_DSN` to run against an existing Postgres server instead of starting a disposable one; the script creates and drops per-run databases.
+
+### Measured results (2026-12-24)
+
+Host: 16 CPU, Linux 7.0.0, Go 1.27.5, PostgreSQL 18.7, disposable instance on Unix socket with `fsync=off`. Full JSON: [docs/bench/r20-05-scale-bench-results.json](bench/r20-05-scale-bench-results.json).
+
+| Workers | Deliveries/s | Wall (s) | p50 (s) | p95 (s) | p99 (s) | Max aggregate RSS | Deadlocks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 233.35 | 4.285 | 2.555 | 4.137 | 4.290 | 21.7 MiB | 0 |
+| 2 | 653.74 | 1.530 | 0.660 | 1.465 | 1.542 | 42.1 MiB | 0 |
+| 4 | 497.99 | 2.008 | 0.562 | 1.250 | 1.358 | 83.4 MiB | 0 |
+
+All 1,000 deliveries reached `done` at every worker count; zero deadlocks, zero rollbacks, zero failed deliveries.
+
+**Findings.**
+
+- **2 workers nearly triple throughput over 1 worker** (233 to 654 del/s). The Postgres claim query (`FOR UPDATE SKIP LOCKED`, one delivery per claim) scales cleanly to 2 concurrent workers.
+- **4 workers show diminishing returns** (498 del/s, slower than 2). The claim query and the per-delivery snapshot listing contend at higher concurrency. `blksHit` delta rises from 248K (1 worker) to 736K (4 workers), indicating buffer-cache pressure.
+- **O(n²) snapshot listing**: `applyReview` calls `ListSnapshotsMeta(repositoryID)` for every delivery, which returns all existing snapshots for the repository. Over 1,000 deliveries this fetched ~1M tuples (sum of 1..1000 plus per-delivery overhead). An index on `(repository_id, created_at)` exists (migration 0009); the cost is algorithmic, not a missing index. This does not limit correctness at the tested scale (all deliveries processed, zero errors) and is documented here as a future optimization candidate (scope the query by `pull_request_number`), not rewritten speculatively per the R20-05 brief.
+- **Memory scales linearly**: ~21 MiB per worker aggregate RSS. The 512Mi container limit in the Kubernetes manifests leaves substantial headroom.
+
+No correctness-limiting bottleneck was found. No architecture change was made.
+
+## Kubernetes deployment (R20-05)
+
+Plain YAML manifests live in [deploy/k8s/](../deploy/k8s/). No kustomize, no Helm: `kubectl apply -f` is the only tooling required. See [deploy/k8s/README.md](../deploy/k8s/README.md) for the full install/upgrade/rollback runbook.
+
+| File | Purpose |
+| --- | --- |
+| [namespace.yaml](../deploy/k8s/namespace.yaml) | The `diffotter` namespace |
+| [configmap.yaml](../deploy/k8s/configmap.yaml) | Non-secret configuration (Postgres host/port/user/dbname, publishing off, team mode off) |
+| [secrets.example.yaml](../deploy/k8s/secrets.example.yaml) | Template for the `diffotter-secrets` Secret; do not apply as-is |
+| [migrate-job.yaml](../deploy/k8s/migrate-job.yaml) | Kubernetes Job applying embedded Postgres migrations |
+| [api.yaml](../deploy/k8s/api.yaml) | API Deployment + Service (port 8080, probes on `/v1/health` and `/v1/readyz`) |
+| [webhook.yaml](../deploy/k8s/webhook.yaml) | Webhook ingress Deployment + Service (port 8787, same probes) |
+| [worker.yaml](../deploy/k8s/worker.yaml) | Worker Deployment (no Service; exec liveness probe on PID 1) |
+
+All containers run as UID 10001 (non-root) with `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, all capabilities dropped, and `seccompProfile: RuntimeDefault`. Secrets are referenced via `secretKeyRef` from an external `diffotter-secrets` Secret; no secret values appear in the manifests. The DSN is assembled at runtime from ConfigMap values plus the secret password using Kubernetes `$(VAR)` expansion, so the password never appears in command arguments.
+
+**Tested scope.** `just k8s-test` (`scripts/k8s_kind_test.sh`) builds the real Docker image from the repository `Dockerfile`, loads it into a temporary kind cluster (kind v0.33.0, kubectl v1.38.0), deploys in-cluster Postgres 17 (test-only, not part of the manifests), applies the manifests, runs the migration Job, verifies all three deployments become Ready and both probe endpoints return 200, performs an upgrade (image tag change via `kubectl set image`), then rolls back with `kubectl rollout undo` and verifies pods Ready again. The cluster and port-forwards are cleaned up afterward.
+
+**This is local kind evidence, not managed production cluster proof.** Live external services (managed Postgres, cloud load balancers, external secret managers) remain out of scope. Do not claim Kubernetes support beyond these tested manifests.
+
+**Resource guidance** (from the benchmark above):
+
+| Component | CPU request | CPU limit | Memory request | Memory limit |
+| --- | --- | --- | --- | --- |
+| API | 100m | 1 | 128Mi | 512Mi |
+| Webhook | 50m | 500m | 64Mi | 256Mi |
+| Worker | 100m | 1 | 128Mi | 512Mi |
+| Migrate Job | 50m | 500m | 64Mi | 256Mi |
+
+Start with 1 worker replica. Scale to 2 when queue depth justifies it (nearly 3x throughput in the benchmark); 4 workers showed diminishing returns from Postgres contention. Scale based on your measured queue depth and database capacity.
 
 ## Troubleshooting
 
@@ -212,8 +433,10 @@ File mode replays historical deliveries without lease coordination. Postgres mod
 | Webhook 401/400/413 | Raw signed bytes, configured secret, required headers, JSON object shape, cap | Correct configuration or delivery and retry the authorized event |
 | Webhook 503 | DB connection and migrations, storage permission or disk space | Repair the target store before retrying. Confirm 202 on first successful receipt, or 200 if already recorded |
 | Review missing or incomplete | Worker plan, installation and repo access, PR state, head and base, snapshot reasons | Start with the affected replay on isolated data. Flag a fetch/coverage problem even if the worker exits 0 |
+| Delivery `dead` or retrying after an outage | `GET /v1/deliveries`, `diffotter installations --dsn`, delivery `last_error`, latest run state and incomplete reasons | Fix the cause (installation event, scope, GitHub reachability), then `diffotter deliveries retry <delivery-id> --dsn "$DIFFOTTER_DSN"` to requeue a `dead` delivery; the command refuses any other state |
 | New event appears historical or stale | Stored order, worker decision, live base/head and state | Compare exact revisions and keep historic evidence attached to its original SHA |
 | Optional provider errors or spends unexpectedly | Opt-in model settings, endpoint, timeout, patch size, authorization and usage | Stop model-enabled passes, then use an authorized route or deterministic-only workflow |
+| SCIM 401, 409, 413 or 415 | Separate SCIM token, team mode and Postgres startup, duplicate userName/externalId, 256 KiB body cap and `application/scim+json` | Correct the credential or request and retry. Do not reuse the operator token or put the SCIM token in normal API calls |
 | Upgrade or access regression | Database revision, code SHA, App installation scope and pending work | Pause the worker, revoke affected access when authorized, and validate backup restoration in isolation before restoring service |
 
 ## Pilot operations

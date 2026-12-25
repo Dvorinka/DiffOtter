@@ -48,21 +48,37 @@ psql -X -q -v ON_ERROR_STOP=1 "$ADMIN_DSN" -c "CREATE DATABASE $DST_DB;"
 
 # Seed representative records across tables.
 psql -X -q -v ON_ERROR_STOP=1 "$SRC_DSN" <<'SQL'
-INSERT INTO workspaces (id, name) VALUES ('w_drill', 'drill-ws');
+INSERT INTO workspaces (id, name, retention_days) VALUES ('w_drill', 'drill-ws', 14);
 INSERT INTO installations (id, account_login, account_type, repository_selection, permissions, access_state)
 VALUES (1, 'drill-org', 'Organization', 'selected', '{"metadata":"read","contents":"read","pull_requests":"read"}'::jsonb, 'active');
 INSERT INTO repositories (id, workspace_id, installation_id, provider_repository_id, owner, name, full_name, repository_selection, access_state)
 VALUES ('r_drill', 'w_drill', 1, '777', 'drill-org', 'api', 'drill-org/api', 'selected', 'active');
 INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_author, base_ref, head_ref, mode, base, head, patch_digest, complete)
 VALUES ('s_drill', 'r_drill', 1, 'Drill PR', 'alice', 'main', 'feat/drill', 'base', repeat('1', 40), repeat('2', 40), 'sha256:drill', true);
-INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict)
-VALUES ('run_drill', 's_drill', 'local-review-v1', 'built-in', 'completed', 'needs_attention');
+INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, merge_risk, premerge_checks)
+VALUES ('run_drill', 's_drill', 'local-review-v1', 'built-in', 'completed', 'needs_attention', '{"level":3,"levelName":"Moderate","score":4,"reasons":["drill reason"]}'::jsonb, '[{"id":"tests_updated","title":"Tests updated","kind":"tests_updated","mode":"warning","status":"pass","detail":"drill check"}]'::jsonb);
 INSERT INTO findings (id, run_id, severity, category, message, evidence, disposition, version)
 VALUES ('f_drill', 'run_drill', 'warning', 'security', 'drill finding', '[{"path":"a.go","side":"new","startLine":1,"endLine":1}]'::jsonb, 'accepted', 2);
 INSERT INTO finding_audits (id, finding_id, actor, previous_disposition, new_disposition, note)
 VALUES ('fa_drill', 'f_drill', 'alice', 'open', 'accepted', 'confirmed');
 INSERT INTO learned_rules (id, workspace_id, repository_id, category, path_pattern, reason, status, proposed_by)
 VALUES ('lr_drill', 'w_drill', 'r_drill', 'debug-leftover', '*.ts', 'drill rule', 'approved', 'alice');
+INSERT INTO principals (id, name, token_hash) VALUES ('p_drill', 'alice', 'sha256:drill-principal');
+INSERT INTO memberships (id, principal_id, workspace_id, capability) VALUES ('m_drill', 'p_drill', 'w_drill', 'review');
+INSERT INTO audit_events (id, workspace_id, principal_id, principal_name, action, target_type, target_id, outcome, detail)
+VALUES ('ae_drill', 'w_drill', 'p_drill', 'alice', 'retention.export', 'repository', 'r_drill', 'success', '{"format":"json"}'::jsonb);
+INSERT INTO command_replies (id, forge, repository_id, pull_number, comment_id, head_sha, command, finding_id, outcome, state, reply_body, idempotency_key, last_error, created_at, updated_at)
+VALUES ('cr_drill', 'github', 'r_drill', 1, 55, repeat('2', 40), 'explain', 'f_drill', 'answered', 'previewed', 'DiffOtter explain drill reply', 'github:cmd:55:drill:explain:f_drill', 'skipped: global publishing opt-in is disabled', now(), now());
+INSERT INTO premerge_check_ignores (run_id, check_id, actor, reason)
+VALUES ('run_drill', 'tests_updated', 'alice', 'drill ignore reason');
+INSERT INTO webhook_outbox (id, destination_id, destination_url, event_type, payload, payload_sha256, dedupe_key, state, attempts, last_error, created_at)
+VALUES ('ob_drill', 'drill-dst', 'https://127.0.0.1:9999/hook', 'review_summary', '{"schemaVersion":1}'::jsonb, 'sha256:drill', 'run:run_drill:dst:drill-dst:event:review_summary', 'pending', 0, '', now());
+INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by, actor_id)
+VALUES ('w_drill', NULL, '{"schemaVersion":1,"profile":"chill"}'::jsonb, 'alice', 'p_drill');
+INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by)
+VALUES ('w_drill', 'r_drill', '{"schemaVersion":1,"failOn":"error"}'::jsonb, 'alice');
+INSERT INTO queue_saved_views (id, workspace_id, name, filters, created_by, actor_id)
+VALUES ('qv_drill', 'w_drill', 'drill-view', '{"state":"attention","minRiskLevel":3}'::jsonb, 'alice', 'p_drill');
 SQL
 
 # Dump and restore into second disposable database.
@@ -79,5 +95,16 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
   exit 1
 fi
 
-echo "backup_restore_drill: PASS ($(echo "$SRC_COUNTS" | wc -l) tables verified)"
+MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
+if [[ "$MIGRATIONS" != "28" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 28" >&2
+  exit 1
+fi
+RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"
+if [[ "$RETENTION" != "14" ]]; then
+  echo "FAIL: restored workspace retention_days is '$RETENTION', want 14" >&2
+  exit 1
+fi
+
+echo "backup_restore_drill: PASS ($(echo "$SRC_COUNTS" | wc -l) tables verified, $MIGRATIONS migrations)"
 echo "$SRC_COUNTS"

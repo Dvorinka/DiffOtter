@@ -12,24 +12,52 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/azuredevops"
+	"github.com/Dvorinka/DiffOtter/internal/bitbucket"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
+	"github.com/Dvorinka/DiffOtter/internal/forgejo"
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/gitlab"
 	"github.com/Dvorinka/DiffOtter/internal/mira"
+	"github.com/Dvorinka/DiffOtter/internal/outbox"
+	"github.com/Dvorinka/DiffOtter/internal/parcelot"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
 
-// Postgres worker claim bounds: one pass claims at most workerClaimBatch
-// deliveries; a crashed claim becomes reclaimable after
-// workerClaimStaleAfter, and processing gives up (dead) after
-// workerMaxAttempts claims.
+// Postgres worker claim bounds: one pass processes at most workerClaimBatch
+// deliveries one at a time; a crashed claim becomes reclaimable after
+// workerClaimStaleAfter, processing is bounded below that lease, and
+// processing gives up (dead) after workerMaxAttempts claims.
 const (
 	workerClaimBatch      = 100
 	workerMaxAttempts     = 3
 	workerClaimStaleAfter = 5 * time.Minute
+	workerClaimTimeout    = 4 * time.Minute
+	workerMarkTimeout     = 10 * time.Second
 )
+
+// workerRetryDelay spaces retries after reported failures: one minute after
+// the first and five minutes after the second.
+func workerRetryDelay(attempt int) time.Duration {
+	if attempt <= 1 {
+		return time.Minute
+	}
+	return 5 * time.Minute
+}
+
+type deliveryCounts struct {
+	review, ignore, cancel, reconcile, deferred, failed int
+}
+
+func (c deliveryCounts) summary(total int) string {
+	return fmt.Sprintf("diffotter: processed %d deliveries: %d review, %d ignore, %d cancel, %d reconcile, %d deferred",
+		total, c.review, c.ignore, c.cancel, c.reconcile, c.deferred)
+}
 
 func printWorkerUsage(w io.Writer) {
 	write(w,
@@ -53,7 +81,9 @@ func printWorkerUsage(w io.Writer) {
 		"(--provider-url or DIFFOTTER_PROVIDER_URL, key from",
 		"DIFFOTTER_PROVIDER_API_KEY) on fetched patches. Optional --allow-private-http,",
 		"--fallback-model, and --fallback-provider-url configure private-LAN HTTP and",
-		"fallback chains. Auto-publishing is off by default (shadow mode) and requires",
+		"fallback chains. --sarif-in <path> ingests external SARIF 2.1.0 results",
+		"read-only (bounded, no tools executed) when forming review runs.",
+		"Auto-publishing is off by default (shadow mode) and requires",
 		"both --publish-enabled (DIFFOTTER_PUBLISH_ENABLED=true), repo opt-in, and",
 		"--auto-publish-mode (advisory_check, review_comment, or both). Prints one line",
 		"per delivery and a summary. Exit codes: 0 all deliveries",
@@ -70,6 +100,7 @@ type workerConfig struct {
 	Watch               bool
 	PollInterval        time.Duration
 	PolicyPath          string
+	SARIFPath           string
 	MaxPatchBytes       int64
 	Model               string
 	Mira                bool
@@ -89,8 +120,43 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
+	// Opt-in tool bridges: the Parcelot scan import and the signed outbound
+	// webhook outbox. Unset configuration means zero network calls and zero
+	// behavior change; invalid configuration fails explicitly at startup.
+	parcelotCfg := parcelot.Config{
+		URL:     cfg.OperatorConfig.ParcelotURL,
+		Token:   cfg.OperatorConfig.ParcelotToken,
+		Project: cfg.OperatorConfig.ParcelotProject,
+		File:    cfg.OperatorConfig.ParcelotFile,
+	}
+	var parcelotPtr *parcelot.Config
+	if parcelotCfg.Enabled() {
+		if err := parcelotCfg.Validate(); err != nil {
+			printf(stderr, "diffotter: invalid parcelot configuration: %v\n", err)
+			return 2
+		}
+		parcelotPtr = &parcelotCfg
+	}
+	outboxDests, outboxErr := outbox.LoadDestinations(cfg.OperatorConfig)
+	if outboxErr != nil {
+		printf(stderr, "diffotter: invalid outbox configuration: %v\n", outboxErr)
+		return 2
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var sarifInput []byte
+	if cfg.SARIFPath != "" {
+		data, readErr := sarifingest.ReadFile(cfg.SARIFPath)
+		if readErr != nil {
+			printf(stderr, "diffotter: %v\n", readErr)
+			return 2
+		}
+		if _, parseErr := sarifingest.Parse(data); parseErr != nil {
+			printf(stderr, "diffotter: invalid sarif input %s: %v\n", cfg.SARIFPath, parseErr)
+			return 2
+		}
+		sarifInput = data
+	}
 	if cfg.DSN != "" {
 		if cfg.AutoMigrate {
 			if _, migErr := postgres.Migrate(ctx, cfg.DSN); migErr != nil {
@@ -109,6 +175,42 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			printf(stderr, "diffotter: %v\n", clientErr)
 			return 2
 		}
+		glClient, glClientErr := gitlabClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
+		if glClientErr != nil {
+			printf(stderr, "diffotter: %v\n", glClientErr)
+			return 2
+		}
+		fjClient, fjClientErr := forgejoClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
+		if fjClientErr != nil {
+			printf(stderr, "diffotter: %v\n", fjClientErr)
+			return 2
+		}
+		bbClient, bbClientErr := bitbucketClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
+		if bbClientErr != nil {
+			printf(stderr, "diffotter: %v\n", bbClientErr)
+			return 2
+		}
+		azClient, azClientErr := azureDevOpsClientFromConfig(cfg.OperatorConfig, cfg.MaxPatchBytes)
+		if azClientErr != nil {
+			printf(stderr, "diffotter: %v\n", azClientErr)
+			return 2
+		}
+		forges := map[string]forge.Forge{}
+		if ghClient != nil {
+			forges[forge.GitHub] = ghClient
+		}
+		if glClient != nil {
+			forges[forge.GitLab] = glClient
+		}
+		if fjClient != nil {
+			forges[forge.Forgejo] = fjClient
+		}
+		if bbClient != nil {
+			forges[forge.Bitbucket] = bbClient
+		}
+		if azClient != nil {
+			forges[forge.AzureDevOps] = azClient
+		}
 		provider, providerErr := workerProvider(cfg, stderr)
 		if providerErr != nil {
 			return 2
@@ -126,10 +228,14 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		}
 		worker := &postgresWorker{
 			store:                  pgStore,
-			github:                 ghClient,
+			forge:                  forgeIfConfigured(ghClient),
+			forges:                 forges,
 			provider:               provider,
 			policy:                 workerPolicy,
 			policySource:           policySource,
+			sarifInput:             sarifInput,
+			parcelotConfig:         parcelotPtr,
+			outboxDests:            outboxDests,
 			publishGloballyEnabled: cfg.PublishEnabled,
 			autoPublishMode:        cfg.AutoPublishMode,
 		}
@@ -177,62 +283,108 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: list deliveries: %v\n", err)
 		return 1
 	}
-	failed := processDeliveries(ctx, nil, deliveries, nil, stdout, stderr)
-	if failed > 0 {
+	var counts deliveryCounts
+	processDeliveries(ctx, nil, deliveries, nil, stdout, stderr, &counts)
+	write(stdout, counts.summary(len(deliveries)))
+	if counts.failed > 0 {
 		return 1
 	}
 	return 0
 }
 
 func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgres.Store, stdout, stderr io.Writer) (int, int, error) {
-	claimed, err := pgStore.ClaimDeliveries(ctx, workerClaimBatch, workerClaimStaleAfter)
-	if err != nil {
-		return 0, 0, err
-	}
-	if len(claimed) == 0 {
-		if worker == nil {
-			write(stdout, "diffotter: processed 0 deliveries: 0 review, 0 ignore, 0 cancel, 0 reconcile, 0 deferred")
+	var counts deliveryCounts
+	total := 0
+	for total < workerClaimBatch {
+		claimed, err := pgStore.ClaimDeliveries(ctx, 1, workerMaxAttempts, workerClaimStaleAfter)
+		if err != nil {
+			return total, counts.failed, err
 		}
-		return 0, 0, nil
+		if len(claimed) == 0 {
+			break
+		}
+		d := claimed[0]
+		delivery := &forge.Delivery{Forge: d.Forge, Event: d.Event, DeliveryID: d.DeliveryID, Body: d.Body}
+		procCtx, cancel := context.WithTimeout(ctx, workerClaimTimeout)
+		procCtx = store.WithForge(procCtx, d.Forge)
+		processDeliveries(procCtx, worker, []*forge.Delivery{delivery}, []*store.Delivery{d}, stdout, stderr, &counts)
+		cancel()
+		total++
 	}
-	claimedIDs := make([]store.ID, 0, len(claimed))
-	deliveries := make([]*github.Delivery, 0, len(claimed))
-	for _, d := range claimed {
-		claimedIDs = append(claimedIDs, d.ID)
-		deliveries = append(deliveries, &github.Delivery{Event: d.Event, DeliveryID: d.DeliveryID, Body: d.Body})
+	if len(worker.outboxDests) > 0 {
+		if outboxStore, ok := worker.store.(store.OutboxStore); ok {
+			drainResult, drainErr := outbox.Drain(ctx, outboxStore, worker.outboxDests, outbox.DrainOptions{})
+			if drainErr != nil {
+				printf(stderr, "diffotter: outbox drain: %v\n", drainErr)
+			} else if drainResult.Claimed > 0 {
+				printf(stdout, "outbox: claimed=%d delivered=%d retried=%d dead=%d failed=%d\n",
+					drainResult.Claimed, drainResult.Delivered, drainResult.Retried, drainResult.Dead, drainResult.Failed)
+			}
+		}
 	}
-	failed := processDeliveries(ctx, worker, deliveries, claimedIDs, stdout, stderr)
-	return len(deliveries), failed, nil
+	write(stdout, counts.summary(total))
+	return total, counts.failed, nil
 }
 
-func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries []*github.Delivery, claimedIDs []store.ID, stdout, stderr io.Writer) int {
-	review, ignore, cancel, reconcile, deferred, failed := 0, 0, 0, 0, 0, 0
-	markFailed := func(i int, cause error) {
-		if worker == nil {
-			return
+// processDeliveries processes each delivery and writes its outcome line.
+// deliveries and claims align by index when claims is non-nil. It does not
+// write the pass summary; callers write one summary with the accumulated
+// counts.
+func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries []*forge.Delivery, claims []*store.Delivery, stdout, stderr io.Writer, counts *deliveryCounts) {
+	markLost := func(d *forge.Delivery, mark func(context.Context) error) (bool, error) {
+		markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerMarkTimeout)
+		defer cancel()
+		err := mark(markCtx)
+		if errors.Is(err, store.ErrClaimLost) {
+			printf(stderr, "diffotter: delivery %s: claim lost\n", d.DeliveryID)
+			return true, nil
 		}
-		if markErr := worker.store.MarkDeliveryFailed(ctx, claimedIDs[i], cause.Error(), workerMaxAttempts); markErr != nil {
-			printf(stderr, "diffotter: delivery %s: record failure: %v\n", deliveries[i].DeliveryID, markErr)
-		}
+		return false, err
 	}
 	for i, d := range deliveries {
-		plan, err := github.PlanDelivery(d)
+		var claim *store.Delivery
+		if claims != nil {
+			claim = claims[i]
+		}
+		callCtx := ctx
+		if d.Forge != "" {
+			callCtx = store.WithForge(ctx, d.Forge)
+		}
+		failDelivery := func(cause error) {
+			if worker != nil && claim != nil {
+				lost, markErr := markLost(d, func(markCtx context.Context) error {
+					return worker.store.MarkDeliveryFailed(markCtx, claim.ID, claim.Attempts, cause.Error(), workerMaxAttempts, workerRetryDelay(claim.Attempts))
+				})
+				if lost {
+					counts.failed++
+					return
+				}
+				printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, cause)
+				if markErr != nil {
+					printf(stderr, "diffotter: delivery %s: record failure: %v\n", d.DeliveryID, markErr)
+				}
+			} else {
+				printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, cause)
+			}
+			counts.failed++
+		}
+		plan, err := planDelivery(worker, d)
 		if err != nil {
-			printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, err)
-			markFailed(i, err)
-			failed++
+			failDelivery(err)
 			continue
 		}
 		line := formatPlan(d, plan)
 		deferredOutcome := false
 		if worker != nil {
+			attempt := 0
+			if claim != nil {
+				attempt = claim.Attempts
+			}
 			switch plan.Action {
-			case github.ActionReview:
-				outcome, applyErr := worker.applyReview(ctx, d, plan)
+			case forge.ActionReview:
+				outcome, applyErr := worker.applyReview(callCtx, d, plan, attempt)
 				if applyErr != nil {
-					printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
-					markFailed(i, applyErr)
-					failed++
+					failDelivery(applyErr)
 					continue
 				}
 				if outcome.deferred {
@@ -244,12 +396,18 @@ func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries [
 					line += fmt.Sprintf(" snapshot=%s run=%s", outcome.snapshotID, outcome.runID)
 				}
 				line += outcome.suffix
-			case github.ActionCommand:
-				outcome, applyErr := worker.applyCommand(ctx, d, plan)
+			case forge.ActionCommand:
+				var outcome reviewOutcome
+				var applyErr error
+				switch plan.IssueComment.Command {
+				case forge.CommandExplain, forge.CommandWhy, forge.CommandSummarize:
+					outcome, applyErr = worker.applyQueryCommand(callCtx, d, plan)
+				default:
+					// review and rerun keep their exact existing behavior.
+					outcome, applyErr = worker.applyCommand(callCtx, d, plan)
+				}
 				if applyErr != nil {
-					printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
-					markFailed(i, applyErr)
-					failed++
+					failDelivery(applyErr)
 					continue
 				}
 				if outcome.deferred {
@@ -261,59 +419,49 @@ func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries [
 					line += fmt.Sprintf(" snapshot=%s run=%s", outcome.snapshotID, outcome.runID)
 				}
 				line += outcome.suffix
-			case github.ActionReconcile:
+			case forge.ActionReconcile:
 				switch {
 				case plan.InstallationRepositories != nil:
-					n, applyErr := worker.applyInstallationRepositories(ctx, d.DeliveryID, plan)
+					n, applyErr := worker.applyInstallationRepositories(callCtx, d.DeliveryID, plan)
 					if applyErr != nil {
-						printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
-						markFailed(i, applyErr)
-						failed++
+						failDelivery(applyErr)
 						continue
 					}
 					line += fmt.Sprintf(" repositories=%d", n)
 				case plan.Repository != nil:
-					if applyErr := worker.applyRepositoryRename(ctx, d.DeliveryID, plan); applyErr != nil {
-						printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
-						markFailed(i, applyErr)
-						failed++
+					if applyErr := worker.applyRepositoryRename(callCtx, d.DeliveryID, plan); applyErr != nil {
+						failDelivery(applyErr)
 						continue
 					}
 					line += fmt.Sprintf(" repository=%s", plan.Repository.Repository.FullName)
 				default:
-					n, applyErr := worker.applyInstallation(ctx, d.DeliveryID, plan)
+					n, applyErr := worker.applyInstallation(callCtx, d.DeliveryID, plan)
 					if applyErr != nil {
-						printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
-						markFailed(i, applyErr)
-						failed++
+						failDelivery(applyErr)
 						continue
 					}
 					line += fmt.Sprintf(" repositories=%d", n)
 				}
-			case github.ActionCancel:
+			case forge.ActionCancel:
 				var (
 					n        int
 					applyErr error
 				)
 				if plan.Repository != nil {
-					n, applyErr = worker.applyRepositoryDelete(ctx, d.DeliveryID, plan)
+					n, applyErr = worker.applyRepositoryDelete(callCtx, d.DeliveryID, plan)
 				} else {
-					n, applyErr = worker.applyCancel(ctx, d.DeliveryID, plan)
+					n, applyErr = worker.applyCancel(callCtx, d.DeliveryID, plan)
 				}
 				if applyErr != nil {
-					printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, applyErr)
-					markFailed(i, applyErr)
-					failed++
+					failDelivery(applyErr)
 					continue
 				}
 				line += fmt.Sprintf(" canceled=%d", n)
-			case github.ActionIgnore:
+			case forge.ActionIgnore:
 				if plan.PullRequest != nil && (plan.PullRequest.Action == "closed" || plan.PullRequest.Action == "converted_to_draft") {
-					n, cancelErr := worker.cancelPendingPRRuns(ctx, plan.PullRequest)
+					n, cancelErr := worker.cancelPendingPRRuns(callCtx, plan.PullRequest)
 					if cancelErr != nil {
-						printf(stderr, "diffotter: delivery %s: %v\n", d.DeliveryID, cancelErr)
-						markFailed(i, cancelErr)
-						failed++
+						failDelivery(cancelErr)
 						continue
 					}
 					if n > 0 {
@@ -323,34 +471,42 @@ func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries [
 			}
 		}
 		if worker != nil {
-			if markErr := worker.store.MarkDeliveryDone(ctx, claimedIDs[i]); markErr != nil {
+			lost, markErr := markLost(d, func(markCtx context.Context) error {
+				if claim == nil {
+					return fmt.Errorf("missing claim for delivery %s", d.DeliveryID)
+				}
+				return worker.store.MarkDeliveryDone(markCtx, claim.ID, claim.Attempts)
+			})
+			if lost {
+				counts.failed++
+				continue
+			}
+			if markErr != nil {
 				printf(stderr, "diffotter: delivery %s: record done: %v\n", d.DeliveryID, markErr)
-				failed++
+				counts.failed++
 				continue
 			}
 		}
 		write(stdout, line)
 		switch plan.Action {
-		case github.ActionReview, github.ActionCommand:
+		case forge.ActionReview, forge.ActionCommand:
 			if deferredOutcome {
-				deferred++
+				counts.deferred++
 			} else {
-				review++
+				counts.review++
 			}
-		case github.ActionReconcile:
+		case forge.ActionReconcile:
 			if worker != nil {
-				reconcile++
+				counts.reconcile++
 			} else {
-				ignore++
+				counts.ignore++
 			}
-		case github.ActionCancel:
-			cancel++
+		case forge.ActionCancel:
+			counts.cancel++
 		default:
-			ignore++
+			counts.ignore++
 		}
 	}
-	write(stdout, fmt.Sprintf("diffotter: processed %d deliveries: %d review, %d ignore, %d cancel, %d reconcile, %d deferred", len(deliveries), review, ignore, cancel, reconcile, deferred))
-	return failed
 }
 
 func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error) {
@@ -402,7 +558,28 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 	return client, nil
 }
 
-func formatPlan(d *github.Delivery, p *github.Plan) string {
+func planDelivery(worker *postgresWorker, d *forge.Delivery) (*forge.Plan, error) {
+	if worker != nil {
+		if f := worker.forgeFor(d.Forge); f != nil {
+			return f.PlanDelivery(d)
+		}
+	}
+	if d.Forge == forge.GitLab {
+		return gitlab.PlanDelivery(d)
+	}
+	if d.Forge == forge.Forgejo {
+		return forgejo.PlanDelivery(d)
+	}
+	if d.Forge == forge.Bitbucket {
+		return bitbucket.PlanDelivery(d)
+	}
+	if d.Forge == forge.AzureDevOps {
+		return azuredevops.PlanDelivery(d)
+	}
+	return github.PlanDelivery(d)
+}
+
+func formatPlan(d *forge.Delivery, p *forge.Plan) string {
 	return fmt.Sprintf("delivery %s event=%s action=%s reason=%s", d.DeliveryID, d.Event, p.Action, p.Reason)
 }
 
@@ -417,6 +594,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	watch := fs.Bool("watch", false, "")
 	pollInterval := fs.Duration("poll-interval", 3*time.Second, "")
 	policyPath := fs.String("policy", "", "")
+	sarifIn := fs.String("sarif-in", "", "")
 	maxPatchBytes := fs.Int64("max-patch-bytes", github.DefaultMaxWebhookBytes, "")
 	model := fs.String("model", "", "")
 	mira := fs.Bool("mira", false, "")
@@ -491,6 +669,15 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		write(stderr, "diffotter: --policy requires --dsn")
 		return nil, 2
 	}
+	sarifPath := strings.TrimSpace(*sarifIn)
+	if setFlags["sarif-in"] && sarifPath == "" {
+		write(stderr, "diffotter: --sarif-in requires a non-empty path")
+		return nil, 2
+	}
+	if sarifPath != "" && dsnValue == "" {
+		write(stderr, "diffotter: --sarif-in requires --dsn")
+		return nil, 2
+	}
 	allowPriv := *allowPrivateHTTP
 	if !setFlags["allow-private-http"] {
 		allowPriv = opCfg.ProviderAllowPrivate
@@ -524,6 +711,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		Watch:               *watch,
 		PollInterval:        *pollInterval,
 		PolicyPath:          strings.TrimSpace(*policyPath),
+		SARIFPath:           sarifPath,
 		MaxPatchBytes:       *maxPatchBytes,
 		Model:               modelValue,
 		Mira:                *mira,

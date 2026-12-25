@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 )
 
 func TestDoctorHealthyLocalReport(t *testing.T) {
@@ -153,6 +155,7 @@ func TestDoctorInputValidationAndHelp(t *testing.T) {
 		{[]string{"doctor", "extra"}, "unexpected argument"},
 		{[]string{"doctor", "--format", "xml"}, "unsupported format"},
 		{[]string{"doctor", "--config="}, "--config requires a non-empty path"},
+		{[]string{"doctor", "--online", "--offline"}, "mutually exclusive"},
 	} {
 		code, _, errOut := runCLI(t, repo, tc.args...)
 		if code != 2 || !strings.Contains(errOut, tc.want) {
@@ -162,5 +165,170 @@ func TestDoctorInputValidationAndHelp(t *testing.T) {
 	code, out, errOut := runCLI(t, repo, "help", "doctor")
 	if code != 0 || errOut != "" || !strings.Contains(out, "Usage: diffotter doctor") {
 		t.Fatalf("help doctor: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+}
+
+// clearEgressEnv unsets every environment variable that configures outbound
+// egress so doctor --offline tests start from a clean slate.
+func clearEgressEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"DIFFOTTER_PROVIDER_URL", "DIFFOTTER_PROVIDER_MODEL", "DIFFOTTER_PROVIDER_API_KEY",
+		"DIFFOTTER_PROVIDER_FALLBACK_MODELS", "DIFFOTTER_PROVIDER_FALLBACK_MODEL",
+		"DIFFOTTER_PROVIDER_FALLBACK_URL", "DIFFOTTER_PROVIDER_FALLBACK_API_KEY",
+		"DIFFOTTER_GITHUB_APP_ID", "DIFFOTTER_GITHUB_APP_PRIVATE_KEY", "DIFFOTTER_GITHUB_APP_PRIVATE_KEY_FILE",
+		"DIFFOTTER_GITHUB_TOKEN", "DIFFOTTER_GITHUB_API_URL",
+		"DIFFOTTER_GITLAB_TOKEN", "DIFFOTTER_GITLAB_API_URL",
+		"DIFFOTTER_FORGEJO_TOKEN", "DIFFOTTER_FORGEJO_API_URL",
+		"DIFFOTTER_BITBUCKET_TOKEN", "DIFFOTTER_BITBUCKET_API_URL",
+		"DIFFOTTER_AZUREDEVOPS_TOKEN", "DIFFOTTER_AZUREDEVOPS_API_URL", "DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET",
+		"DIFFOTTER_PARCELOT_URL", "DIFFOTTER_PARCELOT_TOKEN", "DIFFOTTER_PARCELOT_PROJECT", "DIFFOTTER_PARCELOT_FILE",
+		"DIFFOTTER_OUTBOX_DESTINATIONS",
+		"DIFFOTTER_OIDC_ISSUER", "DIFFOTTER_OIDC_CLIENT_ID", "DIFFOTTER_OIDC_CLIENT_SECRET",
+		"DIFFOTTER_PUBLISH_ENABLED", "DIFFOTTER_AUTO_PUBLISH_MODE",
+		"DIFFOTTER_DSN", "DIFFOTTER_API_URL",
+	} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("DIFFOTTER_CONFIG", t.TempDir()+"/absent-config.json")
+}
+
+func TestDoctorOfflineSucceedsWithZeroEgress(t *testing.T) {
+	clearEgressEnv(t)
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "clean\n")
+	commitAll(t, repo, "initial")
+
+	code, out, errOut := runCLI(t, repo, "doctor", "--offline")
+	if code != 0 || errOut != "" {
+		t.Fatalf("doctor --offline: code=%d stderr=%q", code, errOut)
+	}
+	if !strings.Contains(out, "[ok] egress: no outbound connection configured") || !strings.Contains(out, "result: healthy") {
+		t.Fatalf("doctor --offline output:\n%s", out)
+	}
+
+	code, out, errOut = runCLI(t, repo, "doctor", "--offline", "--format", "json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("doctor --offline json: code=%d stderr=%q", code, errOut)
+	}
+	var report doctorReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if !report.Healthy {
+		t.Fatalf("report = %+v", report)
+	}
+	found := false
+	for _, check := range report.Checks {
+		if check.Name == "egress" && check.Status == "ok" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("egress check missing from report: %+v", report.Checks)
+	}
+}
+
+func TestDoctorOfflineFailsOnConfiguredEgress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  [2]string
+		want string
+	}{
+		{"provider endpoint", [2]string{"DIFFOTTER_PROVIDER_URL", "https://models.example.com/v1"}, "provider endpoint configured"},
+		{"provider key", [2]string{"DIFFOTTER_PROVIDER_API_KEY", "secret-key-value"}, "provider API key set"},
+		{"fallback chain", [2]string{"DIFFOTTER_PROVIDER_FALLBACK_MODELS", "a,b"}, "fallback models configured"},
+		{"github app", [2]string{"DIFFOTTER_GITHUB_APP_ID", "12345"}, "GitHub App credentials configured"},
+		{"github token", [2]string{"DIFFOTTER_GITHUB_TOKEN", "ghp_secret"}, "GitHub static token set"},
+		{"github api override", [2]string{"DIFFOTTER_GITHUB_API_URL", "https://ghes.example.com/api/v3"}, "GitHub API base URL override configured"},
+		{"gitlab token", [2]string{"DIFFOTTER_GITLAB_TOKEN", "glpat-secret"}, "GitLab token set"},
+		{"forgejo api override", [2]string{"DIFFOTTER_FORGEJO_API_URL", "https://forgejo.example.com"}, "Forgejo API base URL override configured"},
+		{"bitbucket token", [2]string{"DIFFOTTER_BITBUCKET_TOKEN", "bb-secret"}, "Bitbucket token set"},
+		{"azuredevops token", [2]string{"DIFFOTTER_AZUREDEVOPS_TOKEN", "az-secret"}, "Azure DevOps token set"},
+		{"parcelot url", [2]string{"DIFFOTTER_PARCELOT_URL", "https://parcelot.example.com"}, "parcelot API URL configured"},
+		{"parcelot token", [2]string{"DIFFOTTER_PARCELOT_TOKEN", "parcelot-secret"}, "parcelot token set"},
+		{"outbox destinations", [2]string{"DIFFOTTER_OUTBOX_DESTINATIONS", `[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"outbox-secret-value"}]`}, "outbox webhook destinations configured"},
+		{"oidc issuer", [2]string{"DIFFOTTER_OIDC_ISSUER", "https://idp.example.com"}, "OIDC issuer or client configured"},
+		{"publishing", [2]string{"DIFFOTTER_PUBLISH_ENABLED", "true"}, "publishing enabled"},
+		{"auto publish", [2]string{"DIFFOTTER_AUTO_PUBLISH_MODE", "advisory_check"}, "worker auto-publish enabled"},
+		{"remote dsn", [2]string{"DIFFOTTER_DSN", "host=db.example.com port=5432 user=diffotter dbname=diffotter"}, "non-loopback database DSN configured"},
+		{"remote api url", [2]string{"DIFFOTTER_API_URL", "https://diffotter.example.com"}, "non-loopback API base URL configured"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEgressEnv(t)
+			t.Setenv(tc.env[0], tc.env[1])
+			repo := newTestRepo(t)
+			writeFile(t, repo, "a.txt", "clean\n")
+			commitAll(t, repo, "initial")
+
+			code, out, errOut := runCLI(t, repo, "doctor", "--offline")
+			if code != 1 || errOut != "" {
+				t.Fatalf("doctor --offline: code=%d stderr=%q", code, errOut)
+			}
+			if !strings.Contains(out, "[fail] egress:") || !strings.Contains(out, tc.want) || !strings.Contains(out, "result: problems found") {
+				t.Fatalf("doctor --offline output missing %q:\n%s", tc.want, out)
+			}
+			// Secret values must never appear; endpoint URLs are shown by the
+			// pre-existing provider check and are not secrets.
+			if strings.Contains(tc.env[0], "KEY") || strings.Contains(tc.env[0], "TOKEN") {
+				if strings.Contains(out, tc.env[1]) {
+					t.Fatalf("doctor --offline leaked the secret %q:\n%s", tc.env[1], out)
+				}
+			}
+		})
+	}
+}
+
+func TestDoctorOfflineOutboxSecretNeverLeaks(t *testing.T) {
+	clearEgressEnv(t)
+	t.Setenv("DIFFOTTER_OUTBOX_DESTINATIONS", `[{"id":"d1","url":"https://hooks.example.com/x","events":["findings"],"secret":"outbox-secret-value"}]`)
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "clean\n")
+	commitAll(t, repo, "initial")
+
+	code, out, errOut := runCLI(t, repo, "doctor", "--offline")
+	if code != 1 {
+		t.Fatalf("doctor --offline: code=%d stderr=%q", code, errOut)
+	}
+	if strings.Contains(out, "outbox-secret-value") || strings.Contains(errOut, "outbox-secret-value") {
+		t.Fatalf("doctor --offline leaked the outbox secret:\n%s\n%s", out, errOut)
+	}
+	if !strings.Contains(out, "outbox webhook destinations configured") {
+		t.Fatalf("missing egress finding:\n%s", out)
+	}
+}
+
+func TestDoctorEgressFindingsLoopbackAndSocketAreLocal(t *testing.T) {
+	clearEgressEnv(t)
+	for _, dsn := range []string{
+		"",
+		"host=127.0.0.1 port=5432 user=diffotter dbname=diffotter",
+		"host=localhost port=5432 user=diffotter dbname=diffotter",
+		"host=/tmp/dopg.sock port=15450 user=diffotter dbname=postgres sslmode=disable",
+		"host=::1 port=5432 user=diffotter dbname=diffotter",
+		"postgres://diffotter@127.0.0.1:5432/diffotter",
+		"postgres://diffotter@localhost/diffotter",
+	} {
+		if findings := doctorEgressFindings(configstore.Config{DSN: dsn}, ""); len(findings) != 0 {
+			t.Fatalf("dsn %q produced findings %v", dsn, findings)
+		}
+	}
+	for _, dsn := range []string{
+		"host=db.internal.example.com port=5432 user=diffotter dbname=diffotter",
+		"host=10.0.0.5 port=5432 user=diffotter dbname=diffotter",
+		"postgres://diffotter@db.example.com:5432/diffotter",
+	} {
+		findings := doctorEgressFindings(configstore.Config{DSN: dsn}, "")
+		if len(findings) != 1 || findings[0] != "non-loopback database DSN configured" {
+			t.Fatalf("dsn %q findings = %v", dsn, findings)
+		}
+	}
+	// The explicit --dsn flag overrides the config file DSN for the audit.
+	if findings := doctorEgressFindings(configstore.Config{}, "host=db.example.com dbname=x"); len(findings) != 1 {
+		t.Fatalf("flag dsn findings = %v", findings)
+	}
+	// Inbound-only credentials are not egress.
+	if findings := doctorEgressFindings(configstore.Config{GitHubWebhookSecret: "whsec", GitLabWebhookSecret: "whsec", SCIMToken: "scim-token-value"}, ""); len(findings) != 0 {
+		t.Fatalf("inbound-only secrets produced findings %v", findings)
 	}
 }

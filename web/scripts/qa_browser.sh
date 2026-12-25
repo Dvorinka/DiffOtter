@@ -5,9 +5,11 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="$ROOT/.cache/visual-qa"
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/denied-*.png "$OUT_DIR"/desk-*.png "$OUT_DIR"/digest-*.png \
+  "$OUT_DIR"/posture-*.png "$OUT_DIR"/queue-*.png \
   "$OUT_DIR"/empty-*.png "$OUT_DIR"/inbox-*.png "$OUT_DIR"/installations-*.png \
   "$OUT_DIR"/pilot-*.png "$OUT_DIR"/policy-*.png "$OUT_DIR"/publish-*.png \
-  "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png
+  "$OUT_DIR"/setup-*.png "$OUT_DIR"/workbench-*.png "$OUT_DIR"/team-*.png \
+  "$OUT_DIR"/landing-*.png "$OUT_DIR"/studio-*.png
 
 QA_CFG_DIR="$(mktemp -d)"
 export DIFFOTTER_CONFIG="${QA_CFG_DIR}/.diffotter.config.json"
@@ -18,10 +20,20 @@ AB="agent-browser --session diffotter-qa"
 
 "$ROOT/bin/diffotter" api serve --demo --listen "127.0.0.1:${PORT}" > "$ROOT/.cache/qa-server.log" 2>&1 &
 SRV_PID=$!
+TEAM_SRV_PID=""
+QA_PG_DIR=""
+QA_PG_SOCK=""
+QA_PG_BIN=""
 cleanup() {
   kill "$SRV_PID" 2>/dev/null || true
+  if [[ -n "$TEAM_SRV_PID" ]]; then kill "$TEAM_SRV_PID" 2>/dev/null || true; fi
+  if [[ -n "$QA_PG_BIN" && -n "$QA_PG_DIR" ]]; then
+    "$QA_PG_BIN/pg_ctl" -D "$QA_PG_DIR/db" -m fast -w stop >/dev/null 2>&1 || true
+  fi
   $AB close 2>/dev/null || true
   rm -rf "$QA_CFG_DIR"
+  if [[ -n "$QA_PG_DIR" ]]; then rm -rf "$QA_PG_DIR"; fi
+  if [[ -n "$QA_PG_SOCK" ]]; then rm -rf "$QA_PG_SOCK"; fi
 }
 trap cleanup EXIT
 
@@ -31,7 +43,7 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_URL}/v1/health" | grep '"version":"1.0.0"' >/dev/null
+curl -sf "${BASE_URL}/v1/health" | grep '"version":"2.0.0"' >/dev/null
 curl -sf "${BASE_URL}/v1/readyz" | grep '"status":"ready"' >/dev/null
 curl -sf "${BASE_URL}/v1/metrics" | grep 'diffotter_info' >/dev/null
 curl -sf "${BASE_URL}/theme-init.js" >/dev/null
@@ -47,12 +59,56 @@ if echo "$CSP_HEADER" | grep -qE "script-src[^;]*'unsafe-inline'"; then
 fi
 echo "readyz_metrics_csp: OK"
 
+# R11-06: demo mode must never expose a local checkout root.
+if curl -sf "${BASE_URL}/v1/meta" | grep -q 'localRoot'; then
+  echo "FAIL: demo /v1/meta leaked localRoot" >&2
+  exit 1
+fi
+echo "demo_meta_no_localroot: OK"
+
 # Verify run export endpoints directly against the live HTTP server
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=sarif&workspace=shadow" | grep '"version": "2.1.0"' >/dev/null
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=markdown&workspace=shadow" | grep 'DiffOtter' >/dev/null
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=json&workspace=shadow" | grep '"runId"' >/dev/null
 curl -sf "${BASE_URL}/v1/runs/run_pr42_latest/export?format=prompt&workspace=shadow" | grep 'DiffOtter' >/dev/null
 echo "export_endpoints: OK (sarif, markdown, json, prompt)"
+
+# R30-16: grounded review Q&A API assertions against the live demo server.
+ASK_HEAD="a94f3c2d88b1e60722c3481a95d11e8f7b02c410"
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review"}' | grep '"status":"answered"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review"}' | grep "${ASK_HEAD}" >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"explain finding f_pr42_01"}' | grep '"status":"answered"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"explain finding f_pr42_01"}' | grep '"kind":"file"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"blorp zqx wibble"}' | grep '"refusalReason":"unsupported_question"' >/dev/null
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"explain finding f_zzz_999"}' | grep '"refusalReason":"unknown_finding"' >/dev/null
+# Stale head pin refuses without leaking the stored head.
+STALE_BODY="$(curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review","expectedHead":"9999999999999999999999999999999999999999"}')"
+echo "$STALE_BODY" | grep '"refusalReason":"stale_head"' >/dev/null
+if echo "$STALE_BODY" | grep "${ASK_HEAD}" >/dev/null; then
+  echo "FAIL: stale_head refusal leaked the stored head SHA" >&2
+  exit 1
+fi
+# Matching pins answer; oversized question is 400; unknown run is 404.
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d "{\"question\":\"Summarize this review\",\"expectedHead\":\"${ASK_HEAD}\"}" | grep '"status":"answered"' >/dev/null
+LONG_Q="$(printf 'a%.0s' $(seq 1 2001))"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d "{\"question\":\"${LONG_Q}\"}")"
+[[ "$CODE" == "400" ]] || { echo "FAIL: oversized question returned $CODE, want 400" >&2; exit 1; }
+CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/runs/run_missing/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize"}')"
+[[ "$CODE" == "404" ]] || { echo "FAIL: unknown run returned $CODE, want 404" >&2; exit 1; }
+# Provider request refused when unconfigured.
+curl -sf -X POST "${BASE_URL}/v1/runs/run_pr42_latest/ask" -H 'Content-Type: application/json' \
+  -d '{"question":"Summarize this review","provider":true}' | grep '"refusalReason":"provider_not_configured"' >/dev/null
+echo "ask_api: OK (answered, citations, refusals, stale_head, bounds, provider)"
 
 check_a11y() {
   local label="$1"
@@ -108,6 +164,72 @@ check_no_overflow() {
   fi
 }
 
+ensure_axe() {
+  local loaded
+  loaded="$($AB eval "typeof axe !== 'undefined'")"
+  if [[ "$loaded" != "true" ]]; then
+    cat "$ROOT/web/node_modules/axe-core/axe.min.js" | $AB eval --stdin >/dev/null
+  fi
+}
+
+check_axe() {
+  local label="$1"
+  ensure_axe
+  local out
+  out="$(cat <<'JS' | $AB eval --stdin
+(async () => {
+  const res = await axe.run(document, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+    resultTypes: ["violations"],
+  });
+  const bad = res.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  return bad.length === 0 ? "AXE_OK" : JSON.stringify(bad.map((v) => ({
+    id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help,
+    targets: v.nodes.slice(0, 3).map((n) => n.target),
+  })));
+})()
+JS
+)"
+  echo "axe[$label]: $out"
+  if [[ "$out" != *"AXE_OK"* ]]; then
+    echo "FAIL: serious/critical axe violations on $label" >&2
+    exit 1
+  fi
+}
+
+scan_axe_matrix() {
+  local label route sel theme geom w h
+  while IFS='|' read -r label route sel; do
+    [[ -z "$label" ]] && continue
+    for theme in light dark; do
+      $AB set viewport 1440 900 >/dev/null
+      $AB open "${BASE_URL}/#/${route}" >/dev/null
+      $AB wait "$sel" >/dev/null
+      ensure_theme "$theme"
+      $AB wait 250 >/dev/null
+      for geom in "1440 900" "390 844" "320 640"; do
+        w="${geom%% *}"
+        h="${geom##* }"
+        $AB set viewport "$w" "$h" >/dev/null
+        $AB wait 200 >/dev/null
+        check_axe "${label}-${theme}-${w}"
+      done
+    done
+  done <<'EOF'
+inbox|inbox|[data-testid="inbox-list"]
+queue|queue|[data-testid="queue-page"]
+desk|desk/snap_pr42_head|[data-testid="review-desk"]
+workbench|workbench|[data-testid="workbench-results"]
+digest|digest|[data-testid="digest-page"]
+posture|posture|[data-testid="posture-page"]
+policy|policy|[data-testid="policy-page"]
+installations|installations|[data-testid="installations-page"]
+pilot|pilot|[data-testid="pilot-page"]
+setup|setup|[data-testid="setup-page"]
+EOF
+  $AB set viewport 1440 900 >/dev/null
+}
+
 ensure_theme() {
   local want="$1"
   local is_dark
@@ -119,6 +241,21 @@ ensure_theme() {
     $AB click '[data-testid="theme-toggle"]' >/dev/null
     $AB wait 250 >/dev/null
   fi
+}
+
+tab_to_testid() {
+  local prefix="$1"
+  local max="${2:-220}"
+  local cur
+  for _ in $(seq 1 "$max"); do
+    cur="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+    case "$cur" in
+      *"$prefix"*) return 0 ;;
+    esac
+    $AB press Tab >/dev/null
+  done
+  echo "FAIL: keyboard Tab never reached testid prefix $prefix (active=${cur:-none}, matches=$($AB eval "document.querySelectorAll('[data-testid*=\"${prefix}\"]').length"))" >&2
+  exit 1
 }
 
 dismiss_toast() {
@@ -146,6 +283,7 @@ check_no_overflow inbox-desktop-light
 check_a11y inbox
 $AB press Tab >/dev/null
 TAB_ACTIVE="$($AB eval "document.activeElement ? document.activeElement.tagName : 'NONE'")"
+TAB_ACTIVE="${TAB_ACTIVE//\"/}"
 echo "keyboard_tab_focus: $TAB_ACTIVE"
 if [[ "$TAB_ACTIVE" == "BODY" || "$TAB_ACTIVE" == "NONE" ]]; then
   echo "FAIL: keyboard Tab did not move focus off document.body" >&2
@@ -167,8 +305,8 @@ $AB click '[data-testid="spectrum-attention"]' >/dev/null
 $AB wait 180 >/dev/null
 ATT_ROWS="$($AB eval "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length")"
 echo "spectrum_attention_rows: $ATT_ROWS"
-if [[ "${ATT_ROWS:-0}" -ne 1 ]]; then
-  echo "FAIL: expected 1 row after clicking spectrum-attention, got $ATT_ROWS" >&2
+if [[ "${ATT_ROWS:-0}" -ne 2 ]]; then
+  echo "FAIL: expected 2 rows (PR #42 current and PR #48 completed prev run) after clicking spectrum-attention, got $ATT_ROWS" >&2
   exit 1
 fi
 $AB click '[data-testid="spectrum-attention"]' >/dev/null
@@ -232,6 +370,14 @@ $AB click '[data-testid="revision-row-snap_pr42_head"]' >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
 $AB wait 400 >/dev/null
 
+# R11-06: editor links exist only in local mode, never in demo.
+HAS_EDITOR_LINK="$($AB eval "Boolean(document.querySelector('[data-testid=\"open-in-editor\"]'))")"
+echo "demo_desk_editor_link_absent: $([[ "$HAS_EDITOR_LINK" == "false" ]] && echo OK || echo FAIL)"
+if [[ "$HAS_EDITOR_LINK" != "false" ]]; then
+  echo "FAIL: demo Review Desk must not render an Open in editor link" >&2
+  exit 1
+fi
+
 # Verify PR metadata title and linked issues render on Review Desk
 DESK_HAS_TITLE="$($AB eval "document.body.innerText.includes('Add 30s webhook HTTP timeout')")"
 echo "desk_pr_title: $DESK_HAS_TITLE"
@@ -264,6 +410,9 @@ fi
 
 $AB select '[data-testid="disposition-select"]' accepted >/dev/null
 $AB fill '[data-testid="disposition-note"]' 'Confirmed via browser visual QA.' >/dev/null
+# The evidence pane is a nested sticky scroll region; make sure the save control is on screen before clicking.
+$AB eval "document.querySelector('[data-testid=\"disposition-save-btn\"]').scrollIntoView({ behavior: 'instant', block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
 $AB click '[data-testid="disposition-save-btn"]' >/dev/null
 $AB wait '[data-testid="audit-list"]' >/dev/null
 
@@ -277,6 +426,9 @@ if [[ "$BEFORE" == "$AFTER" ]]; then
   echo "FAIL: file review progress did not update" >&2
   exit 1
 fi
+# Select the multi-hunk webhook client file explicitly for inline/collapse checks.
+$AB click '[data-testid="file-select-internal/webhook/client.go"]' >/dev/null
+$AB wait 250 >/dev/null
 
 $AB hover '#diff-new-24' >/dev/null
 $AB click '[data-testid="add-note-new-24"]' >/dev/null
@@ -324,15 +476,25 @@ $AB click '[data-testid="diff-search-next"]' >/dev/null
 $AB wait 120 >/dev/null
 echo "desk_diff_search_nav: OK"
 $AB click '[data-testid="diff-search-toggle"]' >/dev/null
-if [[ "$($AB eval "Boolean(document.querySelector('[data-testid=\"diff-collapse-all-hunks\"]'))")" == "true" ]]; then
-  $AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
-  $AB wait 120 >/dev/null
-  $AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
-  $AB wait 120 >/dev/null
-  echo "desk_collapse_all_hunks: OK"
-else
-  echo "desk_collapse_all_hunks: skipped (single-hunk file)"
+if [[ "$($AB eval "Boolean(document.querySelector('[data-testid=\"diff-collapse-all-hunks\"]'))")" != "true" ]]; then
+  echo "FAIL: expected multi-hunk file with collapse-all control" >&2
+  exit 1
 fi
+$AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
+$AB wait 150 >/dev/null
+COLLAPSED_VISIBLE="$($AB eval "document.querySelectorAll('[id^=\"diff-new-\"], [id^=\"diff-old-\"]').length")"
+if [[ "$COLLAPSED_VISIBLE" != "0" ]]; then
+  echo "FAIL: collapse-all did not hide diff lines: $COLLAPSED_VISIBLE remain" >&2
+  exit 1
+fi
+$AB click '[data-testid="diff-collapse-all-hunks"]' >/dev/null
+$AB wait 150 >/dev/null
+RESTORED_VISIBLE="$($AB eval "document.querySelectorAll('[id^=\"diff-new-\"], [id^=\"diff-old-\"]').length")"
+if [[ "${RESTORED_VISIBLE:-0}" -lt 1 ]]; then
+  echo "FAIL: expand-all did not restore diff lines" >&2
+  exit 1
+fi
+echo "desk_collapse_all_hunks: OK (0 hidden -> $RESTORED_VISIBLE restored)"
 
 # Verify file filter + clear button, wrap toggle
 $AB fill '[data-testid="file-filter-input"]' 'client' >/dev/null
@@ -387,6 +549,344 @@ $AB eval "(() => { const el = document.querySelector('[data-testid^=\"flow-file-
 $AB wait 200 >/dev/null
 echo "desk_change_flow: OK"
 
+# Merge risk and pre-merge checks panel (R30-11 deterministic demo seed)
+# The flow-file click above scrolls the diff container, so bring the tab bar back into view first.
+$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-summary\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="walkthrough-tab-summary"]' >/dev/null
+$AB wait '[data-testid="pre-review-panel"]' >/dev/null
+$AB wait 250 >/dev/null
+MERGE_RISK_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"merge-risk-level\"]'); if (!el) return false; return /Level [1-5] \(/.test(el.textContent || ''); })()")"
+echo "merge_risk_level: $MERGE_RISK_OK"
+if [[ "$MERGE_RISK_OK" != "true" ]]; then
+  echo "FAIL: merge risk Level N (name) not rendered in Review Desk" >&2
+  exit 1
+fi
+CHECKS_OK="$($AB eval "(() => { const items = document.querySelectorAll('li[data-testid^=\"pre-merge-check-\"]'); if (items.length < 3) return false; const t = document.querySelector('[data-testid=\"pre-review-panel\"]')?.textContent || ''; return t.includes('Pre-merge checks') && t.includes('mode'); })()")"
+echo "pre_merge_checks_list: $CHECKS_OK"
+if [[ "$CHECKS_OK" != "true" ]]; then
+  echo "FAIL: pre-merge checks list with mode/status not rendered" >&2
+  exit 1
+fi
+IGNORED_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"pre-merge-check-tests_updated-ignored\"]'); return !!el && (el.textContent || '').includes('ignored by'); })()")"
+echo "pre_merge_check_ignored_info: $IGNORED_OK"
+if [[ "$IGNORED_OK" != "true" ]]; then
+  echo "FAIL: seeded ignored check info not rendered (status must be kept, never pass)" >&2
+  exit 1
+fi
+RERUN_BTN_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"rerun-checks\"]'); return !!el; })()")"
+echo "rerun_checks_control: $RERUN_BTN_OK"
+if [[ "$RERUN_BTN_OK" != "true" ]]; then
+  echo "FAIL: rerun checks control missing for operate caller" >&2
+  exit 1
+fi
+check_no_overflow desk-prereview-desktop-dark
+$AB screenshot "$OUT_DIR/desk-prereview-desktop-dark.png"
+
+# Finishing-touch recipes panel (R30-15 deterministic demo seed)
+# The panel sits in the summary walkthrough tab, right after the pre-review panel.
+# The segmented tab control toggles, so click only when the summary pane is closed.
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (t) { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB wait 250 >/dev/null
+$AB wait '[data-testid="finishing-touches-panel"]' >/dev/null
+$AB wait 250 >/dev/null
+FT_PANEL_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (!panel) return false; const t = panel.textContent || ''; return t.includes('Finishing touches') && t.includes('Human approval only'); })()")"
+echo "finishing_touches_panel: $FT_PANEL_OK"
+if [[ "$FT_PANEL_OK" != "true" ]]; then
+  echo "FAIL: finishing touches panel with human-approval-only wording not rendered" >&2
+  exit 1
+fi
+FT_CARDS_OK="$($AB eval "(() => { const cards = document.querySelectorAll('li[data-testid^=\"finishing-touch-recipe_\"]'); if (cards.length < 2) return false; const kinds = new Set(); const statuses = new Set(); for (const c of cards) { const k = c.querySelector('[data-testid$=\"-kind\"]'); const s = c.querySelector('[data-testid$=\"-status\"]'); if (k) kinds.add(k.textContent); if (s) statuses.add(s.textContent); } return kinds.has('Patch') && kinds.has('Prompt') && statuses.has('Available'); })()")"
+echo "finishing_touches_cards: $FT_CARDS_OK"
+if [[ "$FT_CARDS_OK" != "true" ]]; then
+  echo "FAIL: finishing touch cards must include at least one available patch and one available prompt recipe" >&2
+  exit 1
+fi
+FT_PATCH_BODY_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"finishing-touch-recipe_format-cleanup-body\"]'); if (!el) return false; const t = el.textContent || ''; return t.includes('@@') && t.includes('--- a/') && t.includes('+++ b/'); })()")"
+echo "finishing_touches_patch_body: $FT_PATCH_BODY_OK"
+if [[ "$FT_PATCH_BODY_OK" != "true" ]]; then
+  echo "FAIL: patch recipe body must show a unified diff hunk" >&2
+  exit 1
+fi
+FT_PROMPT_BODY_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"finishing-touch-recipe_import-cleanup-body\"]'); if (!el) return false; return (el.textContent || '').length > 20; })()")"
+echo "finishing_touches_prompt_body: $FT_PROMPT_BODY_OK"
+if [[ "$FT_PROMPT_BODY_OK" != "true" ]]; then
+  echo "FAIL: prompt recipe body must show supervised prompt text" >&2
+  exit 1
+fi
+FT_COPY_OK="$($AB eval "(() => { const btn = document.querySelector('[data-testid=\"finishing-touch-recipe_format-cleanup-copy\"]'); return !!btn && (btn.getAttribute('aria-label') || '').includes('Copy'); })()")"
+echo "finishing_touches_copy_control: $FT_COPY_OK"
+if [[ "$FT_COPY_OK" != "true" ]]; then
+  echo "FAIL: copy control with accessible label missing on patch recipe" >&2
+  exit 1
+fi
+FT_DOWNLOAD_OK="$($AB eval "(() => { const btn = document.querySelector('[data-testid=\"finishing-touch-recipe_format-cleanup-download\"]'); return !!btn && (btn.getAttribute('aria-label') || '').includes('Download'); })()")"
+echo "finishing_touches_download_control: $FT_DOWNLOAD_OK"
+if [[ "$FT_DOWNLOAD_OK" != "true" ]]; then
+  echo "FAIL: download control with accessible label missing on patch recipe" >&2
+  exit 1
+fi
+FT_NO_APPLY_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (!panel) return false; const btns = [...panel.querySelectorAll('button')]; return !btns.some((b) => /apply/i.test(b.textContent || '') || /apply/i.test(b.getAttribute('aria-label') || '')); })()")"
+echo "finishing_touches_no_apply: $FT_NO_APPLY_OK"
+if [[ "$FT_NO_APPLY_OK" != "true" ]]; then
+  echo "FAIL: finishing touches panel must not contain any Apply control" >&2
+  exit 1
+fi
+check_no_overflow desk-finishing-touches-desktop-dark
+check_a11y desk
+$AB screenshot "$OUT_DIR/desk-finishing-touches-desktop-dark.png"
+
+# Change stack navigator and Explain Change (R30-12 deterministic demo seed)
+# Ensure the stack tab is open (the segmented control toggles, so click only when closed).
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"change-stack-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-stack\"]'); if (t) { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB wait 250 >/dev/null
+$AB wait '[data-testid="change-stack-panel"]' >/dev/null
+$AB wait 250 >/dev/null
+STACK_LAYERS_OK="$($AB eval "(() => { const tabs = document.querySelectorAll('[role=\"tab\"][data-testid^=\"change-stack-layer-\"]'); if (tabs.length < 2) return false; const withCounts = [...tabs].every((t) => /\\d/.test(t.textContent || '')); return withCounts; })()")"
+echo "change_stack_layers: $STACK_LAYERS_OK"
+if [[ "$STACK_LAYERS_OK" != "true" ]]; then
+  echo "FAIL: change stack layer tabs with counts not rendered" >&2
+  exit 1
+fi
+STACK_FILES_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid^=\"change-stack-layer-panel-\"]'); if (!panel) return false; const files = panel.querySelectorAll('[data-testid^=\"change-stack-file-\"]'); const summary = panel.querySelector('[data-testid^=\"change-stack-layer-summary-\"]'); return files.length >= 1 && !!summary && (summary.textContent || '').length > 10; })()")"
+echo "change_stack_layer_files: $STACK_FILES_OK"
+if [[ "$STACK_FILES_OK" != "true" ]]; then
+  echo "FAIL: change stack layer panel must show walkthrough summary and files" >&2
+  exit 1
+fi
+# Keyboard: arrow keys move the layer tab selection (async: wait for React re-render).
+STACK_KEYBOARD_OK="$($AB eval "(async () => { const tabs = [...document.querySelectorAll('[role=\"tab\"][data-testid^=\"change-stack-layer-\"]')]; if (tabs.length < 2) return false; const before = document.querySelector('[role=\"tab\"][aria-selected=\"true\"]'); if (!before) return false; const idx = tabs.indexOf(before); before.focus(); before.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 150)); const selected = document.querySelector('[role=\"tab\"][aria-selected=\"true\"]'); return !!selected && selected === tabs[(idx + 1) % tabs.length]; })()")"
+echo "change_stack_keyboard: $STACK_KEYBOARD_OK"
+if [[ "$STACK_KEYBOARD_OK" != "true" ]]; then
+  echo "FAIL: arrow-key navigation must move the change stack layer selection" >&2
+  exit 1
+fi
+STACK_IMPACT_OK="$($AB eval "(() => { const go = document.querySelector('[data-testid=\"change-stack-impact-go\"]'); const dep = document.querySelector('[data-testid=\"change-stack-impact-dependents\"]'); const blast = document.querySelector('[data-testid=\"change-stack-impact-blast\"]'); if (!go || !dep || !blast) return false; return (dep.textContent || '').includes('not_analysed'); })()")"
+echo "change_stack_impact: $STACK_IMPACT_OK"
+if [[ "$STACK_IMPACT_OK" != "true" ]]; then
+  echo "FAIL: impact rows missing or direct dependents not explicitly not_analysed" >&2
+  exit 1
+fi
+# Ensure the Explain Change panel is closed, then open it via the button.
+$AB eval "(() => { const b = document.querySelector('[data-testid=\"explain-change-btn\"]'); if (b && b.getAttribute('aria-expanded') === 'true') b.click(); return true; })()" >/dev/null
+$AB wait 200 >/dev/null
+$AB eval "document.querySelector('[data-testid=\"explain-change-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="explain-change-btn"]' >/dev/null
+$AB wait '[data-testid="explain-change-panel"]' >/dev/null
+EXPLAIN_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid=\"explain-change-panel\"]'); if (!panel) return false; const lines = panel.querySelectorAll('[data-testid^=\"explain-change-line-\"]'); if (lines.length < 3) return false; const text = panel.textContent || ''; return text.includes('Explain Change') && (text.includes('layer') || text.includes('Layer')); })()")"
+echo "explain_change_panel: $EXPLAIN_OK"
+if [[ "$EXPLAIN_OK" != "true" ]]; then
+  echo "FAIL: Explain Change panel must render grounded lines" >&2
+  exit 1
+fi
+check_no_overflow desk-changestack-desktop-dark
+check_axe desk-changestack-desktop-dark
+$AB screenshot "$OUT_DIR/desk-changestack-desktop-dark.png"
+
+# R30-16: grounded Q&A ask drawer (desktop dark).
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 250 >/dev/null
+ASK_SHA_OK="$($AB eval "(() => { const el = document.querySelector('[data-testid=\"ask-sha\"]'); return !!el && (el.textContent || '').includes('Grounded to head'); })()")"
+echo "ask_drawer_sha: $ASK_SHA_OK"
+if [[ "$ASK_SHA_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must display the exact reviewed head" >&2
+  exit 1
+fi
+# Suggested chip asks a grounded question; answer + citations render.
+$AB click '[data-testid="ask-chip-summary"]' >/dev/null
+$AB wait '[data-testid="ask-answer"]' >/dev/null
+$AB wait 250 >/dev/null
+ASK_ANSWER_OK="$($AB eval "(() => { const st = document.querySelector('[data-testid=\"ask-status\"]'); const ans = document.querySelector('[data-testid=\"ask-answer\"]'); const cits = document.querySelectorAll('[data-testid^=\"ask-citation-\"]'); if (!st || !ans) return false; const t = (ans.textContent || ''); return (st.textContent || '').includes('Answered') && t.includes('Grounded answer') && t.includes('a94f3c2d') && cits.length >= 1; })()")"
+echo "ask_drawer_answer: $ASK_ANSWER_OK"
+if [[ "$ASK_ANSWER_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must render a grounded answer with the head SHA echo and citations" >&2
+  exit 1
+fi
+ASK_HISTORY_OK="$($AB eval "(() => { const h = document.querySelectorAll('[data-testid^=\"ask-history-\"]'); return h.length >= 1; })()")"
+echo "ask_drawer_history: $ASK_HISTORY_OK"
+if [[ "$ASK_HISTORY_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must keep bounded in-memory history" >&2
+  exit 1
+fi
+# Clicking a finding citation closes the drawer and opens the finding.
+ASK_CIT_CLICK_OK="$($AB eval "(async () => { const btns = [...document.querySelectorAll('[data-testid^=\"ask-citation-\"]')]; const b = btns.find((x) => (x.textContent || '').includes('f_pr42')); if (!b) return 'no-finding-citation'; b.click(); await new Promise((r) => setTimeout(r, 400)); const drawer = document.querySelector('[data-testid=\"ask-drawer\"]'); return !drawer ? 'true' : 'drawer-still-open'; })()")"
+echo "ask_drawer_citation_click: $ASK_CIT_CLICK_OK"
+if [[ "$ASK_CIT_CLICK_OK" != '"true"' ]]; then
+  echo "FAIL: finding citation must close the drawer and navigate ($ASK_CIT_CLICK_OK)" >&2
+  exit 1
+fi
+# Reopen; a gibberish question is refused explicitly.
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 250 >/dev/null
+$AB fill '[data-testid="ask-input"]' 'zzz qqq blorp' >/dev/null
+$AB click '[data-testid="ask-submit"]' >/dev/null
+$AB wait '[data-testid="ask-refusal"]' >/dev/null
+$AB wait 250 >/dev/null
+ASK_REFUSAL_OK="$($AB eval "(() => { const r = document.querySelector('[data-testid=\"ask-refusal\"]'); const reason = document.querySelector('[data-testid=\"ask-refusal-reason\"]'); return !!r && !!reason && (reason.textContent || '').includes('unsupported_question'); })()")"
+echo "ask_drawer_refusal: $ASK_REFUSAL_OK"
+if [[ "$ASK_REFUSAL_OK" != "true" ]]; then
+  echo "FAIL: gibberish question must be refused with an explicit reason" >&2
+  exit 1
+fi
+# Keyboard: Escape closes the drawer and focus returns to the trigger.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+ASK_ESC_OK="$($AB eval "(() => { const drawer = document.querySelector('[data-testid=\"ask-drawer\"]'); const active = document.activeElement; const returned = active && active.getAttribute('data-testid') === 'ask-open-btn'; return !drawer && returned ? 'true' : 'false drawer=' + !!drawer + ' focus=' + (active ? (active.getAttribute('data-testid') || active.tagName) : 'none'); })()")"
+echo "ask_drawer_escape_focus: $ASK_ESC_OK"
+if [[ "$ASK_ESC_OK" != '"true"' ]]; then
+  echo "FAIL: Escape must close the ask drawer and return focus to the trigger ($ASK_ESC_OK)" >&2
+  exit 1
+fi
+# Overflow + axe with the drawer open, desktop dark then light.
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 250 >/dev/null
+check_no_overflow desk-ask-desktop-dark
+check_axe desk-ask-desktop-dark
+$AB screenshot "$OUT_DIR/desk-ask-desktop-dark.png"
+# Close the modal drawer before switching theme (the drawer covers the shell toggle), then reopen it for light mode.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 250 >/dev/null
+check_no_overflow desk-ask-desktop-light
+check_axe desk-ask-desktop-light
+$AB screenshot "$OUT_DIR/desk-ask-desktop-light.png"
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+ensure_theme dark
+$AB wait 250 >/dev/null
+# Mobile 390px with the drawer open (opened through the about sheet, the
+# mobile-native path), dark then light.
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+ensure_theme dark
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="about-ask-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="ask-chip-risk"]' >/dev/null
+$AB wait '[data-testid="ask-answer"]' >/dev/null
+$AB wait 300 >/dev/null
+ASK_MOBILE_OK="$($AB eval "(() => { const st = document.querySelector('[data-testid=\"ask-status\"]'); const ans = document.querySelector('[data-testid=\"ask-answer\"]'); return !!st && !!ans && (st.textContent || '').includes('Answered') && (ans.textContent || '').includes('merge risk'); })()")"
+echo "ask_drawer_mobile_answer: $ASK_MOBILE_OK"
+if [[ "$ASK_MOBILE_OK" != "true" ]]; then
+  echo "FAIL: ask drawer must answer on mobile 390px" >&2
+  exit 1
+fi
+check_no_overflow desk-ask-mobile-dark
+check_axe desk-ask-mobile-dark
+$AB screenshot "$OUT_DIR/desk-ask-mobile-dark.png"
+# Close the modal drawer before switching theme, then reopen via the about sheet for mobile light.
+# The desk hides the shell header/theme toggle below md, so switch theme at desktop width first.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="about-ask-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 300 >/dev/null
+check_no_overflow desk-ask-mobile-light
+check_axe desk-ask-mobile-light
+$AB screenshot "$OUT_DIR/desk-ask-mobile-light.png"
+# Restore desktop dark and close the drawer for the following sections.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 250 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
+ensure_theme dark
+$AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+
+# Mobile 390px: the about sheet carries the same stack pane; no overflow, axe clean.
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+# The sheet shares the walkthrough tab state with the desktop pane; open the
+# stack tab only when the sheet does not already show the stack panel.
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"change-stack-panel\"]'); if (panel) return true; const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-stack\"]'); if (t) { t.click(); return true; } return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="change-stack-panel"]' >/dev/null
+check_no_overflow desk-changestack-mobile-dark
+check_axe desk-changestack-mobile-dark
+$AB screenshot "$OUT_DIR/desk-changestack-mobile-dark.png"
+# Light theme pass on mobile: close sheet, switch theme at desktop width, reopen.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"change-stack-panel\"]'); if (panel) return true; const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-stack\"]'); if (t) t.click(); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="change-stack-panel"]' >/dev/null
+check_no_overflow desk-changestack-mobile-light
+check_axe desk-changestack-mobile-light
+$AB screenshot "$OUT_DIR/desk-changestack-mobile-light.png"
+
+# Mobile 390px: finishing touches panel in the about sheet; no overflow, axe clean.
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-summary\"]'); if (t && t.getAttribute('aria-pressed') !== 'true') t.click(); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="finishing-touches-panel"]' >/dev/null
+check_no_overflow desk-finishing-touches-mobile-light
+check_axe desk-finishing-touches-mobile-light
+$AB screenshot "$OUT_DIR/desk-finishing-touches-mobile-light.png"
+# Dark theme pass on mobile: close sheet, switch theme at desktop width, reopen.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
+ensure_theme dark
+$AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-summary\"]'); if (t && t.getAttribute('aria-pressed') !== 'true') t.click(); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="finishing-touches-panel"]' >/dev/null
+check_no_overflow desk-finishing-touches-mobile-dark
+$AB screenshot "$OUT_DIR/desk-finishing-touches-mobile-dark.png"
+
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
+# Close the sheet and restore the summary tab for the following steps.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 250 >/dev/null
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (!t) return true; if (t.getAttribute('aria-pressed') !== 'true') { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB wait 200 >/dev/null
+
 # Opening a finding scrolls smoothly; settle at the top so the click does not chase a moving button.
 $AB wait 700 >/dev/null
 $AB eval "document.querySelector('[data-testid=\"publish-preview-btn\"]').scrollIntoView({ behavior: 'instant', block: 'center' })" >/dev/null
@@ -402,6 +902,21 @@ fi
 $AB click '[data-testid="generate-preview-btn"]' >/dev/null
 $AB wait '[data-testid^="publish-intent-"]' >/dev/null
 $AB wait 250 >/dev/null
+PREVIEW_BODY_OK="$($AB eval "(() => { const pre = document.querySelector('[data-testid^=\"publish-intent-body-\"]'); const label = document.querySelector('[data-testid^=\"publish-intent-exact-label-\"]'); if (!pre || !label) return false; const t = pre.textContent || ''; const sections = ['## Summary', '## Walkthrough', '## Test gaps', '## Findings'].every((s) => t.includes(s)); const markers = (t.match(/<!-- diffotter:run=/g) || []).length; return sections && markers === 1; })()")"
+echo "publish_preview_exact_body: $PREVIEW_BODY_OK"
+if [[ "$PREVIEW_BODY_OK" != "true" ]]; then
+  echo "FAIL: preview sheet does not show the exact review body (summary/walkthrough/test gaps/findings, one marker)" >&2
+  exit 1
+fi
+$AB fill '[data-testid="preview-policy-json"]' '{"schemaVersion":1,"output":{"tone":"concise","sections":{"walkthrough":false,"finishingTouches":false}}}' >/dev/null
+$AB click '[data-testid="generate-preview-btn"]' >/dev/null
+$AB wait --fn "Array.from(document.querySelectorAll('[data-testid^=\"publish-intent-body-\"]')).some((el) => (el.textContent || '').includes('Review guidance') && !(el.textContent || '').includes('## Walkthrough'))" >/dev/null
+CUSTOM_PREVIEW_OK="$($AB eval "Array.from(document.querySelectorAll('[data-testid^=\"publish-intent-body-\"]')).some((el) => { const t = el.textContent || ''; return t.includes('Tone: concise') && t.includes('## Summary') && t.includes('## Findings') && !t.includes('## Walkthrough') && !t.includes('## Finishing touches') && (t.match(/<!-- diffotter:run=/g) || []).length === 1; })")"
+echo "publish_preview_custom_output: $CUSTOM_PREVIEW_OK"
+if [[ "$CUSTOM_PREVIEW_OK" != "true" ]]; then
+  echo "FAIL: custom output preview assertions failed" >&2
+  exit 1
+fi
 dismiss_toast
 $AB screenshot "$OUT_DIR/publish-preview-desktop-dark.png"
 $AB press Escape >/dev/null
@@ -479,7 +994,7 @@ $AB wait '[data-testid="change-flow-diagram"]' >/dev/null
 echo "workbench_change_flow: OK"
 
 # Hash deep-link checks
-for hashroute in digest workbench policy pilot installations; do
+for hashroute in digest posture workbench policy pilot installations; do
   $AB open "${BASE_URL}/#/${hashroute}" >/dev/null
   $AB wait "[data-testid=\"${hashroute}-page\"]" >/dev/null
 done
@@ -495,7 +1010,7 @@ if [[ "$INBOX_HAS_TITLE" != "true" ]]; then
   echo "FAIL: expected PR #42 title on Inbox" >&2
   exit 1
 fi
-echo "hash_deep_links: OK (6 routes)"
+echo "hash_deep_links: OK (7 routes)"
 
 # Installations Light
 ensure_theme light
@@ -531,6 +1046,11 @@ $AB wait '[data-testid="policy-page"]' >/dev/null
 $AB click '[data-testid="policy-validate-btn"]' >/dev/null
 $AB wait '[data-testid="policy-match-result"]' >/dev/null
 $AB wait 250 >/dev/null
+POLICY_PROFILE="$($AB eval "document.querySelector('[data-testid=\"policy-profile-line\"]')?.innerText || ''")"
+if [[ "$POLICY_PROFILE" != *"Profile: chill"* || "$POLICY_PROFILE" != *"minSeverity: warning (source: profile)"* || "$POLICY_PROFILE" != *"failOn source: policy"* ]]; then
+  echo "FAIL: policy validate profile/source line = $POLICY_PROFILE" >&2
+  exit 1
+fi
 $AB click '[data-testid="analyzer-scope-go-ast"]' >/dev/null
 $AB wait 150 >/dev/null
 $AB click '[data-testid="analyzer-scope-all"]' >/dev/null
@@ -541,7 +1061,24 @@ $AB screenshot --full "$OUT_DIR/policy-desktop-dark.png"
 $AB click '[data-testid="policy-tab-hierarchy"]' >/dev/null
 $AB wait '[data-testid="policy-explain-result"]' >/dev/null
 $AB wait 200 >/dev/null
+POLICY_EXPLAIN="$($AB eval "document.querySelector('[data-testid=\"policy-profile-result\"]')?.innerText || ''")"
+if [[ "$POLICY_EXPLAIN" != *"Profile: chill"* || "$POLICY_EXPLAIN" != *"source: repository layer"* || "$POLICY_EXPLAIN" != *"minSeverity: warning"* ]]; then
+  echo "FAIL: policy explain profile/source line = $POLICY_EXPLAIN" >&2
+  exit 1
+fi
 $AB screenshot "$OUT_DIR/policy-hierarchy-desktop-dark.png"
+
+# Suggestions tab: demo mode never reads the filesystem, so the panel must
+# show a clear unavailable state (the real flow is unit/API tested in local mode).
+$AB click '[data-testid="policy-tab-suggestions"]' >/dev/null
+$AB wait '[data-testid="policy-suggestions-unavailable"]' >/dev/null
+$AB wait 200 >/dev/null
+POLICY_SUGGEST="$($AB eval "document.querySelector('[data-testid=\"policy-suggestions-unavailable\"]')?.innerText || ''")"
+if [[ "$POLICY_SUGGEST" != *"unavailable"* || "$POLICY_SUGGEST" != *"local mode"* ]]; then
+  echo "FAIL: policy suggestions unavailable state = $POLICY_SUGGEST" >&2
+  exit 1
+fi
+$AB screenshot "$OUT_DIR/policy-suggestions-desktop-dark.png"
 
 $AB click '[data-testid="policy-tab-learnings"]' >/dev/null
 $AB wait '[data-testid="learned-rules-list"]' >/dev/null
@@ -550,7 +1087,179 @@ $AB wait 300 >/dev/null
 dismiss_toast
 $AB screenshot "$OUT_DIR/policy-learnings-desktop-dark.png"
 
+# R30-18: review settings studio API assertions against the live demo server.
+# The demo MemStore supports overrides, so save/delete is exercised safely and
+# restored afterwards to avoid polluting later QA.
+STUDIO_GET="$(curl -sf "${BASE_URL}/v1/settings/studio?workspace=shadow")"
+echo "$STUDIO_GET" | grep '"scope":"workspace"' >/dev/null
+echo "$STUDIO_GET" | grep '"retention"' >/dev/null
+echo "$STUDIO_GET" | grep '"connectedTools"' >/dev/null
+echo "$STUDIO_GET" | grep '"tokenSet"' >/dev/null
+echo "$STUDIO_GET" | grep '"secretSet"' >/dev/null
+if echo "$STUDIO_GET" | grep -qiE 'super-secret|BEGIN [A-Z ]*PRIVATE KEY|"token":"[^"]+"'; then
+  echo "FAIL: studio GET leaked a secret value" >&2
+  exit 1
+fi
+echo "studio_get_redacted: OK"
+
+# Invalid override is rejected with 400 and zero writes.
+STUDIO_BAD="$(curl -s -o /dev/null -w '%{http_code}' -X PUT "${BASE_URL}/v1/settings/studio" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","policyJson":"{\"schemaVersion\":1,\"bogus\":true}"}')"
+if [[ "$STUDIO_BAD" != "400" ]]; then
+  echo "FAIL: studio invalid put status = $STUDIO_BAD, want 400" >&2
+  exit 1
+fi
+STUDIO_OVERSIZED="$(curl -s -o /dev/null -w '%{http_code}' -X PUT "${BASE_URL}/v1/settings/studio" -H 'Content-Type: application/json' \
+  -d "{\"workspace\":\"shadow\",\"policyJson\":\"{\\\"schemaVersion\\\":1,\\\"pad\\\":\\\"$(python3 -c 'print("x"*70000)')\\\"}\"}")"
+if [[ "$STUDIO_OVERSIZED" != "400" ]]; then
+  echo "FAIL: studio oversized put status = $STUDIO_OVERSIZED, want 400" >&2
+  exit 1
+fi
+echo "studio_validation_400: OK"
+
+# Save a workspace override, verify it is effective, then delete it again.
+curl -sf -X PUT "${BASE_URL}/v1/settings/studio" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","policyJson":"{\"schemaVersion\":1,\"profile\":\"quiet\"}"}' | grep '"scope":"workspace"' >/dev/null
+STUDIO_AFTER_PUT="$(curl -sf "${BASE_URL}/v1/settings/studio?workspace=shadow")"
+echo "$STUDIO_AFTER_PUT" | grep '"profile":"quiet"' >/dev/null
+echo "$STUDIO_AFTER_PUT" | grep '"workspaceOverride"' >/dev/null
+curl -sf -X DELETE "${BASE_URL}/v1/settings/studio?workspace=shadow" | grep '"deleted":true' >/dev/null
+STUDIO_AFTER_DELETE="$(curl -sf "${BASE_URL}/v1/settings/studio?workspace=shadow")"
+if echo "$STUDIO_AFTER_DELETE" | grep -q '"workspaceOverride"'; then
+  echo "FAIL: studio override still present after delete" >&2
+  exit 1
+fi
+echo "studio_save_delete_restore: OK"
+
+# Preview: explicit no-run state, then the exact body for the demo run.
+STUDIO_PREVIEW_NONE="$(curl -sf -X POST "${BASE_URL}/v1/settings/studio/preview" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","policyJson":"{\"schemaVersion\":1}"}')"
+echo "$STUDIO_PREVIEW_NONE" | grep '"previewAvailable":false' >/dev/null
+echo "$STUDIO_PREVIEW_NONE" | grep '"reason":"no_review_selected"' >/dev/null
+STUDIO_PREVIEW_RUN="$(curl -sf -X POST "${BASE_URL}/v1/settings/studio/preview" -H 'Content-Type: application/json' \
+  -d '{"workspace":"shadow","repository":"octo/payments-api","policyJson":"{\"schemaVersion\":1,\"output\":{\"tone\":\"concise\"}}","runId":"run_pr42_latest"}')"
+echo "$STUDIO_PREVIEW_RUN" | grep '"previewAvailable":true' >/dev/null
+echo "$STUDIO_PREVIEW_RUN" | grep '"body":"' >/dev/null
+echo "studio_preview_api: OK"
+
+# Studio browser flow (desktop dark first, matching the policy section theme).
+$AB click '[data-testid="nav-studio"]' >/dev/null
+$AB wait '[data-testid="studio-page"]' >/dev/null
+$AB wait '[data-testid="studio-effective-table"]' >/dev/null
+STUDIO_PROFILE_SOURCE="$($AB eval "document.querySelector('[data-testid=\"studio-effective-profile-source\"]')?.textContent || ''")"
+echo "studio_profile_source: $STUDIO_PROFILE_SOURCE"
+if [[ "$STUDIO_PROFILE_SOURCE" != *"built-in"* ]]; then
+  echo "FAIL: studio effective profile source = $STUDIO_PROFILE_SOURCE" >&2
+  exit 1
+fi
+# Retention tab content is inside a tab panel; switch to it first.
+$AB click '[data-testid="studio-tab-retention"]' >/dev/null
+$AB wait '[data-testid="studio-retention-display"]' >/dev/null
+STUDIO_RETENTION="$($AB eval "document.querySelector('[data-testid=\"studio-retention-display\"]')?.textContent || ''")"
+if [[ "$STUDIO_RETENTION" != *"30"* ]]; then
+  echo "FAIL: studio retention display = $STUDIO_RETENTION" >&2
+  exit 1
+fi
+$AB click '[data-testid="studio-tab-tools"]' >/dev/null
+$AB wait '[data-testid="studio-tools-panel"]' >/dev/null
+STUDIO_TOOLS="$($AB eval "document.querySelector('[data-testid=\"studio-tools-panel\"]')?.innerText || ''")"
+if echo "$STUDIO_TOOLS" | grep -qiE 'super-secret|PRIVATE KEY'; then
+  echo "FAIL: studio tools panel leaked a secret" >&2
+  exit 1
+fi
+$AB screenshot "$OUT_DIR/studio-tools-desktop-dark.png"
+
+# Overrides tab: validation error, then save + delete restore through the UI.
+$AB click '[data-testid="studio-tab-overrides"]' >/dev/null
+$AB wait '[data-testid="studio-policy-editor"]' >/dev/null
+$AB fill '[data-testid="studio-policy-editor"]' '{"schemaVersion":1,"bogus":true}' >/dev/null
+$AB click '[data-testid="studio-validate-btn"]' >/dev/null
+$AB wait '[data-testid="studio-validation-errors"]' >/dev/null
+$AB fill '[data-testid="studio-policy-editor"]' '{"schemaVersion":1,"profile":"quiet"}' >/dev/null
+$AB click '[data-testid="studio-validate-btn"]' >/dev/null
+$AB wait '[data-testid="studio-validation-ok"]' >/dev/null
+$AB click '[data-testid="studio-confirm-save"]' >/dev/null
+$AB click '[data-testid="studio-save-override"]' >/dev/null
+$AB wait 400 >/dev/null
+STUDIO_SAVE_STATUS="$($AB eval "document.querySelector('[data-testid=\"studio-status-text\"]')?.textContent || ''")"
+if [[ "$STUDIO_SAVE_STATUS" != *"saved"* && "$STUDIO_SAVE_STATUS" != *"Saved"* ]]; then
+  echo "FAIL: studio save status = $STUDIO_SAVE_STATUS" >&2
+  exit 1
+fi
+$AB wait '[data-testid="studio-override-current"]' >/dev/null
+dismiss_toast
+# Restore: delete the override again so later QA sees a clean demo store.
+$AB click '[data-testid="studio-confirm-delete"]' >/dev/null
+$AB click '[data-testid="studio-delete-override"]' >/dev/null
+$AB wait 400 >/dev/null
+$AB wait '[data-testid="studio-override-none"]' >/dev/null
+dismiss_toast
+echo "studio_ui_save_delete: OK"
+
+# Preview tab: no-run state, then an exact body for the demo run.
+$AB click '[data-testid="studio-tab-preview"]' >/dev/null
+$AB wait '[data-testid="studio-preview-panel"]' >/dev/null
+$AB click '[data-testid="studio-preview-button"]' >/dev/null
+$AB wait '[data-testid="studio-preview-no-run"]' >/dev/null
+STUDIO_NO_RUN="$($AB eval "document.querySelector('[data-testid=\"studio-preview-reason\"]')?.textContent || ''")"
+if [[ "$STUDIO_NO_RUN" != *"No review selected"* ]]; then
+  echo "FAIL: studio no-run reason = $STUDIO_NO_RUN" >&2
+  exit 1
+fi
+$AB select '[data-testid="studio-preview-repo-select"]' 'octo/payments-api' >/dev/null
+$AB wait 400 >/dev/null
+$AB eval "(() => { const el = document.querySelector('[data-testid=\"studio-preview-revision-select\"]'); if (!el || el.options.length < 2) throw new Error('no revisions loaded'); el.selectedIndex = 1; el.dispatchEvent(new Event('change', { bubbles: true })); return 'OK'; })()" >/dev/null
+$AB wait 400 >/dev/null
+$AB eval "(() => { const el = document.querySelector('[data-testid=\"studio-preview-run-select\"]'); if (!el || el.options.length < 2) throw new Error('no runs loaded'); el.selectedIndex = 1; el.dispatchEvent(new Event('change', { bubbles: true })); return 'OK'; })()" >/dev/null
+$AB click '[data-testid="studio-preview-button"]' >/dev/null
+$AB wait '[data-testid="studio-preview-body"]' >/dev/null
+STUDIO_BODY_LEN="$($AB eval "(document.querySelector('[data-testid=\"studio-preview-body\"]')?.textContent || '').length")"
+if [[ "$STUDIO_BODY_LEN" -lt 100 ]]; then
+  echo "FAIL: studio preview body too short: $STUDIO_BODY_LEN" >&2
+  exit 1
+fi
+$AB screenshot --full "$OUT_DIR/studio-preview-desktop-dark.png"
+check_no_overflow studio-desktop-dark
+check_a11y studio
+check_axe studio-desktop-dark
+
+# Studio mobile light + dark: overflow and axe.
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow studio-mobile-light
+check_axe studio-mobile-light
+$AB screenshot --full "$OUT_DIR/studio-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow studio-mobile-dark
+check_axe studio-mobile-dark
+$AB screenshot --full "$OUT_DIR/studio-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow studio-desktop-light
+check_axe studio-desktop-light
+$AB screenshot --full "$OUT_DIR/studio-desktop-light.png"
+echo "studio_browser_flow: OK"
+
 # Digest Light & Dark + Precision ring check
+apply_digest_range() {
+  $AB eval "(() => {
+    const setVal = (sel, val) => {
+      const el = document.querySelector(sel);
+      if (!el) throw new Error('missing ' + sel);
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setVal('[data-testid=\"digest-from\"]', '$1');
+    setVal('[data-testid=\"digest-to\"]', '$2');
+    document.querySelector('[data-testid=\"digest-apply-range\"]').click();
+    return 'OK';
+  })()" >/dev/null
+}
 ensure_theme light
 $AB click '[data-testid="nav-digest"]' >/dev/null
 $AB wait '[data-testid="digest-page"]' >/dev/null
@@ -558,6 +1267,23 @@ $AB wait '[data-testid="precision-ring-value"]' >/dev/null
 $AB wait 300 >/dev/null
 RING_VAL="$($AB eval "document.querySelector('[data-testid=\"precision-ring-value\"]')?.textContent || ''")"
 echo "digest_precision_ring: $RING_VAL"
+$AB wait '[data-testid="digest-trends-table"]' >/dev/null
+TREND_ROWS="$($AB eval "document.querySelectorAll('[data-testid^=\"digest-trend-row-\"]').length")"
+echo "digest_trend_rows: $TREND_ROWS"
+if [[ "$TREND_ROWS" -lt 1 ]]; then echo "FAIL: digest trend table has no rows" >&2; exit 1; fi
+apply_digest_range 2030-01-01 2030-01-02
+$AB wait '[data-testid="digest-trends-empty"]' >/dev/null
+check_no_overflow digest-empty-range-desktop-light
+apply_digest_range 2026-12-21 2026-12-21
+$AB wait '[data-testid="digest-trends-table"]' >/dev/null
+$AB wait 150 >/dev/null
+RANGE_NOTE="$($AB eval "document.querySelector('[data-testid=\"digest-range-note\"]')?.innerText || ''")"
+if [[ "$RANGE_NOTE" != *"2026-12-21"* ]]; then echo "FAIL: digest range note = $RANGE_NOTE" >&2; exit 1; fi
+$AB eval "document.querySelector('[data-testid=\"digest-clear-range\"]').click()" >/dev/null
+$AB wait '[data-testid="digest-trends-table"]' >/dev/null
+$AB wait 150 >/dev/null
+ALL_TIME_NOTE="$($AB eval "document.querySelector('[data-testid=\"digest-range-note\"]')?.innerText || ''")"
+if [[ "$ALL_TIME_NOTE" != *"all recorded history"* ]]; then echo "FAIL: digest all-time note = $ALL_TIME_NOTE" >&2; exit 1; fi
 check_no_overflow digest-desktop-light
 $AB screenshot --full "$OUT_DIR/digest-desktop-light.png"
 
@@ -565,6 +1291,323 @@ ensure_theme dark
 $AB wait 250 >/dev/null
 check_no_overflow digest-desktop-dark
 $AB screenshot --full "$OUT_DIR/digest-desktop-dark.png"
+
+# Digest mobile light/dark
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow digest-mobile-light
+$AB screenshot --full "$OUT_DIR/digest-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow digest-mobile-dark
+$AB screenshot --full "$OUT_DIR/digest-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+$AB wait 200 >/dev/null
+
+# Security Posture page: nav, chart/table fallback, range filter, empty state,
+# coverage banner, SBOM status, desktop/mobile light/dark overflow + axe.
+ensure_theme light
+$AB click '[data-testid="nav-posture"]' >/dev/null
+$AB wait '[data-testid="posture-page"]' >/dev/null
+$AB wait '[data-testid="posture-coverage-banner"]' >/dev/null
+$AB wait 300 >/dev/null
+
+# Coverage state banner is present and explicit.
+COVERAGE_STATE="$($AB eval "document.querySelector('[data-testid=\"posture-coverage-banner\"]')?.getAttribute('data-coverage-state') || ''")"
+echo "posture_coverage_state: $COVERAGE_STATE"
+if [[ -z "$COVERAGE_STATE" ]]; then echo "FAIL: posture coverage state missing" >&2; exit 1; fi
+
+# Severity chart has role=img with descriptive label, and table fallback exists.
+SEVERITY_CHART_ROLE="$($AB eval "document.querySelector('[data-testid=\"posture-severity-chart\"]')?.getAttribute('role') || ''")"
+if [[ "$SEVERITY_CHART_ROLE" != '"img"' ]]; then echo "FAIL: posture severity chart role = $SEVERITY_CHART_ROLE" >&2; exit 1; fi
+$AB wait '[data-testid="posture-severity-table"]' >/dev/null
+echo "posture_severity_chart_table: OK"
+
+# SBOM status is explicit.
+$AB wait '[data-testid="posture-sbom-status"]' >/dev/null
+SBOM_STATUS="$($AB eval "document.querySelector('[data-testid=\"posture-sbom-status\"]')?.textContent || ''")"
+echo "posture_sbom_status: $SBOM_STATUS"
+if [[ -z "$SBOM_STATUS" ]]; then echo "FAIL: posture SBOM status missing" >&2; exit 1; fi
+
+# Top rules and top files panels render.
+$AB wait '[data-testid="posture-top-rules"]' >/dev/null
+$AB wait '[data-testid="posture-top-files"]' >/dev/null
+echo "posture_top_lists: OK"
+
+# Aging panel renders.
+$AB wait '[data-testid="posture-aging"]' >/dev/null
+echo "posture_aging: OK"
+
+# Range filter: empty future range shows explicit empty state.
+apply_posture_range() {
+  $AB eval "(() => {
+    const setVal = (sel, val) => {
+      const el = document.querySelector(sel);
+      if (!el) throw new Error('missing ' + sel);
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setVal('[data-testid=\"posture-from\"]', '$1');
+    setVal('[data-testid=\"posture-to\"]', '$2');
+    document.querySelector('[data-testid=\"posture-apply-range\"]').click();
+    return 'OK';
+  })()" >/dev/null
+}
+apply_posture_range 2030-01-01 2030-01-02
+$AB wait '[data-testid="posture-empty"]' >/dev/null
+check_no_overflow posture-empty-range-desktop-light
+echo "posture_empty_range: OK"
+
+# Clear range returns to all-time data.
+$AB eval "document.querySelector('[data-testid=\"posture-clear-range\"]').click()" >/dev/null
+$AB wait '[data-testid="posture-coverage-banner"]' >/dev/null
+$AB wait 150 >/dev/null
+check_no_overflow posture-desktop-light
+$AB screenshot --full "$OUT_DIR/posture-desktop-light.png"
+
+# Axe check on posture page (desktop light).
+check_axe posture-desktop-light
+
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow posture-desktop-dark
+check_axe posture-desktop-dark
+$AB screenshot --full "$OUT_DIR/posture-desktop-dark.png"
+
+# Posture mobile light/dark.
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow posture-mobile-light
+check_axe posture-mobile-light
+$AB screenshot --full "$OUT_DIR/posture-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow posture-mobile-dark
+$AB screenshot --full "$OUT_DIR/posture-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+$AB wait 200 >/dev/null
+
+# R30-19: triage and risk queue API assertions against the live demo server.
+QUEUE_GET="$(curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow")"
+echo "$QUEUE_GET" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["readOnly"] is True, "readOnly must be true"
+assert q["total"] >= 5, "demo queue must be populated"
+items = q["items"]
+assert [i["rank"] for i in items] == list(range(1, len(items) + 1)), "ranks sequential"
+scores = [i["priorityScore"] for i in items]
+assert scores == sorted(scores, reverse=True), "priority score descending"
+for i in items:
+    assert i["reasons"], "why-rank reasons present"
+    assert sum(r["weight"] for r in i["reasons"]) == i["priorityScore"], "score equals reason weight sum"
+    blob = json.dumps(i).lower().replace("authorassociation", "")
+    assert "author" not in blob, "no author identity in items"
+stale = [i for i in items if i["pullRequestNumber"] == 48]
+assert stale and stale[0]["staleHead"] is True, "demo PR 48 stale head flagged"
+assert stale[0]["state"] != "ready", "stale item never ready"
+assert q["ageReference"] and q["ageReferenceSource"] == "latest_recorded", "deterministic age reference"
+assert any(v["name"] == "Needs attention" for v in q["savedViews"]), "demo saved view listed"
+print("queue_api_shape: OK")
+'
+QUEUE_GET2="$(curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow")"
+if [[ "$QUEUE_GET" != "$QUEUE_GET2" ]]; then
+  echo "FAIL: queue response is not deterministic across calls" >&2
+  exit 1
+fi
+echo "queue_api_deterministic: OK"
+
+# Queue filters: state, min risk, repository, author association, asOf.
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&state=blocked" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["total"] >= 1, "demo has blocked items"
+assert all(i["state"] == "blocked" for i in q["items"]), "state filter"
+assert q["filters"]["state"] == "blocked", "applied filters echo"
+print("queue_filter_state: OK")
+'
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&minRiskLevel=4" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert all(i["riskLevel"] >= 4 for i in q["items"]), "minRiskLevel filter"
+print("queue_filter_risk: OK")
+'
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&repository=octo/empty-service" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["isEmpty"] is True and q["total"] == 0, "empty repository is an explicit empty state"
+print("queue_filter_empty: OK")
+'
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&asOf=2026-12-25T00:00:00Z" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["ageReferenceSource"] == "as_of" and q["ageReference"] == "2026-12-25T00:00:00Z", "explicit asOf reference"
+print("queue_asof: OK")
+'
+for bad in "state=bogus" "minRiskLevel=9" "repository=no-slash" "authorAssociation=alice" "asOf=not-a-date"; do
+  code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/v1/workspace/queue?workspace=shadow&${bad}")"
+  if [[ "$code" != "400" ]]; then
+    echo "FAIL: queue invalid filter ${bad} status = $code, want 400" >&2
+    exit 1
+  fi
+done
+code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/v1/workspace/queue?workspace=shadow&view=no-such-view")"
+if [[ "$code" != "404" ]]; then
+  echo "FAIL: queue unknown view status = $code, want 404" >&2
+  exit 1
+fi
+echo "queue_filter_validation: OK"
+
+# Saved views over the API: create, apply, duplicate 409, delete, 404 repeat.
+QUEUE_VIEW_CREATE="$(curl -sf -X POST "${BASE_URL}/v1/workspace/queue/views?workspace=shadow" -H 'Content-Type: application/json' \
+  -d '{"name":"QA api view","filters":{"state":"attention"}}')"
+QUEUE_VIEW_ID="$(echo "$QUEUE_VIEW_CREATE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["view"]["id"])')"
+echo "$QUEUE_VIEW_CREATE" | grep '"name":"QA api view"' >/dev/null
+curl -sf "${BASE_URL}/v1/workspace/queue?workspace=shadow&view=${QUEUE_VIEW_ID}" | python3 -c '
+import json, sys
+q = json.load(sys.stdin)
+assert q["appliedView"], "appliedView echoed"
+assert q["total"] >= 1 and all(i["state"] == "attention" for i in q["items"]), "view filters applied"
+print("queue_view_apply: OK")
+'
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/workspace/queue/views?workspace=shadow" -H 'Content-Type: application/json' \
+  -d '{"name":"QA api view","filters":{}}')"
+if [[ "$code" != "409" ]]; then
+  echo "FAIL: queue duplicate view status = $code, want 409" >&2
+  exit 1
+fi
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/v1/workspace/queue/views?workspace=shadow" -H 'Content-Type: application/json' \
+  -d '{"name":"bad","filters":{"state":"bogus"}}')"
+if [[ "$code" != "400" ]]; then
+  echo "FAIL: queue invalid view status = $code, want 400" >&2
+  exit 1
+fi
+curl -sf -X DELETE "${BASE_URL}/v1/workspace/queue/views/${QUEUE_VIEW_ID}?workspace=shadow" | grep '"deleted":true' >/dev/null
+code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "${BASE_URL}/v1/workspace/queue/views/${QUEUE_VIEW_ID}?workspace=shadow")"
+if [[ "$code" != "404" ]]; then
+  echo "FAIL: queue delete repeat status = $code, want 404" >&2
+  exit 1
+fi
+echo "queue_views_crud: OK"
+
+# Triage queue browser flow: nav, ranking, why-rank, filters, saved views,
+# keyboard open, empty state, desktop/mobile light/dark overflow + axe.
+ensure_theme light
+$AB click '[data-testid="nav-queue"]' >/dev/null
+$AB wait '[data-testid="queue-page"]' >/dev/null
+$AB wait '[data-testid="queue-item"]' >/dev/null
+$AB wait 300 >/dev/null
+
+QUEUE_RANKS_OK="$($AB eval "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); const ranks = items.map((el) => Number(el.getAttribute('data-rank'))); return items.length >= 5 && ranks.every((r, i) => r === i + 1); })()")"
+echo "queue_ranks_sequential: $QUEUE_RANKS_OK"
+if [[ "$QUEUE_RANKS_OK" != "true" ]]; then
+  echo "FAIL: queue ranks are not sequential from 1" >&2
+  exit 1
+fi
+QUEUE_READONLY="$($AB eval "document.querySelector('[data-testid=\"queue-readonly-note\"]')?.textContent || ''")"
+if [[ "$QUEUE_READONLY" != *"never auto-merges"* ]]; then
+  echo "FAIL: queue read-only notice missing: $QUEUE_READONLY" >&2
+  exit 1
+fi
+QUEUE_AGE_REF="$($AB eval "document.querySelector('[data-testid=\"queue-age-reference\"]')?.textContent || ''")"
+if [[ "$QUEUE_AGE_REF" != *"Age reference"* ]]; then
+  echo "FAIL: queue age reference label missing: $QUEUE_AGE_REF" >&2
+  exit 1
+fi
+echo "queue_nav_readonly_ageref: OK"
+
+# Why-this-rank expands with coded, weighted reasons.
+$AB eval "document.querySelector('[data-testid=\"queue-why-toggle\"]').click()" >/dev/null
+$AB wait '[data-testid="queue-why-list"]' >/dev/null
+QUEUE_WHY_OK="$($AB eval "(() => { const codes = Array.from(document.querySelectorAll('[data-testid=\"queue-why-code\"]')); const weights = Array.from(document.querySelectorAll('[data-testid=\"queue-why-weight\"]')); const details = Array.from(document.querySelectorAll('[data-testid=\"queue-why-detail\"]')); return codes.length > 0 && weights.length === codes.length && details.length === codes.length && weights.every((w) => /^\\+\\d+$/.test((w.textContent || '').trim())); })()")"
+echo "queue_why_rank: $QUEUE_WHY_OK"
+if [[ "$QUEUE_WHY_OK" != "true" ]]; then
+  echo "FAIL: why-this-rank reasons missing codes/weights/details" >&2
+  exit 1
+fi
+$AB eval "document.querySelector('[data-testid=\"queue-why-toggle\"]').click()" >/dev/null
+
+# State filter through the UI.
+$AB select '[data-testid="queue-filter-state"]' 'blocked' >/dev/null
+$AB click '[data-testid="queue-apply-filters"]' >/dev/null
+$AB wait --fn "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); return items.length >= 1 && items.every((el) => el.getAttribute('data-state') === 'blocked'); })()" >/dev/null
+echo "queue_ui_filter_state: OK"
+$AB click '[data-testid="queue-clear-filters"]' >/dev/null
+$AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
+
+# Saved view apply through the UI (seeded demo view).
+$AB select '[data-testid="queue-view-select"]' 'qview_demo_attention' >/dev/null
+$AB wait --fn "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); return items.length >= 1 && items.every((el) => el.getAttribute('data-state') === 'attention'); })()" >/dev/null
+echo "queue_ui_view_apply: OK"
+
+# Saved view create through the UI, then delete with two-step confirmation.
+$AB click '[data-testid="queue-clear-filters"]' >/dev/null
+$AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
+$AB fill '[data-testid="queue-view-name"]' 'QA browser view' >/dev/null
+$AB click '[data-testid="queue-view-save"]' >/dev/null
+$AB wait --fn "Array.from(document.querySelectorAll('[data-testid=\"queue-view-select\"] option')).some((o) => (o.textContent || '') === 'QA browser view')" >/dev/null
+echo "queue_ui_view_save: OK"
+$AB eval "(() => { const sel = document.querySelector('[data-testid=\"queue-view-select\"]'); const opt = Array.from(sel.options).find((o) => (o.textContent || '') === 'QA browser view'); const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, opt.value); sel.dispatchEvent(new Event('change', { bubbles: true })); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="queue-view-delete"]' >/dev/null
+$AB wait --fn "(document.querySelector('[data-testid=\"queue-view-delete\"]')?.textContent || '').includes('Confirm')" >/dev/null
+$AB click '[data-testid="queue-view-delete"]' >/dev/null
+$AB wait --fn "!Array.from(document.querySelectorAll('[data-testid=\"queue-view-select\"] option')).some((o) => (o.textContent || '') === 'QA browser view')" >/dev/null
+echo "queue_ui_view_delete: OK"
+
+# Empty state through the repository filter (octo/empty-service has no snapshots).
+$AB select '[data-testid="queue-filter-repo"]' 'octo/empty-service' >/dev/null
+$AB click '[data-testid="queue-apply-filters"]' >/dev/null
+$AB wait '[data-testid="queue-empty"]' >/dev/null
+echo "queue_ui_empty: OK"
+$AB click '[data-testid="queue-clear-filters"]' >/dev/null
+$AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
+
+# Keyboard: focus the first item's open button, j moves down, Enter opens the Review Desk.
+$AB eval "document.querySelector('[data-testid=\"queue-item-open\"]').focus()" >/dev/null
+$AB press j >/dev/null
+$AB wait 150 >/dev/null
+QUEUE_FOCUSED_RANK="$($AB eval "document.activeElement?.closest('[data-testid=\"queue-item\"]')?.getAttribute('data-rank') || ''")"
+echo "queue_keyboard_focus_rank: $QUEUE_FOCUSED_RANK"
+if [[ "$QUEUE_FOCUSED_RANK" != '"2"' ]]; then
+  echo "FAIL: j did not move focus to rank 2 (got $QUEUE_FOCUSED_RANK)" >&2
+  exit 1
+fi
+$AB press Enter >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+echo "queue_keyboard_open_desk: OK"
+$AB click '[data-testid="nav-queue"]' >/dev/null
+$AB wait '[data-testid="queue-page"]' >/dev/null
+$AB wait '[data-testid="queue-item"]' >/dev/null
+$AB wait 250 >/dev/null
+
+# Overflow + axe, desktop and mobile, light and dark.
+check_no_overflow queue-desktop-light
+check_axe queue-desktop-light
+$AB screenshot --full "$OUT_DIR/queue-desktop-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow queue-desktop-dark
+check_axe queue-desktop-dark
+$AB screenshot --full "$OUT_DIR/queue-desktop-dark.png"
+$AB set viewport 390 844 >/dev/null
+ensure_theme light
+$AB wait 250 >/dev/null
+check_no_overflow queue-mobile-light
+check_axe queue-mobile-light
+$AB screenshot --full "$OUT_DIR/queue-mobile-light.png"
+ensure_theme dark
+$AB wait 250 >/dev/null
+check_no_overflow queue-mobile-dark
+check_axe queue-mobile-dark
+$AB screenshot --full "$OUT_DIR/queue-mobile-dark.png"
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB wait 200 >/dev/null
 
 # Pilot Light (Live Go comparator)
 ensure_theme light
@@ -722,6 +1765,275 @@ $AB open "${BASE_URL}/#/setup" >/dev/null
 $AB wait '[data-testid="setup-page"]' >/dev/null
 $AB wait 250 >/dev/null
 check_no_overflow setup-reflow-320
+
+# 200% zoom equivalent (1440x900 viewport at 720x450 CSS pixels)
+$AB set media light no-preference >/dev/null
+$AB set viewport 720 450 >/dev/null
+for zroute in inbox desk/snap_pr42_head setup; do
+  $AB open "${BASE_URL}/#/${zroute}" >/dev/null
+  $AB wait 300 >/dev/null
+  check_no_overflow "zoom200-${zroute//\//-}"
+done
+
+# Automated WCAG 2.2 AA axe-core scan: 8 views x 2 themes x 3 widths,
+# failing on serious and critical results. axe-core is a devDependency only.
+scan_axe_matrix
+
+# Keyboard-only walk on the demo: open a PR, move findings, set a disposition,
+# add a note, trap/restore focus in a sheet, and export.
+$AB set viewport 1440 900 >/dev/null
+ensure_theme light
+$AB open "${BASE_URL}/#/inbox" >/dev/null
+$AB wait '[data-testid="inbox-list"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB press Enter >/dev/null
+$AB wait '[data-testid="review-desk"]' >/dev/null
+$AB wait 350 >/dev/null
+$AB press u >/dev/null
+$AB wait 200 >/dev/null
+DESK_VIA_KEYBOARD="$($AB eval "Boolean(document.querySelector('[data-testid=\"review-desk\"]'))")"
+if [[ "$DESK_VIA_KEYBOARD" != "true" ]]; then
+  echo "FAIL: keyboard Enter did not open a pull request" >&2
+  exit 1
+fi
+$AB press n >/dev/null
+$AB wait 250 >/dev/null
+K_FINDING_1="$($AB eval "document.querySelector('[data-testid^=\"finding-card-\"][aria-expanded=\"true\"]')?.getAttribute('data-testid') || ''")"
+$AB press n >/dev/null
+$AB wait 250 >/dev/null
+K_FINDING_2="$($AB eval "document.querySelector('[data-testid^=\"finding-card-\"][aria-expanded=\"true\"]')?.getAttribute('data-testid') || ''")"
+echo "keyboard_findings: $K_FINDING_1 -> $K_FINDING_2"
+if [[ -z "$K_FINDING_1" || -z "$K_FINDING_2" || "$K_FINDING_1" == "$K_FINDING_2" ]]; then
+  echo "FAIL: keyboard n did not move between findings" >&2
+  exit 1
+fi
+EVIDENCE_OK="$($AB eval "(() => { const card = document.querySelector('[data-testid^=\"finding-card-\"][aria-expanded=\"true\"]'); const inline = document.querySelector('[data-testid^=\"inline-finding-\"][data-selected=\"true\"]'); return Boolean(card && card.innerText.trim().length > 20 && inline); })()")"
+if [[ "$EVIDENCE_OK" != "true" ]]; then
+  echo "FAIL: keyboard-selected finding evidence not shown" >&2
+  exit 1
+fi
+$AB press a >/dev/null
+$AB wait 150 >/dev/null
+tab_to_testid disposition-select 260
+K_DISP="$($AB eval "document.querySelector('[data-testid=\"disposition-select\"]')?.value === 'accepted'")"
+if [[ "$K_DISP" != "true" ]]; then
+  echo "FAIL: keyboard disposition shortcut did not set accepted: $K_DISP" >&2
+  exit 1
+fi
+tab_to_testid disposition-save-btn 80
+$AB press Enter >/dev/null
+$AB wait 350 >/dev/null
+K_SAVED="$($AB eval "document.body.innerText.includes('Saved as accepted')")"
+if [[ "$K_SAVED" != "true" ]]; then
+  echo "FAIL: keyboard disposition save did not confirm" >&2
+  exit 1
+fi
+dismiss_toast
+$AB click '[data-testid="file-select-internal/webhook/client.go"]' >/dev/null
+$AB wait 250 >/dev/null
+BEFORE_NOTES="$($AB eval "document.querySelectorAll('[data-testid^=\"inline-note-\"]').length")"
+tab_to_testid add-note-new-24 320
+$AB press Enter >/dev/null
+$AB wait '[data-testid="note-body-input"]' >/dev/null
+$AB keyboard type 'Keyboard-only note.' >/dev/null
+tab_to_testid note-submit-btn 20
+$AB press Enter >/dev/null
+$AB wait 350 >/dev/null
+AFTER_NOTES="$($AB eval "document.querySelectorAll('[data-testid^=\"inline-note-\"]').length")"
+echo "keyboard_note: $BEFORE_NOTES -> $AFTER_NOTES"
+if [[ "${AFTER_NOTES:-0}" -le "${BEFORE_NOTES:-0}" ]]; then
+  echo "FAIL: keyboard note was not saved" >&2
+  exit 1
+fi
+dismiss_toast
+tab_to_testid publish-preview-btn 420
+$AB press Enter >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+TRAPPED="true"
+for _ in $(seq 1 8); do
+  $AB press Tab >/dev/null
+  INSIDE="$($AB eval "Boolean(document.activeElement?.closest('[role=\"dialog\"]'))")"
+  if [[ "$INSIDE" != "true" ]]; then TRAPPED="false"; break; fi
+done
+if [[ "$TRAPPED" != "true" ]]; then
+  echo "FAIL: focus escaped open sheet" >&2
+  exit 1
+fi
+$AB press Escape >/dev/null
+$AB wait 250 >/dev/null
+FOCUS_RETURNED="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+echo "keyboard_sheet_focus_return: $FOCUS_RETURNED"
+case "$FOCUS_RETURNED" in
+  *publish-preview-btn*) ;;
+  *) echo "FAIL: closing sheet did not restore focus to trigger: $FOCUS_RETURNED" >&2; exit 1 ;;
+esac
+tab_to_testid desk-details-toggle 420
+$AB press Enter >/dev/null
+$AB wait '[data-testid="desk-details-panel"]' >/dev/null
+tab_to_testid export-sarif-btn 120
+$AB press Enter >/dev/null
+$AB wait 350 >/dev/null
+K_EXPORT_FOCUS="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+case "$K_EXPORT_FOCUS" in
+  *export-sarif-btn*) ;;
+  *) echo "FAIL: keyboard export lost focus: $K_EXPORT_FOCUS" >&2; exit 1 ;;
+esac
+echo "keyboard_walk: OK"
+
+# Team mode: signed-in principal, read-only UI, and revocation returning to sign-in.
+QA_PG_BIN="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | tail -1 || true)"
+if [[ -n "$QA_PG_BIN" && -x "$QA_PG_BIN/initdb" && -x "$QA_PG_BIN/pg_ctl" ]]; then
+  TEAM_PORT="${DIFFOTTER_QA_TEAM_PORT:-18892}"
+  PG_PORT="${DIFFOTTER_QA_PG_PORT:-15459}"
+  QA_PG_DIR="$(mktemp -d "$ROOT/.cache/qa-pg.XXXXXX")"
+  QA_PG_SOCK="$(mktemp -d /tmp/qa-pg.XXXXXX)"
+  "$QA_PG_BIN/initdb" -A trust -U diffotter --no-locale -D "$QA_PG_DIR/db" >/dev/null
+  "$QA_PG_BIN/pg_ctl" -D "$QA_PG_DIR/db" -l "$QA_PG_DIR/log" \
+    -o "-k $QA_PG_SOCK -p $PG_PORT -c listen_addresses='' -c fsync=off" -w start >/dev/null
+  PG_ADMIN="host=$QA_PG_SOCK port=$PG_PORT user=diffotter dbname=postgres sslmode=disable"
+  QA_DB="diffotter_qa_team_$$"
+  psql -X -q -v ON_ERROR_STOP=1 "$PG_ADMIN" -c "CREATE DATABASE $QA_DB;"
+  TEAM_DSN="host=$QA_PG_SOCK port=$PG_PORT user=diffotter dbname=$QA_DB sslmode=disable"
+  "$ROOT/bin/diffotter" migrate --dsn "$TEAM_DSN" >/dev/null
+  psql -X -q -v ON_ERROR_STOP=1 "$TEAM_DSN" <<'SQL'
+INSERT INTO workspaces (id, name) VALUES ('shadow', 'team');
+INSERT INTO installations (id, account_login, account_type, repository_selection, permissions, access_state)
+VALUES (99, 'octo', 'Organization', 'selected', '{"metadata":"read","contents":"read","pull_requests":"read"}'::jsonb, 'active');
+INSERT INTO repositories (id, workspace_id, installation_id, provider_repository_id, owner, name, full_name, repository_selection, access_state)
+VALUES ('r_team', 'shadow', 99, '999001', 'octo', 'team-app', 'octo/team-app', 'selected', 'active');
+INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_author, base_ref, head_ref, mode, base, head, patch_digest, complete)
+VALUES ('s_team', 'r_team', 7, 'Team mode fixture PR', 'alice', 'main', 'feature', 'base', repeat('1', 40), repeat('2', 40), 'sha256:team', true);
+INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict)
+VALUES ('run_team', 's_team', 'local-review-v1', 'built-in', 'completed', 'clean');
+SQL
+  CREATE_OUT="$("$ROOT/bin/diffotter" principal create qa-reader --dsn "$TEAM_DSN" 2>/dev/null)"
+  TEAM_TOKEN="$(printf '%s\n' "$CREATE_OUT" | sed -n 's/^token=//p')"
+  "$ROOT/bin/diffotter" principal grant qa-reader --workspace shadow --capability read --dsn "$TEAM_DSN" >/dev/null
+  TEAM_BASE="http://127.0.0.1:${TEAM_PORT}"
+  DIFFOTTER_TEAM_MODE=true DIFFOTTER_API_TOKEN="qa-operator-token" \
+    "$ROOT/bin/diffotter" api serve --dsn "$TEAM_DSN" --listen "127.0.0.1:${TEAM_PORT}" \
+    >"$ROOT/.cache/qa-team-server.log" 2>&1 &
+  TEAM_SRV_PID=$!
+  for _ in $(seq 1 50); do
+    if curl -sf "${TEAM_BASE}/v1/health" >/dev/null; then break; fi
+    sleep 0.1
+  done
+  $AB set viewport 1440 900 >/dev/null
+  $AB set media light no-preference >/dev/null
+  $AB open "${TEAM_BASE}/#/inbox" >/dev/null
+  $AB wait '[data-testid="signin-screen"]' >/dev/null
+  $AB wait '[data-testid="landing-preview"]' >/dev/null
+  $AB click '[data-testid="landing-step-desk"]' >/dev/null
+  $AB wait 120 >/dev/null
+  LANDING_DESK="$($AB eval "document.querySelector('[data-testid=\"landing-preview\"]')?.textContent?.includes('internal/webhook/client.go') || false")"
+  if [[ "$LANDING_DESK" != "true" ]]; then
+    echo "FAIL: landing preview desk tab did not render: $LANDING_DESK" >&2
+    exit 1
+  fi
+  $AB click '[data-testid="landing-step-proof"]' >/dev/null
+  $AB wait 100 >/dev/null
+  LANDING_PROOF="$($AB eval "document.querySelector('[data-testid=\"landing-preview\"]')?.textContent?.includes('Base commit') || false")"
+  if [[ "$LANDING_PROOF" != "true" ]]; then
+    echo "FAIL: landing preview proof tab did not render: $LANDING_PROOF" >&2
+    exit 1
+  fi
+  $AB click '[data-testid="landing-step-inbox"]' >/dev/null
+  $AB click '[data-testid="landing-theme-toggle"]' >/dev/null
+  $AB wait 100 >/dev/null
+  LANDING_DARK="$($AB eval "document.documentElement.classList.contains('dark')")"
+  if [[ "$LANDING_DARK" != "true" ]]; then
+    echo "FAIL: landing theme toggle did not switch to dark: $LANDING_DARK" >&2
+    exit 1
+  fi
+  $AB screenshot --full "$OUT_DIR/landing-dark.png"
+  check_axe landing-dark
+  $AB click '[data-testid="landing-theme-toggle"]' >/dev/null
+  $AB wait 100 >/dev/null
+  $AB click '[data-testid="signin-token-visibility"]' >/dev/null
+  LANDING_TOKEN_VISIBLE="$($AB eval "document.querySelector('[data-testid=\"signin-token-input\"]')?.type === 'text'")"
+  if [[ "$LANDING_TOKEN_VISIBLE" != "true" ]]; then
+    echo "FAIL: sign-in token visibility toggle did not reveal input: $LANDING_TOKEN_VISIBLE" >&2
+    exit 1
+  fi
+  $AB click '[data-testid="signin-token-visibility"]' >/dev/null
+  $AB screenshot --full "$OUT_DIR/landing-light.png"
+  check_axe landing-light
+  $AB set viewport 390 844 >/dev/null
+  $AB wait 140 >/dev/null
+  LANDING_OVERFLOW="$($AB eval "document.documentElement.scrollWidth <= window.innerWidth + 1")"
+  if [[ "$LANDING_OVERFLOW" != "true" ]]; then
+    echo "FAIL: landing page overflows at 390px: $LANDING_OVERFLOW" >&2
+    exit 1
+  fi
+  $AB screenshot --full "$OUT_DIR/landing-mobile.png"
+  $AB set viewport 1440 900 >/dev/null
+  $AB wait 100 >/dev/null
+  $AB focus '[data-testid="signin-token-input"]' >/dev/null
+  SIGNIN_FOCUS="$($AB eval "document.activeElement?.getAttribute('data-testid') || ''")"
+  if [[ "$SIGNIN_FOCUS" != *"signin-token-input"* ]]; then
+    echo "FAIL: sign-in token input is not keyboard focused: $SIGNIN_FOCUS" >&2
+    exit 1
+  fi
+  $AB keyboard type "$TEAM_TOKEN" >/dev/null
+  $AB press Enter >/dev/null
+  $AB wait '[data-testid="caller-name"]' >/dev/null
+  CALLER_TEXT="$($AB eval "document.querySelector('[data-testid=\"caller-name\"]')?.textContent || ''")"
+  echo "team_caller_name: $CALLER_TEXT"
+  case "$CALLER_TEXT" in
+    *qa-reader*) ;;
+    *) echo "FAIL: signed-in caller name did not show qa-reader: $CALLER_TEXT" >&2; exit 1 ;;
+  esac
+  READER_NAV="$($AB eval "document.querySelectorAll('[data-testid=\"nav-installations\"], [data-testid=\"nav-setup\"], [data-testid=\"nav-workbench\"]').length")"
+  echo "team_read_only_nav_count: $READER_NAV"
+  if [[ "$READER_NAV" != "0" ]]; then
+    echo "FAIL: read-only principal saw restricted nav elements: $READER_NAV" >&2
+    exit 1
+  fi
+  $AB open "${TEAM_BASE}/#/desk/s_team" >/dev/null
+  $AB wait '[data-testid="review-desk"]' >/dev/null
+  $AB wait '[data-testid="read-only-badge"]' >/dev/null
+  READ_ONLY_BADGE="$($AB eval "document.querySelector('[data-testid=\"read-only-badge\"]')?.textContent || ''")"
+  READ_ONLY_ACTION_COUNT="$($AB eval "document.querySelectorAll('[data-testid=\"rerun-btn\"], [data-testid=\"publish-preview-btn\"]').length")"
+  echo "team_read_only_desk: $READ_ONLY_BADGE actions=$READ_ONLY_ACTION_COUNT"
+  case "$READ_ONLY_BADGE" in
+    *"Read-only access"*) ;;
+    *) echo "FAIL: read-only badge missing: $READ_ONLY_BADGE" >&2; exit 1 ;;
+  esac
+  if [[ "$READ_ONLY_ACTION_COUNT" != "0" ]]; then
+    echo "FAIL: read-only desk actions not hidden: $READ_ONLY_ACTION_COUNT" >&2
+    exit 1
+  fi
+  $AB screenshot --full "$OUT_DIR/team-read-only-desk.png"
+  "$ROOT/bin/diffotter" principal revoke qa-reader --dsn "$TEAM_DSN" >/dev/null
+  $AB open "${TEAM_BASE}/?revoked=1#/inbox" >/dev/null
+  $AB wait '[data-testid="signin-screen"]' >/dev/null
+  REVOKED_ERROR="$($AB eval "document.querySelector('[data-testid=\"signin-error\"]')?.textContent || ''")"
+  echo "team_revoked_error: $REVOKED_ERROR"
+  case "$REVOKED_ERROR" in
+    *revoked*) ;;
+    *) echo "FAIL: revoked session did not return to sign-in with a revoked message: $REVOKED_ERROR" >&2; exit 1 ;;
+  esac
+  # Operator sign-in still exposes the operator pages.
+  $AB focus '[data-testid="signin-token-input"]' >/dev/null
+  $AB keyboard type "qa-operator-token" >/dev/null
+  $AB press Enter >/dev/null
+  $AB wait '[data-testid="caller-name"]' >/dev/null
+  OP_CALLER="$($AB eval "document.querySelector('[data-testid=\"caller-name\"]')?.textContent || ''")"
+  OP_NAV="$($AB eval "document.querySelectorAll('[data-testid=\"nav-installations\"], [data-testid=\"nav-setup\"]').length")"
+  echo "team_operator_signed_in: $OP_CALLER nav=$OP_NAV"
+  case "$OP_CALLER" in
+    *operator*) ;;
+    *) echo "FAIL: operator sign-in name missing: $OP_CALLER" >&2; exit 1 ;;
+  esac
+  if [[ "$OP_NAV" != "2" ]]; then
+    echo "FAIL: operator pages hidden for operator: $OP_NAV" >&2
+    exit 1
+  fi
+  kill "$TEAM_SRV_PID" 2>/dev/null || true
+  TEAM_SRV_PID=""
+else
+  echo "team_mode_browser_flow: skipped (no local PostgreSQL binaries)"
+fi
 
 echo "=== CONSOLE ERRORS ==="
 $AB errors

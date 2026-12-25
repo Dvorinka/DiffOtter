@@ -211,9 +211,12 @@ func TestPostgresWebhookNoAckAfterFailedPersist(t *testing.T) {
 
 func TestWorkerPostgresDSNClassifies(t *testing.T) {
 	pgStore, testDSN := openTestPostgres(t)
-	deliveryID := fmt.Sprintf("cli-worker-%d", time.Now().UnixNano())
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	deliveryID := fmt.Sprintf("cli-worker-%d", nano)
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("cli-worker-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{123})
 	body := []byte(`{"action":"opened","installation":{"id":99},"repository":{"id":123,"full_name":"octo/example"},"pull_request":{"number":42,"state":"open","draft":false,"merged":false,"base":{"ref":"main","sha":"1111111111111111111111111111111111111111"},"head":{"ref":"feature","sha":"2222222222222222222222222222222222222222"}}}`)
-	if _, err := pgStore.RecordDelivery(context.Background(), &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: body}); err != nil {
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: body}); err != nil {
 		t.Fatalf("RecordDelivery: %v", err)
 	}
 	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)

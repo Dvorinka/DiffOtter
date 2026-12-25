@@ -263,7 +263,8 @@ export function SetupPage({
 
       {error ? (
         <Alert variant="danger" data-testid="setup-error">
-          {error}
+          <p>{error}</p>
+          <p className="text-[13px] text-ink-muted">Fix the highlighted field, then choose Save or Verify to try again.</p>
         </Alert>
       ) : null}
 

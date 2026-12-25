@@ -1,6 +1,7 @@
 import type { components } from "./schema";
 
 export type ServerMeta = components["schemas"]["ServerMeta"];
+export type MeResponse = components["schemas"]["MeResponse"];
 export type Installation = components["schemas"]["Installation"];
 export type InstallationList = components["schemas"]["InstallationList"];
 export type Repository = components["schemas"]["Repository"];
@@ -18,7 +19,10 @@ export type DeliveryInfo = components["schemas"]["DeliveryInfo"];
 export type DeliveryList = components["schemas"]["DeliveryList"];
 export type Run = components["schemas"]["Run"];
 export type RunPage = components["schemas"]["RunPage"];
+export type FinishingTouchRecipe = components["schemas"]["FinishingTouchRecipe"];
+export type FinishingTouchPatchHunk = components["schemas"]["FinishingTouchPatchHunk"];
 export type Finding = components["schemas"]["Finding"];
+export type Suggestion = components["schemas"]["Suggestion"];
 export type SuppressedFinding = components["schemas"]["SuppressedFinding"];
 export type FindingPage = components["schemas"]["FindingPage"];
 export type FindingAudit = components["schemas"]["FindingAudit"];
@@ -33,11 +37,27 @@ export type AnalyzerInfo = components["schemas"]["AnalyzerInfo"];
 export type AnalyzerList = components["schemas"]["AnalyzerList"];
 export type PolicyValidateResponse = components["schemas"]["PolicyValidateResponse"];
 export type SnapshotSummaryResponse = components["schemas"]["SnapshotSummaryResponse"];
+export type MergeRisk = components["schemas"]["MergeRisk"];
+export type PreMergeCheckResult = components["schemas"]["PreMergeCheckResult"];
+export type ChecksRerunResponse = components["schemas"]["ChecksRerunResponse"];
+export type CheckIgnoreResponse = components["schemas"]["CheckIgnoreResponse"];
+export type AskRequest = components["schemas"]["AskRequest"];
+export type AskResponse = components["schemas"]["AskResponse"];
+export type AskCitation = components["schemas"]["AskCitation"];
+export type AskHistoryEntry = components["schemas"]["AskHistoryEntry"];
 export type PriorReviewedFile = components["schemas"]["PriorReviewedFile"];
+export type ChangeStack = components["schemas"]["ChangeStack"];
+export type ChangeLayer = components["schemas"]["ChangeLayer"];
 export type WorkspaceDigest = components["schemas"]["WorkspaceDigest"];
+export type SecurityPostureResponse = components["schemas"]["SecurityPostureResponse"];
+export type PostureTopEntry = components["schemas"]["PostureTopEntry"];
 export type LearnedRule = components["schemas"]["LearnedRule"];
 export type LearnedRuleList = components["schemas"]["LearnedRuleList"];
 export type PolicyExplainResponse = components["schemas"]["PolicyExplainResponse"];
+export type PolicySuggestionsResponse = components["schemas"]["PolicySuggestionsResponse"];
+export type PolicySuggestionsApplyResponse = components["schemas"]["PolicySuggestionsApplyResponse"];
+export type PolicySuggestionSetting = components["schemas"]["PolicySuggestionSetting"];
+export type PolicyGuidelineFile = components["schemas"]["PolicyGuidelineFile"];
 export type LocalRefreshResponse = components["schemas"]["LocalRefreshResponse"];
 export type PatchReviewResponse = components["schemas"]["PatchReviewResponse"];
 export type IssueRef = components["schemas"]["IssueRef"];
@@ -49,6 +69,25 @@ export type SetupVerifyResponse = components["schemas"]["SetupVerifyResponse"];
 export type RepoExportBundle = components["schemas"]["RepoExportBundle"];
 export type RepoDeleteResponse = components["schemas"]["RepoDeleteResponse"];
 export type RetentionPruneResponse = components["schemas"]["RetentionPruneResponse"];
+export type StudioSettings = components["schemas"]["StudioSettingsResponse"];
+export type StudioEffectiveSettings = components["schemas"]["StudioEffectiveSettings"];
+export type StudioOverrideInfo = components["schemas"]["StudioOverrideInfo"];
+export type StudioOverrideSummary = components["schemas"]["StudioOverrideSummary"];
+export type StudioOverrideResponse = components["schemas"]["StudioOverrideResponse"];
+export type StudioDeleteResponse = components["schemas"]["StudioDeleteResponse"];
+export type StudioPreviewResponse = components["schemas"]["StudioPreviewResponse"];
+export type StudioRetentionInfo = components["schemas"]["StudioRetentionInfo"];
+export type StudioConnectedTools = components["schemas"]["StudioConnectedTools"];
+export type WorkspaceRetention = components["schemas"]["WorkspaceRetentionResponse"];
+export type QueueFilters = components["schemas"]["QueueFilters"];
+export type QueueReason = components["schemas"]["QueueReason"];
+export type QueueChecksSummary = components["schemas"]["QueueChecksSummary"];
+export type QueueItem = components["schemas"]["QueueItem"];
+export type QueueViewInfo = components["schemas"]["QueueViewInfo"];
+export type WorkspaceQueueResponse = components["schemas"]["WorkspaceQueueResponse"];
+export type QueueViewListResponse = components["schemas"]["QueueViewListResponse"];
+export type QueueViewResponse = components["schemas"]["QueueViewResponse"];
+export type QueueViewDeleteResponse = components["schemas"]["QueueViewDeleteResponse"];
 export type Problem = components["schemas"]["Problem"];
 
 export interface PilotCompareSummary {
@@ -179,13 +218,37 @@ function authHeaders(init?: HeadersInit): Headers {
   return headers;
 }
 
+// readCSRFCookie reads the double-submit CSRF cookie set at OIDC login.
+// The cookie is intentionally not HttpOnly so the SPA can echo it back in
+// the X-CSRF-Token header for cookie-authenticated unsafe requests.
+function readCSRFCookie(): string {
+  if (typeof document === "undefined") return "";
+  const match = document.cookie.match(/(?:^|;\s*)diffotter_csrf=([^;]*)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : "";
+}
+
+const CSRF_SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = authHeaders(init?.headers);
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  // Attach the double-submit CSRF token whenever the cookie is present on an
+  // unsafe method. The server may fall back to session authentication even
+  // when a stale bearer token is still stored (for example after revocation).
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (!CSRF_SAFE_METHODS.has(method) && !headers.has("X-CSRF-Token")) {
+    const csrf = readCSRFCookie();
+    if (csrf) {
+      headers.set("X-CSRF-Token", csrf);
+    }
+  }
   const resp = await fetch(path, { ...init, headers });
   if (!resp.ok) {
+    if (resp.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("diffotter:unauthorized"));
+    }
     const contentType = resp.headers.get("Content-Type") ?? "";
     if (contentType.includes("json")) {
       const payload = (await resp.json()) as Partial<Problem>;
@@ -207,6 +270,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       instance: path,
     });
   }
+  if (resp.status === 204) {
+    return undefined as T;
+  }
   return (await resp.json()) as T;
 }
 
@@ -223,6 +289,8 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 
 export const api = {
   meta: () => request<ServerMeta>("/v1/meta"),
+  me: () => request<MeResponse>("/v1/me"),
+  oidcLogout: () => request<void>("/v1/auth/oidc/logout", { method: "POST" }),
   listInstallations: (workspace?: string) =>
     request<InstallationList>(withQuery("/v1/installations", { workspace })),
   listRepositories: (workspace?: string) =>
@@ -326,15 +394,30 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
-  createPublishPreview: (runId: string, actor = "reviewer", workspace?: string) =>
+  createPublishPreview: (runId: string, actor = "reviewer", workspace?: string, policyJson?: string) =>
     request<PublishIntent>(
       withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish-preview`, { workspace }),
-      { method: "POST", body: JSON.stringify({ actor }) },
+      { method: "POST", body: JSON.stringify({ actor, ...(policyJson?.trim() ? { policyJson } : {}) }) },
     ),
   listPublishIntents: (runId: string, workspace?: string) =>
     request<PublishIntentList>(
       withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish-intents`, { workspace }),
     ),
+  rerunRunChecks: (runId: string, workspace?: string, policyJson?: string) =>
+    request<ChecksRerunResponse>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/checks/rerun`, { workspace }),
+      { method: "POST", body: JSON.stringify(policyJson?.trim() ? { policyJson } : {}) },
+    ),
+  ignoreRunCheck: (runId: string, checkId: string, reason: string, workspace?: string) =>
+    request<CheckIgnoreResponse>(
+      withQuery(`/v1/runs/${encodeURIComponent(runId)}/checks/${encodeURIComponent(checkId)}/ignore`, { workspace }),
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+  askRun: (runId: string, body: AskRequest, workspace?: string) =>
+    request<AskResponse>(withQuery(`/v1/runs/${encodeURIComponent(runId)}/ask`, { workspace }), {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   listAnalyzers: () => request<AnalyzerList>("/v1/policy/analyzers"),
   validatePolicy: (body: { policyJson: string; testCategory?: string; testPath?: string }) =>
     request<PolicyValidateResponse>("/v1/policy/validate", {
@@ -345,8 +428,14 @@ export const api = {
     request<SnapshotSummaryResponse>(
       withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/summary`, { workspace }),
     ),
-  getWorkspaceDigest: (workspace?: string) =>
-    request<WorkspaceDigest>(withQuery("/v1/workspace/digest", { workspace })),
+  getWorkspaceDigest: (workspace?: string, from?: string, to?: string) =>
+    request<WorkspaceDigest>(withQuery("/v1/workspace/digest", { workspace, from, to })),
+  getWorkspaceSecurityPosture: (workspace?: string, from?: string, to?: string, repository?: string) =>
+    request<SecurityPostureResponse>(withQuery("/v1/workspace/security-posture", { workspace, from, to, repository })),
+  getRepoSecurityPosture: (owner: string, repo: string, workspace?: string, from?: string, to?: string) =>
+    request<SecurityPostureResponse>(
+      withQuery(`/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/security-posture`, { workspace, from, to }),
+    ),
   listLearnedRules: (workspace?: string) =>
     request<LearnedRuleList>(withQuery("/v1/policy/learnings", { workspace })),
   createLearnedRule: (
@@ -377,6 +466,12 @@ export const api = {
     request<PolicyExplainResponse>("/v1/policy/explain", {
       method: "POST",
       body: JSON.stringify({ layers }),
+    }),
+  getPolicySuggestions: () => request<PolicySuggestionsResponse>("/v1/policy/suggestions"),
+  applyPolicySuggestions: (confirm: boolean) =>
+    request<PolicySuggestionsApplyResponse>("/v1/policy/suggestions/apply", {
+      method: "POST",
+      body: JSON.stringify({ confirm }),
     }),
   comparePilotLedgers: (ledgers: Array<{ name: string; content: string }>) =>
     request<PilotCompareReport>("/v1/pilot/compare", {
@@ -447,6 +542,65 @@ export const api = {
     request<RetentionPruneResponse>("/v1/admin/retention/prune", {
       method: "POST",
       body: JSON.stringify({ olderThan, apply }),
+    }),
+  getStudioSettings: (workspace: string, repository?: string) =>
+    request<StudioSettings>(withQuery("/v1/settings/studio", { workspace, repository })),
+  putStudioOverride: (body: { workspace: string; repository?: string; policyJson: string }) =>
+    request<StudioOverrideResponse>("/v1/settings/studio", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteStudioOverride: (workspace: string, repository?: string) =>
+    request<StudioDeleteResponse>(withQuery("/v1/settings/studio", { workspace, repository }), {
+      method: "DELETE",
+    }),
+  previewStudio: (body: { workspace: string; repository?: string; policyJson: string; runId?: string }) =>
+    request<StudioPreviewResponse>("/v1/settings/studio/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getWorkspaceRetention: (workspace?: string) =>
+    request<WorkspaceRetention>(withQuery("/v1/workspace/retention", { workspace })),
+  getWorkspaceQueue: (
+    workspace?: string,
+    opts?: {
+      state?: string;
+      minRiskLevel?: number;
+      riskLevel?: number;
+      repository?: string;
+      authorAssociation?: string;
+      asOf?: string;
+      view?: string;
+    },
+  ) =>
+    request<WorkspaceQueueResponse>(
+      withQuery("/v1/workspace/queue", {
+        workspace,
+        state: opts?.state,
+        minRiskLevel: opts?.minRiskLevel,
+        riskLevel: opts?.riskLevel,
+        repository: opts?.repository,
+        authorAssociation: opts?.authorAssociation,
+        asOf: opts?.asOf,
+        view: opts?.view,
+      }),
+    ),
+  listQueueViews: (workspace?: string) =>
+    request<QueueViewListResponse>(withQuery("/v1/workspace/queue/views", { workspace })),
+  createQueueView: (workspace: string, body: { name: string; filters?: QueueFilters }) =>
+    request<QueueViewResponse>(withQuery("/v1/workspace/queue/views", { workspace }), {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteQueueView: (workspace: string, viewId: string) =>
+    request<QueueViewDeleteResponse>(
+      withQuery(`/v1/workspace/queue/views/${encodeURIComponent(viewId)}`, { workspace }),
+      { method: "DELETE" },
+    ),
+  setWorkspaceRetention: (workspace: string, retentionDays: number | null) =>
+    request<WorkspaceRetention>(withQuery("/v1/workspace/retention", { workspace }), {
+      method: "PUT",
+      body: JSON.stringify({ retentionDays }),
     }),
   publishRun: (
     runId: string,

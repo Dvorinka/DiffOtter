@@ -1,0 +1,12 @@
+diff --git a/web/synthetic/dup.js b/web/synthetic/dup.js
+--- a/web/synthetic/dup.js
++++ b/web/synthetic/dup.js
+@@ -1,5 +1,7 @@
+ function syntheticA() {
++  debugger;
+   return 1;
+ }
+ function syntheticB() {
++  debugger;
+   return 2;
+ }

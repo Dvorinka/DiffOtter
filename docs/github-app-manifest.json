@@ -18,13 +18,13 @@
     "push"
   ],
   "hook_attributes": {
-    "url": "https://YOUR-DIFFOTTER-HOST/webhooks/github",
+    "url": "https://diffotter-hooks.tdvorak.dev/v1/hooks/github",
     "active": true
   },
-  "redirect_url": "https://YOUR-DIFFOTTER-HOST/oauth/callback",
+  "redirect_url": "https://diffotter.tdvorak.dev/oauth/callback",
   "callback_urls": [
-    "https://YOUR-DIFFOTTER-HOST/oauth/callback"
+    "https://diffotter.tdvorak.dev/oauth/callback"
   ],
-  "setup_url": "https://YOUR-DIFFOTTER-HOST/setup",
+  "setup_url": "https://diffotter.tdvorak.dev/setup",
   "request_oauth_on_install": true
 }

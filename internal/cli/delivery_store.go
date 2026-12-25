@@ -5,33 +5,42 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
 type postgresDeliveryStore struct {
 	store store.Store
+	forge string
 }
 
-func (s postgresDeliveryStore) Record(ctx context.Context, delivery *github.Delivery) (bool, error) {
+func (s postgresDeliveryStore) Record(ctx context.Context, delivery *forge.Delivery) (bool, error) {
 	if delivery == nil {
 		return false, errors.New("delivery is nil")
 	}
+	forgeName := delivery.Forge
+	if forgeName == "" {
+		forgeName = s.forge
+	}
+	if forgeName == "" {
+		forgeName = store.ForgeGitHub
+	}
 	return s.store.RecordDelivery(ctx, &store.Delivery{
+		Forge:      forgeName,
 		Event:      delivery.Event,
 		DeliveryID: delivery.DeliveryID,
 		Body:       delivery.Body,
 	})
 }
 
-func listPostgresDeliveries(ctx context.Context, s store.Store) ([]*github.Delivery, error) {
+func listPostgresDeliveries(ctx context.Context, s store.Store) ([]*forge.Delivery, error) {
 	stored, err := s.ListDeliveries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	deliveries := make([]*github.Delivery, 0, len(stored))
+	deliveries := make([]*forge.Delivery, 0, len(stored))
 	for _, d := range stored {
-		deliveries = append(deliveries, &github.Delivery{Event: d.Event, DeliveryID: d.DeliveryID, Body: d.Body})
+		deliveries = append(deliveries, &forge.Delivery{Forge: d.Forge, Event: d.Event, DeliveryID: d.DeliveryID, Body: d.Body})
 	}
 	return deliveries, nil
 }

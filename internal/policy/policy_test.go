@@ -120,3 +120,37 @@ func TestNilPolicyDefaults(t *testing.T) {
 		t.Fatalf("nil policy must not match")
 	}
 }
+
+func TestParseSuggestionsPolicy(t *testing.T) {
+	// Absent suggestions section: nil, existing configs unchanged.
+	p, err := Parse([]byte(`{"schemaVersion":1}`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if p.Suggestions != nil {
+		t.Fatalf("Suggestions = %+v, want nil when absent", p.Suggestions)
+	}
+
+	// Enabled.
+	p, err = Parse([]byte(`{"schemaVersion":1,"suggestions":{"enabled":true}}`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if p.Suggestions == nil || !p.Suggestions.Enabled {
+		t.Fatalf("Suggestions = %+v, want enabled", p.Suggestions)
+	}
+
+	// Explicitly disabled.
+	p, err = Parse([]byte(`{"schemaVersion":1,"suggestions":{"enabled":false}}`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if p.Suggestions == nil || p.Suggestions.Enabled {
+		t.Fatalf("Suggestions = %+v, want disabled", p.Suggestions)
+	}
+
+	// Unknown key inside suggestions is rejected.
+	if _, err = Parse([]byte(`{"schemaVersion":1,"suggestions":{"enabled":true,"apply":true}}`)); err == nil {
+		t.Fatal("expected rejection for unknown suggestions key, got none")
+	}
+}

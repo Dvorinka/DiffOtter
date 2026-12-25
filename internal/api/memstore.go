@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -24,6 +25,7 @@ import (
 // demo mode, local repository review UI mode, and API tests.
 type MemStore struct {
 	mu              sync.RWMutex
+	workspaces      map[store.ID]*store.Workspace
 	installations   map[int64]*store.Installation
 	repositories    map[store.ID]*store.Repository
 	snapshots       map[store.ID]*store.Snapshot
@@ -34,7 +36,15 @@ type MemStore struct {
 	notes           map[store.ID]*store.ReviewNote
 	publish         map[store.ID][]*store.PublishIntent
 	learnedRules    map[store.ID]*store.LearnedRule
+	principals      map[store.ID]*store.Principal
+	memberships     map[store.ID][]*store.Membership
+	scimGroups      map[store.ID]*store.SCIMGroup
+	scimMembers     map[store.ID]map[store.ID]struct{}
 	deliveries      []*store.Delivery
+	auditEvents     []*store.AuditEvent
+	checkIgnores    map[store.ID]map[string]*store.PreMergeCheckIgnore
+	policyOverrides map[string]*store.PolicyOverride
+	queueViews      map[store.ID]*store.QueueSavedView
 	localEnabled    bool
 	localOpts       snapshot.Options
 	localPolicyPath string
@@ -43,16 +53,24 @@ type MemStore struct {
 // NewMemStore returns an empty in-memory WorkspaceStore.
 func NewMemStore() *MemStore {
 	return &MemStore{
-		installations: map[int64]*store.Installation{},
-		repositories:  map[store.ID]*store.Repository{},
-		snapshots:     map[store.ID]*store.Snapshot{},
-		runs:          map[store.ID]*store.Run{},
-		findings:      map[store.ID]*store.Finding{},
-		audits:        map[store.ID][]*store.FindingAudit{},
-		fileReviews:   map[store.ID]map[string]*store.FileReview{},
-		notes:         map[store.ID]*store.ReviewNote{},
-		publish:       map[store.ID][]*store.PublishIntent{},
-		learnedRules:  map[store.ID]*store.LearnedRule{},
+		workspaces:      map[store.ID]*store.Workspace{},
+		installations:   map[int64]*store.Installation{},
+		repositories:    map[store.ID]*store.Repository{},
+		snapshots:       map[store.ID]*store.Snapshot{},
+		runs:            map[store.ID]*store.Run{},
+		findings:        map[store.ID]*store.Finding{},
+		audits:          map[store.ID][]*store.FindingAudit{},
+		fileReviews:     map[store.ID]map[string]*store.FileReview{},
+		notes:           map[store.ID]*store.ReviewNote{},
+		publish:         map[store.ID][]*store.PublishIntent{},
+		learnedRules:    map[store.ID]*store.LearnedRule{},
+		principals:      map[store.ID]*store.Principal{},
+		memberships:     map[store.ID][]*store.Membership{},
+		scimGroups:      map[store.ID]*store.SCIMGroup{},
+		scimMembers:     map[store.ID]map[store.ID]struct{}{},
+		checkIgnores:    map[store.ID]map[string]*store.PreMergeCheckIgnore{},
+		policyOverrides: map[string]*store.PolicyOverride{},
+		queueViews:      map[store.ID]*store.QueueSavedView{},
 	}
 }
 
@@ -68,7 +86,248 @@ func cloneFinding(f *store.Finding) *store.Finding {
 	cp := *f
 	cp.DispositionAt = cloneTimePtr(f.DispositionAt)
 	cp.Evidence = append([]review.Evidence(nil), f.Evidence...)
+	cp.Suggestions = append([]review.Suggestion(nil), f.Suggestions...)
 	return &cp
+}
+
+func cloneWorkspace(w *store.Workspace) *store.Workspace {
+	cp := *w
+	if w.RetentionDays != nil {
+		days := *w.RetentionDays
+		cp.RetentionDays = &days
+	}
+	return &cp
+}
+
+// CreateWorkspace stores a new in-memory workspace.
+func (m *MemStore) CreateWorkspace(_ context.Context, w *store.Workspace) error {
+	if err := w.Validate(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if w.ID == "" {
+		w.ID = store.NewID("w")
+	}
+	if w.CreatedAt.IsZero() {
+		w.CreatedAt = time.Now().UTC()
+	}
+	if _, exists := m.workspaces[w.ID]; exists {
+		return store.ErrConflict
+	}
+	m.workspaces[w.ID] = cloneWorkspace(w)
+	return nil
+}
+
+// GetWorkspace returns the in-memory workspace by ID.
+func (m *MemStore) GetWorkspace(_ context.Context, id store.ID) (*store.Workspace, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	w, ok := m.workspaces[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return cloneWorkspace(w), nil
+}
+
+// FindWorkspace resolves an in-memory workspace by exact ID or name.
+func (m *MemStore) FindWorkspace(_ context.Context, idOrName string) (*store.Workspace, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if w, ok := m.workspaces[store.ID(idOrName)]; ok {
+		return cloneWorkspace(w), nil
+	}
+	for _, w := range m.workspaces {
+		if w.Name == idOrName {
+			return cloneWorkspace(w), nil
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+// ListWorkspaces returns all in-memory workspaces ordered by creation time.
+func (m *MemStore) ListWorkspaces(_ context.Context) ([]*store.Workspace, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*store.Workspace, 0, len(m.workspaces))
+	for _, w := range m.workspaces {
+		out = append(out, cloneWorkspace(w))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+// SetWorkspaceRetention sets or clears (nil days) the in-memory per-workspace
+// retention window and returns the updated workspace.
+func (m *MemStore) SetWorkspaceRetention(_ context.Context, id store.ID, days *int) (*store.Workspace, error) {
+	if days != nil && (*days < store.MinRetentionDays || *days > store.MaxRetentionDays) {
+		return nil, store.ErrInvalidInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.workspaces[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	cp := cloneWorkspace(w)
+	if days == nil {
+		cp.RetentionDays = nil
+	} else {
+		v := *days
+		cp.RetentionDays = &v
+	}
+	m.workspaces[id] = cp
+	return cloneWorkspace(cp), nil
+}
+
+// policyOverrideKey identifies one override scope in the in-memory map.
+func policyOverrideKey(workspaceID, repositoryID store.ID) string {
+	return string(workspaceID) + "\x00" + string(repositoryID)
+}
+
+func clonePolicyOverride(o *store.PolicyOverride) *store.PolicyOverride {
+	cp := *o
+	cp.Policy = append(json.RawMessage(nil), o.Policy...)
+	return &cp
+}
+
+// GetPolicyOverride returns the in-memory override for one scope.
+func (m *MemStore) GetPolicyOverride(_ context.Context, workspaceID, repositoryID store.ID) (*store.PolicyOverride, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	o, ok := m.policyOverrides[policyOverrideKey(workspaceID, repositoryID)]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return clonePolicyOverride(o), nil
+}
+
+// SetPolicyOverride inserts or replaces the in-memory override for one scope.
+func (m *MemStore) SetPolicyOverride(ctx context.Context, override *store.PolicyOverride) (*store.PolicyOverride, error) {
+	if err := override.Validate(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := clonePolicyOverride(override)
+	cp.ActorID = store.ActorIDFromContext(ctx)
+	cp.UpdatedAt = time.Now().UTC()
+	m.policyOverrides[policyOverrideKey(cp.WorkspaceID, cp.RepositoryID)] = cp
+	return clonePolicyOverride(cp), nil
+}
+
+// DeletePolicyOverride removes the in-memory override for one scope.
+func (m *MemStore) DeletePolicyOverride(_ context.Context, workspaceID, repositoryID store.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := policyOverrideKey(workspaceID, repositoryID)
+	if _, ok := m.policyOverrides[key]; !ok {
+		return store.ErrNotFound
+	}
+	delete(m.policyOverrides, key)
+	return nil
+}
+
+// ListPolicyOverrides returns every in-memory override for one workspace,
+// workspace scope first, then repository scopes ordered by repository ID.
+func (m *MemStore) ListPolicyOverrides(_ context.Context, workspaceID store.ID) ([]*store.PolicyOverride, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*store.PolicyOverride
+	for _, o := range m.policyOverrides {
+		if o.WorkspaceID == workspaceID {
+			out = append(out, clonePolicyOverride(o))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].RepositoryID == "") != (out[j].RepositoryID == "") {
+			return out[i].RepositoryID == ""
+		}
+		return out[i].RepositoryID < out[j].RepositoryID
+	})
+	return out, nil
+}
+
+// cloneQueueView copies one saved queue view.
+func cloneQueueView(v *store.QueueSavedView) *store.QueueSavedView {
+	cp := *v
+	return &cp
+}
+
+// ListQueueViews returns every in-memory saved queue view for one workspace,
+// ordered by name ascending then ID ascending.
+func (m *MemStore) ListQueueViews(_ context.Context, workspaceID store.ID) ([]*store.QueueSavedView, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*store.QueueSavedView
+	for _, v := range m.queueViews {
+		if v.WorkspaceID == workspaceID {
+			out = append(out, cloneQueueView(v))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// CreateQueueView inserts one in-memory saved queue view. A duplicate
+// (workspace, name) pair returns store.ErrDuplicate; reaching the
+// per-workspace view bound returns store.ErrInvalidInput.
+func (m *MemStore) CreateQueueView(ctx context.Context, view *store.QueueSavedView) (*store.QueueSavedView, error) {
+	if err := view.Validate(); err != nil {
+		return nil, err
+	}
+	filters, err := json.Marshal(view.Filters)
+	if err != nil {
+		return nil, err
+	}
+	if len(filters) > store.MaxQueueViewFiltersBytes {
+		return nil, store.ErrInvalidInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, v := range m.queueViews {
+		if v.WorkspaceID != view.WorkspaceID {
+			continue
+		}
+		count++
+		if v.Name == view.Name {
+			return nil, store.ErrDuplicate
+		}
+	}
+	if count >= store.MaxQueueViewsPerWorkspace {
+		return nil, store.ErrInvalidInput
+	}
+	cp := cloneQueueView(view)
+	cp.ActorID = store.ActorIDFromContext(ctx)
+	if cp.CreatedAt.IsZero() {
+		cp.CreatedAt = time.Now().UTC()
+	}
+	m.queueViews[cp.ID] = cp
+	return cloneQueueView(cp), nil
+}
+
+// DeleteQueueView removes one in-memory saved queue view owned by the
+// workspace.
+func (m *MemStore) DeleteQueueView(_ context.Context, workspaceID, viewID store.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.queueViews[viewID]
+	if !ok || v.WorkspaceID != workspaceID {
+		return store.ErrNotFound
+	}
+	delete(m.queueViews, viewID)
+	return nil
 }
 
 func (m *MemStore) ListInstallations(context.Context) ([]*store.Installation, error) {
@@ -266,11 +525,17 @@ func (m *MemStore) CreateRun(_ context.Context, r *store.Run) error {
 		return err
 	}
 	cp := *r
+	cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+	if r.MergeRisk != nil {
+		riskCopy := *r.MergeRisk
+		riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
+		cp.MergeRisk = &riskCopy
+	}
 	m.runs[r.ID] = &cp
 	return nil
 }
 
-func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, findings []*store.Finding) error {
+func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.State, verdict review.Verdict, coverage review.Coverage, incompleteReasons []string, unanchored []review.UnanchoredFinding, docstrings []review.DocstringSuggestion, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult, finishingTouches []review.FinishingTouchRecipe, findings []*store.Finding) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.runs[runID]
@@ -283,6 +548,17 @@ func (m *MemStore) CompleteRun(_ context.Context, runID store.ID, state review.S
 	r.Verdict = verdict
 	r.Coverage = &covCopy
 	r.IncompleteReasons = append([]string(nil), incompleteReasons...)
+	r.Unanchored = append([]review.UnanchoredFinding(nil), unanchored...)
+	r.Docstrings = append([]review.DocstringSuggestion(nil), docstrings...)
+	if mergeRisk != nil {
+		riskCopy := *mergeRisk
+		riskCopy.Reasons = append([]string(nil), mergeRisk.Reasons...)
+		r.MergeRisk = &riskCopy
+	} else {
+		r.MergeRisk = nil
+	}
+	r.PreMergeChecks = clonePreMergeChecks(premergeChecks)
+	r.FinishingTouches = append([]review.FinishingTouchRecipe(nil), finishingTouches...)
 	r.CompletedAt = &now
 	for id, f := range m.findings {
 		if f.RunID == runID {
@@ -317,7 +593,94 @@ func (m *MemStore) GetRun(_ context.Context, id store.ID) (*store.Run, error) {
 	cp := *r
 	cp.CompletedAt = cloneTimePtr(r.CompletedAt)
 	cp.IncompleteReasons = append([]string(nil), r.IncompleteReasons...)
+	cp.Unanchored = append([]review.UnanchoredFinding(nil), r.Unanchored...)
+	cp.Docstrings = append([]review.DocstringSuggestion(nil), r.Docstrings...)
+	cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+	if r.MergeRisk != nil {
+		riskCopy := *r.MergeRisk
+		riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
+		cp.MergeRisk = &riskCopy
+	}
 	return &cp, nil
+}
+
+// clonePreMergeChecks deep-copies stored pre-merge check results so callers
+// can never mutate MemStore state through a returned slice.
+func clonePreMergeChecks(checks []review.PreMergeCheckResult) []review.PreMergeCheckResult {
+	if len(checks) == 0 {
+		return nil
+	}
+	out := make([]review.PreMergeCheckResult, len(checks))
+	for i, c := range checks {
+		out[i] = c
+		out[i].Evidence = append([]string(nil), c.Evidence...)
+		if c.Ignored != nil {
+			ig := *c.Ignored
+			out[i].Ignored = &ig
+		}
+	}
+	return out
+}
+
+// UpdateRunPreReview persists recomputed deterministic merge-risk and
+// pre-merge check results for an existing run without touching findings,
+// state or verdict.
+func (m *MemStore) UpdateRunPreReview(_ context.Context, runID store.ID, mergeRisk *review.MergeRisk, premergeChecks []review.PreMergeCheckResult) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runs[runID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if mergeRisk != nil {
+		riskCopy := *mergeRisk
+		riskCopy.Reasons = append([]string(nil), mergeRisk.Reasons...)
+		r.MergeRisk = &riskCopy
+	} else {
+		r.MergeRisk = nil
+	}
+	r.PreMergeChecks = clonePreMergeChecks(premergeChecks)
+	return nil
+}
+
+// IgnorePreMergeCheck upserts one durable ignore per run/check with the
+// verified actor and returns the stored record.
+func (m *MemStore) IgnorePreMergeCheck(ctx context.Context, ignore *store.PreMergeCheckIgnore) (*store.PreMergeCheckIgnore, error) {
+	if err := ignore.Validate(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.runs[ignore.RunID]; !ok {
+		return nil, store.ErrNotFound
+	}
+	byCheck, ok := m.checkIgnores[ignore.RunID]
+	if !ok {
+		byCheck = map[string]*store.PreMergeCheckIgnore{}
+		m.checkIgnores[ignore.RunID] = byCheck
+	}
+	now := time.Now().UTC()
+	stored := *ignore
+	stored.ActorID = store.ActorIDFromContext(ctx)
+	stored.CreatedAt = now
+	byCheck[ignore.CheckID] = &stored
+	cp := stored
+	return &cp, nil
+}
+
+// ListPreMergeCheckIgnores returns the durable ignores recorded for one
+// run, ordered by check ID.
+func (m *MemStore) ListPreMergeCheckIgnores(_ context.Context, runID store.ID) ([]*store.PreMergeCheckIgnore, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	byCheck := m.checkIgnores[runID]
+	out := make([]*store.PreMergeCheckIgnore, 0, len(byCheck))
+	for _, ig := range byCheck {
+		cp := *ig
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CheckID < out[j].CheckID })
+	return out, nil
 }
 
 func (m *MemStore) ListRunsBySnapshot(_ context.Context, snapshotID store.ID) ([]*store.Run, error) {
@@ -329,6 +692,12 @@ func (m *MemStore) ListRunsBySnapshot(_ context.Context, snapshotID store.ID) ([
 			cp := *r
 			cp.CompletedAt = cloneTimePtr(r.CompletedAt)
 			cp.IncompleteReasons = append([]string(nil), r.IncompleteReasons...)
+			cp.PreMergeChecks = clonePreMergeChecks(r.PreMergeChecks)
+			if r.MergeRisk != nil {
+				riskCopy := *r.MergeRisk
+				riskCopy.Reasons = append([]string(nil), r.MergeRisk.Reasons...)
+				cp.MergeRisk = &riskCopy
+			}
 			out = append(out, &cp)
 		}
 	}
@@ -359,7 +728,7 @@ func (m *MemStore) ListFindings(_ context.Context, runID store.ID) ([]*store.Fin
 	return out, nil
 }
 
-func (m *MemStore) UpdateFindingDisposition(_ context.Context, id store.ID, expectedVersion int, disposition, note, actor string) (*store.Finding, error) {
+func (m *MemStore) UpdateFindingDisposition(ctx context.Context, id store.ID, expectedVersion int, disposition, note, actor string) (*store.Finding, error) {
 	if !store.ValidDisposition(disposition) {
 		return nil, fmt.Errorf("%w: unsupported disposition %q", store.ErrInvalidInput, disposition)
 	}
@@ -392,6 +761,7 @@ func (m *MemStore) UpdateFindingDisposition(_ context.Context, id store.ID, expe
 		ID:                  store.NewID("fa_"),
 		FindingID:           id,
 		Actor:               actor,
+		ActorID:             store.ActorIDFromContext(ctx),
 		PreviousDisposition: prev,
 		NewDisposition:      disposition,
 		Note:                note,
@@ -413,7 +783,7 @@ func (m *MemStore) ListFindingAudits(_ context.Context, findingID store.ID) ([]*
 	return out, nil
 }
 
-func (m *MemStore) UpsertFileReview(_ context.Context, fr *store.FileReview) (*store.FileReview, error) {
+func (m *MemStore) UpsertFileReview(ctx context.Context, fr *store.FileReview) (*store.FileReview, error) {
 	if fr.SnapshotID == "" || fr.Path == "" {
 		return nil, store.ErrInvalidInput
 	}
@@ -440,6 +810,7 @@ func (m *MemStore) UpsertFileReview(_ context.Context, fr *store.FileReview) (*s
 		ContentDigest: fr.ContentDigest,
 		Reviewed:      fr.Reviewed,
 		Reviewer:      reviewer,
+		ActorID:       store.ActorIDFromContext(ctx),
 		ReviewedAt:    time.Now().UTC(),
 	}
 	m.fileReviews[fr.SnapshotID][fr.Path] = saved
@@ -460,7 +831,7 @@ func (m *MemStore) ListFileReviews(_ context.Context, snapshotID store.ID) ([]*s
 	return out, nil
 }
 
-func (m *MemStore) CreateReviewNote(_ context.Context, note *store.ReviewNote) (*store.ReviewNote, error) {
+func (m *MemStore) CreateReviewNote(ctx context.Context, note *store.ReviewNote) (*store.ReviewNote, error) {
 	if note.SnapshotID == "" || note.Path == "" || note.Body == "" || note.StartLine < 1 || note.EndLine < note.StartLine {
 		return nil, store.ErrInvalidInput
 	}
@@ -483,6 +854,7 @@ func (m *MemStore) CreateReviewNote(_ context.Context, note *store.ReviewNote) (
 		StartLine:  note.StartLine,
 		EndLine:    note.EndLine,
 		Author:     author,
+		ActorID:    store.ActorIDFromContext(ctx),
 		Body:       note.Body,
 		Resolved:   note.Resolved,
 		CreatedAt:  now,
@@ -532,7 +904,13 @@ func (m *MemStore) ListReviewNotes(_ context.Context, snapshotID store.ID) ([]*s
 	return out, nil
 }
 
-func (m *MemStore) CreatePublishIntent(_ context.Context, intent *store.PublishIntent) (*store.PublishIntent, error) {
+func clonePublishIntent(pi *store.PublishIntent) *store.PublishIntent {
+	cp := *pi
+	cp.ClaimExpiresAt = cloneTimePtr(pi.ClaimExpiresAt)
+	return &cp
+}
+
+func (m *MemStore) CreatePublishIntent(ctx context.Context, intent *store.PublishIntent) (*store.PublishIntent, error) {
 	if intent.RunID == "" || intent.SnapshotID == "" || intent.HeadSHA == "" || intent.Mode == "" || intent.State == "" {
 		return nil, store.ErrInvalidInput
 	}
@@ -543,25 +921,133 @@ func (m *MemStore) CreatePublishIntent(_ context.Context, intent *store.PublishI
 	if actor == "" {
 		actor = "operator"
 	}
+	if intent.IdempotencyKey != "" {
+		if _, ok := m.findPublishIntentByKeyLocked(intent.IdempotencyKey); ok {
+			return nil, store.ErrDuplicate
+		}
+	}
 	saved := &store.PublishIntent{
-		ID:          store.NewID("pi_"),
-		RunID:       intent.RunID,
-		SnapshotID:  intent.SnapshotID,
-		HeadSHA:     intent.HeadSHA,
-		Mode:        intent.Mode,
-		State:       intent.State,
-		SummaryBody: intent.SummaryBody,
-		InlineCount: intent.InlineCount,
-		Actor:       actor,
-		ExternalID:  intent.ExternalID,
-		ExternalURL: intent.ExternalURL,
-		Reconciled:  intent.Reconciled,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:             store.NewID("pi_"),
+		RunID:          intent.RunID,
+		SnapshotID:     intent.SnapshotID,
+		HeadSHA:        intent.HeadSHA,
+		Mode:           intent.Mode,
+		State:          intent.State,
+		SummaryBody:    intent.SummaryBody,
+		InlineCount:    intent.InlineCount,
+		Actor:          actor,
+		ActorID:        store.ActorIDFromContext(ctx),
+		ExternalID:     intent.ExternalID,
+		ExternalURL:    intent.ExternalURL,
+		Reconciled:     intent.Reconciled,
+		IdempotencyKey: intent.IdempotencyKey,
+		Attempts:       intent.Attempts,
+		ClaimExpiresAt: cloneTimePtr(intent.ClaimExpiresAt),
+		LastError:      intent.LastError,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	m.publish[intent.RunID] = append([]*store.PublishIntent{saved}, m.publish[intent.RunID]...)
-	cp := *saved
-	return &cp, nil
+	return clonePublishIntent(saved), nil
+}
+
+func (m *MemStore) findPublishIntentByKeyLocked(key string) (*store.PublishIntent, bool) {
+	for _, list := range m.publish {
+		for _, pi := range list {
+			if pi.IdempotencyKey == key {
+				return pi, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (m *MemStore) findPublishIntentByIDLocked(id store.ID) (*store.PublishIntent, bool) {
+	for _, list := range m.publish {
+		for _, pi := range list {
+			if pi.ID == id {
+				return pi, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (m *MemStore) ClaimPublishIntent(ctx context.Context, candidate *store.PublishIntent, claimExpiry time.Duration) (*store.PublishIntent, bool, error) {
+	if candidate == nil || candidate.RunID == "" || candidate.SnapshotID == "" || candidate.HeadSHA == "" ||
+		candidate.Mode == "" || candidate.IdempotencyKey == "" || claimExpiry <= 0 {
+		return nil, false, fmt.Errorf("%w: invalid publish claim", store.ErrInvalidInput)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	existing, ok := m.findPublishIntentByKeyLocked(candidate.IdempotencyKey)
+	if !ok {
+		actor := candidate.Actor
+		if actor == "" {
+			actor = "operator"
+		}
+		claimExpiresAt := now.Add(claimExpiry)
+		saved := &store.PublishIntent{
+			ID:             store.NewID("pi_"),
+			RunID:          candidate.RunID,
+			SnapshotID:     candidate.SnapshotID,
+			HeadSHA:        candidate.HeadSHA,
+			Mode:           candidate.Mode,
+			State:          store.PublishStatePending,
+			SummaryBody:    candidate.SummaryBody,
+			InlineCount:    candidate.InlineCount,
+			Actor:          actor,
+			ActorID:        store.ActorIDFromContext(ctx),
+			IdempotencyKey: candidate.IdempotencyKey,
+			Attempts:       1,
+			ClaimExpiresAt: &claimExpiresAt,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+		m.publish[candidate.RunID] = append([]*store.PublishIntent{saved}, m.publish[candidate.RunID]...)
+		return clonePublishIntent(saved), true, nil
+	}
+	switch existing.State {
+	case store.PublishStatePublished, store.PublishStateSuperseded:
+		return clonePublishIntent(existing), false, nil
+	case store.PublishStatePending:
+		if existing.ClaimExpiresAt != nil && now.Before(*existing.ClaimExpiresAt) {
+			return clonePublishIntent(existing), false, nil
+		}
+	case store.PublishStateUnknown, store.PublishStateFailed:
+	default:
+		return clonePublishIntent(existing), false, nil
+	}
+	claimExpiresAt := now.Add(claimExpiry)
+	existing.State = store.PublishStatePending
+	existing.Attempts++
+	existing.ClaimExpiresAt = &claimExpiresAt
+	existing.LastError = ""
+	existing.UpdatedAt = now
+	return clonePublishIntent(existing), true, nil
+}
+
+func (m *MemStore) FinishPublishIntent(_ context.Context, id store.ID, attempt int, state, externalID, externalURL, lastError string, reconciled bool) (*store.PublishIntent, error) {
+	switch state {
+	case store.PublishStatePublished, store.PublishStateFailed, store.PublishStateSuperseded, store.PublishStateUnknown:
+	default:
+		return nil, fmt.Errorf("%w: unsupported publish finish state %q", store.ErrInvalidInput, state)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pi, ok := m.findPublishIntentByIDLocked(id)
+	if !ok || pi.State != store.PublishStatePending || pi.Attempts != attempt {
+		return nil, store.ErrClaimLost
+	}
+	pi.State = state
+	pi.ExternalID = externalID
+	pi.ExternalURL = externalURL
+	pi.LastError = lastError
+	pi.Reconciled = reconciled
+	pi.ClaimExpiresAt = nil
+	pi.UpdatedAt = time.Now().UTC()
+	return clonePublishIntent(pi), nil
 }
 
 func (m *MemStore) ListPublishIntents(_ context.Context, runID store.ID) ([]*store.PublishIntent, error) {
@@ -570,8 +1056,7 @@ func (m *MemStore) ListPublishIntents(_ context.Context, runID store.ID) ([]*sto
 	list := m.publish[runID]
 	out := make([]*store.PublishIntent, len(list))
 	for i, pi := range list {
-		cp := *pi
-		out[i] = &cp
+		out[i] = clonePublishIntent(pi)
 	}
 	return out, nil
 }
@@ -591,7 +1076,120 @@ func (m *MemStore) UpdateRunUsage(_ context.Context, runID store.ID, usage *stor
 	return nil
 }
 
-func (m *MemStore) CreateLearnedRule(_ context.Context, rule *store.LearnedRule) (*store.LearnedRule, error) {
+// AggregateRunUsage returns recorded run usage for workspaceID (all
+// workspaces when empty) inside the inclusive [from, to] window, grouped by
+// repository, provider label and UTC day via the shared store.AggregateUsage.
+func (m *MemStore) AggregateRunUsage(_ context.Context, workspaceID store.ID, from, to time.Time) ([]*store.UsageRow, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rng := store.UsageRange{From: from.UTC(), To: to.UTC()}
+	var facts []store.UsageFact
+	for _, run := range m.runs {
+		if !rng.Contains(run.CreatedAt) {
+			continue
+		}
+		snap, ok := m.snapshots[run.SnapshotID]
+		if !ok {
+			continue
+		}
+		repo, ok := m.repositories[snap.RepositoryID]
+		if !ok {
+			continue
+		}
+		if workspaceID != "" && repo.WorkspaceID != workspaceID {
+			continue
+		}
+		facts = append(facts, store.UsageFact{Repository: repo.FullName, CreatedAt: run.CreatedAt, Usage: run.Usage})
+	}
+	return store.AggregateUsage(facts), nil
+}
+
+// GetSecurityPosture aggregates security posture for workspaceID (all
+// workspaces when empty) optionally narrowed to one repositoryID inside an
+// optional inclusive range, via the shared store.BuildSecurityPosture so
+// MemStore and Postgres return equal results.
+func (m *MemStore) GetSecurityPosture(_ context.Context, workspaceID store.ID, repositoryID store.ID, rng store.DigestRange) (*store.SecurityPosture, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	in := store.SecurityPostureInput{Range: rng}
+
+	// Collect in-scope repositories.
+	repoInScope := map[store.ID]bool{}
+	for _, repo := range m.repositories {
+		if workspaceID != "" && repo.WorkspaceID != workspaceID {
+			continue
+		}
+		if repositoryID != "" && repo.ID != repositoryID {
+			continue
+		}
+		repoInScope[repo.ID] = true
+		in.TotalRepositories++
+	}
+
+	// Collect in-scope snapshots.
+	snapInScope := map[store.ID]bool{}
+	for _, snap := range m.snapshots {
+		if !repoInScope[snap.RepositoryID] {
+			continue
+		}
+		if !rng.Contains(snap.CreatedAt) {
+			continue
+		}
+		snapInScope[snap.ID] = true
+		in.Snapshots = append(in.Snapshots, store.PostureSnapshotFact{
+			ID: snap.ID, CreatedAt: snap.CreatedAt, Complete: snap.Complete,
+		})
+	}
+
+	// Collect in-scope runs.
+	runInScope := map[store.ID]bool{}
+	for _, run := range m.runs {
+		if !snapInScope[run.SnapshotID] {
+			continue
+		}
+		if !rng.Contains(run.CreatedAt) {
+			continue
+		}
+		runInScope[run.ID] = true
+		in.Runs = append(in.Runs, store.PostureRunFact{
+			SnapshotID: run.SnapshotID,
+			CreatedAt:  run.CreatedAt,
+			State:      string(run.State),
+			Verdict:    string(run.Verdict),
+			Coverage:   run.Coverage,
+			Unanchored: run.Unanchored,
+		})
+	}
+
+	// Collect in-scope findings.
+	for _, f := range m.findings {
+		if !runInScope[f.RunID] {
+			continue
+		}
+		run := m.runs[f.RunID]
+		if run == nil {
+			continue
+		}
+		path := ""
+		if len(f.Evidence) > 0 {
+			path = f.Evidence[0].Path
+		}
+		in.Findings = append(in.Findings, store.PostureFindingFact{
+			RunCreatedAt: run.CreatedAt,
+			CreatedAt:    f.CreatedAt,
+			Severity:     string(f.Severity),
+			Category:     f.Category,
+			Suppressed:   f.Suppressed,
+			Disposition:  f.Disposition,
+			Path:         path,
+		})
+	}
+
+	return store.BuildSecurityPosture(in), nil
+}
+
+func (m *MemStore) CreateLearnedRule(ctx context.Context, rule *store.LearnedRule) (*store.LearnedRule, error) {
 	if rule == nil || rule.WorkspaceID == "" || rule.Category == "" || rule.Reason == "" {
 		return nil, store.ErrInvalidInput
 	}
@@ -622,6 +1220,7 @@ func (m *MemStore) CreateLearnedRule(_ context.Context, rule *store.LearnedRule)
 		SourceFindingID: rule.SourceFindingID,
 		ProposedBy:      proposedBy,
 		ReviewedBy:      rule.ReviewedBy,
+		ActorID:         store.ActorIDFromContext(ctx),
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -681,7 +1280,7 @@ func (m *MemStore) ListDeliveries(_ context.Context) ([]*store.Delivery, error) 
 	return out, nil
 }
 
-func (m *MemStore) UpdateLearnedRuleStatus(_ context.Context, id store.ID, status, reviewedBy string) (*store.LearnedRule, error) {
+func (m *MemStore) UpdateLearnedRuleStatus(ctx context.Context, id store.ID, status, reviewedBy string) (*store.LearnedRule, error) {
 	if !store.ValidLearnedRuleStatus(status) {
 		return nil, store.ErrInvalidInput
 	}
@@ -696,9 +1295,207 @@ func (m *MemStore) UpdateLearnedRuleStatus(_ context.Context, id store.ID, statu
 	}
 	lr.Status = status
 	lr.ReviewedBy = reviewedBy
+	lr.ActorID = store.ActorIDFromContext(ctx)
 	lr.UpdatedAt = time.Now().UTC()
 	cp := *lr
 	return &cp, nil
+}
+
+func clonePrincipal(p *store.Principal) *store.Principal {
+	cp := *p
+	cp.RevokedAt = cloneTimePtr(p.RevokedAt)
+	return &cp
+}
+
+func (m *MemStore) CreatePrincipal(_ context.Context, principal *store.Principal) error {
+	if principal == nil || strings.TrimSpace(principal.Name) == "" || strings.TrimSpace(principal.TokenHash) == "" {
+		return fmt.Errorf("%w: principal name and token hash are required", store.ErrInvalidInput)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.principals {
+		if existing.Name == strings.TrimSpace(principal.Name) || existing.TokenHash == principal.TokenHash {
+			return fmt.Errorf("%w: principal name or token hash already exists", store.ErrDuplicate)
+		}
+		if strings.TrimSpace(principal.ExternalID) != "" && existing.ExternalID == strings.TrimSpace(principal.ExternalID) {
+			return fmt.Errorf("%w: external ID already exists", store.ErrDuplicate)
+		}
+		if principal.OIDCIssuer != "" && principal.OIDCSubject != "" &&
+			existing.OIDCIssuer == principal.OIDCIssuer && existing.OIDCSubject == principal.OIDCSubject {
+			return fmt.Errorf("%w: OIDC identity already linked", store.ErrDuplicate)
+		}
+	}
+	if principal.ID == "" {
+		principal.ID = store.NewID("pr_")
+	}
+	principal.Name = strings.TrimSpace(principal.Name)
+	principal.ExternalID = strings.TrimSpace(principal.ExternalID)
+	principal.DisplayName = strings.TrimSpace(principal.DisplayName)
+	principal.CreatedAt = time.Now().UTC()
+	principal.UpdatedAt = principal.CreatedAt
+	m.principals[principal.ID] = clonePrincipal(principal)
+	return nil
+}
+
+func (m *MemStore) GetPrincipal(_ context.Context, id store.ID) (*store.Principal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.principals[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return clonePrincipal(p), nil
+}
+
+func (m *MemStore) GetPrincipalByName(_ context.Context, name string) (*store.Principal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.principals {
+		if p.Name == strings.TrimSpace(name) {
+			return clonePrincipal(p), nil
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+func (m *MemStore) GetPrincipalByTokenHash(_ context.Context, tokenHash string) (*store.Principal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.principals {
+		if p.TokenHash == tokenHash {
+			return clonePrincipal(p), nil
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+func (m *MemStore) GetPrincipalByOIDC(_ context.Context, issuer, subject string) (*store.Principal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	issuer = strings.TrimSpace(issuer)
+	subject = strings.TrimSpace(subject)
+	for _, p := range m.principals {
+		if p.OIDCIssuer == issuer && p.OIDCSubject == subject && issuer != "" {
+			return clonePrincipal(p), nil
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+func (m *MemStore) SetPrincipalOIDC(_ context.Context, id store.ID, issuer, subject string) (*store.Principal, error) {
+	issuer = strings.TrimSpace(issuer)
+	subject = strings.TrimSpace(subject)
+	if (issuer == "") != (subject == "") {
+		return nil, fmt.Errorf("%w: oidc issuer and subject must both be set or both be empty", store.ErrInvalidInput)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.principals[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	if issuer != "" {
+		for _, existing := range m.principals {
+			if existing.ID != id && existing.OIDCIssuer == issuer && existing.OIDCSubject == subject {
+				return nil, fmt.Errorf("%w: OIDC identity already linked to another principal", store.ErrDuplicate)
+			}
+		}
+	}
+	p.OIDCIssuer = issuer
+	p.OIDCSubject = subject
+	return clonePrincipal(p), nil
+}
+
+func (m *MemStore) ListPrincipals(_ context.Context) ([]*store.Principal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*store.Principal, 0, len(m.principals))
+	for _, p := range m.principals {
+		out = append(out, clonePrincipal(p))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func (m *MemStore) RevokePrincipal(_ context.Context, id store.ID) (*store.Principal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.principals[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	if p.RevokedAt == nil {
+		now := time.Now().UTC()
+		p.RevokedAt = &now
+	}
+	return clonePrincipal(p), nil
+}
+
+func cloneMembership(mem *store.Membership) *store.Membership {
+	cp := *mem
+	return &cp
+}
+
+func (m *MemStore) CreateMembership(_ context.Context, membership *store.Membership) (*store.Membership, error) {
+	if membership == nil || membership.PrincipalID == "" || membership.WorkspaceID == "" || !store.ValidMembershipCapability(membership.Capability) {
+		return nil, fmt.Errorf("%w: principal, workspace and valid capability are required", store.ErrInvalidInput)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.principals[membership.PrincipalID]; !ok {
+		return nil, store.ErrNotFound
+	}
+	for _, existing := range m.memberships[membership.PrincipalID] {
+		if existing.WorkspaceID == membership.WorkspaceID && existing.RepositoryID == membership.RepositoryID && existing.Capability == membership.Capability {
+			return cloneMembership(existing), nil
+		}
+	}
+	if membership.ID == "" {
+		membership.ID = store.NewID("m_")
+	}
+	membership.CreatedAt = time.Now().UTC()
+	saved := cloneMembership(membership)
+	m.memberships[membership.PrincipalID] = append(m.memberships[membership.PrincipalID], saved)
+	return cloneMembership(saved), nil
+}
+
+func (m *MemStore) ListMemberships(_ context.Context, principalID store.ID) ([]*store.Membership, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	list := m.memberships[principalID]
+	out := make([]*store.Membership, 0, len(list))
+	for _, mem := range list {
+		out = append(out, cloneMembership(mem))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].WorkspaceID != out[j].WorkspaceID {
+			return out[i].WorkspaceID < out[j].WorkspaceID
+		}
+		if out[i].RepositoryID != out[j].RepositoryID {
+			return out[i].RepositoryID < out[j].RepositoryID
+		}
+		return out[i].Capability < out[j].Capability
+	})
+	return out, nil
+}
+
+func (m *MemStore) DeleteMembership(_ context.Context, id store.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for pid, list := range m.memberships {
+		for i, mem := range list {
+			if mem.ID == id {
+				m.memberships[pid] = append(append([]*store.Membership(nil), list[:i]...), list[i+1:]...)
+				return nil
+			}
+		}
+	}
+	return store.ErrNotFound
 }
 
 func digestOf(data []byte) string {
@@ -712,6 +1509,8 @@ func digestOf(data []byte) string {
 func NewDemoStore() *MemStore {
 	m := NewMemStore()
 	now := time.Date(2026, 12, 21, 15, 30, 0, 0, time.UTC)
+	m.workspaces["shadow"] = &store.Workspace{ID: "shadow", Name: "shadow", CreatedAt: now.Add(-90 * 24 * time.Hour)}
+	m.workspaces["other-ws"] = &store.Workspace{ID: "other-ws", Name: "other-ws", CreatedAt: now.Add(-30 * 24 * time.Hour)}
 	tMinus := func(d time.Duration) *time.Time {
 		v := now.Add(-d)
 		return &v
@@ -829,9 +1628,16 @@ func NewDemoStore() *MemStore {
 		" \t}",
 		" \treturn &http.Client{",
 		" \t\tTransport: transport,",
-		"+\t\tTimeout:   30 * time.Second,",
+		"+\t\tTimeout:   30 * time.Second,   ",
 		" \t}",
 		" }",
+		"@@ -34,4 +38,5 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {",
+		" \tif c.HTTP == nil {",
+		"-\t\treturn nil, errors.New(\"missing client\")",
+		"+\t\t// Keep the default client bounded for webhook reads.",
+		"+\t\tc.HTTP = &http.Client{Timeout: c.Timeout}",
+		" \t}",
+		" \treturn c.HTTP.Do(req)",
 		"diff --git a/internal/auth/token_cache.go b/internal/auth/token_cache.go",
 		"--- a/internal/auth/token_cache.go",
 		"+++ b/internal/auth/token_cache.go",
@@ -905,19 +1711,34 @@ func NewDemoStore() *MemStore {
 		"failOn": "warning",
 		"suppressions": [
 			{"category": "secret", "path": "docs/fixtures/*.md", "reason": "synthetic documentation fixture"}
-		]
+		],
+		"preMergeChecks": {
+			"checks": [
+				{"id": "pr_title", "kind": "pr_title", "mode": "warning", "pattern": "fix:*", "minLength": 8},
+				{"id": "linked_issue", "kind": "linked_issue", "mode": "error"},
+				{"id": "tests_updated", "kind": "tests_updated", "mode": "warning"},
+				{"id": "changelog", "kind": "changelog_docs", "mode": "off", "companionPaths": ["CHANGELOG*", "docs/*"]}
+			]
+		},
+		"finishingTouches": {
+			"enabled": true,
+			"recipes": ["format-cleanup", "import-cleanup", "test-scaffold", "changelog-entry"]
+		}
 	}`))
 	pr42RunID := store.ID("run_pr42_latest")
 	pr42Result := runDeterministicOnSnapshot(context.Background(), pr42Snap, string(pr42RunID), demoPolicy, ".diffotter.json")
 	pr42Cov := pr42Result.Coverage
 	m.runs[pr42RunID] = &store.Run{
-		ID:             pr42RunID,
-		SnapshotID:     pr42Snap.ID,
-		PolicyRevision: pr42Result.PolicyRevision,
-		PolicySource:   ".diffotter.json",
-		State:          pr42Result.State,
-		Verdict:        pr42Result.Verdict,
-		Coverage:       &pr42Cov,
+		ID:               pr42RunID,
+		SnapshotID:       pr42Snap.ID,
+		PolicyRevision:   pr42Result.PolicyRevision,
+		PolicySource:     ".diffotter.json",
+		State:            pr42Result.State,
+		Verdict:          pr42Result.Verdict,
+		Coverage:         &pr42Cov,
+		MergeRisk:        pr42Result.MergeRisk,
+		PreMergeChecks:   pr42Result.PreMergeChecks,
+		FinishingTouches: pr42Result.FinishingTouches,
 		Usage: &store.RunUsage{
 			Basis:             "deterministic-local",
 			UsageKnown:        true,
@@ -931,6 +1752,17 @@ func NewDemoStore() *MemStore {
 		f.ID = store.ID(fmt.Sprintf("f_pr42_%02d", i+1))
 		f.CreatedAt = now.Add(-3*time.Minute - 42*time.Second)
 		m.findings[f.ID] = f
+	}
+	// Seed one durable demo ignore so the Review Desk shows ignored check
+	// info. The check keeps its evaluated status; it is never a pass.
+	m.checkIgnores[pr42RunID] = map[string]*store.PreMergeCheckIgnore{
+		"tests_updated": {
+			RunID:     pr42RunID,
+			CheckID:   "tests_updated",
+			Actor:     "operator",
+			Reason:    "demo: test update tracked in a follow-up pull request",
+			CreatedAt: now.Add(-2 * time.Minute),
+		},
 	}
 	// Seed one extra anchored correctness warning to show multi-category triage.
 	m.findings["f_pr42_extra"] = &store.Finding{
@@ -954,6 +1786,64 @@ func NewDemoStore() *MemStore {
 		Disposition: store.DispositionOpen,
 		Version:     1,
 		CreatedAt:   now.Add(-3*time.Minute - 39*time.Second),
+	}
+	// Seed synthetic SARIF-ingested findings (clearly labeled demo sample data)
+	// so the Security Posture dashboard exercises SARIF category parsing,
+	// dependency/SBOM input classification, and top-rules aggregation.
+	m.findings["f_pr42_sarif_trivy"] = &store.Finding{
+		ID:          "f_pr42_sarif_trivy",
+		RunID:       pr42RunID,
+		Severity:    review.SeverityError,
+		Category:    "sarif:trivy:CVE-2026-1337",
+		Message:     "Sample demo data: vulnerable dependency detected by Trivy (synthetic fixture, not a real CVE).",
+		Evidence:    []review.Evidence{{Path: "go.mod", Side: review.SideNew, StartLine: 5, EndLine: 5}},
+		Disposition: store.DispositionOpen,
+		Version:     1,
+		CreatedAt:   now.Add(-3*time.Minute - 38*time.Second),
+	}
+	m.findings["f_pr42_sarif_gosec"] = &store.Finding{
+		ID:          "f_pr42_sarif_gosec",
+		RunID:       pr42RunID,
+		Severity:    review.SeverityWarning,
+		Category:    "sarif:gosec:G401",
+		Message:     "Sample demo data: weak cryptographic primitive detected by gosec (synthetic fixture).",
+		Evidence:    []review.Evidence{{Path: "internal/auth/token_cache.go", Side: review.SideNew, StartLine: 10, EndLine: 10}},
+		Disposition: store.DispositionOpen,
+		Version:     1,
+		CreatedAt:   now.Add(-3*time.Minute - 37*time.Second),
+	}
+	m.findings["f_pr42_sarif_trivy_2"] = &store.Finding{
+		ID:          "f_pr42_sarif_trivy_2",
+		RunID:       pr42RunID,
+		Severity:    review.SeverityWarning,
+		Category:    "sarif:trivy:CVE-2026-1337",
+		Message:     "Sample demo data: second occurrence of the synthetic Trivy finding (demonstrates top-rules count aggregation).",
+		Evidence:    []review.Evidence{{Path: "go.sum", Side: review.SideNew, StartLine: 12, EndLine: 12}},
+		Disposition: store.DispositionOpen,
+		Version:     1,
+		CreatedAt:   now.Add(-3*time.Minute - 36*time.Second),
+	}
+	// Seed synthetic unanchored SARIF results on the PR #42 run so the posture
+	// dashboard shows the explicit unanchored count.
+	m.runs[pr42RunID].Unanchored = []review.UnanchoredFinding{
+		{
+			Category: "sarif:trivy:CVE-2026-9999",
+			Tool:     "trivy",
+			RuleID:   "CVE-2026-9999",
+			Severity: review.SeverityError,
+			Message:  "Sample demo data: synthetic unanchored SARIF result (path not in visible diff).",
+			Path:     "vendor/legacy/lib.go",
+			Reason:   "path_not_in_diff",
+		},
+		{
+			Category: "sarif:gosec:G104",
+			Tool:     "gosec",
+			RuleID:   "G104",
+			Severity: review.SeverityInfo,
+			Message:  "Sample demo data: synthetic unanchored SARIF result (lines not visible in diff).",
+			Path:     "internal/webhook/client.go",
+			Reason:   "lines_not_visible",
+		},
 	}
 	m.notes["rn_pr42_01"] = &store.ReviewNote{
 		ID:         "rn_pr42_01",
@@ -1198,6 +2088,110 @@ func NewDemoStore() *MemStore {
 		CompletedAt:       tMinus(179 * time.Minute),
 	}
 
+	// PR #48 stale head: the newest snapshot has no run yet, while the
+	// group's latest run reviews the older head. The triage queue must flag
+	// this pull request as stale.
+	m.snapshots["snap_pr48_prev"] = &store.Snapshot{
+		ID:                "snap_pr48_prev",
+		RepositoryID:      "repo_payments",
+		PullRequestNumber: 48,
+		PRTitle:           "Retry webhook deliveries with exponential backoff",
+		PRAuthor:          "carol",
+		PRURL:             "https://github.com/octo/payments-api/pull/48",
+		BaseRef:           "main",
+		HeadRef:           "feat/webhook-retry",
+		Mode:              snapshot.ModeBase,
+		Base:              "1111111111111111111111111111111111111111",
+		Head:              "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d",
+		PatchDigest:       "delivery-sha256:48prev0001",
+		Complete:          true,
+		CreatedAt:         now.Add(-26 * time.Hour),
+	}
+	m.runs["run_pr48_prev"] = &store.Run{
+		ID:             "run_pr48_prev",
+		SnapshotID:     "snap_pr48_prev",
+		PolicyRevision: engine.PolicyRevisionFor(demoPolicy),
+		PolicySource:   ".diffotter.json",
+		State:          review.StateCompleted,
+		Verdict:        review.VerdictNeedsAttention,
+		Coverage:       &review.Coverage{FilesSeen: 2, FilesAnalyzed: 2, Skipped: []review.SkippedFile{}},
+		MergeRisk: &review.MergeRisk{
+			Level:     review.MergeRiskLevelModerate,
+			LevelName: review.MergeRiskLevelName(review.MergeRiskLevelModerate),
+			Score:     5,
+			Reasons:   []string{"changes retry timing logic", "no test updates detected"},
+		},
+		PreMergeChecks: []review.PreMergeCheckResult{
+			{ID: "pr_title", Title: "PR title", Kind: "pr_title", Mode: review.PreMergeCheckModeWarning, Status: review.PreMergeCheckStatusPass, Detail: "title matches the configured pattern"},
+			{ID: "linked_issue", Title: "Linked issue", Kind: "linked_issue", Mode: review.PreMergeCheckModeError, Status: review.PreMergeCheckStatusError, Detail: "no linked issue found in the pull request description"},
+			{ID: "tests_updated", Title: "Tests updated", Kind: "tests_updated", Mode: review.PreMergeCheckModeWarning, Status: review.PreMergeCheckStatusWarning, Detail: "retry logic changed without test updates"},
+		},
+		CreatedAt:   now.Add(-26 * time.Hour),
+		CompletedAt: tMinus(26*time.Hour - time.Minute),
+	}
+	m.snapshots["snap_pr48_head"] = &store.Snapshot{
+		ID:                "snap_pr48_head",
+		RepositoryID:      "repo_payments",
+		PullRequestNumber: 48,
+		PRTitle:           "Retry webhook deliveries with exponential backoff",
+		PRAuthor:          "carol",
+		PRURL:             "https://github.com/octo/payments-api/pull/48",
+		BaseRef:           "main",
+		HeadRef:           "feat/webhook-retry",
+		Mode:              snapshot.ModeBase,
+		Base:              "1111111111111111111111111111111111111111",
+		Head:              "9f8e7d6c5b4a39281706f5e4d3c2b1a090f8e7d6c",
+		PatchDigest:       "delivery-sha256:48head0002",
+		Complete:          true,
+		CreatedAt:         now.Add(-50 * time.Minute),
+	}
+
+	// PR #41 old and quiet: a completed clean low-risk review about 40 days
+	// old, so the queue exercises the oldest age bucket.
+	m.snapshots["snap_pr41_old"] = &store.Snapshot{
+		ID:                "snap_pr41_old",
+		RepositoryID:      "repo_payments",
+		PullRequestNumber: 41,
+		PRTitle:           "Document currency rounding rules",
+		PRAuthor:          "bob",
+		PRURL:             "https://github.com/octo/payments-api/pull/41",
+		BaseRef:           "main",
+		HeadRef:           "docs/rounding-rules",
+		Mode:              snapshot.ModeBase,
+		Base:              "1111111111111111111111111111111111111111",
+		Head:              "5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
+		PatchDigest:       "delivery-sha256:41old00001",
+		Complete:          true,
+		CreatedAt:         now.Add(-40 * 24 * time.Hour),
+	}
+	m.runs["run_pr41_old"] = &store.Run{
+		ID:             "run_pr41_old",
+		SnapshotID:     "snap_pr41_old",
+		PolicyRevision: engine.PolicyRevision,
+		PolicySource:   "built-in",
+		State:          review.StateCompleted,
+		Verdict:        review.VerdictClean,
+		Coverage:       &review.Coverage{FilesSeen: 1, FilesAnalyzed: 1, Skipped: []review.SkippedFile{}},
+		MergeRisk: &review.MergeRisk{
+			Level:     review.MergeRiskLevelMinimal,
+			LevelName: review.MergeRiskLevelName(review.MergeRiskLevelMinimal),
+			Score:     0,
+			Reasons:   []string{"documentation-only change"},
+		},
+		CreatedAt:   now.Add(-40 * 24 * time.Hour),
+		CompletedAt: tMinus(40*24*time.Hour - time.Minute),
+	}
+
+	// Seed one demo saved queue view so the selector starts populated.
+	m.queueViews["qview_demo_attention"] = &store.QueueSavedView{
+		ID:          "qview_demo_attention",
+		WorkspaceID: "shadow",
+		Name:        "Needs attention",
+		Filters:     store.QueueFilters{State: store.QueueStateAttention},
+		CreatedBy:   "operator",
+		CreatedAt:   now.Add(-30 * time.Minute),
+	}
+
 	// Seed opt-in learned rules with explicit provenance for Policy & Rules UI.
 	m.learnedRules["lr_demo_1"] = &store.LearnedRule{
 		ID:              "lr_demo_1",
@@ -1328,6 +2322,7 @@ func (m *MemStore) RefreshLocalWithOpts(mode snapshot.Mode, baseRef string) (*st
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
+	m.workspaces["local"] = &store.Workspace{ID: "local", Name: "local", CreatedAt: now}
 	m.repositories["repo_local"] = &store.Repository{
 		ID:                  "repo_local",
 		WorkspaceID:         "local",

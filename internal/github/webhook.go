@@ -51,13 +51,6 @@ var (
 	ErrUnsupportedContentType = errors.New("webhook content type must be application/json")
 )
 
-// Delivery is a verified, bounded GitHub webhook delivery.
-type Delivery struct {
-	Event      string
-	DeliveryID string
-	Body       []byte
-}
-
 // VerifySignature checks a GitHub X-Hub-Signature-256 value against the raw
 // request body. The comparison is constant time and errors never echo the
 // secret or body.

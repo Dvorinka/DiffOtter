@@ -1,15 +1,19 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
@@ -41,6 +45,8 @@ func (m *mutablePull) set(state string, draft bool, head string) {
 }
 
 const (
+	reproBase                      = "1111111111111111111111111111111111111111"
+	reproHead                      = "2222222222222222222222222222222222222222"
 	fullInstallationPermissions    = `{"metadata":"read","contents":"read","pull_requests":"read"}`
 	missingPullRequestsPermissions = `{"metadata":"read","contents":"read"}`
 	unknownInstallationPermissions = `{}`
@@ -734,5 +740,801 @@ func TestWorkerReconcilesRepoEventsAndCancelsClosedPR(t *testing.T) {
 	deletedRepo, err := pgStore.GetRepositoryByProvider(ctx, 88, store.ID(fmt.Sprint(repoB)))
 	if err != nil || deletedRepo.AccessState != store.RepositoryInactive {
 		t.Fatalf("deletedRepo = %+v, err = %v", deletedRepo, err)
+	}
+}
+
+func TestWorkerPostgresConcurrentPassesFinishOnce(t *testing.T) {
+	pgStore, _ := openTestPostgres(t)
+	ctx := context.Background()
+	const deliveries = 20
+	nano := time.Now().UnixNano()
+	ids := make([]string, 0, deliveries)
+	for i := 0; i < deliveries; i++ {
+		id := fmt.Sprintf("cli-concurrent-%d-%d", nano, i)
+		ids = append(ids, id)
+		if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "push", DeliveryID: id, Body: []byte(`{}`)}); err != nil {
+			t.Fatalf("RecordDelivery %s: %v", id, err)
+		}
+	}
+	worker := &postgresWorker{store: pgStore}
+	type passResult struct {
+		count, failed int
+		out, errOut   string
+		err           error
+	}
+	results := make(chan passResult, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var out, errOut bytes.Buffer
+			count, failed, err := runWorkerPass(ctx, worker, pgStore, &out, &errOut)
+			results <- passResult{count: count, failed: failed, out: out.String(), errOut: errOut.String(), err: err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	total := 0
+	combined := ""
+	for r := range results {
+		if r.err != nil {
+			t.Fatalf("concurrent pass error: %v (stdout=%q stderr=%q)", r.err, r.out, r.errOut)
+		}
+		if r.failed != 0 {
+			t.Fatalf("concurrent pass failed=%d stdout=%q stderr=%q", r.failed, r.out, r.errOut)
+		}
+		total += r.count
+		combined += r.out + "\n"
+	}
+	if total != deliveries {
+		t.Fatalf("concurrent passes processed %d deliveries, want %d", total, deliveries)
+	}
+	for _, id := range ids {
+		if n := strings.Count(combined, "delivery "+id+" "); n != 1 {
+			t.Fatalf("delivery %s appeared %d times in output, want 1:\n%s", id, n, combined)
+		}
+	}
+	list, err := pgStore.ListDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("ListDeliveries: %v", err)
+	}
+	if len(list) != deliveries {
+		t.Fatalf("deliveries = %d, want %d", len(list), deliveries)
+	}
+	for _, d := range list {
+		if d.WorkState != store.WorkDone || d.Attempts != 1 {
+			t.Fatalf("delivery %s state=%s attempts=%d, want done after one attempt", d.DeliveryID, d.WorkState, d.Attempts)
+		}
+	}
+}
+
+func TestWorkerPostgresExpiredClaimRecoversAfterRestart(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	id := fmt.Sprintf("cli-expired-%d", time.Now().UnixNano())
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "push", DeliveryID: id, Body: []byte(`{}`)}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+	claimed, err := pgStore.ClaimDeliveries(ctx, 1, 3, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("first claim = %v, err=%v", claimed, err)
+	}
+	if claimed[0].Attempts != 1 {
+		t.Fatalf("first claim attempts = %d, want 1", claimed[0].Attempts)
+	}
+	db, err := sql.Open("pgx", testDSN)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(ctx, `UPDATE deliveries SET claimed_at = now() - interval '10 minutes' WHERE id=$1`, claimed[0].ID); err != nil {
+		t.Fatalf("backdate claim: %v", err)
+	}
+
+	// A fresh worker recovers the expired claim and finishes it.
+	var out, errOut bytes.Buffer
+	count, failed, err := runWorkerPass(ctx, &postgresWorker{store: pgStore}, pgStore, &out, &errOut)
+	if err != nil {
+		t.Fatalf("runWorkerPass after expiry: %v", err)
+	}
+	if count != 1 || failed != 0 {
+		t.Fatalf("recovery pass count=%d failed=%d, want 1/0 (stdout=%q stderr=%q)", count, failed, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "delivery "+id+" event=push action=ignore") {
+		t.Fatalf("recovered delivery line missing:\n%s", out.String())
+	}
+	got, err := pgStore.GetDelivery(ctx, claimed[0].ID)
+	if err != nil {
+		t.Fatalf("GetDelivery: %v", err)
+	}
+	if got.WorkState != store.WorkDone || got.Attempts != 2 || got.ClaimedAt != nil {
+		t.Fatalf("recovered delivery = %+v, want done attempt 2 without claim", got)
+	}
+}
+
+func TestWorkerPostgresPermanentFailureDeadDoesNotBlockLater(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	poisonID := fmt.Sprintf("cli-poison-%d", nano)
+	laterID := fmt.Sprintf("cli-later-%d", nano)
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: poisonID, Body: []byte(`{"action":"opened"}`)}); err != nil {
+		t.Fatalf("RecordDelivery poison: %v", err)
+	}
+	db, err := sql.Open("pgx", testDSN)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	runPass := func() (int, int, string, string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		count, failed, err := runWorkerPass(ctx, &postgresWorker{store: pgStore}, pgStore, &out, &errOut)
+		if err != nil {
+			t.Fatalf("runWorkerPass: %v", err)
+		}
+		return count, failed, out.String(), errOut.String()
+	}
+	makeDue := func() {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `UPDATE deliveries SET next_attempt_at = now() - interval '1 second' WHERE delivery_id=$1`, poisonID); err != nil {
+			t.Fatalf("make poison due: %v", err)
+		}
+	}
+
+	count, failed, _, _ := runPass()
+	if count != 1 || failed != 1 {
+		t.Fatalf("first failing pass count=%d failed=%d, want 1/1", count, failed)
+	}
+	state, attempts, next, lastError := loadWorkerDeliveryRow(t, db, poisonID)
+	if state != "pending" || attempts != 1 || lastError == "" {
+		t.Fatalf("after attempt 1 state=%s attempts=%d last_error=%q", state, attempts, lastError)
+	}
+	if !next.Valid {
+		t.Fatalf("after attempt 1 next_attempt_at is NULL")
+	}
+	if wait := time.Until(next.Time); wait < 20*time.Second || wait > 2*time.Minute {
+		t.Fatalf("first retry delay = %s, want about 1 minute", wait)
+	}
+	if count, failed, _, _ := runPass(); count != 0 || failed != 0 {
+		t.Fatalf("immediate pass before backoff count=%d failed=%d, want 0/0", count, failed)
+	}
+
+	makeDue()
+	count, failed, _, _ = runPass()
+	if count != 1 || failed != 1 {
+		t.Fatalf("second failing pass count=%d failed=%d, want 1/1", count, failed)
+	}
+	state, attempts, next, _ = loadWorkerDeliveryRow(t, db, poisonID)
+	if state != "pending" || attempts != 2 {
+		t.Fatalf("after attempt 2 state=%s attempts=%d, want pending at 2", state, attempts)
+	}
+	if !next.Valid {
+		t.Fatalf("after attempt 2 next_attempt_at is NULL")
+	}
+	if wait := time.Until(next.Time); wait < 4*time.Minute || wait > 6*time.Minute {
+		t.Fatalf("second retry delay = %s, want about 5 minutes", wait)
+	}
+
+	makeDue()
+	count, failed, _, _ = runPass()
+	if count != 1 || failed != 1 {
+		t.Fatalf("third failing pass count=%d failed=%d, want 1/1", count, failed)
+	}
+	state, attempts, next, lastError = loadWorkerDeliveryRow(t, db, poisonID)
+	if state != "dead" || attempts != 3 || next.Valid || lastError == "" {
+		t.Fatalf("after attempt 3 state=%s attempts=%d next=%v last_error=%q, want dead at 3", state, attempts, next, lastError)
+	}
+
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "push", DeliveryID: laterID, Body: []byte(`{}`)}); err != nil {
+		t.Fatalf("RecordDelivery later: %v", err)
+	}
+	count, failed, out, _ := runPass()
+	if count != 1 || failed != 0 {
+		t.Fatalf("pass after dead count=%d failed=%d, want 1/0 (stdout=%q)", count, failed, out)
+	}
+	if !strings.Contains(out, "delivery "+laterID+" event=push action=ignore") {
+		t.Fatalf("later delivery was not processed:\n%s", out)
+	}
+	if strings.Contains(out, poisonID) {
+		t.Fatalf("dead delivery appeared in output:\n%s", out)
+	}
+	state, attempts, next, _ = loadWorkerDeliveryRow(t, db, laterID)
+	if state != "done" || attempts != 1 || next.Valid {
+		t.Fatalf("later delivery state=%s attempts=%d next=%v, want done at 1", state, attempts, next)
+	}
+}
+
+func TestWorkerPostgresClaimLostWritesNothingButFailure(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	id := fmt.Sprintf("cli-claim-lost-%d", time.Now().UnixNano())
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "push", DeliveryID: id, Body: []byte(`{}`)}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+	first, err := pgStore.ClaimDeliveries(ctx, 1, 3, time.Minute)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first claim = %v, err=%v", first, err)
+	}
+	if err := pgStore.MarkDeliveryFailed(ctx, first[0].ID, 999, "noop", 3, 0); err != store.ErrClaimLost {
+		// Stale attempt must not change the row.
+		t.Fatalf("stale mark failed err = %v, want ErrClaimLost", err)
+	}
+	// Simulate lease expiry and a second worker taking over the claim.
+	db, err := sql.Open("pgx", testDSN)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(ctx, `UPDATE deliveries SET claimed_at = now() - interval '10 minutes' WHERE id=$1`, first[0].ID); err != nil {
+		t.Fatalf("backdate claim: %v", err)
+	}
+	second, err := pgStore.ClaimDeliveries(ctx, 1, 3, time.Minute)
+	if err != nil || len(second) != 1 {
+		t.Fatalf("second claim = %v, err=%v", second, err)
+	}
+	var out, errOut bytes.Buffer
+	counts := deliveryCounts{}
+	processDeliveries(ctx, &postgresWorker{store: pgStore},
+		[]*github.Delivery{{Event: "push", DeliveryID: id, Body: []byte(`{}`)}},
+		[]*store.Delivery{first[0]}, &out, &errOut, &counts)
+	if out.Len() != 0 {
+		t.Fatalf("claim-lost delivery wrote stdout %q, want nothing", out.String())
+	}
+	if counts.failed != 1 || counts.ignore != 0 || counts.review != 0 {
+		t.Fatalf("claim-lost counts = %+v, want failed 1 and no outcome", counts)
+	}
+	if !strings.Contains(errOut.String(), id) || !strings.Contains(errOut.String(), "claim lost") {
+		t.Fatalf("claim-lost stderr = %q, want delivery id and claim lost", errOut.String())
+	}
+	got, err := pgStore.GetDelivery(ctx, first[0].ID)
+	if err != nil {
+		t.Fatalf("GetDelivery: %v", err)
+	}
+	if got.WorkState != store.WorkClaimed || got.Attempts != 2 {
+		t.Fatalf("delivery after claim-lost outcome = %+v, want replacement claim preserved", got)
+	}
+}
+
+func TestWorkerPostgresFetchOutageKeepsDeliveryRetryable(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(770000000 + nano%10000000)
+	installID := fmt.Sprintf("outage-install-%d", nano)
+	deliveryID := fmt.Sprintf("outage-pr-%d", nano)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
+	recordInstallationEvent(t, pgStore, ctx, installID, 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: prPullPayload(99, repoID, 42, reproBase, reproHead)}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 1 {
+		t.Fatalf("worker exit after outage = %d, want 1\n%s\n%s", code, out, errOut)
+	}
+	delivery := loadWorkerDelivery(t, pgStore, deliveryID)
+	if delivery.WorkState != store.WorkPending || delivery.Attempts != 1 || delivery.NextAttemptAt == nil {
+		t.Fatalf("delivery after outage = %+v, want pending attempt 1 with backoff", delivery)
+	}
+	if !strings.Contains(delivery.LastError, "503") {
+		t.Fatalf("delivery last_error = %q, want fetch failure", delivery.LastError)
+	}
+	repo, err := pgStore.GetRepositoryByProvider(ctx, 99, store.ID(fmt.Sprint(repoID)))
+	if err != nil {
+		t.Fatalf("GetRepositoryByProvider: %v", err)
+	}
+	snaps, err := pgStore.ListSnapshots(ctx, repo.ID)
+	if err != nil {
+		t.Fatalf("ListSnapshots: %v", err)
+	}
+	if len(snaps) != 1 || snaps[0].Complete {
+		t.Fatalf("snapshots after outage = %+v, want one incomplete snapshot", snaps)
+	}
+	if len(snaps[0].IncompleteReasons) == 0 || !strings.Contains(strings.Join(snaps[0].IncompleteReasons, " "), "patch not fetched") {
+		t.Fatalf("snapshot reasons = %v, want patch not fetched", snaps[0].IncompleteReasons)
+	}
+	runs, err := pgStore.ListRunsBySnapshot(ctx, snaps[0].ID)
+	if err != nil {
+		t.Fatalf("ListRunsBySnapshot: %v", err)
+	}
+	if len(runs) != 1 || runs[0].State != review.StatePending {
+		t.Fatalf("runs after outage = %+v, want one pending run", runs)
+	}
+}
+
+func TestWorkerPostgresFetchOutageRecoversAfterHealthyResponse(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(780000000 + nano%10000000)
+	deliveryID := fmt.Sprintf("outage-recover-%d", nano)
+	var mu sync.Mutex
+	healthy := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ok := healthy
+		mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/repos/octo/example/pulls/42":
+			_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, reproHead, reproBase)
+		case "/repos/octo/example/pulls/42/files":
+			_, _ = fmt.Fprintf(w, `[{"filename":"a.go","status":"modified","patch":%q}]`, "@@ -1 +1,2 @@\n one\n+two")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("outage-recover-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: prPullPayload(99, repoID, 42, reproBase, reproHead)}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN); code != 1 {
+		t.Fatalf("first worker exit = %d, want 1\n%s\n%s", code, out, errOut)
+	}
+	mu.Lock()
+	healthy = true
+	mu.Unlock()
+	makeWorkerDeliveryDue(t, testDSN, deliveryID)
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 0 {
+		t.Fatalf("recovery worker exit = %d, want 0\n%s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "delivery "+deliveryID+" event=pull_request action=review") || !strings.Contains(out, "outcome=completed/clean") {
+		t.Fatalf("recovery output missing review outcome:\n%s", out)
+	}
+	delivery := loadWorkerDelivery(t, pgStore, deliveryID)
+	if delivery.WorkState != store.WorkDone || delivery.Attempts != 2 {
+		t.Fatalf("delivery after recovery = %+v, want done attempt 2", delivery)
+	}
+	repo, err := pgStore.GetRepositoryByProvider(ctx, 99, store.ID(fmt.Sprint(repoID)))
+	if err != nil {
+		t.Fatalf("GetRepositoryByProvider: %v", err)
+	}
+	snaps, err := pgStore.ListSnapshots(ctx, repo.ID)
+	if err != nil {
+		t.Fatalf("ListSnapshots: %v", err)
+	}
+	if len(snaps) != 1 || !snaps[0].Complete {
+		t.Fatalf("snapshots after recovery = %+v, want one complete snapshot", snaps)
+	}
+	runs, err := pgStore.ListRunsBySnapshot(ctx, snaps[0].ID)
+	if err != nil {
+		t.Fatalf("ListRunsBySnapshot: %v", err)
+	}
+	if len(runs) != 1 || runs[0].State != review.StateCompleted || runs[0].Verdict != review.VerdictClean {
+		t.Fatalf("runs after recovery = %+v, want one completed clean run", runs)
+	}
+}
+
+func TestWorkerPostgresFailedFetchEndsDeadAndManualRetryRecovers(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(790000000 + nano%10000000)
+	deliveryID := fmt.Sprintf("outage-dead-%d", nano)
+	var mu sync.Mutex
+	healthy := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ok := healthy
+		mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/repos/octo/example/pulls/42":
+			_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, reproHead, reproBase)
+		case "/repos/octo/example/pulls/42/files":
+			_, _ = fmt.Fprintf(w, `[{"filename":"a.go","status":"modified","patch":%q}]`, "@@ -1 +1,2 @@\n one\n+two")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("outage-dead-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: prPullPayload(99, repoID, 42, reproBase, reproHead)}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= workerMaxAttempts; attempt++ {
+		if attempt > 1 {
+			makeWorkerDeliveryDue(t, testDSN, deliveryID)
+		}
+		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+		if code != 1 {
+			t.Fatalf("worker exit at attempt %d = %d, want 1\n%s\n%s", attempt, code, out, errOut)
+		}
+		delivery := loadWorkerDelivery(t, pgStore, deliveryID)
+		if delivery.Attempts != attempt {
+			t.Fatalf("attempt %d: delivery attempts = %d", attempt, delivery.Attempts)
+		}
+		if attempt < workerMaxAttempts {
+			if delivery.WorkState != store.WorkPending || delivery.NextAttemptAt == nil {
+				t.Fatalf("attempt %d: delivery = %+v, want pending with backoff", attempt, delivery)
+			}
+		} else if delivery.WorkState != store.WorkDead || delivery.NextAttemptAt != nil {
+			t.Fatalf("final attempt: delivery = %+v, want dead without next attempt", delivery)
+		}
+	}
+	repo, err := pgStore.GetRepositoryByProvider(ctx, 99, store.ID(fmt.Sprint(repoID)))
+	if err != nil {
+		t.Fatalf("GetRepositoryByProvider: %v", err)
+	}
+	snaps, err := pgStore.ListSnapshots(ctx, repo.ID)
+	if err != nil {
+		t.Fatalf("ListSnapshots: %v", err)
+	}
+	if len(snaps) != 1 || snaps[0].Complete {
+		t.Fatalf("snapshots after dead checkout = %+v, want one incomplete snapshot", snaps)
+	}
+	runs, err := pgStore.ListRunsBySnapshot(ctx, snaps[0].ID)
+	if err != nil {
+		t.Fatalf("ListRunsBySnapshot: %v", err)
+	}
+	if len(runs) != 1 || runs[0].State != review.StateFailed || runs[0].Verdict != review.VerdictUnknown {
+		t.Fatalf("runs after dead checkout = %+v, want one failed/unknown run", runs)
+	}
+	if len(runs[0].IncompleteReasons) == 0 || !strings.Contains(strings.Join(runs[0].IncompleteReasons, " "), "patch not fetched") {
+		t.Fatalf("failed run reasons = %v, want fetch failure reason", runs[0].IncompleteReasons)
+	}
+
+	// Requeue the dead delivery, refuse a second retry while it is pending,
+	// then let the healthy worker complete a fresh run on the same snapshot.
+	mu.Lock()
+	healthy = true
+	mu.Unlock()
+	code, out, errOut := runCLI(t, t.TempDir(), "deliveries", "retry", deliveryID, "--dsn", testDSN)
+	if code != 0 || !strings.Contains(out, "delivery "+deliveryID+" state=pending attempts=0") {
+		t.Fatalf("deliveries retry: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	delivery := loadWorkerDelivery(t, pgStore, deliveryID)
+	if delivery.WorkState != store.WorkPending || delivery.Attempts != 0 || delivery.NextAttemptAt != nil || delivery.LastError != "" {
+		t.Fatalf("delivery after manual retry = %+v, want clean pending attempt 0", delivery)
+	}
+	if code, _, errOut := runCLI(t, t.TempDir(), "deliveries", "retry", deliveryID, "--dsn", testDSN); code != 1 || !strings.Contains(errOut, "want dead") {
+		t.Fatalf("second deliveries retry: code=%d stderr=%q, want refusal", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, t.TempDir(), "deliveries", "retry", "missing-delivery", "--dsn", testDSN); code != 1 || !strings.Contains(errOut, "not found") {
+		t.Fatalf("missing deliveries retry: code=%d stderr=%q, want not found", code, errOut)
+	}
+	code, out, errOut = runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 0 || !strings.Contains(out, "delivery "+deliveryID+" event=pull_request action=review") || !strings.Contains(out, "outcome=completed/clean") {
+		t.Fatalf("worker after manual retry: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	delivery = loadWorkerDelivery(t, pgStore, deliveryID)
+	if delivery.WorkState != store.WorkDone || delivery.Attempts != 1 {
+		t.Fatalf("delivery after retry recovery = %+v, want done attempt 1", delivery)
+	}
+	runs, err = pgStore.ListRunsBySnapshot(ctx, snaps[0].ID)
+	if err != nil {
+		t.Fatalf("ListRunsBySnapshot after retry: %v", err)
+	}
+	if len(runs) != 2 {
+		t.Fatalf("runs after retry = %d, want failed history plus new run", len(runs))
+	}
+	states := map[review.State]int{}
+	for _, r := range runs {
+		states[r.State]++
+	}
+	if states[review.StateFailed] != 1 || states[review.StateCompleted] != 1 {
+		t.Fatalf("run states after retry = %v, want one failed and one completed", states)
+	}
+}
+
+func TestWorkerPostgresPullRequestBeforeInstallation(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(800000000 + nano%10000000)
+	deliveryID := fmt.Sprintf("early-pr-%d", nano)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/octo/example/pulls/42":
+			_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, reproHead, reproBase)
+		case "/repos/octo/example/pulls/42/files":
+			_, _ = fmt.Fprintf(w, `[{"filename":"a.go","status":"modified","patch":%q}]`, "@@ -1 +1,2 @@\n one\n+two")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: prPullPayload(99, repoID, 42, reproBase, reproHead)}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 1 {
+		t.Fatalf("worker before installation exit = %d, want 1\n%s\n%s", code, out, errOut)
+	}
+	delivery := loadWorkerDelivery(t, pgStore, deliveryID)
+	if delivery.WorkState != store.WorkPending || delivery.Attempts != 1 || delivery.NextAttemptAt == nil {
+		t.Fatalf("early PR delivery = %+v, want pending attempt 1 with backoff", delivery)
+	}
+	if !strings.Contains(delivery.LastError, "installation not registered") {
+		t.Fatalf("early PR last_error = %q, want installation not registered", delivery.LastError)
+	}
+
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("early-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	// The early PR delivery is still in backoff, so this pass applies the
+	// installation first; the next due pass can review the PR.
+	if code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN); code != 0 {
+		t.Fatalf("worker for installation exit = %d, want 0\n%s\n%s", code, out, errOut)
+	}
+	makeWorkerDeliveryDue(t, testDSN, deliveryID)
+	code, out, errOut = runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 0 {
+		t.Fatalf("worker after installation exit = %d, want 0\n%s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "delivery "+deliveryID+" event=pull_request action=review") || !strings.Contains(out, "outcome=completed/clean") {
+		t.Fatalf("recovered PR output missing completed outcome:\n%s", out)
+	}
+	delivery = loadWorkerDelivery(t, pgStore, deliveryID)
+	if delivery.WorkState != store.WorkDone || delivery.Attempts != 2 {
+		t.Fatalf("delivery after installation = %+v, want done attempt 2", delivery)
+	}
+	repo, err := pgStore.GetRepositoryByProvider(ctx, 99, store.ID(fmt.Sprint(repoID)))
+	if err != nil {
+		t.Fatalf("GetRepositoryByProvider: %v", err)
+	}
+	snaps, err := pgStore.ListSnapshots(ctx, repo.ID)
+	if err != nil {
+		t.Fatalf("ListSnapshots: %v", err)
+	}
+	if len(snaps) != 1 || !snaps[0].Complete {
+		t.Fatalf("snapshots after installation = %+v, want one complete snapshot", snaps)
+	}
+	runs, err := pgStore.ListRunsBySnapshot(ctx, snaps[0].ID)
+	if err != nil {
+		t.Fatalf("ListRunsBySnapshot: %v", err)
+	}
+	if len(runs) != 1 || runs[0].State != review.StateCompleted {
+		t.Fatalf("runs after installation = %+v, want one completed run", runs)
+	}
+}
+
+func TestWorkerPostgresPullRequestBeforeInstallationEndsDead(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	deliveryID := fmt.Sprintf("early-dead-%d", nano)
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: prPullPayload(99, 777, 42, reproBase, reproHead)}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= workerMaxAttempts; attempt++ {
+		if attempt > 1 {
+			makeWorkerDeliveryDue(t, testDSN, deliveryID)
+		}
+		code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+		if code != 1 {
+			t.Fatalf("worker attempt %d exit = %d, want 1\n%s\n%s", attempt, code, out, errOut)
+		}
+	}
+	delivery := loadWorkerDelivery(t, pgStore, deliveryID)
+	if delivery.WorkState != store.WorkDead || delivery.Attempts != workerMaxAttempts || delivery.NextAttemptAt != nil {
+		t.Fatalf("early PR after retries = %+v, want dead at %d attempts", delivery, workerMaxAttempts)
+	}
+	if !strings.Contains(delivery.LastError, "installation 99 has not been recorded yet") {
+		t.Fatalf("dead early PR last_error = %q, want clear installation reason", delivery.LastError)
+	}
+}
+
+func TestWorkerPostgresPatchUnavailableFinishesRunIncomplete(t *testing.T) {
+	cases := []struct {
+		name     string
+		files    string
+		extraArg []string
+		wantErr  string
+	}{
+		{
+			name:    "unavailable",
+			files:   `[{"filename":"a.go","status":"modified"}]`,
+			wantErr: "patch unavailable",
+		},
+		{
+			name:     "too large",
+			files:    `[{"filename":"a.go","status":"modified","patch":"@@ -1 +1,2 @@\n one\n+two"}]`,
+			extraArg: []string{"--max-patch-bytes", "8"},
+			wantErr:  "patch exceeds size cap",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pgStore, testDSN := openTestPostgres(t)
+			ctx := context.Background()
+			nano := time.Now().UnixNano()
+			repoID := int64(810000000 + nano%10000000)
+			key := strings.ReplaceAll(tc.name, " ", "-")
+			deliveryID := fmt.Sprintf("patch-terminal-%s-%d", key, nano)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/octo/example/pulls/42":
+					_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, reproHead, reproBase)
+				case "/repos/octo/example/pulls/42/files":
+					_, _ = w.Write([]byte(tc.files))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+			t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
+			recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("patch-terminal-install-%s-%d", key, nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+			if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: prPullPayload(99, repoID, 42, reproBase, reproHead)}); err != nil {
+				t.Fatal(err)
+			}
+			args := append([]string{"worker", "--dsn", testDSN}, tc.extraArg...)
+			code, out, errOut := runCLI(t, t.TempDir(), args...)
+			if code != 0 {
+				t.Fatalf("worker exit = %d, want 0\n%s\n%s", code, out, errOut)
+			}
+			if !strings.Contains(out, "delivery "+deliveryID+" event=pull_request action=review") || !strings.Contains(out, "outcome=incomplete/unknown") {
+				t.Fatalf("terminal patch output missing incomplete outcome:\n%s", out)
+			}
+			delivery := loadWorkerDelivery(t, pgStore, deliveryID)
+			if delivery.WorkState != store.WorkDone || delivery.Attempts != 1 {
+				t.Fatalf("delivery after terminal patch error = %+v, want done attempt 1", delivery)
+			}
+			repo, err := pgStore.GetRepositoryByProvider(ctx, 99, store.ID(fmt.Sprint(repoID)))
+			if err != nil {
+				t.Fatalf("GetRepositoryByProvider: %v", err)
+			}
+			snaps, err := pgStore.ListSnapshots(ctx, repo.ID)
+			if err != nil {
+				t.Fatalf("ListSnapshots: %v", err)
+			}
+			if len(snaps) != 1 || snaps[0].Complete {
+				t.Fatalf("snapshots after terminal patch error = %+v, want one incomplete snapshot", snaps)
+			}
+			runs, err := pgStore.ListRunsBySnapshot(ctx, snaps[0].ID)
+			if err != nil {
+				t.Fatalf("ListRunsBySnapshot: %v", err)
+			}
+			if len(runs) != 1 || runs[0].State != review.StateIncomplete || runs[0].Verdict != review.VerdictUnknown {
+				t.Fatalf("runs after terminal patch error = %+v, want incomplete/unknown", runs)
+			}
+			if len(runs[0].IncompleteReasons) == 0 || !strings.Contains(strings.Join(runs[0].IncompleteReasons, " "), tc.wantErr) {
+				t.Fatalf("incomplete reasons = %v, want %q", runs[0].IncompleteReasons, tc.wantErr)
+			}
+		})
+	}
+}
+
+func loadWorkerDelivery(t *testing.T, pgStore *postgres.Store, deliveryID string) *store.Delivery {
+	t.Helper()
+	list, err := pgStore.ListDeliveries(context.Background())
+	if err != nil {
+		t.Fatalf("ListDeliveries: %v", err)
+	}
+	for _, d := range list {
+		if d.DeliveryID == deliveryID {
+			return d
+		}
+	}
+	t.Fatalf("delivery %s missing", deliveryID)
+	return nil
+}
+
+func makeWorkerDeliveryDue(t *testing.T, testDSN, deliveryID string) {
+	t.Helper()
+	db, err := sql.Open("pgx", testDSN)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	res, err := db.Exec(`UPDATE deliveries SET next_attempt_at = now() - interval '1 second' WHERE delivery_id=$1`, deliveryID)
+	if err != nil {
+		t.Fatalf("make delivery %s due: %v", deliveryID, err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("make delivery %s due: rows=%d err=%v, want 1", deliveryID, n, err)
+	}
+}
+
+func loadWorkerDeliveryRow(t *testing.T, db *sql.DB, deliveryID string) (string, int, sql.NullTime, string) {
+	t.Helper()
+	var state, lastError string
+	var attempts int
+	var next sql.NullTime
+	if err := db.QueryRow(`SELECT work_state, attempts, next_attempt_at, last_error FROM deliveries WHERE delivery_id=$1`, deliveryID).
+		Scan(&state, &attempts, &next, &lastError); err != nil {
+		t.Fatalf("load delivery %s: %v", deliveryID, err)
+	}
+	return state, attempts, next, lastError
+}
+
+// TestWorkerPostgresGHESBasePathReview runs a full worker review against a
+// GitHub Enterprise Server style base URL with an /api/v3 path, asserting the
+// API version header, the base path prefix and exact base/head persistence.
+func TestWorkerPostgresGHESBasePathReview(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	prNumber := 42
+	repoID := int64(700000000 + nano%100000000)
+	baseSHA := "1111111111111111111111111111111111111111"
+	headSHA := "2222222222222222222222222222222222222222"
+
+	var pullCalls, fileCalls atomic.Int32
+	check := func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasPrefix(r.URL.Path, "/api/v3/") {
+			t.Errorf("request escaped GHES base path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return false
+		}
+		if r.Header.Get("X-GitHub-Api-Version") != github.APIVersion {
+			t.Errorf("%s API version = %q, want %q", r.URL.Path, r.Header.Get("X-GitHub-Api-Version"), github.APIVersion)
+			w.WriteHeader(http.StatusBadRequest)
+			return false
+		}
+		if r.Header.Get("Authorization") != "Bearer fake-token" {
+			t.Errorf("%s missing auth header: %q", r.URL.Path, r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusUnauthorized)
+			return false
+		}
+		return true
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v3/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		if !check(w, r) {
+			return
+		}
+		pullCalls.Add(1)
+		_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, headSHA, baseSHA)
+	})
+	mux.HandleFunc("GET /api/v3/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		if !check(w, r) {
+			return
+		}
+		fileCalls.Add(1)
+		_, _ = w.Write([]byte(`[{"filename":"a.go","status":"modified","patch":"@@ -1 +1,2 @@\n one\n+two"}]`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL+"/api/v3")
+
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("cli-ghes-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	delID := fmt.Sprintf("cli-ghes-pr-%d", nano)
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: delID, Body: prPullPayload(99, repoID, prNumber, baseSHA, headSHA)}); err != nil {
+		t.Fatalf("RecordDelivery: %v", err)
+	}
+
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 0 && code != 1 {
+		t.Fatalf("worker --dsn: code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	snapID, runID := workerIDsForDelivery(t, out, delID)
+
+	run, err := pgStore.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.State != review.StateCompleted || run.Coverage == nil || run.Coverage.FilesSeen != 1 {
+		t.Fatalf("run = %+v, want completed with persisted coverage", run)
+	}
+	snap, err := pgStore.GetSnapshot(ctx, snapID)
+	if err != nil {
+		t.Fatalf("GetSnapshot: %v", err)
+	}
+	if !snap.Complete || snap.Base != baseSHA || snap.Head != headSHA {
+		t.Fatalf("snapshot = %+v, want exact base/head complete", snap)
+	}
+	if pullCalls.Load() == 0 || fileCalls.Load() == 0 {
+		t.Fatalf("GHES endpoints not called: pulls=%d files=%d", pullCalls.Load(), fileCalls.Load())
 	}
 }

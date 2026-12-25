@@ -137,8 +137,8 @@ func TestWorkerAutoPublishShadowAndIdempotentReconcile(t *testing.T) {
 	}
 
 	// 1. Shadow mode default performs 0 GitHub writes.
-	shadowWorker := &postgresWorker{store: pgStore, github: ghClient, policySource: "built-in"}
-	suffix, completed, err := shadowWorker.executePendingRun(ctx, repo, snap, run)
+	shadowWorker := &postgresWorker{store: pgStore, forge: ghClient, policySource: "built-in"}
+	suffix, completed, err := shadowWorker.executePendingRun(ctx, repo, inst, snap, run)
 	if err != nil || !completed {
 		t.Fatalf("shadow executePendingRun: completed=%v err=%v", completed, err)
 	}
@@ -159,10 +159,10 @@ func TestWorkerAutoPublishShadowAndIdempotentReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	pubWorker := &postgresWorker{
-		store: pgStore, github: ghClient, policySource: "built-in",
+		store: pgStore, forge: ghClient, policySource: "built-in",
 		publishGloballyEnabled: true, autoPublishMode: "both",
 	}
-	suffix, completed, err = pubWorker.executePendingRun(ctx, repo, snap, run2)
+	suffix, completed, err = pubWorker.executePendingRun(ctx, repo, inst, snap, run2)
 	if err != nil || !completed {
 		t.Fatalf("publish executePendingRun: completed=%v err=%v", completed, err)
 	}

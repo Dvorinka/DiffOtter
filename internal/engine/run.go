@@ -13,10 +13,16 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Dvorinka/DiffOtter/internal/changestack"
+	"github.com/Dvorinka/DiffOtter/internal/docstrings"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/prereview"
+	"github.com/Dvorinka/DiffOtter/internal/recipes"
 	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
+	"github.com/Dvorinka/DiffOtter/internal/suggest"
 )
 
 const (
@@ -39,11 +45,23 @@ type IssueContextItem struct {
 	BodyExcerpt string
 }
 
+// RelatedContextItem is one bounded file fetched from a related repository
+// in the same workspace and installation under an opt-in policy. It is
+// untrusted data: the provider prompt wraps it in explicit delimiters and it
+// is never persisted as raw source.
+type RelatedContextItem struct {
+	Repository string
+	Path       string
+	Content    []byte
+	Digest     string
+}
+
 // Request is the bounded input passed to an explicit review provider.
 type Request struct {
-	Snapshot     snapshot.Ref
-	Patch        []byte
-	IssueContext []IssueContextItem
+	Snapshot       snapshot.Ref
+	Patch          []byte
+	IssueContext   []IssueContextItem
+	RelatedContext []RelatedContextItem
 }
 
 // Candidate is one provider finding before DiffOtter validates and anchors it.
@@ -81,6 +99,28 @@ type Options struct {
 	// IssueContext optionally attaches bounded same-repo issue metadata for
 	// provider runs. It is excluded from RunID derivation when empty.
 	IssueContext []IssueContextItem
+	// RelatedContext optionally attaches bounded files fetched from related
+	// repositories under an opt-in policy. Like IssueContext it is excluded
+	// from RunID derivation and only reaches a provider prompt under
+	// explicit untrusted delimiters.
+	RelatedContext []RelatedContextItem
+	// SARIFInput is optional untrusted external SARIF 2.1.0 data to parse and
+	// anchor to visible diff lines. DiffOtter never executes tools named in it.
+	SARIFInput []byte
+	// SARIFInputs is the additive multi-source form of SARIFInput (for
+	// example a configured Parcelot bridge combined with --sarif-in). Each
+	// document is ingested in order under the same deterministic merge rule;
+	// all of them contribute to RunID derivation.
+	SARIFInputs [][]byte
+	// PRTitle, PRBody and LinkedIssueCount optionally attach bounded pull
+	// request metadata for deterministic merge-risk and pre-merge check
+	// evaluation. HasPRMetadata distinguishes a fetched pull request from a
+	// local run without PR metadata. Like IssueContext these fields are
+	// excluded from RunID derivation when empty.
+	PRTitle          string
+	PRBody           string
+	LinkedIssueCount int
+	HasPRMetadata    bool
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -142,9 +182,59 @@ func ProviderPatchIssue(patchBytes []byte) string {
 	return Budgets{}.PatchIssue(patchBytes)
 }
 
-// RunReview analyzes a snapshot and always returns a contract-valid result.
+// Run analyzes a snapshot and always returns a contract-valid result.
 // A non-completed state carries verdict unknown and explicit reasons.
+// The result carries the additive deterministic merge-risk rating and any
+// configured pre-merge check results; an incomplete snapshot or run never
+// reports low risk or clean checks.
 func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
+	r := runReview(ctx, snap, opts)
+	facts := prereview.FactsFromSnapshot(snap, r, opts.PRTitle, opts.PRBody, opts.LinkedIssueCount, opts.HasPRMetadata)
+	risk := prereview.EvaluateRisk(facts)
+	r.MergeRisk = &risk
+	if opts.Policy != nil && opts.Policy.PreMergeChecks != nil {
+		r.PreMergeChecks = prereview.EvaluateChecks(opts.Policy.PreMergeChecks, facts)
+	}
+	stack := changestack.Compute(ctx, changestack.Input{
+		Parsed:            patch.Parse(snap.Patch),
+		FindingCounts:     findingCountsByPath(r.Findings),
+		Complete:          snap.Complete && r.State == review.StateCompleted,
+		IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), r.IncompleteReasons...),
+		RepoRoot:          snap.RepoRoot,
+	})
+	r.ChangeStack = &stack
+	if opts.Policy != nil && opts.Policy.FinishingTouches != nil && opts.Policy.FinishingTouches.Enabled {
+		r.FinishingTouches = recipes.Generate(recipes.Input{
+			Parsed:            patch.Parse(snap.Patch),
+			Findings:          r.Findings,
+			Docstrings:        r.Docstrings,
+			Complete:          snap.Complete && r.State == review.StateCompleted,
+			IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), r.IncompleteReasons...),
+			HeadSHA:           snap.Head,
+			BaseSHA:           snap.Base,
+			PRTitle:           opts.PRTitle,
+			Policy:            opts.Policy.FinishingTouches,
+		})
+	}
+	return r
+}
+
+// findingCountsByPath counts active findings per first-evidence path for the
+// change-stack layer aggregates.
+func findingCountsByPath(findings []review.Finding) map[string]int {
+	counts := make(map[string]int, len(findings))
+	for _, f := range findings {
+		if len(f.Evidence) == 0 || f.Evidence[0].Path == "" {
+			continue
+		}
+		counts[f.Evidence[0].Path]++
+	}
+	return counts
+}
+
+// runReview is the deterministic review engine proper. Run wraps it with
+// the additive merge-risk and pre-merge check evaluation.
+func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
 	providerID := ""
 	if opts.Provider != nil {
 		providerID = opts.Provider.ID()
@@ -153,8 +243,17 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	policyRevision := PolicyRevisionFor(opts.Policy)
 	policySource := effectivePolicySource(opts.Policy, opts.PolicySource)
 	runID := strings.TrimSpace(opts.RunID)
+	sarifInputs := make([][]byte, 0, 1+len(opts.SARIFInputs))
+	if len(opts.SARIFInput) > 0 {
+		sarifInputs = append(sarifInputs, opts.SARIFInput)
+	}
+	for _, input := range opts.SARIFInputs {
+		if len(input) > 0 {
+			sarifInputs = append(sarifInputs, input)
+		}
+	}
 	if runID == "" {
-		runID = deriveRunID(snap, providerID, policyRevision, budgets)
+		runID = deriveRunID(snap, providerID, policyRevision, budgets, sarifInputs)
 	}
 
 	r := review.Result{
@@ -192,9 +291,10 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 			reasons = appendReason(reasons, issue)
 		} else {
 			response, err := opts.Provider.Review(ctx, Request{
-				Snapshot:     snap.Ref(),
-				Patch:        snap.Patch,
-				IssueContext: opts.IssueContext,
+				Snapshot:       snap.Ref(),
+				Patch:          snap.Patch,
+				IssueContext:   opts.IssueContext,
+				RelatedContext: opts.RelatedContext,
 			})
 			if err != nil {
 				return failedResult(r, fmt.Sprintf("provider review failed: %s", err))
@@ -249,6 +349,33 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 			}
 		}
 	}
+	for _, sarifInput := range sarifInputs {
+		ingested, ingestErr := sarifingest.Ingest(sarifInput, snap, parsed)
+		if ingestErr != nil {
+			return failedResult(r, fmt.Sprintf("external SARIF ingestion failed: %v", ingestErr))
+		}
+		r.Unanchored = append(r.Unanchored, ingested.Unanchored...)
+		mergedIdx := make(map[string]int, len(r.Findings)+len(ingested.Findings))
+		for i, existing := range r.Findings {
+			key := sarifingest.MergeKey(existing)
+			if _, seen := mergedIdx[key]; !seen {
+				mergedIdx[key] = i
+			}
+		}
+		for _, external := range ingested.Findings {
+			key := sarifingest.MergeKey(external)
+			if idx, duplicate := mergedIdx[key]; duplicate {
+				// Deterministic duplicate collapse: keep the existing finding
+				// but never hide a stricter severity reported by a duplicate.
+				if severityRank(external.Severity) < severityRank(r.Findings[idx].Severity) {
+					r.Findings[idx].Severity = external.Severity
+				}
+				continue
+			}
+			mergedIdx[key] = len(r.Findings)
+			r.Findings = append(r.Findings, external)
+		}
+	}
 	if providerDropped > 0 {
 		paths := make([]string, 0, len(droppedPaths))
 		for path := range droppedPaths {
@@ -262,7 +389,13 @@ func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Resu
 	}
 
 	sortFindings(r.Findings)
+	if opts.Policy != nil && opts.Policy.Suggestions != nil && opts.Policy.Suggestions.Enabled {
+		r.Findings = suggest.Generate(r.Findings, parsed)
+	}
 	r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
+	if opts.Policy != nil && opts.Policy.Docstrings != nil && opts.Policy.Docstrings.Enabled {
+		r.Docstrings = docstrings.Generate(parsed)
+	}
 	if len(reasons) > 0 {
 		r.State = review.StateIncomplete
 		r.Verdict = review.VerdictUnknown
@@ -346,24 +479,43 @@ func appendReason(reasons []string, reason string) []string {
 	return append(reasons, reason)
 }
 
-func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets) string {
+func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInputs [][]byte) string {
 	h := sha256.New()
 	ref := snap.Ref()
-	for _, part := range []string{
+	parts := []string{
 		"diffotter-run-v1", policyRevision, providerID,
 		fmt.Sprintf("%d", budgets.MaxPatchBytes), fmt.Sprintf("%d", budgets.MaxFindings),
 		ref.Source, string(ref.Mode), ref.Base, ref.Head,
 		fmt.Sprintf("%t", ref.Unborn), ref.PatchDigest,
-	} {
+	}
+	for _, sarifInput := range sarifInputs {
+		if len(sarifInput) == 0 {
+			continue
+		}
+		sum := sha256.Sum256(sarifInput)
+		parts = append(parts, "sarif:"+hex.EncodeToString(sum[:]))
+	}
+	for _, part := range parts {
 		_, _ = fmt.Fprintf(h, "%d:%s\x00", len(part), part)
 	}
 	return "run_" + hex.EncodeToString(h.Sum(nil)[:8])
 }
 
-// applySuppressions withholds findings matched by policy and records the
-// matching reason. Order is preserved so results stay deterministic.
+// applySuppressions withholds findings matched by policy and findings below
+// the effective profile/minSeverity threshold, recording why. Below-threshold
+// findings move to suppressed rather than disappearing silently. Order is
+// preserved so results stay deterministic.
 func applySuppressions(findings []review.Finding, p *policy.Policy) ([]review.Finding, []review.SuppressedFinding) {
-	if p == nil || len(p.Suppressions) == 0 {
+	threshold := "info"
+	profileName := ""
+	explicitMin := false
+	if p != nil {
+		threshold = p.EffectiveMinSeverity()
+		profileName = p.Profile
+		explicitMin = p.MinSeverity != ""
+	}
+	thresholdRank := severityRank(review.Severity(threshold))
+	if p == nil || (len(p.Suppressions) == 0 && thresholdRank >= severityRank(review.SeverityInfo)) {
 		return findings, nil
 	}
 	active := make([]review.Finding, 0, len(findings))
@@ -375,6 +527,14 @@ func applySuppressions(findings []review.Finding, p *policy.Policy) ([]review.Fi
 		}
 		if rule, ok := p.Match(finding.Category, filePath); ok {
 			suppressed = append(suppressed, review.SuppressedFinding{Finding: finding, Reason: rule.Reason})
+			continue
+		}
+		if thresholdRank >= 0 && severityRank(finding.Severity) > thresholdRank {
+			reason := fmt.Sprintf("below minimum severity (%s)", threshold)
+			if profileName != "" && !explicitMin {
+				reason = fmt.Sprintf("below %s profile minimum severity (%s)", profileName, threshold)
+			}
+			suppressed = append(suppressed, review.SuppressedFinding{Finding: finding, Reason: reason})
 			continue
 		}
 		active = append(active, finding)

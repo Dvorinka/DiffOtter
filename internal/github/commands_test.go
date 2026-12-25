@@ -33,10 +33,19 @@ func TestIssueCommentCommandsAndAuthz(t *testing.T) {
 	}{
 		{"authorized slash review", makeDelivery("created", "User", "alice", "MEMBER", "/diffotter review", true), ActionCommand},
 		{"authorized mention rerun", makeDelivery("created", "User", "bob", "OWNER", "Please check\n@diffotter rerun", true), ActionCommand},
+		{"authorized explain", makeDelivery("created", "User", "alice", "MEMBER", "/diffotter explain f20261224120000_0123456789abcdef", true), ActionCommand},
+		{"authorized why mention", makeDelivery("created", "User", "bob", "COLLABORATOR", "@diffotter why f20261224120000_0123456789abcdef", true), ActionCommand},
+		{"authorized summarize", makeDelivery("created", "User", "alice", "OWNER", "/diffotter summarize", true), ActionCommand},
+		{"explain with malformed id ignored", makeDelivery("created", "User", "alice", "MEMBER", "/diffotter explain https://evil.example", true), ActionIgnore},
+		{"explain inside code fence ignored", makeDelivery("created", "User", "alice", "MEMBER", "```\n/diffotter explain abc\n```", true), ActionIgnore},
+		{"summarize with argument ignored", makeDelivery("created", "User", "alice", "MEMBER", "/diffotter summarize please", true), ActionIgnore},
 		{"bot ignored", makeDelivery("created", "Bot", "renovate[bot]", "CONTRIBUTOR", "/diffotter review", true), ActionIgnore},
+		{"bot explain ignored", makeDelivery("created", "Bot", "renovate[bot]", "MEMBER", "/diffotter explain abc", true), ActionIgnore},
 		{"outsider ignored", makeDelivery("created", "User", "eve", "NONE", "/diffotter review", true), ActionIgnore},
+		{"outsider summarize ignored", makeDelivery("created", "User", "eve", "NONE", "/diffotter summarize", true), ActionIgnore},
 		{"issue not pr ignored", makeDelivery("created", "User", "alice", "OWNER", "/diffotter review", false), ActionIgnore},
 		{"edited ignored", makeDelivery("edited", "User", "alice", "OWNER", "/diffotter review", true), ActionIgnore},
+		{"edited explain ignored", makeDelivery("edited", "User", "alice", "OWNER", "/diffotter explain abc", true), ActionIgnore},
 		{"plain comment ignored", makeDelivery("created", "User", "alice", "OWNER", "looks good", true), ActionIgnore},
 	}
 	for _, tc := range cases {
@@ -49,6 +58,36 @@ func TestIssueCommentCommandsAndAuthz(t *testing.T) {
 				t.Fatalf("action = %s, want %s (reason=%s)", plan.Action, tc.want, plan.Reason)
 			}
 		})
+	}
+}
+
+func TestIssueCommentCommandArgumentCarriedThroughPlan(t *testing.T) {
+	raw, _ := json.Marshal(map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 7},
+		"repository":   map[string]any{"id": 99, "full_name": "octo/api"},
+		"issue": map[string]any{
+			"number": 12, "state": "open",
+			"pull_request": map[string]any{"url": "https://api.github.com/repos/o/r/pulls/12"},
+		},
+		"comment": map[string]any{"id": 55, "body": "/diffotter explain F20261224120000_0123456789ABCDEF", "author_association": "MEMBER"},
+		"sender":  map[string]any{"login": "alice", "type": "User"},
+	})
+	plan, err := PlanDelivery(&Delivery{Event: "issue_comment", DeliveryID: "dlv-ic", Body: raw})
+	if err != nil {
+		t.Fatalf("PlanDelivery: %v", err)
+	}
+	if plan.Action != ActionCommand {
+		t.Fatalf("action = %s, want %s (reason=%s)", plan.Action, ActionCommand, plan.Reason)
+	}
+	if plan.IssueComment == nil {
+		t.Fatal("plan has no issue comment")
+	}
+	if plan.IssueComment.Command != "explain" {
+		t.Fatalf("command = %q, want explain", plan.IssueComment.Command)
+	}
+	if plan.IssueComment.CommandArg != "f20261224120000_0123456789abcdef" {
+		t.Fatalf("command arg = %q, want normalized finding id", plan.IssueComment.CommandArg)
 	}
 }
 

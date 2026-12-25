@@ -16,6 +16,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/mira"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/sarifingest"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 )
 
@@ -41,6 +42,7 @@ func printReviewUsage(w io.Writer) {
 		"  --format <format>       text, json, markdown, sarif, or prompt (default text)",
 		"  --fail-on <severity>    none, info, warning, or error (default none, or policy failOn)",
 		"  --config <path>         policy file (default: discover .diffotter.json up to repo root)",
+		"  --sarif-in <path>       ingest external SARIF 2.1.0 results (read-only, bounded; no tools run)",
 		"  --model <name>          enable an explicit OpenAI-compatible provider",
 		"  --mira                enable the local Mira review adapter (mutually exclusive with --model)",
 		"  --mira-command <cmd>  Mira review command (default: mira review)",
@@ -77,6 +79,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	format := fs.String("format", "text", "")
 	failOn := fs.String("fail-on", "none", "")
 	config := fs.String("config", "", "")
+	sarifIn := fs.String("sarif-in", "", "")
 	model := fs.String("model", "", "")
 	miraEnabled := fs.Bool("mira", false, "")
 	miraCommand := fs.String("mira-command", "", "")
@@ -101,7 +104,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	workingSet, baseSet, prSet := false, false, false
 	modelSet, urlSet := false, false
 	fallbackSet, allowPrivateSet := false, false
-	failOnSet, configSet := false, false
+	failOnSet, configSet, sarifSet := false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "working-tree":
@@ -122,6 +125,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			failOnSet = true
 		case "config":
 			configSet = true
+		case "sarif-in":
+			sarifSet = true
 		}
 	})
 
@@ -166,9 +171,14 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	sarifPath := strings.TrimSpace(*sarifIn)
+	if sarifSet && sarifPath == "" {
+		write(stderr, "diffotter: --sarif-in requires a non-empty path")
+		return 2
+	}
 	if prSet {
-		if modelSet || urlSet || fallbackSet || *miraEnabled || fs.NArg() > 0 {
-			write(stderr, "diffotter: --pr cannot be combined with --model, --mira, --provider-url, fallback flags, or path filters")
+		if modelSet || urlSet || fallbackSet || sarifSet || *miraEnabled || fs.NArg() > 0 {
+			write(stderr, "diffotter: --pr cannot be combined with --model, --mira, --provider-url, fallback flags, --sarif-in, or path filters")
 			return 2
 		}
 		return runReviewPR(prReviewOptions{
@@ -241,6 +251,20 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	budgets := engine.Budgets{MaxPatchBytes: *maxPatchBytes, MaxFindings: *maxFindings}
+
+	var sarifInput []byte
+	if sarifPath != "" {
+		data, readErr := sarifingest.ReadFile(sarifPath)
+		if readErr != nil {
+			printf(stderr, "diffotter: %v\n", readErr)
+			return 2
+		}
+		if _, parseErr := sarifingest.Parse(data); parseErr != nil {
+			printf(stderr, "diffotter: invalid sarif input %s: %v\n", sarifPath, parseErr)
+			return 2
+		}
+		sarifInput = data
+	}
 
 	var provider engine.Provider
 	apiKey := ""
@@ -344,7 +368,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: policySource, Budgets: budgets})
+	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: policySource, Budgets: budgets, SARIFInput: sarifInput})
 	var errOut error
 	if *format == "prompt" {
 		errOut = writeReviewPrompt(stdout, result, snap.Patch)

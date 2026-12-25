@@ -1,0 +1,10 @@
+diff --git a/internal/synthetic/clean.go b/internal/synthetic/clean.go
+--- a/internal/synthetic/clean.go
++++ b/internal/synthetic/clean.go
+@@ -1,5 +1,6 @@
+ package synthetic
+ 
+ func Add(a, b int) int {
++	// Synthetic clean change: documented return value.
+ 	return a + b
+ }

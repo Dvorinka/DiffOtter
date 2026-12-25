@@ -2,10 +2,15 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/publish"
 )
 
 func doJSON(t *testing.T, method, url string, payload any) (*http.Response, []byte) {
@@ -69,6 +74,15 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	}
 	if len(diff.Files) < 4 || !diff.Complete {
 		t.Fatalf("unexpected diff files=%d complete=%t", len(diff.Files), diff.Complete)
+	}
+	multiHunkFile := false
+	for _, f := range diff.Files {
+		if f.Path == "internal/webhook/client.go" && len(f.Hunks) == 2 {
+			multiHunkFile = true
+		}
+	}
+	if !multiHunkFile {
+		t.Fatalf("expected internal/webhook/client.go to have 2 hunks in demo diff: %+v", diff.Files)
 	}
 
 	// Suppressed finding carries its real suppression reason.
@@ -149,6 +163,93 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	if intent.Mode != "preview" || intent.State != "previewed" {
 		t.Fatalf("unexpected publish intent: %+v", intent)
 	}
+	// The preview body is the exact deterministic review body: summary,
+	// walkthrough, coverage, test gaps, findings and exactly one marker.
+	for _, want := range []string{
+		"## Summary",
+		"## Walkthrough",
+		"## Test gaps",
+		"## Findings",
+		"- Coverage:",
+		"- Risk:",
+		"internal/webhook/client.go",
+	} {
+		if !strings.Contains(intent.SummaryBody, want) {
+			t.Errorf("preview body missing %q\n--- body ---\n%s", want, intent.SummaryBody)
+		}
+	}
+	if n := strings.Count(intent.SummaryBody, "<!-- diffotter:run="); n != 1 {
+		t.Errorf("preview marker count = %d, want exactly 1", n)
+	}
+	// The preview body is byte-for-byte identical to what the shared renderer
+	// (and therefore a live publication) would produce for the same facts.
+	pr42Run, err := ms.GetRun(context.Background(), "run_pr42_latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr42Snap, err := ms.GetSnapshot(context.Background(), pr42Run.SnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr42Repo, err := ms.GetRepository(context.Background(), pr42Snap.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr42Findings, err := ms.ListFindings(context.Background(), pr42Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, renderedComments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: pr42Run, Snapshot: pr42Snap, Repo: pr42Repo, Findings: pr42Findings})
+	if intent.SummaryBody != rendered {
+		t.Errorf("preview body differs from shared renderer output\n--- preview ---\n%s\n--- rendered ---\n%s", intent.SummaryBody, rendered)
+	}
+	if intent.InlineCount != len(renderedComments) {
+		t.Errorf("preview inline count = %d, want %d", intent.InlineCount, len(renderedComments))
+	}
+	// Optional output policy customizes the exact preview and matches the
+	// shared renderer run with the same parsed output policy.
+	outputPolicyJSON := `{"schemaVersion":1,"output":{"tone":"concise","language":"en","prMessageTemplate":"Custom review for {{repo}} PR #{{pull_number}} ({{finding_count}} findings)","inlineCommentTemplate":"[{{severity}}] {{category}} {{path}}:{{line}} - {{message}}","pathInstructions":[{"pattern":"internal/webhook/*","instruction":"Verify timeout handling."},{"pattern":"other/*","instruction":"Unmatched."}],"sections":{"summary":true,"walkthrough":false,"mergeRisk":true,"preMergeChecks":true,"coverage":true,"findings":true,"suggestions":true,"finishingTouches":false}}}`
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr42_latest/publish-preview", map[string]any{
+		"actor": "alice", "policyJson": outputPolicyJSON,
+	})
+	requireStatus(t, resp, 201)
+	var customIntent PublishIntent
+	if err := json.Unmarshal(body, &customIntent); err != nil {
+		t.Fatalf("unmarshal custom publish intent: %v", err)
+	}
+	for _, want := range []string{
+		"Custom review for octo/payments-api PR #42 (",
+		"## Review guidance", "- Tone: concise", "- Language: en",
+		"## Summary", "## Merge risk", "## Pre-merge checks", "## Coverage", "## Findings", "## Suggestions",
+		"## Path instructions", "internal/webhook/*", "matched `internal/webhook/client.go`",
+	} {
+		if !strings.Contains(customIntent.SummaryBody, want) {
+			t.Errorf("custom preview missing %q\n%s", want, customIntent.SummaryBody)
+		}
+	}
+	if strings.Contains(customIntent.SummaryBody, "## Walkthrough") || strings.Contains(customIntent.SummaryBody, "## Finishing touches") {
+		t.Errorf("custom preview ignored disabled sections:\n%s", customIntent.SummaryBody)
+	}
+	if strings.Contains(customIntent.SummaryBody, "Unmatched.") {
+		t.Errorf("custom preview leaked unmatched path instruction:\n%s", customIntent.SummaryBody)
+	}
+	if strings.Count(customIntent.SummaryBody, "<!-- diffotter:run=") != 1 {
+		t.Errorf("custom preview marker count != 1")
+	}
+	parsedPolicy, err := policy.Parse([]byte(outputPolicyJSON))
+	if err != nil {
+		t.Fatalf("parse output policy: %v", err)
+	}
+	expectedBody, expectedComments := publish.BuildReviewBody(publish.ReviewBodyInput{
+		Run: pr42Run, Snapshot: pr42Snap, Repo: pr42Repo, Findings: pr42Findings, Output: parsedPolicy.Output,
+	})
+	if customIntent.SummaryBody != expectedBody || customIntent.InlineCount != len(expectedComments) {
+		t.Errorf("custom preview differs from shared renderer (inline %d vs %d)", customIntent.InlineCount, len(expectedComments))
+	}
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr42_latest/publish-preview", map[string]any{
+		"actor": "alice", "policyJson": `{"schemaVersion":1,"output":{"prMessageTemplate":"{{unknown}}"}}`,
+	})
+	requireStatus(t, resp, 400)
 	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr45_incomplete/publish-preview", map[string]any{"actor": "alice"})
 	requireStatus(t, resp, 409)
 
@@ -171,7 +272,7 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected analyzers: %+v err=%v", analyzers, err)
 	}
 	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/validate", map[string]any{
-		"policyJson":   `{"schemaVersion":1,"failOn":"warning","suppressions":[{"category":"secret","path":"docs/*.md","reason":"fixture"}]}`,
+		"policyJson":   `{"schemaVersion":1,"profile":"chill","failOn":"warning","suppressions":[{"category":"secret","path":"docs/*.md","reason":"fixture"}]}`,
 		"testCategory": "secret",
 		"testPath":     "docs/example.md",
 	})
@@ -180,8 +281,18 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(body, &pvr); err != nil {
 		t.Fatalf("unmarshal policy validate: %v", err)
 	}
-	if !pvr.Valid || pvr.Match == nil || !pvr.Match.Matched {
+	if !pvr.Valid || pvr.Match == nil || !pvr.Match.Matched || pvr.Profile != "chill" ||
+		pvr.ProfileSource != "policy" || pvr.FailOnSource != "policy" ||
+		pvr.MinSeverity != "warning" || pvr.MinSeveritySource != "profile" {
 		t.Fatalf("unexpected policy validation response: %+v", pvr)
+	}
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/validate", map[string]any{
+		"policyJson": `{"schemaVersion":1,"profile":"loud"}`,
+	})
+	requireStatus(t, resp, 200)
+	var badProfile PolicyValidateResponse
+	if err := json.Unmarshal(body, &badProfile); err != nil || badProfile.Valid || len(badProfile.Errors) == 0 || !strings.Contains(badProfile.Errors[0], "profile") {
+		t.Fatalf("unknown profile response: %+v err=%v", badProfile, err)
 	}
 	// Check that Go AST / file-aware analyzers are registered with scope.
 	if analyzers.Count < 16 {
@@ -220,6 +331,27 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	if digest.TotalRepositories == 0 || digest.TotalRuns == 0 || digest.MarkdownSummary == "" {
 		t.Fatalf("unexpected digest: %+v", digest)
 	}
+	if digest.Coverage.FilesSeen < digest.Coverage.FilesAnalyzed || len(digest.Trends) == 0 {
+		t.Fatalf("digest coverage/trends missing: %+v", digest)
+	}
+	// Range filtering excludes runs outside the window and returns an explicit empty trend.
+	resp, body = get(t, ts.URL+"/v1/workspace/digest?workspace=shadow&from=2030-01-01&to=2030-01-02", nil)
+	requireStatus(t, resp, 200)
+	var emptyDigest WorkspaceDigest
+	if err := json.Unmarshal(body, &emptyDigest); err != nil {
+		t.Fatalf("unmarshal filtered digest: %v", err)
+	}
+	if emptyDigest.TotalSnapshots != 0 || emptyDigest.TotalRuns != 0 || emptyDigest.TotalFindings != 0 ||
+		len(emptyDigest.Trends) != 0 || emptyDigest.Coverage.FilesSeen != 0 || emptyDigest.From == "" || emptyDigest.To == "" {
+		t.Fatalf("filtered digest = %+v", emptyDigest)
+	}
+	if strings.Contains(string(body), `"author"`) || strings.Contains(string(body), `"email"`) {
+		t.Fatalf("digest must not expose per-person ranking fields: %s", string(body))
+	}
+	resp, _ = get(t, ts.URL+"/v1/workspace/digest?workspace=shadow&from=2030-01-02&to=2030-01-01", nil)
+	requireStatus(t, resp, 400)
+	resp, _ = get(t, ts.URL+"/v1/workspace/digest?workspace=shadow&from=nope", nil)
+	requireStatus(t, resp, 400)
 
 	// Learned rules propose -> approve -> revoke lifecycle + cross-workspace 403.
 	resp, body = get(t, ts.URL+"/v1/policy/learnings?workspace=shadow", nil)
@@ -252,13 +384,19 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	// Policy explain merges layered hierarchy.
 	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/policy/explain", map[string]any{
 		"layers": []map[string]any{
-			{"scope": "operator", "source": "org.json", "policyJson": `{"schemaVersion":1,"failOn":"error","suppressions":[{"category":"secret","path":"docs/*","reason":"org"}]}`},
-			{"scope": "repository", "source": ".diffotter.json", "policyJson": `{"schemaVersion":1,"failOn":"warning"}`},
+			{"scope": "operator", "source": "org.json", "policyJson": `{"schemaVersion":1,"profile":"quiet","failOn":"error","suppressions":[{"category":"secret","path":"docs/*","reason":"org"}]}`},
+			{"scope": "repository", "source": ".diffotter.json", "policyJson": `{"schemaVersion":1,"profile":"chill","failOn":"warning"}`},
 		},
 	})
 	requireStatus(t, resp, 200)
 	var explained PolicyExplainResponse
-	if err := json.Unmarshal(body, &explained); err != nil || !explained.Valid || explained.FailOn != "warning" || len(explained.EffectiveSuppressions) != 1 {
+	if err := json.Unmarshal(body, &explained); err != nil || !explained.Valid || explained.FailOn != "warning" ||
+		explained.FailOnSource != "repository:.diffotter.json" || explained.Profile != "chill" ||
+		explained.ProfileSource != "repository:.diffotter.json" || explained.MinSeverity != "warning" ||
+		explained.MinSeveritySource != "repository:.diffotter.json:profile.chill" ||
+		len(explained.EffectiveSuppressions) != 1 || len(explained.Layers) != 2 ||
+		explained.Layers[0].Profile != "quiet" || explained.Layers[1].Profile != "chill" ||
+		explained.Layers[0].MinSeverity != "error" || explained.Layers[1].MinSeverity != "warning" {
 		t.Fatalf("unexpected explain response: %+v err=%v", explained, err)
 	}
 
@@ -311,4 +449,27 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	requireStatus(t, resp, 400)
 	resp, _ = get(t, ts.URL+"/v1/runs/run_pr42_latest/export?format=sarif&workspace=other-ws", nil)
 	requireStatus(t, resp, 403)
+
+	// Workbench opt-in docstring suggestions surface in JSON result and prompt export.
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/review/patch", map[string]any{
+		"patch":      samplePatch,
+		"policyJson": `{"schemaVersion":1,"docstrings":{"enabled":true}}`,
+	})
+	requireStatus(t, resp, 200)
+	var docReview PatchReviewResponse
+	if err := json.Unmarshal(body, &docReview); err != nil {
+		t.Fatalf("unmarshal docstring patch review: %v", err)
+	}
+	if len(docReview.Result.Docstrings) != 1 || docReview.Result.Docstrings[0].Symbol != "f" ||
+		docReview.Result.Docstrings[0].Language != "go" || !strings.Contains(docReview.Prompt, "Docstring Suggestions (human approval only)") {
+		t.Fatalf("unexpected docstring review: %+v prompt=%q", docReview.Result.Docstrings, docReview.Prompt)
+	}
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/review/patch", map[string]any{
+		"patch": samplePatch,
+	})
+	requireStatus(t, resp, 200)
+	var noDoc PatchReviewResponse
+	if err := json.Unmarshal(body, &noDoc); err != nil || len(noDoc.Result.Docstrings) != 0 {
+		t.Fatalf("default workbench leaked docstrings: %+v err=%v", noDoc.Result.Docstrings, err)
+	}
 }

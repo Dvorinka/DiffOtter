@@ -15,6 +15,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/github"
+	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -322,8 +323,8 @@ func (s *Server) handleGetRepository(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("repository %s/%s not found", owner, name), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	writeJSON(w, http.StatusOK, toAPIRepository(repo))
@@ -346,8 +347,8 @@ func (s *Server) handleListPullRevisions(w http.ResponseWriter, r *http.Request)
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("repository %s/%s not found", owner, name), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	stateFilter := r.URL.Query().Get("state")
@@ -483,8 +484,8 @@ func (s *Server) handleGetPullRevision(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("repository %s/%s not found", owner, name), fmt.Sprintf("caller lacks access to repository %s/%s", owner, name)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	snaps, err := s.listSnapshotsMeta(r.Context(), repo.ID)
@@ -538,8 +539,8 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to snapshot %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("snapshot %q not found", idStr), fmt.Sprintf("caller lacks access to snapshot %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	out, err := snapshotToOutput(r.Context(), s.store, snap)
@@ -575,8 +576,8 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to snapshot %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("snapshot %q not found", idStr), fmt.Sprintf("caller lacks access to snapshot %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	runs, err := s.store.ListRunsBySnapshot(r.Context(), snap.ID)
@@ -633,8 +634,8 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to run %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("run %q not found", idStr), fmt.Sprintf("caller lacks access to run %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	runOut, err := runToOutput(r.Context(), s.store, run)
@@ -679,8 +680,8 @@ func (s *Server) handleListFindings(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to run %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("run %q not found", idStr), fmt.Sprintf("caller lacks access to run %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	severityFilter := r.URL.Query().Get("severity")
@@ -767,8 +768,8 @@ func (s *Server) handleGetFinding(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get repository: %v", err)))
 		return
 	}
-	if workspace != "" && string(repo.WorkspaceID) != workspace {
-		writeProblem(w, Forbidden(routeOf(r), fmt.Sprintf("caller lacks access to finding %q", idStr)))
+	if prob := s.checkRepoObject(r, workspace, repo, fmt.Sprintf("finding %q not found", idStr), fmt.Sprintf("caller lacks access to finding %q", idStr)); prob != nil {
+		writeProblem(w, prob)
 		return
 	}
 	writeJSON(w, http.StatusOK, toAPIFinding(f))
@@ -935,9 +936,18 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		State:             State(run.State),
 		Verdict:           Verdict(run.Verdict),
 		IncompleteReasons: run.IncompleteReasons,
+		Unanchored:        append([]review.UnanchoredFinding(nil), run.Unanchored...),
+		Docstrings:        append([]review.DocstringSuggestion(nil), run.Docstrings...),
 		CreatedAt:         run.CreatedAt,
 		CompletedAt:       run.CompletedAt,
 	}
+	if run.MergeRisk != nil {
+		risk := *run.MergeRisk
+		risk.Reasons = append([]string(nil), run.MergeRisk.Reasons...)
+		out.MergeRisk = &risk
+	}
+	out.PreMergeChecks = toAPIPreMergeChecks(ctx, st, run)
+	out.FinishingTouches = append([]review.FinishingTouchRecipe(nil), run.FinishingTouches...)
 	if run.Usage != nil {
 		out.Usage = &RunUsage{
 			Provider:          run.Usage.Provider,
@@ -967,6 +977,72 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		}
 	}
 	return out, nil
+}
+
+// toAPIPreMergeChecks maps stored pre-merge check results to the API wire
+// type and merges any durable ignore recorded for the run. An ignored check
+// keeps its original status; it is never converted to pass.
+func toAPIPreMergeChecks(ctx context.Context, st ReadStore, run *store.Run) []PreMergeCheckResult {
+	if len(run.PreMergeChecks) == 0 {
+		return nil
+	}
+	ignoreByCheck := map[string]*store.PreMergeCheckIgnore{}
+	if ignores, err := st.ListPreMergeCheckIgnores(ctx, run.ID); err == nil {
+		for _, ig := range ignores {
+			ignoreByCheck[ig.CheckID] = ig
+		}
+	}
+	out := make([]PreMergeCheckResult, 0, len(run.PreMergeChecks))
+	for _, c := range run.PreMergeChecks {
+		api := PreMergeCheckResult{
+			ID:       c.ID,
+			Title:    c.Title,
+			Kind:     c.Kind,
+			Mode:     c.Mode,
+			Status:   c.Status,
+			Detail:   c.Detail,
+			Evidence: append([]string(nil), c.Evidence...),
+		}
+		if ig, ok := ignoreByCheck[c.ID]; ok {
+			api.Ignored = &PreMergeCheckIgnore{
+				Reason:    ig.Reason,
+				Actor:     ig.Actor,
+				ActorID:   string(ig.ActorID),
+				CreatedAt: ig.CreatedAt,
+			}
+		}
+		out = append(out, api)
+	}
+	return out
+}
+
+// mergeStoredCheckIgnores merges durable ignores into review-typed check
+// results (used by export rendering) without changing any status.
+func mergeStoredCheckIgnores(ctx context.Context, st ReadStore, run *store.Run, checks []review.PreMergeCheckResult) []review.PreMergeCheckResult {
+	if len(checks) == 0 {
+		return nil
+	}
+	ignores, err := st.ListPreMergeCheckIgnores(ctx, run.ID)
+	if err != nil || len(ignores) == 0 {
+		return checks
+	}
+	ignoreByCheck := map[string]*store.PreMergeCheckIgnore{}
+	for _, ig := range ignores {
+		ignoreByCheck[ig.CheckID] = ig
+	}
+	out := make([]review.PreMergeCheckResult, len(checks))
+	for i, c := range checks {
+		out[i] = c
+		if ig, ok := ignoreByCheck[c.ID]; ok {
+			out[i].Ignored = &review.PreMergeCheckIgnore{
+				Reason:    ig.Reason,
+				Actor:     ig.Actor,
+				ActorID:   string(ig.ActorID),
+				CreatedAt: ig.CreatedAt,
+			}
+		}
+	}
+	return out
 }
 
 // toAPIFinding builds an api.Finding from a store finding.
@@ -999,6 +1075,17 @@ func toAPIFinding(f *store.Finding) *Finding {
 			Side:      Side(e.Side),
 			StartLine: e.StartLine,
 			EndLine:   e.EndLine,
+		})
+	}
+	for _, s := range f.Suggestions {
+		out.Suggestions = append(out.Suggestions, Suggestion{
+			Title:     s.Title,
+			Summary:   s.Summary,
+			Path:      s.Path,
+			Side:      Side(s.Side),
+			StartLine: s.StartLine,
+			EndLine:   s.EndLine,
+			Diff:      s.Diff,
 		})
 	}
 	return out
@@ -1129,6 +1216,9 @@ func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, prob)
 		return
 	}
+	event := s.newAuditEvent(r, "settings.setup.update", "settings", "operator-config", store.AuditOutcomeFailure)
+	event.Detail["interface"] = "http"
+	defer func() { s.recordAudit(r, event) }()
 	defer func() { _ = r.Body.Close() }()
 	var payload SetupConfigUpdateRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
@@ -1199,11 +1289,14 @@ func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
 	s.meta.ShadowOnly = !eff.PublishEnabled
 	s.meta.AutoPublishMode = eff.AutoPublishMode
 	s.meta.FallbackModels = append([]string(nil), eff.FallbackModels...)
-	if nextGH != nil {
-		s.github = nextGH
+	if nextGH == nil {
+		s.forge = nil
+	} else {
+		s.forge = nextGH
 	}
 	s.metaMu.Unlock()
 
+	event.Outcome = store.AuditOutcomeSuccess
 	writeJSON(w, http.StatusOK, setupVerifyResponse{
 		Healthy: true,
 		Checks:  []setupCheck{{Name: "config", Status: "ok", Detail: fmt.Sprintf("saved to %s (0600)", filepath.Base(path))}},
@@ -1292,6 +1385,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 				} else {
 					req.Header.Set("Authorization", "Bearer "+jwt)
 					req.Header.Set("Accept", "application/vnd.github+json")
+					req.Header.Set("X-GitHub-Api-Version", github.APIVersion)
 					resp, err := client.Do(req)
 					if err != nil {
 						add("github-app", "fail", fmt.Sprintf("GET /app: %v", err))
@@ -1312,6 +1406,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 									} else {
 										req2.Header.Set("Authorization", "Bearer "+tok)
 										req2.Header.Set("Accept", "application/vnd.github+json")
+										req2.Header.Set("X-GitHub-Api-Version", github.APIVersion)
 										resp2, err := client.Do(req2)
 										if err != nil {
 											add("github-installation", "fail", fmt.Sprintf("GET /installation/repositories: %v", err))

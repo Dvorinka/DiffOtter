@@ -2,21 +2,32 @@ ignore:
   # Image build arguments, not runtime environment variables.
   - BUILD_SHA
   - VERSION
+  # Script-local result variables in scripts/offline_install_test.sh, not
+  # environment variables.
+  - LAST_OUT
+  - LAST_ERR
+  - LAST_STATUS
+  # Tool path overrides and benchmark DSN for dev-only scripts, not runtime
+  # application configuration.
+  - DIFFOTTER_BENCH_DSN
+  - DIFFOTTER_BENCH_PG_BIN
+  - DOCKER
+  - KIND
+  - KUBECTL
+  # Dev-only showcase renderer overrides in scripts/render_showcase.sh and scripts/showcase/*.mjs.
+  - AUTH_URL
+  - CHROME_BIN
+  - DEMO_URL
+  - OUT_DIR
+  - RAW_DIR
   # Generated local files intentionally absent from the checkout.
   - .diffotter.config.json
   - .diffotter.json
+  # External MCP client config file paths referenced in docs/MCP.md as
+  # examples; they live in the user's home directory, not this repo.
+  - claude_desktop_config.json
   # Planned by docs/COMPLETION.md and docs/REPRODUCTIONS.md. Remove each entry
   # in the slice that creates the file or recipe.
-  - scripts/release_tag.sh
-  - scripts/release_tag_test.sh
-  - release-check
-  - just release-check
-  - 0011_delivery_retry.sql
-  - 0012_publish_claims.sql
-  - 0013_principals.sql
-  - internal/publish
-  - internal/forge
-  - internal/gitlab
   # Temporary files used only while reproducing a defect.
   - repro_test.go
   - internal/cli/repro_test.go

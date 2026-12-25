@@ -1,6 +1,6 @@
 # Roadmap
 
-**v1.0.0 ships the local workflow and self-hostable shadow stack.** Release availability, live readiness, and permission to publish reviews are separate. The queue below is authoritative for remaining work. The [handoff](HANDOFF.md) records the baseline and the [completion brief](COMPLETION.md) gives every open item a testable finish line.
+**v2.0.0 finalizes the local workflow and self-hostable shadow stack on source fixtures; v1.0.0 is the prior published baseline.** Release availability, live readiness, and permission to publish reviews are separate. The queue below is authoritative for remaining work. The [handoff](HANDOFF.md) records the baseline and the [completion brief](COMPLETION.md) gives every open item a testable finish line.
 
 ## Remaining execution order
 
@@ -8,28 +8,49 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 
 | Order | ID | State | Depends on | Result |
 | --- | --- | --- | --- | --- |
-| 1 | [R10-04](COMPLETION.md#r10-04-release-channel-correctness) | Ready | - | Only stable tags publish; `latest` cannot move to a signing or prerelease tag |
-| 2 | [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) | Ready | - | Fenced claims, bounded crash retries and backoff. Two defects reproduced |
-| 3 | [R02-04d](COMPLETION.md#r02-04d-lost-delivery-outcomes) | Queued | R02-04c | Outages and early events retry instead of being recorded as done. Two defects reproduced |
-| 4 | [R04-02a](COMPLETION.md#r04-02a-durable-publication) | Queued | R02-04c | One external effect with recovery, proven locally. One defect reproduced |
-| 5 | [R05-06a-d](COMPLETION.md#r05-06-team-access-and-actor-identity) | Ready | - | Route policy, named principals, verified audit actors, interface |
-| 6 | [R04-01a](COMPLETION.md#r04-01-team-usability-and-accessibility) | Ready | - | No skipped browser check; accessibility scan and keyboard review fixed |
-| 7 | [R11-01](COMPLETION.md#r11-01-forge-boundary) | Queued | 1-6 | Forge interface with no behaviour change |
-| 8 | [R11-02](COMPLETION.md#r11-02-github-enterprise-server) | Queued | R11-01 | GitHub Enterprise Server |
-| 9 | [R11-03](COMPLETION.md#r11-03-gitlab) | Queued | R11-01 | GitLab shadow adapter |
-| 10 | [R11-04](COMPLETION.md#r11-04-forgejo) | Queued | R11-03 | Forgejo shadow adapter |
-| 11 | [R11-05](COMPLETION.md#r11-05-bitbucket-cloud) | Queued | R11-03 | Bitbucket Cloud shadow adapter |
-| 12 | [R11-06](COMPLETION.md#r11-06-editor-links) | Queued | 1-6 | Editor links in local mode |
-| 13 | [R11-07](COMPLETION.md#r11-07-cost-export) | Queued | R05-06 | Usage and cost export |
-| 14 | [R11-08](COMPLETION.md#r11-08-cross-repository-context) | Queued | R05-06 | Bounded cross-repository context |
-| 15 | [R11-09](COMPLETION.md#r11-09-supervised-handoff) | Queued | 1-6 | Verified handoff bundle for coding agents |
-| 16 | [R11-10](COMPLETION.md#r11-10-community-adapters) | Queued | R11-03 | Adapter guide with a compiled example |
-| 17 | [R20-01](COMPLETION.md#r20-01-single-sign-on) | Queued | R05-06 | OpenID Connect sign-in |
-| 18 | [R20-02](COMPLETION.md#r20-02-provisioning) | Queued | R20-01 | SCIM provisioning |
-| 19 | [R20-03](COMPLETION.md#r20-03-audit-log) | Queued | R05-06 | Append-only audit events |
-| 20 | [R20-04](COMPLETION.md#r20-04-residency-and-air-gap) | Queued | 1-6 | Verified offline operation |
-| 21 | [R20-05](COMPLETION.md#r20-05-scale-and-kubernetes) | Queued | R02-04c | Measured scale and Kubernetes manifests |
-| 22 | [R20-06](COMPLETION.md#r20-06-change-impact-and-release-intelligence) | Queued | 1-6 | Change impact and release notes |
+| 1 | [R10-04](COMPLETION.md#r10-04-release-channel-correctness) | Done | - | Only stable tags publish; `latest` cannot move to a signing or prerelease tag |
+| 2 | [R02-04c](COMPLETION.md#r02-04c-worker-claim-ownership) | Done | - | Fenced claims, bounded crash retries and backoff |
+| 3 | [R02-04d](COMPLETION.md#r02-04d-lost-delivery-outcomes) | Done | R02-04c | Outages and early PR events retry; dead deliveries can be requeued |
+| 4 | [R04-02a](COMPLETION.md#r04-02a-durable-publication) | Done | R02-04c | Durable publication claims, paginated marker reconciliation and recovery |
+| 5 | [R05-06a-d](COMPLETION.md#r05-06-team-access-and-actor-identity) | Done | - | Route policy, named principals, verified audit actors, interface |
+| 6 | [R04-01a](COMPLETION.md#r04-01-team-usability-and-accessibility) | Done | - | Multi-hunk browser check, axe-core scan matrix and keyboard/focus fixes |
+| 7 | [R11-01](COMPLETION.md#r11-01-forge-boundary) | Done | 1-6 | Forge interface, shared types and forge-scoped schema |
+| 8 | [R11-02](COMPLETION.md#r11-02-github-enterprise-server) | Done | R11-01 | GitHub Enterprise Server |
+| 9 | [R11-03](COMPLETION.md#r11-03-gitlab) | Done | R11-01 | GitLab shadow adapter |
+| 10 | [R11-04](COMPLETION.md#r11-04-forgejo) | Done | R11-03 | Forgejo shadow adapter |
+| 11 | [R11-05](COMPLETION.md#r11-05-bitbucket-cloud) | Done | R11-03 | Bitbucket Cloud shadow adapter |
+| 12 | [R11-06](COMPLETION.md#r11-06-editor-links) | Done | 1-6 | Editor links in local mode |
+| 13 | [R11-07](COMPLETION.md#r11-07-cost-export) | Done | R05-06 | Usage and cost export |
+| 14 | [R11-08](COMPLETION.md#r11-08-cross-repository-context) | Done | R05-06 | Bounded cross-repository context |
+| 15 | [R11-09](COMPLETION.md#r11-09-supervised-handoff) | Done | 1-6 | Verified handoff bundle for coding agents |
+| 16 | [R11-10](COMPLETION.md#r11-10-community-adapters) | Done | R11-03 | Adapter guide with a compiled example |
+| 17 | [R20-01](COMPLETION.md#r20-01-single-sign-on) | Done | R05-06 | OpenID Connect sign-in |
+| 18 | [R20-02](COMPLETION.md#r20-02-provisioning) | Done | R20-01 | SCIM provisioning |
+| 19 | [R20-03](COMPLETION.md#r20-03-audit-log) | Done | R05-06 | Append-only audit events |
+| 20 | [R20-04](COMPLETION.md#r20-04-residency-and-air-gap) | Done | 1-6 | Verified offline operation |
+| 21 | [R20-05](COMPLETION.md#r20-05-scale-and-kubernetes) | Done | R02-04c | Measured scale and Kubernetes manifests |
+| 22 | [R20-06](COMPLETION.md#r20-06-change-impact-and-release-intelligence) | Done | 1-6 | Change impact and release notes |
+| 23 | [R30-01](COMPLETION.md#r30-01-committable-fix-suggestions) | Done | 1-6 | Deterministic human-applied suggestions anchored to visible lines |
+| 24 | [R30-02](COMPLETION.md#r30-02-published-pr-summary-and-walkthrough) | Done | R04-02a | Summary and walkthrough in the gated review body |
+| 25 | [R30-03](COMPLETION.md#r30-03-pr-comment-command-surface) | Done | R05-02 | Explain/summarize/why from stored evidence |
+| 26 | [R30-04](COMPLETION.md#r30-04-external-sarif-ingestion) | Done | 1-6 | Opt-in SARIF 2.1.0 ingestion with dedup and anchors |
+| 27 | [R30-05](COMPLETION.md#r30-05-review-profiles) | Done | R05-01 | Named opt-in profiles layered on policy hierarchy |
+| 28 | [R30-06](COMPLETION.md#r30-06-digest-analytics-trends) | Done | R05-06 | Time-range workspace trend aggregates and UI, no per-person ranking |
+| 29 | [R30-07](COMPLETION.md#r30-07-docstring-generation) | Done | 1-6 | Opt-in reviewable docstring suggestions, human-applied only |
+| 30 | [R30-08](COMPLETION.md#r30-08-azure-devops-shadow-adapter) | Done | R11-05 | Fixture-proven Azure DevOps shadow adapter |
+| 31 | [R30-09](COMPLETION.md#r30-09-review-output-customization) | Done | R30-05 | Quiet/Chill/Assertive profiles, tone, sections and PR message templates |
+| 32 | [R30-10](COMPLETION.md#r30-10-auto-customization-and-effective-config) | Done | R30-09 | Detected guideline/profile suggestions and source-attributed config preview |
+| 33 | [R30-11](COMPLETION.md#r30-11-merge-risk-and-pre-merge-checks) | Done | R30-05 | Deterministic risk score and configurable warning/error checks |
+| 34 | [R30-12](COMPLETION.md#r30-12-change-stack-and-impact-view) | Done | R30-02 | Layered walkthrough, dependency impact and security blast radius |
+| 35 | [R30-13](COMPLETION.md#r30-13-codebase-security-posture-dashboard) | Done | R30-06 | Severity and coverage posture with dependency/SARIF inputs, no person ranking |
+| 36 | [R30-14](COMPLETION.md#r30-14-local-verification-scenarios) | Done | R30-12 | Opt-in configured command scenarios with bounded evidence, human-run only |
+| 37 | [R30-15](COMPLETION.md#r30-15-finishing-touch-recipes) | Done | R30-01 | Named reviewable recipes and supervised handoff bundles only |
+| 38 | [R30-16](COMPLETION.md#r30-16-grounded-review-qanda-and-explain-ui) | Done | R30-03 | Stored-evidence ask/explain in Review Desk with line citations |
+| 39 | [R30-17](COMPLETION.md#r30-17-parcelot-and-signed-tool-bridge) | Done | R30-04 | Parcelot SARIF/scan import and signed outbound webhooks, opt-in |
+| 40 | [R30-18](COMPLETION.md#r30-18-review-settings-studio) | Done | R30-09 | Operator UI for profiles, messages, checks, tools and previews with audit |
+| 41 | [R30-19](COMPLETION.md#r30-19-triage-and-risk-queue) | Done | R30-11 | Workspace queue ranked by deterministic risk with saved filters, no auto-merge |
+| 42 | [R30-20](COMPLETION.md#r30-20-local-mcp-review-server) | Done | R30-16 | Read-only stdio MCP tools for reviews, findings and handoff bundles |
+| 43 | [R30-21](COMPLETION.md#r30-21-review-quality-corpus-and-calibration) | Done | R30-05 | Sanitized eval corpus, severity/value calibration and low-noise regression gates |
 
 ### External gates
 
@@ -42,7 +63,7 @@ An agent cannot close these alone. The operator actions are the shortest path to
 | [R04-01b](COMPLETION.md#r04-01-team-usability-and-accessibility) | Arrange an independent accessibility reviewer and 5-8 reviewers | R05-06, R02-06, R04-01a |
 | [R10-01](COMPLETION.md#r10-01-two-week-shadow-soak) | Name one team and a 14-day window | R10-04x, R02-06, R05-06 |
 | [R04-02b](COMPLETION.md#r04-02b-approved-publishing-and-rollback) | Give explicit write approval for one repository | R04-02a, R04-01b, R10-01, [quality gates](EVALUATION.md#measurements-and-proposed-gates) |
-| [R03-01/R03-02](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-mira-evaluation) | Lift the exclusion on local AI and Mira, or approve another benchmark | - |
+| [R03-01/R03-02](COMPLETION.md#r03-01r03-02-optional-provider-and-paired-baseline-evaluation) | Lift the exclusion on local AI/model evaluation, or approve another benchmark | - |
 | Forge live checks | Provide a free test account per forge before calling it supported | R11-02 to R11-05 |
 
 Required checks and rollout to more repositories are separate decisions. To close a milestone, record every in-scope gate as passed with evidence, or as deferred with its limit on the release claim.
@@ -52,13 +73,14 @@ Required checks and rollout to more repositories are separate decisions. To clos
 | Release | State | Deliverables and gate |
 | --- | --- | --- |
 | **0.1 Local foundation** | Implemented in source | Stable staged, working-tree and merge-base capture, diff export, review schema v1, deterministic checks and CLI diagnostics. Fresh checkout builds. Machine output distinguishes invalid input, clean review and incomplete capture. Fixture provenance and distribution evidence remain release tasks |
-| **0.2 GitHub shadow** | Shipped; live sandbox open | Durable ingress, current-commit capture and a read-only inbox are in source. Fresh selected-repo install, revocation, redelivery and scope evidence are still required. Mira remains the only publisher |
+| **0.2 GitHub shadow** | Shipped; live sandbox open | Durable ingress, current-commit capture and a read-only inbox are in source. Fresh selected-repo install, revocation, redelivery and scope evidence are still required. Publishing stays disabled by default until explicit operator opt-in |
 | **0.3 Review engine alpha** | Shipped core; live comparison deferred | Offline engine, policy/budget, ledger, comparison and optional adapters ship. No live model quality claim without exact-input pairing and adjudication |
 | **0.4 Author and reviewer beta** | Shipped core; promotion open | Keyboard triage, diff navigation, dispositions, preview and gated publisher ship. Unique live effects, team usability, measured review quality and rollback still need evidence |
 | **0.5 Team workflows** | Shipped tools; isolation open | Policy, learned rules, digests, revision history, exports and retention ship. Shared-token sign-in is not per-user authorization |
 | **1.0 Stable GitHub release** | Published; field validation open | `v1.0.0` archives and image exist. Readiness, metrics, logging, security headers and recovery tooling ship. Stable release channel correctness, independent accessibility audit and two-week shadow soak are still open |
-| **1.x Broader adoption** | Queued; not started | R11-01 to R11-10. Source slices close on fixtures. Each forge needs a live run before it is called supported |
-| **2.x Scale, security, and insight** | Queued; not started | R20-01 to R20-06, self-hosted under Apache-2.0. Operator-validated size, incident and upgrade evidence is still required for scale claims |
+| **1.x Broader adoption** | Source complete on fixtures; live forge gates open | R11-01 forge boundary, R11-02 GitHub Enterprise Server, R11-03 GitLab, R11-04 Forgejo, R11-05 Bitbucket Cloud shadow adapters, R11-06 local-mode editor links, R11-07 usage and cost export, R11-08 bounded cross-repository context, R11-09 supervised handoff bundles and R11-10 community adapter guide with a compiled example are done on fixtures. Each forge needs a live run before it is called supported |
+| **2.x Scale, security, and insight** | Source complete on fixtures; live scale gates open | R20-01 single sign-on, R20-02 SCIM provisioning, R20-03 append-only audit log, R20-04 residency and air gap (egress inventory, `doctor --offline`, air-gap CI guard test, checksum-verified offline installer, per-workspace retention, residency statement), R20-05 scale and Kubernetes (measured 1/2/4-worker benchmark over 1,000 synthetic deliveries, plain YAML manifests under `deploy/k8s/`, kind-cluster install/upgrade/rollback test) and R20-06 change impact and release intelligence (`diffotter impact`, `diffotter release-notes`) are done on loopback, disposable Postgres and local kind evidence. Operator-validated size, incident and upgrade evidence is still required for scale claims |
+| **3.x CodeRabbit parity** | Source complete on fixtures; release gates open | R30-01 committable fix suggestions (opt-in deterministic line-anchored diff hunks for debug-leftover, TLS bypass and Python bare except, migration 0020, all outputs and Review Desk copy) and R30-02 published PR summary and walkthrough (shared deterministic review body renderer for preview and publish, byte-identical preview, bounded escaped output, one marker, incomplete never clean) are done. R30-03 PR comment commands (`/diffotter explain|why|summarize` plus `review|rerun`, bounded parser/fuzz tests, gated idempotent replies, migration 0021) is done. R30-04 external SARIF ingestion (`--sarif-in`, bounded parser/merger, explicit unanchored reporting, migration 0022, no tool execution) is done. R30-05 review profiles (Quiet/Chill/Assertive with failOn/minSeverity thresholds and sources) is done. R30-06 digest analytics trends (bounded range filter, daily aggregates, accessible chart/table, no person ranking) is done. R30-07 docstring generation (opt-in Go AST templates, unified insertion hunks, migration 0023, human-applied only) is done. R30-08 Azure DevOps shadow adapter (Basic/HMAC webhook verification, REST API v7.1 reads, exact base/head, deterministic diffs, publishing disabled) is done. R30-09 review output customization (opt-in section toggles, tone/language guidance, validated templates, path globs, hierarchy merge, exact custom preview) is done. R30-10 auto-customization/effective config (bounded read-only inspection, `config suggest|explain`, local-only suggestion/apply API/tab) is done. R30-11 merge risk and pre-merge checks (Level 1-5 risk, 8 configurable check kinds, migration 0024, rerun/ignore audit, incomplete never low/clean) is done. R30-12 change stack/impact (ordered layers, bounded impact, not_analysed honesty, Change stack navigator and Explain Change) is done. R30-13 security posture dashboard (severity/coverage/top rules-files/aging/SBOM, accessible chart/table, empty state, no person ranking) is done. R30-14 local verification scenarios (`verify suggest|run`, strict allowlisted direct argv, bounded evidence, redaction, stale-head refusal) is done. R30-15 finishing-touch recipes (opt-in patches/prompts in migration 0025, exports/handoff/custom body/Review Desk copy-download, no apply path) is done. R30-16 grounded Q&A (`POST /v1/runs/{runId}/ask`, deterministic stored-evidence answers, citations, stale-head no-leak refusal, Ask drawer) is done. R30-17 Parcelot/signed outbound webhook bridge (bounded SARIF/dependency import, migration 0026 outbox with HMAC/backoff/dead-letter, opt-in and silent when unset) is done. R30-18 settings studio (effective sources, scoped overrides in migration 0027, retention, redacted tools, exact preview, audit) is done. R30-19 triage queue (deterministic risk-ranked read-only queue with why-rank reasons, filters, saved views in migration 0028, no per-person ranking) is done. R30-20 local MCP server (stdio read-only bounded tools, exact-SHA guards, redacted errors, optional write-proposal tool off by default) is done. R30-21 quality corpus/calibration (synthetic corpus, deterministic 12-gate report, token cost unknown, no live quality claim) is done. All slices are fixture/disposable-Postgres/loopback verified; finalization and external live gates remain. Keep local/free and human-controlled; live vendor accounts, paid services, auto-merge, automatic approvals and a generic agent runtime remain out of scope/external |
 
 ## 0.2 execution queue
 
@@ -70,19 +92,19 @@ These are the shipped slices; continue with the [remaining execution order](#rem
 | R02-02 | Signed ingress, duplicate receipt handling and Postgres persistence | [Synthetic shadow replay](OPERATIONS.md#run-a-shadow-smoke-without-github-or-a-model) and disposable DB suites |
 | R02-03 | Installation auth, repository selection and revocation reconciliation | Loopback and DB evidence; approved live installation still open under R02-06 |
 | R02-04a | Exact base/head fetch, GitHub patch normalization and mid-fetch freshness recheck | Loopback and DB fixtures; live provider response shapes still need R02-06 |
-| R02-04b | Batch claims, retry/dead states, cancellation and atomic run completion | Store/worker fixtures. Claim ownership and crash retries are defective (R02-04c); outages and early events are lost (R02-04d) |
+| R02-04b | Batch claims, retry/dead states, cancellation and atomic run completion | Store/worker fixtures. Claim ownership, crash retries and backoff fixed in R02-04c; outage and early-event outcomes fixed in R02-04d |
 | R02-05 | Embedded Review Inbox and historical/incomplete states | Browser smoke; per-user access and cohort acceptance are separate |
 | R02-06 | Versioned ledger, redacted export and pairing harness | [Evaluation](EVALUATION.md#pilot-harness-workflow); live read-only sandbox gate open |
-| R02-07 | Embedded migrator and continuous worker | Fresh/upgrade DB tests through migration 0010 and worker lifecycle tests |
+| R02-07 | Embedded migrator and continuous worker | Fresh/upgrade DB tests through migration 0015 and worker lifecycle tests |
 
 ## Work after shadow
 
 | ID | Shipped capability | Evidence / open follow-up |
 | --- | --- | --- |
 | R03-01 | Policy source and revision, budgets and explicit usage/cost | Deterministic and loopback provider tests; real provider deferred |
-| R03-02 | Ledger comparison and optional Mira translation | Fixture tests; real pairing deferred |
-| R04-01 | Review Desk, file ribbon, triage/audit, notes, exports, local recapture and Workbench | Browser fixtures and prior Android smoke; team/accessibility acceptance open |
-| R04-02 | Exact-head dry-run previews and default-disabled check/review adapter | Loopback tests. A marker beyond the first 100 reviews is missed and duplicates the post (R04-02a); live promotion is R04-02b |
+| R03-02 | Ledger comparison and optional local-command translation | Fixture tests; real comparison deferred |
+| R04-01 | Review Desk, file ribbon, triage/audit, notes, exports, local recapture and Workbench | Browser fixtures, axe-core serious/critical scan matrix, keyboard walk and 200% zoom/reduced-motion checks; independent accessibility audit and team evaluation remain R04-01b |
+| R04-02 | Exact-head dry-run previews and default-disabled check/review adapter | Loopback tests. Durable claims, paginated marker reconciliation and unknown-outcome recovery added in R04-02a; live promotion is R04-02b |
 | R04-03 | Agent remediation output and per-file continuity | Engine and API contract tests; no automatic fix execution |
 | R04-04 | Provider fallback, worker publish opt-in, multi-arch images and display preferences | Shipped in v0.8.0; wider rollout is not authorized by implementation |
 | R05-01 | Policy hierarchy, learned rules, digest, Pilot Compare, issue context and scoped data export/removal | Local and fixture verification; team access is R05-06 |
@@ -90,6 +112,7 @@ These are the shipped slices; continue with the [remaining execution order](#rem
 | R05-03 | Retention pruning, shared operator sign-in and protected downloads | Loopback API/UI and DB tests; not a team identity system |
 | R05-04 | Setup CLI and guided Setup UI | Source tests and historical operator setup evidence; fresh sandbox open |
 | R05-05 | Config precedence, shell completions, PR review CLI and web/SQL improvements | Released in v0.9.0; current paths in [Project map](PROJECT_MAP.md) |
+| R05-06 | Opt-in team mode, route capability policy, named principals/memberships, verified actors and interface | DB/API/CLI/browser fixture evidence; live operator setup and independent team evaluation remain external |
 | R10-01 | Compose deployment, CI and operator runbooks | Artifacts ship; two-week team soak remains open |
 | R10-02 | Dependency SBOM and backup/restore drill | Release SBOM and disposable Postgres count parity; production backups require their own restore proof |
 | R10-03 | Readiness, metrics, HTTP hardening, large-PR smoke and stable release artifacts | v1.0.0 shipped; independent accessibility audit and stable release-channel fix remain |
@@ -103,7 +126,7 @@ These are the shipped slices; continue with the [remaining execution order](#rem
 
 ## Pilot migration and release records
 
-- Keep Mira publishing during shadow. Review matching commit pairs in a low-risk repository first. Expand to active and high-churn repositories after initial lifecycle and scope checks pass.
+- Keep publishing disabled during shadow. Review matching commit pairs in a low-risk repository first. Expand to active and high-churn repositories after initial lifecycle and scope checks pass.
 - Record each gate with checkout/build SHA, fixture provenance, schema/migration versions, the exact commands and observed results, explicit skipped or blocked checks, and recovery steps. For live work include authorized scope and rollback evidence.
 - Later, preview any migration of exclusions, thresholds and rules individually. Preserve history and move learnings only with user approval and provenance. Switch one repo at a time after the publishing gate.
 - For rollback after publication ships, disable DiffOtter publishing and required checks in the documented order, restore the previous publisher per repo, and retain authorized audit and run records.

@@ -17,22 +17,36 @@ import (
 func printConfigUsage(w io.Writer) {
 	write(w,
 		"Usage: diffotter config validate [--config <path>] [--format text|json]",
+		"       diffotter config suggest [--repo <path>] [--format text|json] [--apply --confirm]",
+		"       diffotter config explain [--repo <path>] [--format text|json]",
 		"",
 		"Validate the local review policy and report effective settings with sources.",
 		"Without --config, discovers .diffotter.json from the working directory up to",
 		"the repository root. Unrecognized or disallowed keys are reported as errors.",
-		"Exit codes: 0 valid, 2 invalid policy, missing file, or invalid input.",
+		"",
+		"suggest inspects the repository read-only and previews deterministic",
+		"suggestions (profile, path instructions, settings) with per-setting sources.",
+		"Nothing is written unless --apply is given together with --confirm (or --yes).",
+		"explain resolves the built-in and repository policy layers and reports the",
+		"effective profile, failOn, and minSeverity with their sources.",
+		"Exit codes: 0 success, 2 invalid policy, missing file, refused apply, or invalid input.",
 	)
 }
 
 type policyReport struct {
-	Valid          bool                 `json:"valid"`
-	Source         string               `json:"source,omitempty"`
-	PolicyRevision string               `json:"policyRevision"`
-	FailOn         string               `json:"failOn"`
-	FailOnSource   string               `json:"failOnSource"`
-	Suppressions   []policy.Suppression `json:"suppressions"`
-	Errors         []string             `json:"errors"`
+	Valid             bool                  `json:"valid"`
+	Source            string                `json:"source,omitempty"`
+	PolicyRevision    string                `json:"policyRevision"`
+	Profile           string                `json:"profile"`
+	ProfileSource     string                `json:"profileSource"`
+	FailOn            string                `json:"failOn"`
+	FailOnSource      string                `json:"failOnSource"`
+	MinSeverity       string                `json:"minSeverity"`
+	MinSeveritySource string                `json:"minSeveritySource"`
+	Suppressions      []policy.Suppression  `json:"suppressions"`
+	Context           *policy.ContextPolicy `json:"context,omitempty"`
+	Output            *policy.OutputPolicy  `json:"output,omitempty"`
+	Errors            []string              `json:"errors"`
 }
 
 func runConfig(args []string, stdout, stderr io.Writer) int {
@@ -40,18 +54,30 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		printConfigUsage(stderr)
 		return 2
 	}
-	if args[0] != "validate" {
+	switch args[0] {
+	case "validate":
+		return runConfigValidate(args[1:], stdout, stderr)
+	case "suggest":
+		return runConfigSuggest(args[1:], stdout, stderr)
+	case "explain":
+		return runConfigExplain(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		printConfigUsage(stdout)
+		return 0
+	default:
 		printf(stderr, "diffotter: unknown config command %q\n", args[0])
 		printConfigUsage(stderr)
 		return 2
 	}
+}
 
+func runConfigValidate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("config validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { printConfigUsage(stderr) }
 	config := fs.String("config", "", "")
 	format := fs.String("format", "text", "")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -80,10 +106,13 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	}
 
 	report := policyReport{
-		FailOn:       "none",
-		FailOnSource: "default",
-		Suppressions: []policy.Suppression{},
-		Errors:       []string{},
+		ProfileSource:     "default",
+		FailOn:            "none",
+		FailOnSource:      "default",
+		MinSeverity:       "info",
+		MinSeveritySource: "default",
+		Suppressions:      []policy.Suppression{},
+		Errors:            []string{},
 	}
 
 	var (
@@ -120,11 +149,25 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		report.Valid = true
 	}
 	if p != nil {
+		report.Profile = p.Profile
+		if p.Profile != "" {
+			report.ProfileSource = "policy"
+		}
 		report.FailOn = p.EffectiveFailOn()
 		if p.FailOn != "" {
 			report.FailOnSource = "policy"
+		} else if p.Profile != "" && p.EffectiveFailOn() != "none" {
+			report.FailOnSource = "profile"
+		}
+		report.MinSeverity = p.EffectiveMinSeverity()
+		if p.MinSeverity != "" {
+			report.MinSeveritySource = "policy"
+		} else if p.Profile != "" {
+			report.MinSeveritySource = "profile"
 		}
 		report.Suppressions = p.Suppressions
+		report.Context = p.Context
+		report.Output = p.Output
 	}
 	report.Source = path
 	report.PolicyRevision = engine.PolicyRevisionFor(p)
@@ -156,6 +199,13 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func displayProfile(profile string) string {
+	if strings.TrimSpace(profile) == "" {
+		return "none"
+	}
+	return cleanText(profile)
+}
+
 func renderPolicyReportText(r policyReport) string {
 	var b strings.Builder
 	b.WriteString("DiffOtter policy\n")
@@ -170,7 +220,9 @@ func renderPolicyReportText(r policyReport) string {
 	} else {
 		b.WriteString("status: invalid\n")
 	}
+	fmt.Fprintf(&b, "effective profile: %s (source: %s)\n", displayProfile(r.Profile), cleanText(r.ProfileSource))
 	fmt.Fprintf(&b, "effective failOn: %s (source: %s)\n", cleanText(r.FailOn), cleanText(r.FailOnSource))
+	fmt.Fprintf(&b, "effective minSeverity: %s (source: %s)\n", cleanText(r.MinSeverity), cleanText(r.MinSeveritySource))
 	if r.Valid {
 		fmt.Fprintf(&b, "suppressions: %d\n", len(r.Suppressions))
 		for i, s := range r.Suppressions {
@@ -182,6 +234,38 @@ func renderPolicyReportText(r policyReport) string {
 				&b, "  %d. category=%s path=%s reason=%s\n",
 				i+1, cleanText(s.Category), cleanText(path), cleanText(s.Reason),
 			)
+		}
+		if r.Output != nil {
+			flags := r.Output.EffectiveSections()
+			fmt.Fprintf(&b, "output customization: sections summary=%t walkthrough=%t mergeRisk=%t preMergeChecks=%t coverage=%t findings=%t suggestions=%t finishingTouches=%t\n",
+				flags.Summary, flags.Walkthrough, flags.MergeRisk, flags.PreMergeChecks, flags.Coverage, flags.Findings, flags.Suggestions, flags.FinishingTouches)
+			if r.Output.Tone != "" {
+				fmt.Fprintf(&b, "  tone: %s\n", cleanText(r.Output.Tone))
+			}
+			if r.Output.Language != "" {
+				fmt.Fprintf(&b, "  language: %s\n", cleanText(r.Output.Language))
+			}
+			if r.Output.FormattingNotes != "" {
+				fmt.Fprintf(&b, "  formatting notes: %s\n", cleanText(r.Output.FormattingNotes))
+			}
+			if r.Output.PRMessageTemplate != "" {
+				fmt.Fprintf(&b, "  pr message template: %d bytes\n", len(r.Output.PRMessageTemplate))
+			}
+			if r.Output.InlineCommentTemplate != "" {
+				fmt.Fprintf(&b, "  inline comment template: %d bytes\n", len(r.Output.InlineCommentTemplate))
+			}
+			if len(r.Output.PathInstructions) > 0 {
+				fmt.Fprintf(&b, "  path instructions: %d\n", len(r.Output.PathInstructions))
+			}
+		}
+		if r.Context != nil && len(r.Context.Repositories) > 0 {
+			fmt.Fprintf(&b, "context repositories: %d (related files are fetched read-only for provider runs, labeled untrusted, and recorded in run coverage)\n", len(r.Context.Repositories))
+			for i, repo := range r.Context.Repositories {
+				fmt.Fprintf(&b, "  %d. repository=%s files=%d\n", i+1, cleanText(repo.Repository), len(repo.Files))
+				for _, file := range repo.Files {
+					fmt.Fprintf(&b, "     - %s\n", cleanText(file))
+				}
+			}
 		}
 	}
 	if len(r.Errors) > 0 {

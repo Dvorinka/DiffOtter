@@ -268,19 +268,32 @@ type RunSummary struct {
 
 // Run is one review execution attached to a snapshot.
 type Run struct {
-	ID                string     `json:"id"`
-	SnapshotID        string     `json:"snapshotId"`
-	PolicyRevision    string     `json:"policyRevision"`
-	PolicySource      string     `json:"policySource,omitempty"`
-	State             State      `json:"state"`
-	Verdict           Verdict    `json:"verdict"`
-	Coverage          *Coverage  `json:"coverage,omitempty"`
-	IncompleteReasons []string   `json:"incompleteReasons,omitempty"`
-	Usage             *RunUsage  `json:"usage,omitempty"`
-	CreatedAt         time.Time  `json:"createdAt"`
-	CompletedAt       *time.Time `json:"completedAt,omitempty"`
-	FindingsCount     int        `json:"findingsCount"`
-	SuppressedCount   int        `json:"suppressedCount"`
+	ID                string                       `json:"id"`
+	SnapshotID        string                       `json:"snapshotId"`
+	PolicyRevision    string                       `json:"policyRevision"`
+	PolicySource      string                       `json:"policySource,omitempty"`
+	State             State                        `json:"state"`
+	Verdict           Verdict                      `json:"verdict"`
+	Coverage          *Coverage                    `json:"coverage,omitempty"`
+	IncompleteReasons []string                     `json:"incompleteReasons,omitempty"`
+	Unanchored        []review.UnanchoredFinding   `json:"unanchored,omitempty"`
+	Docstrings        []review.DocstringSuggestion `json:"docstrings,omitempty"`
+	// MergeRisk is the additive deterministic merge-risk rating persisted
+	// for the run. Nil for runs stored before migration 0024.
+	MergeRisk *review.MergeRisk `json:"mergeRisk,omitempty"`
+	// PreMergeChecks carries the evaluated configured pre-merge checks with
+	// any durable ignore information merged in.
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	// FinishingTouches carries the opt-in named finishing-touch recipe
+	// results (deterministic reviewable patches or supervised agent prompts).
+	// Empty when the policy section is absent or disabled; recipes are data
+	// for human approval only and are never applied automatically.
+	FinishingTouches []review.FinishingTouchRecipe `json:"finishingTouches,omitempty"`
+	Usage            *RunUsage                     `json:"usage,omitempty"`
+	CreatedAt        time.Time                     `json:"createdAt"`
+	CompletedAt      *time.Time                    `json:"completedAt,omitempty"`
+	FindingsCount    int                           `json:"findingsCount"`
+	SuppressedCount  int                           `json:"suppressedCount"`
 }
 
 // RunUsage records provider usage and cost for a run. Unknown values are
@@ -305,17 +318,136 @@ type RunPage struct {
 	NextCursor string `json:"nextCursor,omitempty"`
 }
 
+// PreMergeCheckResult is one evaluated pre-merge check on the API wire,
+// with any durable ignore information merged in. An ignored check keeps its
+// original status; it is never converted to pass.
+type PreMergeCheckResult struct {
+	ID       string               `json:"id"`
+	Title    string               `json:"title"`
+	Kind     string               `json:"kind"`
+	Mode     string               `json:"mode"`
+	Status   string               `json:"status"`
+	Detail   string               `json:"detail"`
+	Evidence []string             `json:"evidence,omitempty"`
+	Ignored  *PreMergeCheckIgnore `json:"ignored,omitempty"`
+}
+
+// PreMergeCheckIgnore is the durable human ignore recorded for one check
+// result, with the verified actor that recorded it.
+type PreMergeCheckIgnore struct {
+	Reason    string    `json:"reason"`
+	Actor     string    `json:"actor"`
+	ActorID   string    `json:"actorId,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// ChecksRerunRequest is the optional body for the check rerun endpoint.
+// PolicyJson optionally supplies a validated policy document whose
+// preMergeChecks section configures the recomputed checks; when absent no
+// checks are configured.
+type ChecksRerunRequest struct {
+	PolicyJson string `json:"policyJson,omitempty"`
+}
+
+// ChecksRerunResponse returns the updated run with its recomputed
+// deterministic merge risk and pre-merge checks.
+type ChecksRerunResponse struct {
+	Run            *Run                  `json:"run"`
+	MergeRisk      *review.MergeRisk     `json:"mergeRisk,omitempty"`
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+}
+
+// CheckIgnoreRequest is the body for the check ignore endpoint. Reason is
+// required and bounded; the actor always comes from the verified auth
+// context, never this body.
+type CheckIgnoreRequest struct {
+	Reason string `json:"reason"`
+}
+
+// CheckIgnoreResponse returns the ignored check and the full updated check
+// list with ignore information merged in.
+type CheckIgnoreResponse struct {
+	Check          *PreMergeCheckResult  `json:"check,omitempty"`
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks"`
+}
+
+// AskHistoryEntry is one prior question turn echoed by the caller. It is
+// bounded and validated but never executed or interpreted.
+type AskHistoryEntry struct {
+	Question string `json:"question"`
+	Status   string `json:"status,omitempty"`
+}
+
+// AskRequest is the body for the grounded review Q&A endpoint. Question is
+// required and bounded; history is optional and bounded; the expected* fields
+// pin the exact reviewed SHA and refuse stale mismatches; provider asks for
+// an explicitly configured provider answer and is refused
+// provider_not_configured when none is configured.
+type AskRequest struct {
+	Question           string            `json:"question"`
+	History            []AskHistoryEntry `json:"history,omitempty"`
+	ExpectedHead       string            `json:"expectedHead,omitempty"`
+	ExpectedBase       string            `json:"expectedBase,omitempty"`
+	ExpectedSnapshotID string            `json:"expectedSnapshotId,omitempty"`
+	Provider           bool              `json:"provider,omitempty"`
+}
+
+// AskCitation is one structured reference to the stored evidence behind an
+// answer. Consumers render citations as plain data.
+type AskCitation struct {
+	Kind       string `json:"kind"`
+	Path       string `json:"path,omitempty"`
+	Side       string `json:"side,omitempty"`
+	StartLine  int    `json:"startLine,omitempty"`
+	EndLine    int    `json:"endLine,omitempty"`
+	FindingID  string `json:"findingId,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	SnapshotID string `json:"snapshotId,omitempty"`
+	CheckID    string `json:"checkId,omitempty"`
+	RecipeID   string `json:"recipeId,omitempty"`
+	Label      string `json:"label,omitempty"`
+}
+
+// AskResponse is one deterministic grounded answer or explicit refusal for
+// the exact reviewed head. Status is answered|refused; a refusal carries
+// refusalReason and never fabricates data. Stale-head refusals omit the
+// identity fields so they leak nothing about the stored review.
+type AskResponse struct {
+	Status        string        `json:"status"`
+	RefusalReason string        `json:"refusalReason,omitempty"`
+	Answer        string        `json:"answer,omitempty"`
+	Citations     []AskCitation `json:"citations,omitempty"`
+	Topics        []string      `json:"topics,omitempty"`
+	RunID         string        `json:"runId,omitempty"`
+	SnapshotID    string        `json:"snapshotId,omitempty"`
+	HeadSHA       string        `json:"headSha,omitempty"`
+	BaseSHA       string        `json:"baseSha,omitempty"`
+}
+
 // Coverage accounts for every file seen in a snapshot.
 type Coverage struct {
-	FilesSeen     int           `json:"filesSeen"`
-	FilesAnalyzed int           `json:"filesAnalyzed"`
-	Skipped       []SkippedFile `json:"skipped,omitempty"`
+	FilesSeen     int                 `json:"filesSeen"`
+	FilesAnalyzed int                 `json:"filesAnalyzed"`
+	Skipped       []SkippedFile       `json:"skipped,omitempty"`
+	RelatedFiles  []RelatedFileRecord `json:"relatedFiles,omitempty"`
 }
 
 // SkippedFile names a file that was seen but not analyzed.
 type SkippedFile struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+}
+
+// RelatedFileRecord records one cross-repository context file requested by
+// policy: what was fetched (byte count and digest) or why it was skipped.
+// Raw source is never persisted, only this bounded evidence.
+type RelatedFileRecord struct {
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Status     string `json:"status"`
+	Bytes      int    `json:"bytes,omitempty"`
+	Digest     string `json:"digest,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // Evidence anchors a finding to an inclusive 1-based line range on one side.
@@ -326,21 +458,37 @@ type Evidence struct {
 	EndLine   int    `json:"endLine"`
 }
 
+// Suggestion is one deterministic, line-anchored fix suggestion attached to a
+// finding. It is data for a human to copy and apply manually; the API never
+// applies, commits, or pushes it. Diff is a single unified diff hunk with
+// ---/+++ headers that transforms the captured head file inside the visible
+// changed-line range of the reviewed patch.
+type Suggestion struct {
+	Title     string `json:"title"`
+	Summary   string `json:"summary"`
+	Path      string `json:"path"`
+	Side      Side   `json:"side"`
+	StartLine int    `json:"startLine"`
+	EndLine   int    `json:"endLine"`
+	Diff      string `json:"diff"`
+}
+
 // Finding is one annotated review observation.
 type Finding struct {
-	ID              string     `json:"id"`
-	RunID           string     `json:"runId"`
-	Severity        Severity   `json:"severity"`
-	Category        string     `json:"category"`
-	Message         string     `json:"message"`
-	Evidence        []Evidence `json:"evidence"`
-	Suppressed      bool       `json:"suppressed"`
-	Disposition     string     `json:"disposition,omitempty"`
-	DispositionNote string     `json:"dispositionNote,omitempty"`
-	DispositionBy   string     `json:"dispositionBy,omitempty"`
-	DispositionAt   *time.Time `json:"dispositionAt,omitempty"`
-	Version         int        `json:"version,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
+	ID              string       `json:"id"`
+	RunID           string       `json:"runId"`
+	Severity        Severity     `json:"severity"`
+	Category        string       `json:"category"`
+	Message         string       `json:"message"`
+	Evidence        []Evidence   `json:"evidence"`
+	Suggestions     []Suggestion `json:"suggestions,omitempty"`
+	Suppressed      bool         `json:"suppressed"`
+	Disposition     string       `json:"disposition,omitempty"`
+	DispositionNote string       `json:"dispositionNote,omitempty"`
+	DispositionBy   string       `json:"dispositionBy,omitempty"`
+	DispositionAt   *time.Time   `json:"dispositionAt,omitempty"`
+	Version         int          `json:"version,omitempty"`
+	CreatedAt       time.Time    `json:"createdAt"`
 }
 
 // FindingAudit is one immutable disposition transition record.
@@ -348,6 +496,7 @@ type FindingAudit struct {
 	ID                  string    `json:"id"`
 	FindingID           string    `json:"findingId"`
 	Actor               string    `json:"actor"`
+	Verified            bool      `json:"verified"`
 	PreviousDisposition string    `json:"previousDisposition"`
 	NewDisposition      string    `json:"newDisposition"`
 	Note                string    `json:"note,omitempty"`
@@ -368,6 +517,7 @@ type FileReview struct {
 	ContentDigest string    `json:"contentDigest,omitempty"`
 	Reviewed      bool      `json:"reviewed"`
 	Reviewer      string    `json:"reviewer"`
+	Verified      bool      `json:"verified"`
 	ReviewedAt    time.Time `json:"reviewedAt"`
 }
 
@@ -386,6 +536,7 @@ type ReviewNote struct {
 	StartLine  int       `json:"startLine"`
 	EndLine    int       `json:"endLine"`
 	Author     string    `json:"author"`
+	Verified   bool      `json:"verified"`
 	Body       string    `json:"body"`
 	Resolved   bool      `json:"resolved"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -396,6 +547,15 @@ type ReviewNote struct {
 type ReviewNoteList struct {
 	Notes []*ReviewNote `json:"notes"`
 	Count int           `json:"count"`
+}
+
+// MeResponse reports the authenticated caller's verified identity and highest
+// granted capability.
+type MeResponse struct {
+	Name       string `json:"name"`
+	Capability string `json:"capability"`
+	Operator   bool   `json:"operator"`
+	TeamMode   bool   `json:"teamMode"`
 }
 
 // PublishIntent records a previewed or requested external GitHub publication.
@@ -409,9 +569,11 @@ type PublishIntent struct {
 	SummaryBody string    `json:"summaryBody"`
 	InlineCount int       `json:"inlineCount"`
 	Actor       string    `json:"actor"`
+	Verified    bool      `json:"verified"`
 	ExternalID  string    `json:"externalId,omitempty"`
 	ExternalURL string    `json:"externalUrl,omitempty"`
 	Reconciled  bool      `json:"reconciled,omitempty"`
+	LastError   string    `json:"lastError,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
@@ -494,6 +656,7 @@ type PublishRunRequest struct {
 	Mode           string `json:"mode"` // advisory_check or review_comment
 	ConfirmHeadSHA string `json:"confirmHeadSha"`
 	Actor          string `json:"actor,omitempty"`
+	PolicyJSON     string `json:"policyJson,omitempty"`
 }
 
 // RepositoryUpdateRequest toggles repository-level publishing opt-in.
@@ -545,6 +708,18 @@ type SnapshotSummaryResponse struct {
 	TotalDeleted       int                 `json:"totalDeleted"`
 	Walkthrough        []string            `json:"walkthrough"`
 	PriorReviewedFiles []PriorReviewedFile `json:"priorReviewedFiles"`
+	// MergeRisk is the latest stored run's deterministic merge-risk rating
+	// when present, otherwise the deterministic default derived from the
+	// snapshot and findings. Never fabricated.
+	MergeRisk *review.MergeRisk `json:"mergeRisk,omitempty"`
+	// PreMergeChecks carries the latest stored run's evaluated checks with
+	// ignore information merged in.
+	PreMergeChecks []PreMergeCheckResult `json:"preMergeChecks,omitempty"`
+	// ChangeStack is the additive deterministic change-stack and impact
+	// view computed by the shared engine function from the stored snapshot
+	// and findings. Direct dependents are not_analysed because a stored
+	// snapshot carries no local checkout root. Never fabricated.
+	ChangeStack *review.ChangeStack `json:"changeStack,omitempty"`
 }
 
 type RiskSignalDTO struct {
@@ -568,26 +743,129 @@ type NamedCount struct {
 	Count int    `json:"count"`
 }
 
+// DigestCoverage summarizes run coverage in the digest range.
+type DigestCoverage struct {
+	FilesSeen       int `json:"filesSeen"`
+	FilesAnalyzed   int `json:"filesAnalyzed"`
+	SkippedFiles    int `json:"skippedFiles"`
+	UnavailableRuns int `json:"unavailableRuns"`
+}
+
+// DigestTrendPoint aggregates one UTC day of runs, findings, dispositions,
+// coverage and skipped files. No per-person identifiers are exposed.
+type DigestTrendPoint struct {
+	Day                     string `json:"day"`
+	Runs                    int    `json:"runs"`
+	Clean                   int    `json:"clean"`
+	NeedsAttention          int    `json:"needsAttention"`
+	UnknownVerdict          int    `json:"unknownVerdict"`
+	Findings                int    `json:"findings"`
+	Suppressed              int    `json:"suppressed"`
+	Open                    int    `json:"open"`
+	Accepted                int    `json:"accepted"`
+	Dismissed               int    `json:"dismissed"`
+	Resolved                int    `json:"resolved"`
+	FilesSeen               int    `json:"filesSeen"`
+	FilesAnalyzed           int    `json:"filesAnalyzed"`
+	SkippedFiles            int    `json:"skippedFiles"`
+	CoverageUnavailableRuns int    `json:"coverageUnavailableRuns"`
+}
+
 // WorkspaceDigest aggregates live review health across one workspace.
 type WorkspaceDigest struct {
-	Workspace            string       `json:"workspace"`
-	GeneratedAt          time.Time    `json:"generatedAt"`
-	TotalRepositories    int          `json:"totalRepositories"`
-	TotalSnapshots       int          `json:"totalSnapshots"`
-	TotalRuns            int          `json:"totalRuns"`
-	TotalFindings        int          `json:"totalFindings"`
-	SuppressedFindings   int          `json:"suppressedFindings"`
-	OpenFindings         int          `json:"openFindings"`
-	AcceptedFindings     int          `json:"acceptedFindings"`
-	DismissedFindings    int          `json:"dismissedFindings"`
-	ResolvedFindings     int          `json:"resolvedFindings"`
-	AcceptanceRate       *float64     `json:"acceptanceRate,omitempty"`
-	LearnedRulesProposed int          `json:"learnedRulesProposed"`
-	LearnedRulesApproved int          `json:"learnedRulesApproved"`
-	VerdictBreakdown     []NamedCount `json:"verdictBreakdown"`
-	StateBreakdown       []NamedCount `json:"stateBreakdown"`
-	TopCategories        []NamedCount `json:"topCategories"`
-	MarkdownSummary      string       `json:"markdownSummary"`
+	Workspace            string             `json:"workspace"`
+	GeneratedAt          time.Time          `json:"generatedAt"`
+	From                 string             `json:"from,omitempty"`
+	To                   string             `json:"to,omitempty"`
+	TotalRepositories    int                `json:"totalRepositories"`
+	TotalSnapshots       int                `json:"totalSnapshots"`
+	TotalRuns            int                `json:"totalRuns"`
+	TotalFindings        int                `json:"totalFindings"`
+	SuppressedFindings   int                `json:"suppressedFindings"`
+	OpenFindings         int                `json:"openFindings"`
+	AcceptedFindings     int                `json:"acceptedFindings"`
+	DismissedFindings    int                `json:"dismissedFindings"`
+	ResolvedFindings     int                `json:"resolvedFindings"`
+	AcceptanceRate       *float64           `json:"acceptanceRate,omitempty"`
+	LearnedRulesProposed int                `json:"learnedRulesProposed"`
+	LearnedRulesApproved int                `json:"learnedRulesApproved"`
+	VerdictBreakdown     []NamedCount       `json:"verdictBreakdown"`
+	StateBreakdown       []NamedCount       `json:"stateBreakdown"`
+	TopCategories        []NamedCount       `json:"topCategories"`
+	Coverage             DigestCoverage     `json:"coverage"`
+	Trends               []DigestTrendPoint `json:"trends"`
+	MarkdownSummary      string             `json:"markdownSummary"`
+}
+
+// PostureTopEntry is one bounded top-N row in the security posture response.
+type PostureTopEntry struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// SecurityPostureResponse is the workspace/repository security posture
+// dashboard payload. No per-person fields exist anywhere in this structure.
+// Unscanned or incomplete scope is explicit, never presented as healthy.
+type SecurityPostureResponse struct {
+	Workspace         string    `json:"workspace"`
+	Repository        string    `json:"repository,omitempty"`
+	GeneratedAt       time.Time `json:"generatedAt"`
+	From              string    `json:"from,omitempty"`
+	To                string    `json:"to,omitempty"`
+	TotalRepositories int       `json:"totalRepositories"`
+
+	// Severity distribution over effective active findings.
+	SeverityError   int `json:"severityError"`
+	SeverityWarning int `json:"severityWarning"`
+	SeverityInfo    int `json:"severityInfo"`
+
+	// Suppressed findings and disposition counts (separate from active).
+	SuppressedFindings int `json:"suppressedFindings"`
+	OpenFindings       int `json:"openFindings"`
+	AcceptedFindings   int `json:"acceptedFindings"`
+	DismissedFindings  int `json:"dismissedFindings"`
+	ResolvedFindings   int `json:"resolvedFindings"`
+
+	// Run state and verdict distinction.
+	RunsTotal             int `json:"runsTotal"`
+	RunsCompleted         int `json:"runsCompleted"`
+	RunsIncomplete        int `json:"runsIncomplete"`
+	RunsFailed            int `json:"runsFailed"`
+	RunsPending           int `json:"runsPending"`
+	RunsOther             int `json:"runsOther"`
+	VerdictClean          int `json:"verdictClean"`
+	VerdictNeedsAttention int `json:"verdictNeedsAttention"`
+	VerdictUnknown        int `json:"verdictUnknown"`
+
+	// Scan coverage. Unscanned snapshots are explicit, never healthy.
+	SnapshotsTotal      int    `json:"snapshotsTotal"`
+	SnapshotsScanned    int    `json:"snapshotsScanned"`
+	SnapshotsUnscanned  int    `json:"snapshotsUnscanned"`
+	FilesSeen           int    `json:"filesSeen"`
+	FilesAnalyzed       int    `json:"filesAnalyzed"`
+	FilesSkipped        int    `json:"filesSkipped"`
+	RunsWithoutCoverage int    `json:"runsWithoutCoverage"`
+	UnanchoredResults   int    `json:"unanchoredResults"`
+	CoverageState       string `json:"coverageState"`
+
+	// Top rules and top files (bounded, deterministic).
+	TopRules []PostureTopEntry `json:"topRules"`
+	TopFiles []PostureTopEntry `json:"topFiles"`
+
+	// Aging of open findings relative to AgingReference.
+	AgingReference string `json:"agingReference"`
+	Aging0To7Days  int    `json:"aging0To7Days"`
+	Aging8To30Days int    `json:"aging8To30Days"`
+	Aging31Plus    int    `json:"aging31PlusDays"`
+	AgingUnknown   int    `json:"agingUnknown"`
+
+	// Dependency/SBOM input summary.
+	DependencyInputs int    `json:"dependencyInputs"`
+	SarifInputs      int    `json:"sarifInputs"`
+	SbomStatus       string `json:"sbomStatus"`
+
+	// IsEmpty is true when the scope has no runs and no snapshots in range.
+	IsEmpty bool `json:"isEmpty"`
 }
 
 // LearnedRule is an opt-in suppression proposal retaining provenance and approval actor.
@@ -602,6 +880,7 @@ type LearnedRule struct {
 	SourceFindingID string    `json:"sourceFindingId,omitempty"`
 	ProposedBy      string    `json:"proposedBy"`
 	ReviewedBy      string    `json:"reviewedBy,omitempty"`
+	Verified        bool      `json:"verified"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
@@ -628,8 +907,12 @@ type PolicyExplainRequest struct {
 type PolicyExplainResponse struct {
 	Valid                 bool                    `json:"valid"`
 	EffectiveRevision     string                  `json:"effectiveRevision,omitempty"`
+	Profile               string                  `json:"profile"`
+	ProfileSource         string                  `json:"profileSource"`
 	FailOn                string                  `json:"failOn"`
 	FailOnSource          string                  `json:"failOnSource"`
+	MinSeverity           string                  `json:"minSeverity"`
+	MinSeveritySource     string                  `json:"minSeveritySource"`
 	Layers                []PolicyLayerSummaryDTO `json:"layers"`
 	EffectiveSuppressions []PolicyRuleProvDTO     `json:"effectiveSuppressions"`
 	Errors                []string                `json:"errors"`
@@ -638,7 +921,9 @@ type PolicyExplainResponse struct {
 type PolicyLayerSummaryDTO struct {
 	Scope            string `json:"scope"`
 	Source           string `json:"source"`
+	Profile          string `json:"profile,omitempty"`
 	FailOn           string `json:"failOn,omitempty"`
+	MinSeverity      string `json:"minSeverity,omitempty"`
 	SuppressionCount int    `json:"suppressionCount"`
 	Revision         string `json:"revision"`
 }
@@ -724,12 +1009,89 @@ type PolicyMatchResult struct {
 
 // PolicyValidateResponse is returned by POST /v1/policy/validate.
 type PolicyValidateResponse struct {
-	Valid          bool               `json:"valid"`
-	PolicyRevision string             `json:"policyRevision,omitempty"`
-	FailOn         string             `json:"failOn"`
-	Suppressions   []PolicyRuleInfo   `json:"suppressions"`
-	Errors         []string           `json:"errors"`
-	Match          *PolicyMatchResult `json:"match,omitempty"`
+	Valid             bool               `json:"valid"`
+	PolicyRevision    string             `json:"policyRevision,omitempty"`
+	Profile           string             `json:"profile"`
+	ProfileSource     string             `json:"profileSource"`
+	FailOn            string             `json:"failOn"`
+	FailOnSource      string             `json:"failOnSource"`
+	MinSeverity       string             `json:"minSeverity"`
+	MinSeveritySource string             `json:"minSeveritySource"`
+	Suppressions      []PolicyRuleInfo   `json:"suppressions"`
+	Errors            []string           `json:"errors"`
+	Match             *PolicyMatchResult `json:"match,omitempty"`
+}
+
+// PolicySuggestionSetting is one suggested policy setting with its source,
+// explanation, and merge status against the existing policy.
+type PolicySuggestionSetting struct {
+	Setting       string `json:"setting"`
+	Value         string `json:"value"`
+	Status        string `json:"status"`
+	ExistingValue string `json:"existingValue,omitempty"`
+	Source        string `json:"source"`
+	Explanation   string `json:"explanation"`
+}
+
+// PolicyGuidelineFile describes one detected guideline file. Content is
+// never echoed: only path, size, status, refusal reason, and digest.
+type PolicyGuidelineFile struct {
+	Path   string `json:"path"`
+	Bytes  int    `json:"bytes"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	Digest string `json:"digest,omitempty"`
+}
+
+// PolicyLanguageShare counts files per detected language.
+type PolicyLanguageShare struct {
+	Language string `json:"language"`
+	Files    int    `json:"files"`
+}
+
+// PolicySuggestionsResponse is the read-only suggestion preview returned by
+// GET /v1/policy/suggestions. It is only served in local mode to loopback
+// callers; other modes receive a 409 problem.
+type PolicySuggestionsResponse struct {
+	Available                  bool                      `json:"available"`
+	UnavailableReason          string                    `json:"unavailableReason,omitempty"`
+	SuggestedProfile           string                    `json:"suggestedProfile"`
+	ProfileReason              string                    `json:"profileReason"`
+	Settings                   []PolicySuggestionSetting `json:"settings"`
+	Languages                  []PolicyLanguageShare     `json:"languages"`
+	HasTests                   bool                      `json:"hasTests"`
+	HasCI                      bool                      `json:"hasCI"`
+	TestFrameworks             []string                  `json:"testFrameworks"`
+	CISystems                  []string                  `json:"ciSystems"`
+	GuidelineFiles             []PolicyGuidelineFile     `json:"guidelineFiles"`
+	GuidelineFilesSkipped      int                       `json:"guidelineFilesSkipped"`
+	ScanTruncated              bool                      `json:"scanTruncated"`
+	ExistingPolicyPath         string                    `json:"existingPolicyPath,omitempty"`
+	ExistingPolicyError        string                    `json:"existingPolicyError,omitempty"`
+	MergedPolicyJSON           string                    `json:"mergedPolicyJson,omitempty"`
+	NoOp                       bool                      `json:"noOp"`
+	EffectiveProfile           string                    `json:"effectiveProfile"`
+	EffectiveProfileSource     string                    `json:"effectiveProfileSource"`
+	EffectiveFailOn            string                    `json:"effectiveFailOn"`
+	EffectiveFailOnSource      string                    `json:"effectiveFailOnSource"`
+	EffectiveMinSeverity       string                    `json:"effectiveMinSeverity"`
+	EffectiveMinSeveritySource string                    `json:"effectiveMinSeveritySource"`
+	Layers                     []PolicyLayerSummaryDTO   `json:"layers"`
+}
+
+// PolicySuggestionsApplyRequest confirms an apply of the suggestion preview.
+type PolicySuggestionsApplyRequest struct {
+	Confirm bool `json:"confirm"`
+}
+
+// PolicySuggestionsApplyResponse reports the result of
+// POST /v1/policy/suggestions/apply.
+type PolicySuggestionsApplyResponse struct {
+	Applied          bool   `json:"applied"`
+	NoOp             bool   `json:"noOp"`
+	PolicyPath       string `json:"policyPath,omitempty"`
+	PolicyRevision   string `json:"policyRevision,omitempty"`
+	MergedPolicyJSON string `json:"mergedPolicyJson,omitempty"`
 }
 
 // ServerMeta describes the running API instance mode and safety boundaries.
@@ -745,7 +1107,10 @@ type ServerMeta struct {
 	Workspace              string   `json:"workspace"`
 	LocalMode              string   `json:"localMode,omitempty"`
 	LocalBaseRef           string   `json:"localBaseRef,omitempty"`
+	LocalRoot              string   `json:"localRoot,omitempty"` // absolute checkout root; local mode, loopback requests only
 	RepoName               string   `json:"repoName,omitempty"`
+	OIDCEnabled            bool     `json:"oidcEnabled,omitempty"`
+	OIDCLoginURL           string   `json:"oidcLoginUrl,omitempty"`
 }
 
 // SuppressedFinding is a finding withheld by policy with the matching reason.
@@ -1087,6 +1452,29 @@ func (c *Coverage) Validate() error {
 			problems = append(problems, fmt.Sprintf("skipped[%d].reason is required", i))
 		}
 	}
+	for i, rf := range c.RelatedFiles {
+		if strings.TrimSpace(rf.Repository) == "" {
+			problems = append(problems, fmt.Sprintf("relatedFiles[%d].repository is required", i))
+		}
+		if strings.TrimSpace(rf.Path) == "" {
+			problems = append(problems, fmt.Sprintf("relatedFiles[%d].path is required", i))
+		}
+		switch rf.Status {
+		case review.RelatedFileFetched:
+			if strings.TrimSpace(rf.Digest) == "" {
+				problems = append(problems, fmt.Sprintf("relatedFiles[%d].digest is required for a fetched file", i))
+			}
+			if rf.Bytes < 0 {
+				problems = append(problems, fmt.Sprintf("relatedFiles[%d].bytes must not be negative", i))
+			}
+		case review.RelatedFileSkipped:
+			if strings.TrimSpace(rf.Reason) == "" {
+				problems = append(problems, fmt.Sprintf("relatedFiles[%d].reason is required for a skipped file", i))
+			}
+		default:
+			problems = append(problems, fmt.Sprintf("relatedFiles[%d].status %q is not supported", i, rf.Status))
+		}
+	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
 	}
@@ -1099,10 +1487,22 @@ func ToReviewCoverage(c *Coverage) review.Coverage {
 	for _, sk := range c.Skipped {
 		skipped = append(skipped, review.SkippedFile{Path: sk.Path, Reason: sk.Reason})
 	}
+	related := make([]review.RelatedFileRecord, 0, len(c.RelatedFiles))
+	for _, rf := range c.RelatedFiles {
+		related = append(related, review.RelatedFileRecord{
+			Repository: rf.Repository,
+			Path:       rf.Path,
+			Status:     rf.Status,
+			Bytes:      rf.Bytes,
+			Digest:     rf.Digest,
+			Reason:     rf.Reason,
+		})
+	}
 	return review.Coverage{
 		FilesSeen:     c.FilesSeen,
 		FilesAnalyzed: c.FilesAnalyzed,
 		Skipped:       skipped,
+		RelatedFiles:  related,
 	}
 }
 
@@ -1112,10 +1512,22 @@ func FromReviewCoverage(c review.Coverage) Coverage {
 	for _, sk := range c.Skipped {
 		skipped = append(skipped, SkippedFile{Path: sk.Path, Reason: sk.Reason})
 	}
+	related := make([]RelatedFileRecord, 0, len(c.RelatedFiles))
+	for _, rf := range c.RelatedFiles {
+		related = append(related, RelatedFileRecord{
+			Repository: rf.Repository,
+			Path:       rf.Path,
+			Status:     rf.Status,
+			Bytes:      rf.Bytes,
+			Digest:     rf.Digest,
+			Reason:     rf.Reason,
+		})
+	}
 	return Coverage{
 		FilesSeen:     c.FilesSeen,
 		FilesAnalyzed: c.FilesAnalyzed,
 		Skipped:       skipped,
+		RelatedFiles:  related,
 	}
 }
 
@@ -1238,17 +1650,68 @@ type RepoDeleteResponse struct {
 }
 
 // RetentionPruneRequest configures dry-run or destructive retention pruning.
+// OlderThan is optional: when set it overrides every workspace retention
+// setting with one global window; when empty each workspace's retention_days
+// applies with the 30-day global default as fallback.
 type RetentionPruneRequest struct {
-	OlderThan string `json:"olderThan"`
+	OlderThan string `json:"olderThan,omitempty"`
 	Apply     bool   `json:"apply"`
 }
 
 // RetentionPruneResponse summarizes matched or removed rows from retention pruning.
 type RetentionPruneResponse struct {
-	DryRun          bool      `json:"dryRun"`
-	Cutoff          time.Time `json:"cutoff"`
-	DeliveriesCount int64     `json:"deliveriesCount"`
-	PatchesCleared  int64     `json:"patchesCleared"`
+	DryRun               bool                   `json:"dryRun"`
+	Cutoff               time.Time              `json:"cutoff"`
+	DeliveriesCount      int64                  `json:"deliveriesCount"`
+	PatchesCleared       int64                  `json:"patchesCleared"`
+	RetentionMode        string                 `json:"retentionMode,omitempty"`
+	DefaultRetentionDays int                    `json:"defaultRetentionDays,omitempty"`
+	WorkspaceCutoffs     []WorkspacePruneCutoff `json:"workspaceCutoffs,omitempty"`
+}
+
+// WorkspacePruneCutoff is the API form of one workspace's effective prune cutoff.
+type WorkspacePruneCutoff struct {
+	WorkspaceID   string    `json:"workspaceId"`
+	RetentionDays int       `json:"retentionDays"`
+	Cutoff        time.Time `json:"cutoff"`
+}
+
+// WorkspaceRetentionRequest sets or clears (null) a workspace retention window.
+type WorkspaceRetentionRequest struct {
+	RetentionDays *int `json:"retentionDays"`
+}
+
+// WorkspaceRetentionResponse reports one workspace's effective retention.
+type WorkspaceRetentionResponse struct {
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspaceName string `json:"workspaceName"`
+	RetentionDays *int   `json:"retentionDays"`
+	EffectiveDays int    `json:"effectiveDays"`
+	Source        string `json:"source"`
+}
+
+// AuditEvent is the operator-facing form of one sanitized append-only event.
+type AuditEvent struct {
+	ID            string            `json:"id"`
+	OccurredAt    time.Time         `json:"occurredAt"`
+	WorkspaceID   string            `json:"workspaceId,omitempty"`
+	PrincipalID   string            `json:"principalId,omitempty"`
+	PrincipalName string            `json:"principalName,omitempty"`
+	Action        string            `json:"action"`
+	TargetType    string            `json:"targetType"`
+	TargetID      string            `json:"targetId,omitempty"`
+	Outcome       string            `json:"outcome"`
+	Detail        map[string]string `json:"detail,omitempty"`
+	RequestID     string            `json:"requestId,omitempty"`
+}
+
+// AuditEventPage is a bounded descending audit list or JSON export page.
+type AuditEventPage struct {
+	Events     []*AuditEvent `json:"events"`
+	Count      int           `json:"count"`
+	Limit      int           `json:"limit"`
+	NextBefore string        `json:"nextBefore,omitempty"`
+	Truncated  bool          `json:"truncated"`
 }
 
 // ReadyResponse is returned by GET /v1/readyz.

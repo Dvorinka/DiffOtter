@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,40 +12,11 @@ import (
 	"strings"
 )
 
-var (
-	// ErrPublishDisabled fails closed when global or repository-level
-	// publishing opt-in is not explicitly enabled (shadow mode invariant).
-	ErrPublishDisabled = errors.New("github publish is disabled (shadow mode)")
-	// ErrMissingWritePermission fails closed when the installation lacks the
-	// required write permission for the requested publication mode.
-	ErrMissingWritePermission = errors.New("github installation lacks required write permission")
-	// ErrHeadSuperseded fails closed when the pull request head changed or
-	// the pull request is no longer open and ready for review.
-	ErrHeadSuperseded = errors.New("pull request head superseded or not open")
-)
-
-// PublishMarker embeds an idempotent reconciliation identifier in published
-// GitHub check summaries and pull request reviews so ambiguous timeouts never
-// produce duplicate external objects.
-func PublishMarker(runID, headSHA string) string {
-	return fmt.Sprintf("<!-- diffotter:run=%s:head=%s -->", runID, headSHA)
-}
-
-// PublishGate controls explicit opt-in for external GitHub writes.
-type PublishGate struct {
-	GlobalEnabled bool
-	RepoEnabled   bool
-	Permissions   map[string]string
-}
-
-func (g PublishGate) check(permission string) error {
-	if !g.GlobalEnabled || !g.RepoEnabled {
-		return ErrPublishDisabled
+func writeOutcomeError(err error) error {
+	if err == nil {
+		return nil
 	}
-	if g.Permissions == nil || g.Permissions[permission] != "write" {
-		return fmt.Errorf("%w: %s=write required", ErrMissingWritePermission, permission)
-	}
-	return nil
+	return fmt.Errorf("%w: %w", ErrWriteOutcomeUnknown, err)
 }
 
 // CheckRunOutput is the bounded summary payload attached to a GitHub check run.
@@ -78,14 +48,6 @@ type CheckRun struct {
 	Output     CheckRunOutput `json:"output"`
 }
 
-// PullReviewComment is a single inline review comment attached to a PR review.
-type PullReviewComment struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Side string `json:"side,omitempty"`
-	Body string `json:"body"`
-}
-
 // PullReviewRequest creates a GitHub pull request review.
 type PullReviewRequest struct {
 	CommitID string              `json:"commit_id,omitempty"`
@@ -103,14 +65,6 @@ type PullReview struct {
 	HTMLURL  string `json:"html_url"`
 }
 
-// PublishOutcome records the reconciled external GitHub object reference.
-type PublishOutcome struct {
-	ExternalID string
-	URL        string
-	Reconciled bool
-	Marker     string
-}
-
 func (c *Client) doJSON(ctx context.Context, installationID int64, method, path string, reqBody, respOut any, wantStatuses ...int) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
@@ -125,7 +79,7 @@ func (c *Client) doJSON(ctx context.Context, installationID int64, method, path 
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("X-GitHub-Api-Version", APIVersion)
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -151,7 +105,7 @@ func (c *Client) doJSON(ctx context.Context, installationID int64, method, path 
 	}
 	if !ok {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("%w: %d", ErrUnexpectedStatus, resp.StatusCode)
+		return &StatusError{Code: resp.StatusCode}
 	}
 	if respOut == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -163,16 +117,23 @@ func (c *Client) doJSON(ctx context.Context, installationID int64, method, path 
 	return nil
 }
 
-// ListCheckRuns fetches check runs recorded for one commit SHA.
+// ListCheckRuns fetches all check runs recorded for one commit SHA.
 func (c *Client) ListCheckRuns(ctx context.Context, installationID int64, owner, repo, headSHA string) ([]CheckRun, error) {
-	var raw struct {
-		CheckRuns []CheckRun `json:"check_runs"`
+	var all []CheckRun
+	base := repoPath(owner, repo, "commits", url.PathEscape(headSHA), "check-runs")
+	for page := 1; ; page++ {
+		var raw struct {
+			CheckRuns []CheckRun `json:"check_runs"`
+		}
+		path := fmt.Sprintf("%s?per_page=100&page=%d", base, page)
+		if err := c.doJSON(ctx, installationID, http.MethodGet, path, nil, &raw, http.StatusOK); err != nil {
+			return nil, err
+		}
+		all = append(all, raw.CheckRuns...)
+		if len(raw.CheckRuns) < 100 {
+			return all, nil
+		}
 	}
-	path := repoPath(owner, repo, "commits", url.PathEscape(headSHA), "check-runs") + "?per_page=100"
-	if err := c.doJSON(ctx, installationID, http.MethodGet, path, nil, &raw, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return raw.CheckRuns, nil
 }
 
 // CreateCheckRun creates one check run for a commit SHA.
@@ -195,14 +156,21 @@ func (c *Client) UpdateCheckRun(ctx context.Context, installationID int64, owner
 	return &out, nil
 }
 
-// ListPullReviews fetches existing reviews on a pull request.
+// ListPullReviews fetches all existing reviews on a pull request.
 func (c *Client) ListPullReviews(ctx context.Context, installationID int64, owner, repo string, number int) ([]PullReview, error) {
-	var out []PullReview
-	path := repoPath(owner, repo, "pulls", strconv.Itoa(number), "reviews") + "?per_page=100"
-	if err := c.doJSON(ctx, installationID, http.MethodGet, path, nil, &out, http.StatusOK); err != nil {
-		return nil, err
+	var all []PullReview
+	base := repoPath(owner, repo, "pulls", strconv.Itoa(number), "reviews")
+	for page := 1; ; page++ {
+		var out []PullReview
+		path := fmt.Sprintf("%s?per_page=100&page=%d", base, page)
+		if err := c.doJSON(ctx, installationID, http.MethodGet, path, nil, &out, http.StatusOK); err != nil {
+			return nil, err
+		}
+		all = append(all, out...)
+		if len(out) < 100 {
+			return all, nil
+		}
 	}
-	return out, nil
 }
 
 // CreatePullReview posts one pull request review.
@@ -239,7 +207,7 @@ func (c *Client) ReconcileCheckRun(
 	prNumber int,
 	runID, headSHA, checkName, title, summary, conclusion string,
 ) (*PublishOutcome, error) {
-	if err := gate.check("checks"); err != nil {
+	if err := gate.Check("checks"); err != nil {
 		return nil, err
 	}
 	if err := c.preflightOpenHead(ctx, installationID, owner, repo, prNumber, headSHA); err != nil {
@@ -273,7 +241,7 @@ func (c *Client) ReconcileCheckRun(
 				Output:     req.Output,
 			})
 			if err != nil {
-				return nil, err
+				return nil, writeOutcomeError(err)
 			}
 			return &PublishOutcome{
 				ExternalID: strconv.FormatInt(updated.ID, 10),
@@ -285,7 +253,7 @@ func (c *Client) ReconcileCheckRun(
 	}
 	created, err := c.CreateCheckRun(ctx, installationID, owner, repo, req)
 	if err != nil {
-		return nil, err
+		return nil, writeOutcomeError(err)
 	}
 	return &PublishOutcome{
 		ExternalID: strconv.FormatInt(created.ID, 10),
@@ -307,7 +275,7 @@ func (c *Client) ReconcilePullReview(
 	runID, headSHA, body string,
 	comments []PullReviewComment,
 ) (*PublishOutcome, error) {
-	if err := gate.check("pull_requests"); err != nil {
+	if err := gate.Check("pull_requests"); err != nil {
 		return nil, err
 	}
 	if err := c.preflightOpenHead(ctx, installationID, owner, repo, prNumber, headSHA); err != nil {
@@ -338,7 +306,7 @@ func (c *Client) ReconcilePullReview(
 		Comments: comments,
 	})
 	if err != nil {
-		return nil, err
+		return nil, writeOutcomeError(err)
 	}
 	return &PublishOutcome{
 		ExternalID: strconv.FormatInt(created.ID, 10),
