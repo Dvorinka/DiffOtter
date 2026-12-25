@@ -2471,7 +2471,10 @@ function FinishingTouchCard({
       ) : null}
       {hasBody ? (
         <pre
-          className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-line bg-surface p-2 font-mono text-xs text-ink"
+          tabIndex={0}
+          role="region"
+          aria-label={`${recipe.title} ${kindLabel.toLowerCase()} body`}
+          className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-line bg-surface p-2 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--amber-brand)]"
           data-testid={`finishing-touch-${recipe.id}-body`}
         >
           {bodyText}

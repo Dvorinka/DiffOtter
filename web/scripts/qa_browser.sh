@@ -283,6 +283,7 @@ check_no_overflow inbox-desktop-light
 check_a11y inbox
 $AB press Tab >/dev/null
 TAB_ACTIVE="$($AB eval "document.activeElement ? document.activeElement.tagName : 'NONE'")"
+TAB_ACTIVE="${TAB_ACTIVE//\"/}"
 echo "keyboard_tab_focus: $TAB_ACTIVE"
 if [[ "$TAB_ACTIVE" == "BODY" || "$TAB_ACTIVE" == "NONE" ]]; then
   echo "FAIL: keyboard Tab did not move focus off document.body" >&2
@@ -304,8 +305,8 @@ $AB click '[data-testid="spectrum-attention"]' >/dev/null
 $AB wait 180 >/dev/null
 ATT_ROWS="$($AB eval "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length")"
 echo "spectrum_attention_rows: $ATT_ROWS"
-if [[ "${ATT_ROWS:-0}" -ne 1 ]]; then
-  echo "FAIL: expected 1 row after clicking spectrum-attention, got $ATT_ROWS" >&2
+if [[ "${ATT_ROWS:-0}" -ne 2 ]]; then
+  echo "FAIL: expected 2 rows (PR #42 current and PR #48 completed prev run) after clicking spectrum-attention, got $ATT_ROWS" >&2
   exit 1
 fi
 $AB click '[data-testid="spectrum-attention"]' >/dev/null
@@ -409,6 +410,9 @@ fi
 
 $AB select '[data-testid="disposition-select"]' accepted >/dev/null
 $AB fill '[data-testid="disposition-note"]' 'Confirmed via browser visual QA.' >/dev/null
+# The evidence pane is a nested sticky scroll region; make sure the save control is on screen before clicking.
+$AB eval "document.querySelector('[data-testid=\"disposition-save-btn\"]').scrollIntoView({ behavior: 'instant', block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
 $AB click '[data-testid="disposition-save-btn"]' >/dev/null
 $AB wait '[data-testid="audit-list"]' >/dev/null
 
@@ -581,9 +585,9 @@ $AB screenshot "$OUT_DIR/desk-prereview-desktop-dark.png"
 
 # Finishing-touch recipes panel (R30-15 deterministic demo seed)
 # The panel sits in the summary walkthrough tab, right after the pre-review panel.
-$AB eval "document.querySelector('[data-testid=\"walkthrough-tab-summary\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
-$AB wait 150 >/dev/null
-$AB click '[data-testid="walkthrough-tab-summary"]' >/dev/null
+# The segmented tab control toggles, so click only when the summary pane is closed.
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (panel && panel.getBoundingClientRect().width > 0) return true; const t = document.querySelector('[data-testid=\"walkthrough-tab-summary\"]'); if (t) { t.scrollIntoView({ block: 'center' }); t.click(); } return true; })()" >/dev/null
+$AB wait 250 >/dev/null
 $AB wait '[data-testid="finishing-touches-panel"]' >/dev/null
 $AB wait 250 >/dev/null
 FT_PANEL_OK="$($AB eval "(() => { const panel = document.querySelector('[data-testid=\"finishing-touches-panel\"]'); if (!panel) return false; const t = panel.textContent || ''; return t.includes('Finishing touches') && t.includes('Human approval only'); })()")"
@@ -711,7 +715,7 @@ fi
 # Clicking a finding citation closes the drawer and opens the finding.
 ASK_CIT_CLICK_OK="$($AB eval "(async () => { const btns = [...document.querySelectorAll('[data-testid^=\"ask-citation-\"]')]; const b = btns.find((x) => (x.textContent || '').includes('f_pr42')); if (!b) return 'no-finding-citation'; b.click(); await new Promise((r) => setTimeout(r, 400)); const drawer = document.querySelector('[data-testid=\"ask-drawer\"]'); return !drawer ? 'true' : 'drawer-still-open'; })()")"
 echo "ask_drawer_citation_click: $ASK_CIT_CLICK_OK"
-if [[ "$ASK_CIT_CLICK_OK" != "true" ]]; then
+if [[ "$ASK_CIT_CLICK_OK" != '"true"' ]]; then
   echo "FAIL: finding citation must close the drawer and navigate ($ASK_CIT_CLICK_OK)" >&2
   exit 1
 fi
@@ -736,7 +740,7 @@ $AB press Escape >/dev/null 2>&1 || true
 $AB wait 300 >/dev/null
 ASK_ESC_OK="$($AB eval "(() => { const drawer = document.querySelector('[data-testid=\"ask-drawer\"]'); const active = document.activeElement; const returned = active && active.getAttribute('data-testid') === 'ask-open-btn'; return !drawer && returned ? 'true' : 'false drawer=' + !!drawer + ' focus=' + (active ? (active.getAttribute('data-testid') || active.tagName) : 'none'); })()")"
 echo "ask_drawer_escape_focus: $ASK_ESC_OK"
-if [[ "$ASK_ESC_OK" != "true" ]]; then
+if [[ "$ASK_ESC_OK" != '"true"' ]]; then
   echo "FAIL: Escape must close the ask drawer and return focus to the trigger ($ASK_ESC_OK)" >&2
   exit 1
 fi
@@ -749,11 +753,23 @@ $AB wait 250 >/dev/null
 check_no_overflow desk-ask-desktop-dark
 check_axe desk-ask-desktop-dark
 $AB screenshot "$OUT_DIR/desk-ask-desktop-dark.png"
+# Close the modal drawer before switching theme (the drawer covers the shell toggle), then reopen it for light mode.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
 ensure_theme light
+$AB wait 250 >/dev/null
+$AB eval "document.querySelector('[data-testid=\"ask-open-btn\"]')?.scrollIntoView({ block: 'center' })" >/dev/null
+$AB wait 150 >/dev/null
+$AB click '[data-testid="ask-open-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
 $AB wait 250 >/dev/null
 check_no_overflow desk-ask-desktop-light
 check_axe desk-ask-desktop-light
 $AB screenshot "$OUT_DIR/desk-ask-desktop-light.png"
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+ensure_theme dark
+$AB wait 250 >/dev/null
 # Mobile 390px with the drawer open (opened through the about sheet, the
 # mobile-native path), dark then light.
 $AB set viewport 390 844 >/dev/null
@@ -778,52 +794,91 @@ fi
 check_no_overflow desk-ask-mobile-dark
 check_axe desk-ask-mobile-dark
 $AB screenshot "$OUT_DIR/desk-ask-mobile-dark.png"
+# Close the modal drawer before switching theme, then reopen via the about sheet for mobile light.
+# The desk hides the shell header/theme toggle below md, so switch theme at desktop width first.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
 ensure_theme light
 $AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB click '[data-testid="about-ask-btn"]' >/dev/null
+$AB wait '[data-testid="ask-drawer"]' >/dev/null
+$AB wait 300 >/dev/null
 check_no_overflow desk-ask-mobile-light
 check_axe desk-ask-mobile-light
 $AB screenshot "$OUT_DIR/desk-ask-mobile-light.png"
 # Restore desktop dark and close the drawer for the following sections.
 $AB press Escape >/dev/null 2>&1 || true
 $AB wait 250 >/dev/null
-ensure_theme dark
 $AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
+ensure_theme dark
+$AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
 $AB wait 250 >/dev/null
 
 # Mobile 390px: the about sheet carries the same stack pane; no overflow, axe clean.
-$AB set viewport 390 844 >/dev/null
-$AB wait 250 >/dev/null
 $AB click '[data-testid="desk-more-btn"]' >/dev/null
 $AB wait '[data-testid="desk-sheet-about"]' >/dev/null
 $AB wait 300 >/dev/null
 # The sheet shares the walkthrough tab state with the desktop pane; open the
 # stack tab only when the sheet does not already show the stack panel.
-$AB eval "(() => { const panel = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"change-stack-panel\"]'); if (panel) return true; const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-stack\"]'); if (t) t.click(); return true; })()" >/dev/null
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"change-stack-panel\"]'); if (panel) return true; const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-stack\"]'); if (t) { t.click(); return true; } return true; })()" >/dev/null
 $AB wait 300 >/dev/null
 $AB wait '[data-testid="desk-sheet-about"] [data-testid="change-stack-panel"]' >/dev/null
 check_no_overflow desk-changestack-mobile-dark
 check_axe desk-changestack-mobile-dark
 $AB screenshot "$OUT_DIR/desk-changestack-mobile-dark.png"
-# Light theme pass on mobile.
+# Light theme pass on mobile: close sheet, switch theme at desktop width, reopen.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
 ensure_theme light
 $AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB eval "(() => { const panel = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"change-stack-panel\"]'); if (panel) return true; const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-stack\"]'); if (t) t.click(); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="change-stack-panel"]' >/dev/null
 check_no_overflow desk-changestack-mobile-light
 check_axe desk-changestack-mobile-light
 $AB screenshot "$OUT_DIR/desk-changestack-mobile-light.png"
 
 # Mobile 390px: finishing touches panel in the about sheet; no overflow, axe clean.
-$AB eval "(() => { const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-summary\"]'); if (t) t.click(); return true; })()" >/dev/null
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-summary\"]'); if (t && t.getAttribute('aria-pressed') !== 'true') t.click(); return true; })()" >/dev/null
 $AB wait 300 >/dev/null
 $AB wait '[data-testid="desk-sheet-about"] [data-testid="finishing-touches-panel"]' >/dev/null
 check_no_overflow desk-finishing-touches-mobile-light
 check_axe desk-finishing-touches-mobile-light
 $AB screenshot "$OUT_DIR/desk-finishing-touches-mobile-light.png"
+# Dark theme pass on mobile: close sheet, switch theme at desktop width, reopen.
+$AB press Escape >/dev/null 2>&1 || true
+$AB wait 300 >/dev/null
+$AB set viewport 1440 900 >/dev/null
+$AB wait 250 >/dev/null
 ensure_theme dark
 $AB wait 250 >/dev/null
+$AB set viewport 390 844 >/dev/null
+$AB wait 250 >/dev/null
+$AB click '[data-testid="desk-more-btn"]' >/dev/null
+$AB wait '[data-testid="desk-sheet-about"]' >/dev/null
+$AB wait 300 >/dev/null
+$AB eval "(() => { const t = document.querySelector('[data-testid=\"desk-sheet-about\"] [data-testid=\"walkthrough-tab-summary\"]'); if (t && t.getAttribute('aria-pressed') !== 'true') t.click(); return true; })()" >/dev/null
+$AB wait 300 >/dev/null
+$AB wait '[data-testid="desk-sheet-about"] [data-testid="finishing-touches-panel"]' >/dev/null
 check_no_overflow desk-finishing-touches-mobile-dark
 $AB screenshot "$OUT_DIR/desk-finishing-touches-mobile-dark.png"
 
-ensure_theme dark
 $AB set viewport 1440 900 >/dev/null
 $AB wait 250 >/dev/null
 # Close the sheet and restore the summary tab for the following steps.
@@ -1265,7 +1320,7 @@ if [[ -z "$COVERAGE_STATE" ]]; then echo "FAIL: posture coverage state missing" 
 
 # Severity chart has role=img with descriptive label, and table fallback exists.
 SEVERITY_CHART_ROLE="$($AB eval "document.querySelector('[data-testid=\"posture-severity-chart\"]')?.getAttribute('role') || ''")"
-if [[ "$SEVERITY_CHART_ROLE" != "img" ]]; then echo "FAIL: posture severity chart role = $SEVERITY_CHART_ROLE" >&2; exit 1; fi
+if [[ "$SEVERITY_CHART_ROLE" != '"img"' ]]; then echo "FAIL: posture severity chart role = $SEVERITY_CHART_ROLE" >&2; exit 1; fi
 $AB wait '[data-testid="posture-severity-table"]' >/dev/null
 echo "posture_severity_chart_table: OK"
 
@@ -1518,7 +1573,7 @@ $AB press j >/dev/null
 $AB wait 150 >/dev/null
 QUEUE_FOCUSED_RANK="$($AB eval "document.activeElement?.closest('[data-testid=\"queue-item\"]')?.getAttribute('data-rank') || ''")"
 echo "queue_keyboard_focus_rank: $QUEUE_FOCUSED_RANK"
-if [[ "$QUEUE_FOCUSED_RANK" != "2" ]]; then
+if [[ "$QUEUE_FOCUSED_RANK" != '"2"' ]]; then
   echo "FAIL: j did not move focus to rank 2 (got $QUEUE_FOCUSED_RANK)" >&2
   exit 1
 fi
