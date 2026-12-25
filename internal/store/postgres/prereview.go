@@ -43,6 +43,7 @@ func (s *Store) UpdateRunPreReview(ctx context.Context, runID store.ID, mergeRis
 	} else if n == 0 {
 		return store.ErrNotFound
 	}
+	s.publishRunEvent(ctx, store.EventRunUpdated, runID)
 	return nil
 }
 
@@ -65,6 +66,7 @@ func (s *Store) IgnorePreMergeCheck(ctx context.Context, ignore *store.PreMergeC
 	stored := *ignore
 	stored.ActorID = store.ActorIDFromContext(ctx)
 	stored.CreatedAt = now
+	s.publishRunEvent(ctx, store.EventRunUpdated, ignore.RunID)
 	return &stored, nil
 }
 

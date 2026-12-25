@@ -145,6 +145,7 @@ func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, 
 		"0026_webhook_outbox.sql":              tableExists(ctx, db, "webhook_outbox"),
 		"0027_policy_overrides.sql":            tableExists(ctx, db, "policy_overrides"),
 		"0028_queue_saved_views.sql":           tableExists(ctx, db, "queue_saved_views"),
+		"0029_delivery_claim_indexes.sql":      indexExists(ctx, db, "deliveries_pending_due_idx") && indexExists(ctx, db, "deliveries_claimed_expiry_idx") && indexExists(ctx, db, "snapshots_repo_pr_created_idx"),
 	}
 	for _, file := range files {
 		if !present[file] {
@@ -173,5 +174,13 @@ func columnExists(ctx context.Context, db rowQuerier, table, column string) bool
 	_ = db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2)`,
 		table, column).Scan(&ok)
+	return ok
+}
+
+func indexExists(ctx context.Context, db rowQuerier, index string) bool {
+	var ok bool
+	_ = db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname=$1)`,
+		index).Scan(&ok)
 	return ok
 }

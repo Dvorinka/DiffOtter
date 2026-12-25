@@ -822,3 +822,53 @@ func TestIssueContextBatchQueriesAndDeleteRepositoryData(t *testing.T) {
 		t.Fatalf("repository row should remain after DeleteRepositoryData: %v", err)
 	}
 }
+
+func TestListSnapshotsMetaByPullRequest(t *testing.T) {
+	dsn := createTestDatabase(t)
+	ctx := context.Background()
+	if _, err := Migrate(ctx, dsn); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	ws := &store.Workspace{Name: "pr-meta-ws"}
+	if err := s.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+	inst := &store.Installation{ID: 71, AccountLogin: "octo", AccountType: "Organization", AccessState: store.InstallationActive}
+	if err := s.UpsertInstallation(ctx, inst); err != nil {
+		t.Fatalf("UpsertInstallation: %v", err)
+	}
+	repo := &store.Repository{WorkspaceID: ws.ID, InstallationID: inst.ID, ProviderRepository: "710", Owner: "octo", Name: "svc", FullName: "octo/svc", AccessState: store.RepositoryActive}
+	if err := s.CreateRepository(ctx, repo); err != nil {
+		t.Fatalf("CreateRepository: %v", err)
+	}
+
+	s1 := &store.Snapshot{RepositoryID: repo.ID, PullRequestNumber: 10, Mode: snapshot.ModeBase, Base: strings.Repeat("a", 40), Head: strings.Repeat("1", 40), PatchDigest: "sha256:p1", Patch: []byte("diff --git a/x b/x\n"), Complete: true}
+	s2 := &store.Snapshot{RepositoryID: repo.ID, PullRequestNumber: 20, Mode: snapshot.ModeBase, Base: strings.Repeat("a", 40), Head: strings.Repeat("2", 40), PatchDigest: "sha256:p2", Patch: []byte("diff --git a/y b/y\n"), Complete: true}
+	s3 := &store.Snapshot{RepositoryID: repo.ID, PullRequestNumber: 10, Mode: snapshot.ModeBase, Base: strings.Repeat("a", 40), Head: strings.Repeat("3", 40), PatchDigest: "sha256:p3", Patch: []byte("diff --git a/z b/z\n"), Complete: true}
+	for _, sn := range []*store.Snapshot{s1, s2, s3} {
+		if err := s.CreateSnapshot(ctx, sn); err != nil {
+			t.Fatalf("CreateSnapshot: %v", err)
+		}
+	}
+
+	got, err := s.ListSnapshotsMetaByPullRequest(ctx, repo.ID, 10)
+	if err != nil {
+		t.Fatalf("ListSnapshotsMetaByPullRequest: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != s1.ID || got[1].ID != s3.ID {
+		t.Fatalf("ListSnapshotsMetaByPullRequest(10) = %+v, want [%s %s]", got, s1.ID, s3.ID)
+	}
+	if len(got[0].Patch) != 0 || len(got[1].Patch) != 0 {
+		t.Fatalf("expected metadata rows without patch bytes, got lengths %d and %d", len(got[0].Patch), len(got[1].Patch))
+	}
+	empty, err := s.ListSnapshotsMetaByPullRequest(ctx, repo.ID, 999)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("ListSnapshotsMetaByPullRequest(999) = %+v, err=%v", empty, err)
+	}
+}
