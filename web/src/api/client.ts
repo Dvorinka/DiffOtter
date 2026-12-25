@@ -352,10 +352,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
-  createPublishPreview: (runId: string, actor = "reviewer", workspace?: string) =>
+  createPublishPreview: (runId: string, actor = "reviewer", workspace?: string, policyJson?: string) =>
     request<PublishIntent>(
       withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish-preview`, { workspace }),
-      { method: "POST", body: JSON.stringify({ actor }) },
+      { method: "POST", body: JSON.stringify({ actor, ...(policyJson?.trim() ? { policyJson } : {}) }) },
     ),
   listPublishIntents: (runId: string, workspace?: string) =>
     request<PublishIntentList>(

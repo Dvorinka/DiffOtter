@@ -539,6 +539,7 @@ type PublishRunRequest struct {
 	Mode           string `json:"mode"` // advisory_check or review_comment
 	ConfirmHeadSHA string `json:"confirmHeadSha"`
 	Actor          string `json:"actor,omitempty"`
+	PolicyJSON     string `json:"policyJson,omitempty"`
 }
 
 // RepositoryUpdateRequest toggles repository-level publishing opt-in.

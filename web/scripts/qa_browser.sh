@@ -526,6 +526,15 @@ if [[ "$PREVIEW_BODY_OK" != "true" ]]; then
   echo "FAIL: preview sheet does not show the exact review body (summary/walkthrough/test gaps/findings, one marker)" >&2
   exit 1
 fi
+$AB fill '[data-testid="preview-policy-json"]' '{"schemaVersion":1,"output":{"tone":"concise","sections":{"walkthrough":false,"finishingTouches":false}}}' >/dev/null
+$AB click '[data-testid="generate-preview-btn"]' >/dev/null
+$AB wait --fn "Array.from(document.querySelectorAll('[data-testid^=\"publish-intent-body-\"]')).some((el) => (el.textContent || '').includes('Review guidance') && !(el.textContent || '').includes('## Walkthrough'))" >/dev/null
+CUSTOM_PREVIEW_OK="$($AB eval "Array.from(document.querySelectorAll('[data-testid^=\"publish-intent-body-\"]')).some((el) => { const t = el.textContent || ''; return t.includes('Tone: concise') && t.includes('## Summary') && t.includes('## Findings') && !t.includes('## Walkthrough') && !t.includes('## Finishing touches') && (t.match(/<!-- diffotter:run=/g) || []).length === 1; })")"
+echo "publish_preview_custom_output: $CUSTOM_PREVIEW_OK"
+if [[ "$CUSTOM_PREVIEW_OK" != "true" ]]; then
+  echo "FAIL: custom output preview assertions failed" >&2
+  exit 1
+fi
 dismiss_toast
 $AB screenshot "$OUT_DIR/publish-preview-desktop-dark.png"
 $AB press Escape >/dev/null

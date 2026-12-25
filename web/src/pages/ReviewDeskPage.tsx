@@ -145,6 +145,7 @@ export function ReviewDeskPage({
   const [rerunning, setRerunning] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewPolicyJSON, setPreviewPolicyJSON] = useState("");
   const [publishingMode, setPublishingMode] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -605,7 +606,7 @@ export function ReviewDeskPage({
     if (!activeRun || !canReview) return;
     setPreviewLoading(true);
     try {
-      const intent = await api.createPublishPreview(activeRun.id, "reviewer", workspace);
+      const intent = await api.createPublishPreview(activeRun.id, "reviewer", workspace, previewPolicyJSON);
       setPublishIntents((prev) => [intent, ...prev]);
       onNotify("Preview saved. Nothing was posted.", "ok");
     } catch (err) {
@@ -1986,7 +1987,7 @@ export function ReviewDeskPage({
               See exactly what DiffOtter would say on commit <span className="font-mono text-xs">{shortSha(diff.head).slice(0, 8)}</span>.
               {publishGloballyEnabled
                 ? " Live publishing is enabled globally; repository opt-in and write scopes are still enforced."
-                : " Shadow mode is on, so nothing is posted. Mira stays the only publisher."}
+                : " Shadow mode is on, so nothing is posted and publishing stays disabled."}
             </DialogDescription>
           </DialogHeader>
 
@@ -2020,6 +2021,18 @@ export function ReviewDeskPage({
               <p className="text-[13px]">A preview needs a complete capture and a completed run. This snapshot does not have both.</p>
             </Alert>
           )}
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
+            Output policy JSON (optional)
+            <Textarea
+              data-testid="preview-policy-json"
+              aria-label="Output policy JSON"
+              value={previewPolicyJSON}
+              onChange={(e) => setPreviewPolicyJSON(e.target.value)}
+              placeholder='{"schemaVersion":1,"output":{"sections":{"summary":true}}}'
+              className="min-h-24 font-mono text-[12px] font-normal leading-relaxed"
+              spellCheck={false}
+            />
+          </label>
           <div className="flex flex-wrap gap-2">
             <Button
               data-testid="generate-preview-btn"

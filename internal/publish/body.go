@@ -9,6 +9,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -34,6 +35,9 @@ type ReviewBodyInput struct {
 	Snapshot *store.Snapshot
 	Repo     *store.Repository
 	Findings []*store.Finding
+	// Output optionally customizes sections, templates, tone notes and path
+	// instructions. Nil preserves the default published body byte-for-byte.
+	Output *policy.OutputPolicy
 }
 
 // BuildReviewBody renders the deterministic PR review body shared by the
@@ -52,6 +56,9 @@ type ReviewBodyInput struct {
 // banner is prepended. Publication gates refuse such runs before this
 // renderer is ever called.
 func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
+	if in.Output != nil {
+		return buildCustomReviewBody(in)
+	}
 	run, snap, repo := in.Run, in.Snapshot, in.Repo
 	complete := snap.Complete && run.State == review.StateCompleted
 

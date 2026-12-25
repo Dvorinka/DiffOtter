@@ -111,6 +111,11 @@ func ResolveHierarchy(layers ...PolicyLayer) PolicyExplanation {
 			// failOn semantics; lower layers never merge repository lists.
 			effective.Context = layer.Policy.Context
 		}
+		if layer.Policy.Output != nil {
+			// Output customization is a whole configuration block; the
+			// highest-precedence layer that sets it wins.
+			effective.Output = layer.Policy.Output
+		}
 		for _, s := range layer.Policy.Suppressions {
 			k := key{cat: s.Category, path: s.Path}
 			if _, exists := suppMap[k]; !exists {

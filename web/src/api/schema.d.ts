@@ -3282,6 +3282,8 @@ export interface components {
         };
         PublishPreviewRequest: {
             actor?: string;
+            /** @description Optional policy JSON whose output section customizes this preview (validated, bounded, never executed). */
+            policyJson?: string;
         };
         PublishIntent: {
             id: string;
@@ -3678,6 +3680,8 @@ export interface components {
             mode: "advisory_check" | "review_comment";
             confirmHeadSha: string;
             actor?: string;
+            /** @description Optional policy JSON whose output section customizes the publication body/comments (validated, bounded, never executed). */
+            policyJson?: string;
         };
         RepositoryUpdateRequest: {
             publishEnabled: boolean;

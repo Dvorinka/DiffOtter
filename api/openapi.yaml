@@ -2677,6 +2677,9 @@ components:
       properties:
         actor:
           type: string
+        policyJson:
+          type: string
+          description: Optional policy JSON whose output section customizes this preview (validated, bounded, never executed).
 
     PublishIntent:
       type: object
@@ -3464,6 +3467,9 @@ components:
           type: string
         actor:
           type: string
+        policyJson:
+          type: string
+          description: Optional policy JSON whose output section customizes the publication body/comments (validated, bounded, never executed).
 
     RepositoryUpdateRequest:
       type: object

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/publish"
 )
 
@@ -205,6 +206,50 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	if intent.InlineCount != len(renderedComments) {
 		t.Errorf("preview inline count = %d, want %d", intent.InlineCount, len(renderedComments))
 	}
+	// Optional output policy customizes the exact preview and matches the
+	// shared renderer run with the same parsed output policy.
+	outputPolicyJSON := `{"schemaVersion":1,"output":{"tone":"concise","language":"en","prMessageTemplate":"Custom review for {{repo}} PR #{{pull_number}} ({{finding_count}} findings)","inlineCommentTemplate":"[{{severity}}] {{category}} {{path}}:{{line}} - {{message}}","pathInstructions":[{"pattern":"internal/webhook/*","instruction":"Verify timeout handling."},{"pattern":"other/*","instruction":"Unmatched."}],"sections":{"summary":true,"walkthrough":false,"mergeRisk":true,"preMergeChecks":true,"coverage":true,"findings":true,"suggestions":true,"finishingTouches":false}}}`
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr42_latest/publish-preview", map[string]any{
+		"actor": "alice", "policyJson": outputPolicyJSON,
+	})
+	requireStatus(t, resp, 201)
+	var customIntent PublishIntent
+	if err := json.Unmarshal(body, &customIntent); err != nil {
+		t.Fatalf("unmarshal custom publish intent: %v", err)
+	}
+	for _, want := range []string{
+		"Custom review for octo/payments-api PR #42 (",
+		"## Review guidance", "- Tone: concise", "- Language: en",
+		"## Summary", "## Merge risk", "## Pre-merge checks", "## Coverage", "## Findings", "## Suggestions",
+		"## Path instructions", "internal/webhook/*", "matched `internal/webhook/client.go`",
+	} {
+		if !strings.Contains(customIntent.SummaryBody, want) {
+			t.Errorf("custom preview missing %q\n%s", want, customIntent.SummaryBody)
+		}
+	}
+	if strings.Contains(customIntent.SummaryBody, "## Walkthrough") || strings.Contains(customIntent.SummaryBody, "## Finishing touches") {
+		t.Errorf("custom preview ignored disabled sections:\n%s", customIntent.SummaryBody)
+	}
+	if strings.Contains(customIntent.SummaryBody, "Unmatched.") {
+		t.Errorf("custom preview leaked unmatched path instruction:\n%s", customIntent.SummaryBody)
+	}
+	if strings.Count(customIntent.SummaryBody, "<!-- diffotter:run=") != 1 {
+		t.Errorf("custom preview marker count != 1")
+	}
+	parsedPolicy, err := policy.Parse([]byte(outputPolicyJSON))
+	if err != nil {
+		t.Fatalf("parse output policy: %v", err)
+	}
+	expectedBody, expectedComments := publish.BuildReviewBody(publish.ReviewBodyInput{
+		Run: pr42Run, Snapshot: pr42Snap, Repo: pr42Repo, Findings: pr42Findings, Output: parsedPolicy.Output,
+	})
+	if customIntent.SummaryBody != expectedBody || customIntent.InlineCount != len(expectedComments) {
+		t.Errorf("custom preview differs from shared renderer (inline %d vs %d)", customIntent.InlineCount, len(expectedComments))
+	}
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr42_latest/publish-preview", map[string]any{
+		"actor": "alice", "policyJson": `{"schemaVersion":1,"output":{"prMessageTemplate":"{{unknown}}"}}`,
+	})
+	requireStatus(t, resp, 400)
 	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr45_incomplete/publish-preview", map[string]any{"actor": "alice"})
 	requireStatus(t, resp, 409)
 

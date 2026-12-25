@@ -855,13 +855,23 @@ func (s *Server) handleCreatePublishPreview(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var req struct {
-		Actor string `json:"actor"`
+		Actor      string `json:"actor"`
+		PolicyJSON string `json:"policyJson,omitempty"`
 	}
 	if r.ContentLength > 0 {
 		if prob := decodeJSONBody(r, &req); prob != nil {
 			writeProblem(w, prob)
 			return
 		}
+	}
+	var outputPolicy *policy.OutputPolicy
+	if strings.TrimSpace(req.PolicyJSON) != "" {
+		parsedPolicy, parseErr := policy.Parse([]byte(req.PolicyJSON))
+		if parseErr != nil {
+			writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("invalid policy JSON: %v", parseErr)))
+			return
+		}
+		outputPolicy = parsedPolicy.Output
 	}
 	findings, err := s.store.ListFindings(r.Context(), run.ID)
 	if err != nil {
@@ -871,7 +881,7 @@ func (s *Server) handleCreatePublishPreview(w http.ResponseWriter, r *http.Reque
 	// The preview body is rendered by the same shared deterministic renderer
 	// the publish coordinator uses, so it is byte-for-byte identical to what
 	// a live publication of this run would post.
-	body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings})
+	body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: outputPolicy})
 
 	intent, err := ws.CreatePublishIntent(r.Context(), &store.PublishIntent{
 		RunID:       run.ID,
@@ -2088,6 +2098,15 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 	globalEnabled := s.publishGloballyEnabled
 	ghClient := s.forge
 	s.metaMu.RUnlock()
+	var outputPolicy *policy.OutputPolicy
+	if strings.TrimSpace(req.PolicyJSON) != "" {
+		parsedPolicy, parseErr := policy.Parse([]byte(req.PolicyJSON))
+		if parseErr != nil {
+			writeProblem(w, InvalidInput(routeOf(r), fmt.Sprintf("invalid policy JSON: %v", parseErr)))
+			return
+		}
+		outputPolicy = parsedPolicy.Output
+	}
 	coordinator := publish.New(ws, ghClient)
 	intent, err := coordinator.Publish(r.Context(), publish.Request{
 		RunID:          run.ID,
@@ -2095,6 +2114,7 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 		Actor:          s.actorName(r, strings.TrimSpace(req.Actor)),
 		GlobalEnabled:  globalEnabled,
 		ConfirmHeadSHA: strings.TrimSpace(req.ConfirmHeadSHA),
+		Output:         outputPolicy,
 	})
 	if err != nil {
 		switch {

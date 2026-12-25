@@ -138,7 +138,7 @@ Local limitations:
 }
 ```
 
-- Only `schemaVersion`, `profile`, `failOn`, `minSeverity`, `suppressions`, and the additive opt-in `context`, `suggestions` and `docstrings` keys are accepted. Unknown keys (including execution settings or secrets such as `apiKey` or `providerUrl`) are rejected with an explanation. `schemaVersion` must be `1`. `profile` is optional and must be `quiet`, `chill`, or `assertive`; `failOn` is optional and must be `none`, `info`, `warning`, or `error`; `minSeverity` is optional and must be `info`, `warning`, or `error`.
+- Only `schemaVersion`, `profile`, `failOn`, `minSeverity`, `suppressions`, and the additive opt-in `context`, `suggestions`, `docstrings` and `output` keys are accepted. Unknown keys (including execution settings or secrets such as `apiKey` or `providerUrl`) are rejected with an explanation. `schemaVersion` must be `1`. `profile` is optional and must be `quiet`, `chill`, or `assertive`; `failOn` is optional and must be `none`, `info`, `warning`, or `error`; `minSeverity` is optional and must be `info`, `warning`, or `error`.
 - **Review profiles:** `quiet` defaults to `failOn: error` and `minSeverity: error`; `chill` to `warning`/`warning`; `assertive` to `info`/`info`. An explicit `failOn` or `minSeverity` in the same layer overrides the profile default, and higher-precedence layers override lower ones (a layer that sets only `failOn` inherits a lower layer's profile `minSeverity`). Findings below the effective `minSeverity` move to `suppressed` with an explicit reason (`below <profile> profile minimum severity (<severity>)`), so they remain visible and never affect the verdict or exit code. With no profile selected, existing policy precedence and output are unchanged.
 - **Per-setting sources:** `diffotter config validate` reports the effective profile, failOn and minSeverity with sources (`default`, `policy`, or `profile`); `POST /v1/policy/explain` reports `profileSource`/`failOnSource`/`minSeveritySource` plus per-layer values (`scope:source` for explicit settings, `scope:source:profile.<name>` for profile defaults). `POST /v1/policy/validate` returns `profile`, `profileSource`, `failOnSource`, `minSeverity` and `minSeveritySource` alongside the existing validation facts.
 - Each suppression requires a non-empty `category` and `reason`. `path` is optional; when present it is a repository-relative `path.Match` pattern (`*`, `?`, `[...]`; `*` does not cross `/`) and must not be absolute or contain a `..` segment. An omitted `path` matches every path.
@@ -179,6 +179,31 @@ A policy may add an additive `docstrings` section to generate deterministic, rev
 - Each suggestion (`result.docstrings`) carries title, summary, path, side (`new`), line anchor, symbol, language, signature evidence, docstring text and a single unified diff hunk inserting the comment immediately above the declaration. Suggestions are path/line/symbol sorted, deduplicated and bounded at 20; validation rejects unsafe paths, invisible anchors, multi-hunk/malformed diffs, oversized content and credential material.
 - Suggestions appear in JSON, text, Markdown and `--format prompt` output (and API `/v1/review/patch` results; stored worker runs keep them in `runs.docstring_suggestions`, migration 0023, restored in run exports). Prompt output labels them as suggestions for human approval only.
 - DiffOtter never edits files, applies the diff, commits or pushes; a human reviews and applies any change manually.
+
+### Review output customization (opt-in)
+
+The additive `output` policy section customizes published/preview PR review bodies and inline comments. An absent `output` section leaves the default output byte-for-byte unchanged.
+
+```json
+{
+  "schemaVersion": 1,
+  "output": {
+    "sections": {"walkthrough": true, "finishingTouches": false},
+    "tone": "concise and direct",
+    "language": "en-US",
+    "formattingNotes": "Prefer bullet lists; no emoji.",
+    "prMessageTemplate": "Review for {{repo}} PR #{{pull_number}} ({{finding_count}} findings).",
+    "inlineCommentTemplate": "[{{severity}}] {{category}} at {{path}}:{{line}} - {{message}}",
+    "pathInstructions": [{"pattern": "internal/*/*.go", "instruction": "Check error handling."}]
+  }
+}
+```
+
+- **Section toggles:** `summary`, `walkthrough`, `mergeRisk`, `preMergeChecks`, `coverage`, `findings`, `suggestions`, `finishingTouches` (omitted toggles default true when `output` is configured). `preMergeChecks` and `finishingTouches` render explicit placeholder lines until later slices supply data; disabling `findings` also omits inline comments.
+- **Guidance:** `tone` (max 240 bytes), `language` (letters/digits/`-`/`_`, max 32), `formattingNotes` (max 800) render in a Review guidance block; executable markup is rejected.
+- **Templates:** `prMessageTemplate` (max 2000 bytes) accepts only `{{repo}}`, `{{pull_number}}`, `{{base_sha}}`, `{{head_sha}}`, `{{state}}`, `{{verdict}}`, `{{risk_level}}`, `{{risk_score}}`, `{{policy_revision}}`, `{{finding_count}}`, `{{inline_count}}`. `inlineCommentTemplate` (max 1000 bytes) accepts only `{{severity}}`, `{{category}}`, `{{message}}`, `{{path}}`, `{{line}}`, `{{side}}`, `{{finding_id}}`, `{{suggestion_count}}`. Unknown placeholders, unbalanced braces, oversized templates and executable markup are rejected; values are Markdown-escaped and HTML comment openers neutralized against marker forgery. Templates are never executed.
+- **Path instructions:** up to 20 repository-relative `path.Match` globs with bounded instructions; an instruction appears in the PR body only when changed files match its pattern (pattern is standard `path.Match`: `*` does not cross `/`).
+- **Hierarchy and preview:** output configuration merges by policy hierarchy (highest-precedence layer that sets `output` wins) and `diffotter config validate` reports its effective settings. `POST /v1/runs/{runId}/publish-preview` and `POST /v1/runs/{runId}/publish` accept optional `policyJson` whose `output` section customizes the exact body/comments; invalid policy returns 400. The Review Desk preview sheet includes an optional output policy JSON field and shows the exact rendered markdown.
 
 ### External SARIF ingestion
 

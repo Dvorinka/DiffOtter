@@ -1290,6 +1290,8 @@ func effectivePolicyWithLearnedRules(ctx context.Context, st store.Store, worksp
 		merged.Suppressions = append(merged.Suppressions, base.Suppressions...)
 		merged.Context = base.Context
 		merged.Suggestions = base.Suggestions
+		merged.Docstrings = base.Docstrings
+		merged.Output = base.Output
 	}
 	merged.Suppressions = append(merged.Suppressions, extra...)
 	return merged, baseSource + "+learned"
@@ -1441,11 +1443,16 @@ func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository
 	}
 	var notes []string
 	for _, mode := range modes {
+		var output *policy.OutputPolicy
+		if w.policy != nil {
+			output = w.policy.Output
+		}
 		intent, err := coordinator.Publish(ctx, publish.Request{
 			RunID:         run.ID,
 			Mode:          mode,
 			Actor:         "worker",
 			GlobalEnabled: w.publishGloballyEnabled,
+			Output:        output,
 		})
 		if err != nil {
 			if intent != nil && (intent.State == store.PublishStatePending || intent.State == store.PublishStateUnknown) {

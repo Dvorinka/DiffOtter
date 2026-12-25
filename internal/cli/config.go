@@ -37,6 +37,7 @@ type policyReport struct {
 	MinSeveritySource string                `json:"minSeveritySource"`
 	Suppressions      []policy.Suppression  `json:"suppressions"`
 	Context           *policy.ContextPolicy `json:"context,omitempty"`
+	Output            *policy.OutputPolicy  `json:"output,omitempty"`
 	Errors            []string              `json:"errors"`
 }
 
@@ -146,6 +147,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		}
 		report.Suppressions = p.Suppressions
 		report.Context = p.Context
+		report.Output = p.Output
 	}
 	report.Source = path
 	report.PolicyRevision = engine.PolicyRevisionFor(p)
@@ -212,6 +214,29 @@ func renderPolicyReportText(r policyReport) string {
 				&b, "  %d. category=%s path=%s reason=%s\n",
 				i+1, cleanText(s.Category), cleanText(path), cleanText(s.Reason),
 			)
+		}
+		if r.Output != nil {
+			flags := r.Output.EffectiveSections()
+			fmt.Fprintf(&b, "output customization: sections summary=%t walkthrough=%t mergeRisk=%t preMergeChecks=%t coverage=%t findings=%t suggestions=%t finishingTouches=%t\n",
+				flags.Summary, flags.Walkthrough, flags.MergeRisk, flags.PreMergeChecks, flags.Coverage, flags.Findings, flags.Suggestions, flags.FinishingTouches)
+			if r.Output.Tone != "" {
+				fmt.Fprintf(&b, "  tone: %s\n", cleanText(r.Output.Tone))
+			}
+			if r.Output.Language != "" {
+				fmt.Fprintf(&b, "  language: %s\n", cleanText(r.Output.Language))
+			}
+			if r.Output.FormattingNotes != "" {
+				fmt.Fprintf(&b, "  formatting notes: %s\n", cleanText(r.Output.FormattingNotes))
+			}
+			if r.Output.PRMessageTemplate != "" {
+				fmt.Fprintf(&b, "  pr message template: %d bytes\n", len(r.Output.PRMessageTemplate))
+			}
+			if r.Output.InlineCommentTemplate != "" {
+				fmt.Fprintf(&b, "  inline comment template: %d bytes\n", len(r.Output.InlineCommentTemplate))
+			}
+			if len(r.Output.PathInstructions) > 0 {
+				fmt.Fprintf(&b, "  path instructions: %d\n", len(r.Output.PathInstructions))
+			}
 		}
 		if r.Context != nil && len(r.Context.Repositories) > 0 {
 			fmt.Fprintf(&b, "context repositories: %d (related files are fetched read-only for provider runs, labeled untrusted, and recorded in run coverage)\n", len(r.Context.Repositories))

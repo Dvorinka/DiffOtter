@@ -42,6 +42,7 @@ type Policy struct {
 	Context       *ContextPolicy     `json:"context,omitempty"`
 	Suggestions   *SuggestionsPolicy `json:"suggestions,omitempty"`
 	Docstrings    *DocstringsPolicy  `json:"docstrings,omitempty"`
+	Output        *OutputPolicy      `json:"output,omitempty"`
 }
 
 // DocstringsPolicy opts into deterministic Go docstring suggestions for
@@ -194,6 +195,15 @@ func (p *Policy) Validate() error {
 	if p.Context != nil {
 		validateContext(p.Context, add)
 	}
+	if p.Output != nil {
+		if err := p.Output.Validate(); err != nil {
+			if ve, ok := err.(*ValidationError); ok {
+				problems = append(problems, ve.Problems...)
+			} else {
+				add("%v", err)
+			}
+		}
+	}
 	if len(problems) > 0 {
 		return &ValidationError{Problems: problems}
 	}
@@ -325,7 +335,7 @@ func Parse(data []byte) (*Policy, error) {
 		}
 		if strings.Contains(err.Error(), "unknown field") {
 			return nil, &ValidationError{Problems: []string{
-				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled, docstrings with enabled)",
+				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled, docstrings with enabled, output with sections/tone/language/formattingNotes/prMessageTemplate/inlineCommentTemplate/pathInstructions)",
 			}}
 		}
 		return nil, &ValidationError{Problems: []string{"malformed policy JSON: " + err.Error()}}

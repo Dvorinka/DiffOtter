@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/forge"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -63,6 +64,9 @@ type Request struct {
 	Actor          string
 	GlobalEnabled  bool
 	ConfirmHeadSHA string
+	// Output optionally customizes the published PR body/comments. Nil keeps
+	// the default deterministic body byte-for-byte unchanged.
+	Output *policy.OutputPolicy
 }
 
 // IdempotencyKey identifies one run/head/mode publication.
@@ -159,7 +163,7 @@ func (c *Coordinator) Publish(ctx context.Context, req Request) (result *store.P
 	if err != nil {
 		return nil, fmt.Errorf("list findings: %w", err)
 	}
-	body, comments := BuildReviewBody(ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings})
+	body, comments := BuildReviewBody(ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: req.Output})
 	candidate := &store.PublishIntent{
 		RunID:          run.ID,
 		SnapshotID:     snap.ID,
