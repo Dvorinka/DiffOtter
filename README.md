@@ -31,7 +31,7 @@
 - **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
 - **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication.
 
-**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is published. Pin the explicit release tag or digest rather than GitHub or GHCR `latest` until the next signed stable release replaces the earlier `v1.0.0-signed` alias. Current source on the active development line completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-09` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
+**Project status:** [v1.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v1.0.0) is the prior published baseline; the signed `v2.0.0` release line finalizes the platform and parity work. Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), and `R30-01`..`R30-21` on fixtures and disposable Postgres. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
 
 ## Open-source CodeRabbit alternative
 
@@ -54,14 +54,24 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | Team access, SSO, SCIM, and audit | **Shipped:** opt-in team mode with scoped `read`/`review`/`operate` principals, OIDC PKCE S256 SSO (R20-01), isolated SCIM 2.0 provisioning (R20-02), and append-only operator audit log (R20-03) |
 | Cost, handoff, impact, and air-gap | **Shipped:** local editor links (R11-06), usage/cost JSON & formula-neutralised CSV export (R11-07), tamper-evident supervised handoff bundles (R11-09), `diffotter impact` & `release-notes` (R20-06), `doctor --offline`, offline installer, and per-workspace retention (R20-04) |
 | Scale and Kubernetes | **Shipped (local kind & bench):** 1/2/4-worker 1,000-delivery benchmark and plain `deploy/k8s/` manifests verified on local kind (R20-05) |
+| Auto-customization and effective config | **Shipped (R30-10):** bounded read-only repo inspection suggests profile/path instructions/docstrings and guideline detections with digests/refusals; `config suggest\|explain`, loopback-only suggestion preview/apply with confirmation and audit, Policy Suggestions tab |
+| Merge risk and pre-merge checks | **Shipped (R30-11):** deterministic Level 1-5 merge risk with reasons; 8 configurable off/warning/error check kinds over stored facts only; migration 0024 persistence; rerun/ignore with verified actor audit; incomplete never low or clean |
+| Change stack and impact | **Shipped (R30-12):** ordered review layers grouping every changed file once, bounded Go/OpenAPI/migration/config/security/blast-radius impact, honest not_analysed states, keyboard Change stack navigator and Explain Change panel |
+| Security posture dashboard | **Shipped (R30-13):** workspace/repository severity distribution, scan coverage and unscanned state, top rules/files, aging buckets, SBOM/dependency status, accessible chart/table fallback and explicit empty state; no per-person ranking |
+| Local verification scenarios | **Shipped (R30-14):** opt-in strict config with executable allowlist, direct argv (no shell), timeout/output caps, redaction, base/head recheck and deterministic evidence via `diffotter verify suggest\|run`; network off by default |
+| Finishing-touch recipes | **Shipped (R30-15):** opt-in named recipes emit reviewable patches or supervised prompts persisted in migration 0025, included in exports/handoff/custom body and Review Desk copy/download; no apply/exec/commit path |
+| Grounded review Q&A | **Shipped (R30-16):** `POST /v1/runs/{runId}/ask` and Ask drawer answer strictly from stored facts with citations, explicit refusals, stale-head no-leak pins, zero mutations and bounded questions/history |
+| Parcelot bridge and signed outbox | **Shipped (R30-17):** opt-in bounded Parcelot SARIF/dependency import (pinned HTTPS or file) and HMAC-signed outbound webhook outbox in migration 0026 with backoff/dead-letter; unset means zero egress |
+| Review Settings Studio | **Shipped (R30-18):** per-setting effective values/sources, scoped policy overrides in migration 0027, retention, redacted connected tools, exact shared-renderer preview, validation and audit; existing Policy/Setup pages remain |
+| Triage and risk queue | **Shipped (R30-19):** bounded deterministic read-only queue ranked by merge risk, checks, coverage, stale head and age with weighted why-rank reasons, filters and saved views in migration 0028; no per-person ranking or auto-merge |
 | Local MCP review server | **Shipped (R30-20):** opt-in `diffotter mcp serve` stdio MCP server with bounded read-only tools (`diffotter_list_reviews`, `diffotter_list_findings`, `diffotter_get_finding`, `diffotter_get_policy`, `diffotter_get_review_summary`, `diffotter_get_handoff`) for T3 Code/Claude/Codex clients; exact-SHA stale-head guards, redacted errors, no network, no store writes; optional `--allow-write-proposals` returns a proposal payload for human application only. See [docs/MCP.md](docs/MCP.md) |
-| Next on roadmap (R30-10..R30-21) | **Queued:** auto-config, merge risk & pre-merge checks, change stack, security posture, local verify scenarios, finishing-touch recipes, grounded Q&A UI, Parcelot/webhook bridge, settings studio, triage queue, and review-quality calibration |
+| Review quality corpus and calibration | **Shipped (R30-21):** offline embedded synthetic corpus (16 cases) and deterministic `diffotter quality report --gate` with 12 regression gates, explicit denominators, honest token-cost unknown and separate measured latency; synthetic fixture evidence, not a live quality claim |
 
 Auto-merge, automatic approvals, a generic cloud coding runtime, hosted billing, and individual developer rankings remain outside scope.
 
 ## Product showcase
 
-All twelve showcase visuals are embedded below as light/dark pairs and kept in [docs/screenshots/](docs/screenshots/). Every image is rendered offline from live local `bin/diffotter api serve --demo` captures with the repository-owned Riverbed showcase pipeline; no external image service or vendor asset is used.
+All eighteen showcase visuals are embedded below as light/dark pairs and kept in [docs/screenshots/](docs/screenshots/). Every image is rendered offline from live local `bin/diffotter api serve --demo` captures with the repository-owned Riverbed showcase pipeline; no external image service or vendor asset is used.
 
 | Showcase | Light | Dark | What it demonstrates |
 | --- | --- | --- | --- |
@@ -71,6 +81,9 @@ All twelve showcase visuals are embedded below as light/dark pairs and kept in [
 | Mobile desk | [showcase-mobile-decide-light.png](docs/screenshots/showcase-mobile-decide-light.png) | [showcase-mobile-decide-dark.png](docs/screenshots/showcase-mobile-decide-dark.png) | Phone dock, drag-along river lens, RiverBank file sheet and accessible Decide card deck |
 | Landing + Setup | [showcase-landing-setup-light.png](docs/screenshots/showcase-landing-setup-light.png) | [showcase-landing-setup-dark.png](docs/screenshots/showcase-landing-setup-dark.png) | Protected workspace entry, interactive product preview and guided self-hosted Setup |
 | Architecture | [showcase-architecture-light.png](docs/screenshots/showcase-architecture-light.png) | [showcase-architecture-dark.png](docs/screenshots/showcase-architecture-dark.png) | Evidence pipeline from untrusted inputs through deterministic core, Postgres and gated outputs |
+| Queue + Posture | [showcase-queue-posture-light.png](docs/screenshots/showcase-queue-posture-light.png) | [showcase-queue-posture-dark.png](docs/screenshots/showcase-queue-posture-dark.png) | Triage and risk queue with why-rank reasons beside the security posture dashboard |
+| Studio + Q&A | [showcase-studio-ask-light.png](docs/screenshots/showcase-studio-ask-light.png) | [showcase-studio-ask-dark.png](docs/screenshots/showcase-studio-ask-dark.png) | Review Settings Studio sources, overrides and preview beside grounded Q&A citations |
+| Stack + Merge risk | [showcase-stack-risk-light.png](docs/screenshots/showcase-stack-risk-light.png) | [showcase-stack-risk-dark.png](docs/screenshots/showcase-stack-risk-dark.png) | Change stack navigator and impact beside explained merge risk and pre-merge checks |
 
 ### Triage inbox and offline patch workbench
 
@@ -117,6 +130,33 @@ Local Git captures and multi-forge webhooks enter the same deterministic review 
   <img src="docs/screenshots/showcase-architecture-light.png" alt="DiffOtter single-binary architecture diagram showing untrusted inputs, deterministic core, Postgres store, and evidence-linked outputs" width="100%">
 </picture>
 
+### Triage queue and security posture
+
+The deterministic Triage Queue ranks pull requests by merge risk, failing or unknown pre-merge checks, incomplete coverage, stale head and age with weighted why-this-rank reasons, filters and saved views; it never auto-merges, approves or assigns, and authors never influence ordering. The Security Posture dashboard aggregates active findings, disposition states, scan coverage and unscanned state, top rules/files, aging buckets, and dependency/SBOM inputs with an accessible chart plus table fallback and no per-person ranking.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-queue-posture-dark.png">
+  <img src="docs/screenshots/showcase-queue-posture-light.png" alt="DiffOtter Triage and Risk Queue beside the Security Posture dashboard in light theme" width="100%">
+</picture>
+
+### Review Settings Studio and grounded Q&A
+
+Settings Studio shows effective review settings with per-setting sources, scoped workspace/repository overrides with validation and audit, retention, redacted connected-tool status, and an exact preview rendered by the same deterministic body builder as publication. The grounded Q&A drawer answers bounded questions strictly from the stored review of the exact head SHA, with clickable line/finding citations and explicit refusals for unknown or stale inputs.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-studio-ask-dark.png">
+  <img src="docs/screenshots/showcase-studio-ask-light.png" alt="DiffOtter Review Settings Studio beside the grounded review Q&A ask drawer in light theme" width="100%">
+</picture>
+
+### Change stack, merge risk and pre-merge checks
+
+The Change stack navigator groups every changed file exactly once into ordered review layers with bounded impact analysis and honest not_analysed states. Merge risk explains its Level 1-5 rating with deterministic reasons, and configurable pre-merge checks support rerun and audited human ignores without executing commands.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-stack-risk-dark.png">
+  <img src="docs/screenshots/showcase-stack-risk-light.png" alt="DiffOtter Change stack navigator beside merge risk and pre-merge checks in light theme" width="100%">
+</picture>
+
 ## Quickstart (30 seconds)
 
 Requires Go (see [go.mod](go.mod)) and Git. Build from source:
@@ -147,6 +187,10 @@ bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
 bin/diffotter deliveries retry <delivery-id> --dsn "$DIFFOTTER_DSN"   # requeue a dead delivery
 bin/diffotter doctor --offline                                        # fail if any outbound egress is configured
 bin/diffotter usage --dsn "$DIFFOTTER_DSN" --format csv               # usage/cost export with explicit unknown columns
+bin/diffotter config suggest --format json                           # read-only auto-config suggestions (preview; --apply --confirm writes)
+bin/diffotter verify suggest --format json                           # opt-in verification scenario scaffolds (never executes)
+bin/diffotter quality report --gate                                 # offline synthetic corpus calibration gates
+bin/diffotter mcp serve --demo                                       # opt-in local read-only stdio MCP server
 bin/diffotter handoff export --run <run-id> --dsn "$DIFFOTTER_DSN"    # tamper-evident bundle of accepted findings
 bin/diffotter handoff verify bundle.json --repo .                     # fail closed if head moved or bundle tampered
 bin/diffotter impact --base origin/main --format json                 # Go package graph, OpenAPI, and migration impact
@@ -208,7 +252,7 @@ All 28 built-in checks execute locally inside the Go binary with zero network eg
 - **Air-gap and offline install:** verify zero configured egress with `bin/diffotter doctor --offline`, verify runtime isolation with `just test-airgap`, and install prebuilt archives without network using checksum validation:
 
 ```sh
-bash scripts/offline_install.sh --archive diffotter_1.0.0_linux_amd64.tar.gz --checksums SHA256SUMS --prefix /usr/local
+bash scripts/offline_install.sh --archive diffotter_2.0.0_linux_amd64.tar.gz --checksums SHA256SUMS --prefix /usr/local
 ```
 
 **Residency:** the operator chooses the host. DiffOtter makes no compliance or certification claim (SOC 2, ISO 27001, HIPAA, FedRAMP). See [Operations](docs/OPERATIONS.md#air-gap-operation-egress-audit-and-residency) for the complete outbound-connection inventory and per-connection opt-in switches.
@@ -230,6 +274,7 @@ bash scripts/render_showcase.sh
 | [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
 | [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0028`), OIDC/SCIM/audit, air-gap, and Kubernetes |
+| [MCP server](docs/MCP.md) | Local read-only stdio MCP server tools, bounds, and client configuration for T3 Code/Claude/Codex |
 | [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
 | [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or open-weight provider adapter (`internal/exampleadapter`) |
 | [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md), [Completion](docs/COMPLETION.md) | Ordered execution queue, current status, and acceptance briefs |

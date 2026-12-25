@@ -17,7 +17,7 @@ Local review defaults to offline. `doctor --online` sends a connection probe wit
 
 Set `DIFFOTTER_DSN` to a disposable database's libpq connection string for local rehearsal. Pass `--dsn` explicitly in shared runbooks: service commands and operator setup can resolve the environment or config file, but inspection commands such as `snapshots` and `installations` require the flag. Keep passwords in an operator-managed credential mechanism such as a private password file: process arguments and environment can be inspected on the host.
 
-On a fresh disposable database, use the embedded migrator. The first call applies 26 migrations; the second applies zero. Do not pass a full migration file to `psql -f`: it contains both Up and Down sections.
+On a fresh disposable database, use the embedded migrator. The first call applies 28 migrations; the second applies zero. Do not pass a full migration file to `psql -f`: it contains both Up and Down sections.
 
 ```sh
 (
@@ -105,7 +105,7 @@ Omit `repository` for a workspace-wide grant. Group responses return the stored 
 
 Errors use the SCIM Error schema with a string `status` and optional `scimType`. Common responses are 400 for invalid values, filters or PATCH operations, 401 for missing or wrong SCIM credentials, 404 for unknown resources, 409 for duplicate identities, 413 for oversized bodies and 415 for a wrong content type. Internal store details and credentials are not echoed. SCIM is intentionally documented here rather than added to the normal OpenAPI contract, so no web generation or browser contract change is required. Loopback tests cover the protocol and revocation behavior; no live IdP is required or contacted.
 
-## Readiness, metrics, logging, and security headers (v1.0.0)
+## Readiness, metrics, logging, and security headers
 
 - **Readiness and health probes:** both `diffotter api serve` and `diffotter webhook serve` expose `GET /v1/health` (liveness) and `GET /v1/readyz` (readiness). In Postgres mode readiness returns `200` only when the DB responds and no migrations are pending, and `503` otherwise without echoing raw database errors. The webhook response does not include migration counts; inspect those via the API, metrics or `doctor`. Docker Compose and the image `HEALTHCHECK` probe `/v1/readyz`.
 - **Prometheus metrics:** `GET /v1/metrics` emits Prometheus text exposition (`diffotter_info`, `diffotter_http_requests_total`, `diffotter_migrations_applied`, `diffotter_migrations_pending`, `diffotter_deliveries`, `diffotter_installations_total`, `diffotter_repositories_total`). Protect it with `DIFFOTTER_API_TOKEN` in production:
@@ -148,7 +148,7 @@ bin/diffotter api serve --dsn "$DIFFOTTER_DSN" --listen 127.0.0.1:8080
 
 For local Compose, create an environment file from [the template](../.env.example) without overwriting an existing one. Set `POSTGRES_PASSWORD` and `DIFFOTTER_API_TOKEN`. The checked-in port mappings publish to host interfaces; bind them to loopback or restrict them with a proxy/firewall. Run `docker compose up --build` for Postgres and the API. For approved shadow work, configure the webhook secret, then use `docker compose --profile shadow up --build` to also run ingress and the continuous worker. API, webhook and worker share the private `/data` config volume and use `--auto-migrate`. Route only the webhook endpoint through the public HTTPS ingress; keep the operator API private.
 
-The [release workflow](../.github/workflows/release.yml) publishes a multi-arch GHCR image. Pin the intended revision by digest and disable unattended `latest` upgrades. For v1.0.0 use `ghcr.io/dvorinka/diffotter:v1.0.0` or its verified digest in [Handoff](HANDOFF.md#current-verification); the signed-suffix build took over the mutable latest channel. See [release verification](../CONTRIBUTING.md#release-distribution).
+The [release workflow](../.github/workflows/release.yml) publishes a multi-arch GHCR image. Pin the intended revision by digest and disable unattended `latest` upgrades. The v2.0.0 deployment manifests reference `ghcr.io/dvorinka/diffotter:v2.0.0`; pin its verified digest in [Handoff](HANDOFF.md#current-verification). See [release verification](../CONTRIBUTING.md#release-distribution).
 
 Provider fallback and publishing environment (worker service in `docker-compose.yml` passes these through):
 
@@ -340,7 +340,7 @@ bin/diffotter doctor --offline --format json
 # On a connected machine: download the release archive and its SHA256SUMS,
 # transfer both to the air-gapped host by approved media, then:
 bash scripts/offline_install.sh \
-  --archive diffotter_1.0.0_linux_amd64.tar.gz \
+  --archive diffotter_2.0.0_linux_amd64.tar.gz \
   --checksums SHA256SUMS \
   --prefix /usr/local
 ```

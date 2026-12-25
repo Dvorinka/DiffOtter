@@ -16,7 +16,7 @@ RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY --from=web-builder /src/web/dist/ ./internal/webui/dist/
-ARG VERSION=1.0.0
+ARG VERSION=2.0.0
 ARG BUILD_SHA=unknown
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/Dvorinka/DiffOtter/internal/cli.Version=${VERSION} -X github.com/Dvorinka/DiffOtter/internal/cli.BuildSHA=${BUILD_SHA}" -o /out/diffotter ./cmd/diffotter
 

@@ -1,4 +1,4 @@
-// Renders 6 light + 6 dark Riverbed editorial showcase PNGs into docs/screenshots/
+// Renders 9 light + 9 dark Riverbed editorial showcase PNGs into docs/screenshots/
 // using local raw captures from .cache/showcase-raw/ and offline SVG/HTML templates.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -144,7 +144,7 @@ function buildHero(theme) {
       <div class="foot">
         <div class="foot-group">
           <span class="foot-item"><span class="foot-mark"></span>28 offline analyzers</span>
-          <span class="foot-item"><span class="foot-mark amber"></span>GitHub, GHES, GitLab, Forgejo, Bitbucket</span>
+          <span class="foot-item"><span class="foot-mark amber"></span>GitHub, GHES, GitLab, Forgejo, Bitbucket, Azure DevOps</span>
           <span class="foot-item"><span class="foot-mark ok"></span>Opt-in Ollama / vLLM / llama.cpp</span>
         </div>
         <div class="mono" style="font-size:12px;">github.com/Dvorinka/DiffOtter</div>
@@ -481,7 +481,7 @@ function buildArchitecture(theme) {
             <div class="kicker">System architecture</div>
           </div>
           <h1 class="headline compact">One Go binary. Explicit trust boundaries. Zero required cloud.</h1>
-          <p class="sub compact">Local Git and multi-forge webhooks feed the same deterministic review engine, anchored evidence contract, and opt-in publishing coordinator.</p>
+          <p class="sub compact">Local Git and multi-forge webhooks feed the same deterministic review engine, anchored evidence contract, and opt-in publishing coordinator. No paid services, no runtime plugins.</p>
         </div>
         <div class="head-specs">
           <span class="chip">OpenAPI 3.0.3</span>
@@ -507,6 +507,7 @@ function buildArchitecture(theme) {
               <span class="mini-tag">GitLab</span>
               <span class="mini-tag">Forgejo</span>
               <span class="mini-tag">Bitbucket</span>
+              <span class="mini-tag">Azure DevOps</span>
             </div>
           </div>
           <div class="arch-card">
@@ -532,7 +533,10 @@ function buildArchitecture(theme) {
                 <span class="mini-tag">SQL / K8s / Docker</span>
                 <span class="mini-tag">JS/TS / Rust / Python</span>
                 <span class="mini-tag">Fix suggestions (opt-in)</span>
-                <span class="mini-tag">Cross-repo context (opt-in)</span>
+                <span class="mini-tag">Merge risk + checks</span>
+                <span class="mini-tag">Change stack</span>
+                <span class="mini-tag">Grounded Q&amp;A</span>
+                <span class="mini-tag">Finishing touches</span>
               </div>
             </div>
             <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:12px;">
@@ -544,10 +548,10 @@ function buildArchitecture(theme) {
             </div>
             <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:12px;">
               <div class="arch-card-title" style="font-size:14px;">
-                <span>Shared Postgres Store (0001..0021)</span>
+                <span>Shared Postgres Store (0001..0028)</span>
                 <span class="mini-tag">Team / Audit</span>
               </div>
-              <div class="arch-card-sub" style="margin-top:3px;">Forge-scoped tables, OIDC PKCE principals, isolated SCIM 2.0 provisioning, append-only audit log, and per-workspace retention.</div>
+              <div class="arch-card-sub" style="margin-top:3px;">Forge-scoped tables, OIDC PKCE principals, isolated SCIM 2.0 provisioning, append-only audit log, per-workspace retention, scoped policy overrides and queue views.</div>
             </div>
           </div>
         </div>
@@ -558,7 +562,7 @@ function buildArchitecture(theme) {
           <div class="arch-col-label ok">3. Evidence-Linked Outputs</div>
           <div class="arch-card ok-edge">
             <div class="arch-card-title">Embedded Review Desk</div>
-            <div class="arch-card-sub">React 19 Riverbed UI compiled directly into the binary. Inbox, Desk, Workbench, Digest, Setup, and Pilot Lab.</div>
+            <div class="arch-card-sub">React 19 Riverbed UI compiled directly into the binary. Inbox, Queue, Desk, Workbench, Digest, Posture, Studio, Policy, Setup and Pilot Lab.</div>
           </div>
           <div class="arch-card">
             <div class="arch-card-title">CLI, CI and Exports</div>
@@ -595,6 +599,265 @@ function buildArchitecture(theme) {
           <span class="foot-item"><span class="foot-mark ok"></span>deploy/k8s/ + docker-compose.yml</span>
         </div>
         <div class="mono" style="font-size:12px;">CGO_ENABLED=0 single binary</div>
+      </div>
+    `,
+  };
+}
+
+function buildQueuePosture(theme) {
+  const dark = theme === "dark";
+  return {
+    name: `showcase-queue-posture-${theme}.png`,
+    width: 1600,
+    height: 940,
+    body: `
+      <div class="head" style="margin-bottom:20px;">
+        <div class="head-left">
+          <div class="brand-row">
+            <div style="width:28px;height:28px;">${readMark(dark)}</div>
+            <div class="kicker">Triage and security posture</div>
+          </div>
+          <h1 class="headline compact">Rank what needs attention. Measure posture without ranking people.</h1>
+          <p class="sub compact">The deterministic triage queue orders pull requests by merge risk, pre-merge checks, coverage, stale heads and age with weighted why-this-rank reasons. Security Posture aggregates active findings, SARIF inputs and scan coverage with explicit unscanned state.</p>
+        </div>
+        <div class="head-specs">
+          <span class="chip">Read-only queue</span>
+          <span class="chip">Saved filter views</span>
+          <span class="chip chip-ok">No per-person rankings</span>
+        </div>
+      </div>
+
+      <div class="dual-stage">
+        <div class="panel-col">
+          <div class="col-caption">
+            <span class="col-title">Triage and Risk Queue</span>
+            <span class="col-note">Weighted rank reasons, filters, saved views</span>
+          </div>
+          ${browserFrame({
+            url: "http://127.0.0.1:8080/#/queue",
+            tag: "R30-19",
+            imgName: `queue-${theme}.png`,
+            cls: "secondary",
+          })}
+        </div>
+        <div class="panel-col">
+          <div class="col-caption">
+            <span class="col-title">Security Posture Dashboard</span>
+            <span class="col-note">Severity, coverage, top rules and aging</span>
+          </div>
+          ${browserFrame({
+            url: "http://127.0.0.1:8080/#/posture",
+            tag: "R30-13",
+            imgName: `posture-${theme}.png`,
+            cls: "secondary",
+          })}
+        </div>
+      </div>
+
+      <div class="callout-strip" style="margin-top:0;">
+        <div class="callout-card">
+          <div class="callout-bar ink"></div>
+          <div>
+            <div class="callout-title">Why this rank</div>
+            <div class="callout-desc">Weighted reasons sum to the priority score; incomplete and unknown evidence is never ready.</div>
+          </div>
+        </div>
+        <div class="callout-card">
+          <div class="callout-bar"></div>
+          <div>
+            <div class="callout-title">Aging against recorded facts</div>
+            <div class="callout-desc">Explicit asOf or latest recorded timestamp, never wall-clock, with deterministic tie-breakers.</div>
+          </div>
+        </div>
+        <div class="callout-card">
+          <div class="callout-bar ok"></div>
+          <div>
+            <div class="callout-title">Unscanned never reads healthy</div>
+            <div class="callout-desc">Coverage, SBOM and dependency state stay explicit; the queue never merges, approves or assigns.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <div class="foot-group">
+          <span class="foot-item"><span class="foot-mark"></span>Bounded 200-item queue</span>
+          <span class="foot-item"><span class="foot-mark amber"></span>Saved views in migration 0028</span>
+          <span class="foot-item"><span class="foot-mark ok"></span>Shared builders across Postgres and demo</span>
+        </div>
+        <div class="mono" style="font-size:12px;">GET /v1/workspace/queue</div>
+      </div>
+    `,
+  };
+}
+
+function buildStudioAsk(theme) {
+  const dark = theme === "dark";
+  return {
+    name: `showcase-studio-ask-${theme}.png`,
+    width: 1600,
+    height: 940,
+    body: `
+      <div class="head" style="margin-bottom:20px;">
+        <div class="head-left">
+          <div class="brand-row">
+            <div style="width:28px;height:28px;">${readMark(dark)}</div>
+            <div class="kicker">Settings and grounded answers</div>
+          </div>
+          <h1 class="headline compact">Configure review behavior. Ask the stored review why.</h1>
+          <p class="sub compact">Settings Studio manages effective behavior with per-setting sources, scoped overrides, retention, redacted connected tools and an exact shared-renderer preview. The grounded Q&A drawer answers strictly from stored facts with clickable line citations and explicit refusals.</p>
+        </div>
+        <div class="head-specs">
+          <span class="chip">Audited overrides</span>
+          <span class="chip">Exact preview</span>
+          <span class="chip chip-ok">Grounded answers only</span>
+        </div>
+      </div>
+
+      <div class="dual-stage">
+        <div class="panel-col">
+          <div class="col-caption">
+            <span class="col-title">Review Settings Studio</span>
+            <span class="col-note">Behavior, overrides, retention, tools, preview</span>
+          </div>
+          ${browserFrame({
+            url: "http://127.0.0.1:8080/#/studio",
+            tag: "R30-18",
+            imgName: `studio-${theme}.png`,
+            cls: "secondary",
+          })}
+        </div>
+        <div class="panel-col">
+          <div class="col-caption">
+            <span class="col-title">Grounded review Q&A</span>
+            <span class="col-note">Exact head SHA, citations, explicit refusals</span>
+          </div>
+          ${browserFrame({
+            url: "http://127.0.0.1:8080/#/desk/snap_pr42_head",
+            tag: "R30-16",
+            imgName: `desk-ask-${theme}.png`,
+            cls: "secondary",
+            pos: "top right",
+          })}
+        </div>
+      </div>
+
+      <div class="callout-strip" style="margin-top:0;">
+        <div class="callout-card">
+          <div class="callout-bar ink"></div>
+          <div>
+            <div class="callout-title">Strict validation, zero secret echo</div>
+            <div class="callout-desc">Unknown keys and oversized policies return 400 with no writes; connected-tool status stays redacted.</div>
+          </div>
+        </div>
+        <div class="callout-card">
+          <div class="callout-bar"></div>
+          <div>
+            <div class="callout-title">Byte-identical preview</div>
+            <div class="callout-desc">Studio preview and live publication share one deterministic renderer; no run means an explicit no-run state.</div>
+          </div>
+        </div>
+        <div class="callout-card">
+          <div class="callout-bar ok"></div>
+          <div>
+            <div class="callout-title">Evidence, not guesses</div>
+            <div class="callout-desc">Unknown IDs, stale heads and unsupported questions refuse explicitly; stored text is bounded data only.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <div class="foot-group">
+          <span class="foot-item"><span class="foot-mark"></span>Policy overrides in migration 0027</span>
+          <span class="foot-item"><span class="foot-mark amber"></span>Bounded 2000-byte questions</span>
+          <span class="foot-item"><span class="foot-mark ok"></span>Zero mutations on read endpoints</span>
+        </div>
+        <div class="mono" style="font-size:12px;">POST /v1/runs/{runId}/ask</div>
+      </div>
+    `,
+  };
+}
+
+function buildStackRisk(theme) {
+  const dark = theme === "dark";
+  return {
+    name: `showcase-stack-risk-${theme}.png`,
+    width: 1600,
+    height: 940,
+    body: `
+      <div class="head" style="margin-bottom:20px;">
+        <div class="head-left">
+          <div class="brand-row">
+            <div style="width:28px;height:28px;">${readMark(dark)}</div>
+            <div class="kicker">Change stack and merge risk</div>
+          </div>
+          <h1 class="headline compact">Every changed file grouped once. Every risk level explained.</h1>
+          <p class="sub compact">The Change stack navigator groups files into ordered review layers with grounded impact analysis and honest not_analysed states. Merge risk rates changes Level 1-5 with reasons and configurable pre-merge checks; incomplete runs never read low or clean.</p>
+        </div>
+        <div class="head-specs">
+          <span class="chip">Keyboard layer tablist</span>
+          <span class="chip">Deterministic reasons</span>
+          <span class="chip chip-amber">Incomplete never low</span>
+        </div>
+      </div>
+
+      <div class="dual-stage">
+        <div class="panel-col">
+          <div class="col-caption">
+            <span class="col-title">Change Stack Navigator</span>
+            <span class="col-note">Layers, walkthrough, impact and Explain Change</span>
+          </div>
+          ${browserFrame({
+            url: "http://127.0.0.1:8080/#/desk/snap_pr42_head",
+            tag: "R30-12",
+            imgName: `desk-stack-${theme}.png`,
+            cls: "secondary",
+          })}
+        </div>
+        <div class="panel-col">
+          <div class="col-caption">
+            <span class="col-title">Merge Risk and Pre-merge Checks</span>
+            <span class="col-note">Ignored attribution, rerun and audit</span>
+          </div>
+          ${browserFrame({
+            url: "http://127.0.0.1:8080/#/desk/snap_pr42_head",
+            tag: "R30-11",
+            imgName: `desk-prereview-${theme}.png`,
+            cls: "secondary",
+          })}
+        </div>
+      </div>
+
+      <div class="callout-strip" style="margin-top:0;">
+        <div class="callout-card">
+          <div class="callout-bar ink"></div>
+          <div>
+            <div class="callout-title">Grouped exactly once</div>
+            <div class="callout-desc">Ordered data, API, UI, runtime, tests and docs/config layers with per-file markers and walkthroughs.</div>
+          </div>
+        </div>
+        <div class="callout-card">
+          <div class="callout-bar"></div>
+          <div>
+            <div class="callout-title">Dependents only when analysis is real</div>
+            <div class="callout-desc">Local checkouts scan bounded direct dependents; stored snapshots say not_analysed instead of inventing graphs.</div>
+          </div>
+        </div>
+        <div class="callout-card">
+          <div class="callout-bar ok"></div>
+          <div>
+            <div class="callout-title">Human-controlled checks</div>
+            <div class="callout-desc">Ignores keep original status with verified actor audit; reruns recompute from stored facts only.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <div class="foot-group">
+          <span class="foot-item"><span class="foot-mark"></span>Additive changeStack on every result</span>
+          <span class="foot-item"><span class="foot-mark amber"></span>Merge risk Levels 1-5</span>
+          <span class="foot-item"><span class="foot-mark ok"></span>Pre-merge checks in migration 0024</span>
+        </div>
+        <div class="mono" style="font-size:12px;">diffotter review --format json</div>
       </div>
     `,
   };
@@ -679,6 +942,9 @@ async function renderCards() {
     cards.push({ theme, ...buildMobileSpread(theme) });
     cards.push({ theme, ...buildLandingSetup(theme) });
     cards.push({ theme, ...buildArchitecture(theme) });
+    cards.push({ theme, ...buildQueuePosture(theme) });
+    cards.push({ theme, ...buildStudioAsk(theme) });
+    cards.push({ theme, ...buildStackRisk(theme) });
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "diffotter-compose-"));

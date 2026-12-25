@@ -31,7 +31,7 @@ for the measured scale benchmark.
    an in-cluster instance.
 2. The `diffotter-secrets` Secret created out-of-band (see below).
 3. A container image. The manifests default to
-   `ghcr.io/dvorinka/diffotter:v1.0.0`. For local testing, build from the
+   `ghcr.io/dvorinka/diffotter:v2.0.0`. For local testing, build from the
    repository `Dockerfile` and load into your cluster.
 
 ## Install

@@ -201,6 +201,24 @@ async function captureTheme(cdp, theme) {
     await sleep(300);
     await shot(cdp, desk.sessionId, `desk-unified-${theme}.png`);
 
+    // Change Stack navigator and Explain Change (R30-12)
+    await click(cdp, desk.sessionId, '[data-testid="walkthrough-tab-stack"]');
+    await waitForSelector(cdp, desk.sessionId, '[data-testid="change-stack-panel"]');
+    await sleep(400);
+    await shot(cdp, desk.sessionId, `desk-stack-${theme}.png`);
+
+    // Grounded Q&A ask drawer (R30-16)
+    await click(cdp, desk.sessionId, '[data-testid="ask-open-btn"]');
+    await waitForSelector(cdp, desk.sessionId, '[data-testid="ask-drawer"]');
+    await sleep(250);
+    await click(cdp, desk.sessionId, '[data-testid="ask-chip-summary"]');
+    await waitForSelector(cdp, desk.sessionId, '[data-testid="ask-answer"]');
+    await sleep(350);
+    await shot(cdp, desk.sessionId, `desk-ask-${theme}.png`);
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, desk.sessionId);
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, desk.sessionId);
+    await sleep(250);
+
     // Review Desk (split)
     await click(cdp, desk.sessionId, '[data-testid="diff-mode-split"]');
     await sleep(350);
@@ -218,6 +236,32 @@ async function captureTheme(cdp, theme) {
     await navigateAndSettle(cdp, desk.sessionId, `${DEMO_URL}/#/setup`, '[data-testid="setup-verify"]');
     await sleep(300);
     await shot(cdp, desk.sessionId, `setup-${theme}.png`);
+
+    // Triage and risk queue (R30-19)
+    await navigateAndSettle(cdp, desk.sessionId, `${DEMO_URL}/#/queue`, '[data-testid="queue-page"]');
+    await waitForSelector(cdp, desk.sessionId, '[data-testid="queue-item"]');
+    await sleep(450);
+    await shot(cdp, desk.sessionId, `queue-${theme}.png`);
+
+    // Codebase security posture dashboard (R30-13)
+    await navigateAndSettle(cdp, desk.sessionId, `${DEMO_URL}/#/posture`, '[data-testid="posture-page"]');
+    await waitForSelector(cdp, desk.sessionId, '[data-testid="posture-severity-table"]');
+    await sleep(550);
+    await shot(cdp, desk.sessionId, `posture-${theme}.png`);
+
+    // Review settings studio (R30-18)
+    await navigateAndSettle(cdp, desk.sessionId, `${DEMO_URL}/#/studio`, '[data-testid="studio-page"]');
+    await waitForSelector(cdp, desk.sessionId, '[data-testid="studio-effective-table"]');
+    await sleep(550);
+    await shot(cdp, desk.sessionId, `studio-${theme}.png`);
+
+    // Merge risk and pre-merge checks panel (R30-11)
+    await navigateAndSettle(cdp, desk.sessionId, `${DEMO_URL}/#/desk/snap_pr42_head`, '[data-testid="walkthrough-tab-summary"]');
+    await click(cdp, desk.sessionId, '[data-testid="walkthrough-tab-summary"]');
+    await waitForSelector(cdp, desk.sessionId, '[data-testid="pre-review-panel"]');
+    await evalJS(cdp, desk.sessionId, `document.querySelector('[data-testid="pre-review-panel"]').scrollIntoView({ block: 'center', behavior: 'instant' }); true`);
+    await sleep(350);
+    await shot(cdp, desk.sessionId, `desk-prereview-${theme}.png`);
 
     // Change Flow tab + Publish preview sheet (exact markdown)
     await navigateAndSettle(cdp, desk.sessionId, `${DEMO_URL}/#/desk/snap_pr42_head`, '[data-testid="walkthrough-tab-flow"]');

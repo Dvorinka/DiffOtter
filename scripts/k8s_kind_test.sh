@@ -205,7 +205,7 @@ log "creating ConfigMap and Secret"
 # ---------------------------------------------------------------------------
 log "applying manifests with local image diffotter:$IMAGE_TAG"
 for f in migrate-job.yaml api.yaml webhook.yaml worker.yaml; do
-    sed "s|image: ghcr.io/dvorinka/diffotter:v1.0.0|image: diffotter:$IMAGE_TAG|g; s|imagePullPolicy: IfNotPresent|imagePullPolicy: Never|g" \
+    sed "s|image: ghcr.io/dvorinka/diffotter:v2.0.0|image: diffotter:$IMAGE_TAG|g; s|imagePullPolicy: IfNotPresent|imagePullPolicy: Never|g" \
         "$REPO_ROOT/deploy/k8s/$f" > "$EVIDENCE_DIR/$f"
     "$KUBECTL" apply -f "$EVIDENCE_DIR/$f"
 done
