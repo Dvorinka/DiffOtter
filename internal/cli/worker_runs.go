@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/outbox"
 	"github.com/Dvorinka/DiffOtter/internal/parcelot"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
@@ -57,18 +58,27 @@ func providerCostFromEnv(inTokens, outTokens int64) (float64, bool, string) {
 func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repository, inst *store.Installation, snap *store.Snapshot, run *store.Run) (string, bool, error) {
 	// A complete snapshot with an empty patch is a known-empty review
 	// (no changed files), not a pending fetch: run the engine over it.
-	if run.State != review.StatePending || !snap.Complete {
+	if run.State != review.StatePending {
+		return "", false, nil
+	}
+	if !snap.Complete && len(snap.Patch) == 0 && !hasMissingPatchReasons(snap.IncompleteReasons) {
+		// An incomplete snapshot with no available patch text (for example a
+		// transient fetch outage) stays pending for the delivery retry. A
+		// partial snapshot with explicit missing-file metadata still runs the
+		// local analysis over its available files and finishes incomplete.
 		return "", false, nil
 	}
 	engineSnap := &snapshot.Snapshot{
-		Source:      "github",
-		Mode:        snapshot.ModeBase,
-		Base:        snap.Base,
-		Head:        snap.Head,
-		PatchDigest: snap.PatchDigest,
-		Complete:    true,
-		Patch:       snap.Patch,
+		Source:            "github",
+		Mode:              snapshot.ModeBase,
+		Base:              snap.Base,
+		Head:              snap.Head,
+		PatchDigest:       snap.PatchDigest,
+		Complete:          snap.Complete,
+		IncompleteReasons: append([]string(nil), snap.IncompleteReasons...),
+		Patch:             snap.Patch,
 	}
+	seenPaths := map[string]struct{}{}
 	for _, f := range patch.Parse(snap.Patch) {
 		path := f.Path
 		status := snapshot.FileModified
@@ -81,11 +91,42 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		case f.OldPath != path:
 			status = snapshot.FileRenamed
 		}
+		if path == "" {
+			path = f.BinaryPath
+		}
+		if path == "" {
+			continue
+		}
+		if _, exists := seenPaths[path]; exists {
+			continue
+		}
+		seenPaths[path] = struct{}{}
 		engineSnap.Files = append(engineSnap.Files, snapshot.File{
-			Path:    path,
-			OldPath: f.OldPath,
-			Status:  status,
-			Added:   len(f.Added),
+			Path:       path,
+			OldPath:    f.OldPath,
+			Status:     status,
+			Added:      len(f.Added),
+			Deleted:    f.Deleted,
+			Binary:     f.Binary,
+			Skipped:    f.Binary,
+			SkipReason: map[bool]string{true: "binary", false: ""}[f.Binary],
+		})
+	}
+	for _, missing := range parseMissingPatchReasons(snap.IncompleteReasons) {
+		path := missing.Path
+		if path == "" {
+			continue
+		}
+		if _, exists := seenPaths[path]; exists {
+			continue
+		}
+		seenPaths[path] = struct{}{}
+		engineSnap.Files = append(engineSnap.Files, snapshot.File{
+			Path:       path,
+			Status:     snapshot.FileModified,
+			Binary:     missing.Reason == forge.PatchReasonBinary,
+			Skipped:    true,
+			SkipReason: missingPatchSkipReason(missing),
 		})
 	}
 	effPolicy, effSource := effectivePolicyWithLearnedRules(ctx, w.store, repo.WorkspaceID, repo.ID, w.policy, w.policySource)
@@ -111,11 +152,11 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		exp, fetchErr := parcelot.Load(fetchCtx, *w.parcelotConfig, w.parcelotClient)
 		cancel()
 		if fetchErr != nil {
-			return w.failRunIncomplete(ctx, run, fmt.Sprintf("parcelot bridge fetch failed: %v", fetchErr), "parcelot=failed")
+			return w.failRunIncomplete(ctx, snap, repo, run, fmt.Sprintf("parcelot bridge fetch failed: %v", fetchErr), "parcelot=failed")
 		}
 		normalized, normErr := parcelot.Normalize(exp)
 		if normErr != nil {
-			return w.failRunIncomplete(ctx, run, fmt.Sprintf("parcelot bridge normalization failed: %v", normErr), "parcelot=invalid")
+			return w.failRunIncomplete(ctx, snap, repo, run, fmt.Sprintf("parcelot bridge normalization failed: %v", normErr), "parcelot=invalid")
 		}
 		parcelotSARIF = normalized
 	}
@@ -180,19 +221,29 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			SuppressionReason: sf.Reason,
 		})
 	}
-	if err := w.store.CompleteRun(ctx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
+	if !snap.Complete && result.State == review.StateCompleted {
+		result.State = review.StateIncomplete
+		result.Verdict = review.VerdictUnknown
+		result.IncompleteReasons = appendReasonUnique(result.IncompleteReasons, "snapshot marked incomplete")
+	}
+	if result.State != review.StateCompleted {
+		result.IncompleteReasons = appendHeadReadinessReason(result.IncompleteReasons, snap, result.State)
+	}
+	finalizeCtx, finalizeCancel := context.WithTimeout(context.WithoutCancel(ctx), workerFinalizeTimeout)
+	defer finalizeCancel()
+	if err := w.store.CompleteRun(finalizeCtx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
 		return "", false, fmt.Errorf("complete run: %w", err)
 	}
 	if result.Support != nil {
 		if supportStore, ok := w.store.(store.SupportStore); ok {
-			if err := supportStore.UpdateRunSupport(ctx, run.ID, result.Support); err != nil {
+			if err := supportStore.UpdateRunSupport(finalizeCtx, run.ID, result.Support); err != nil {
 				return "", false, fmt.Errorf("update run support: %w", err)
 			}
 		}
 	}
 	outboxSuffix := ""
 	if len(w.outboxDests) > 0 {
-		outboxSuffix = w.enqueueOutboxEvents(ctx, repo, snap, run, &result, parcelotSARIF)
+		outboxSuffix = w.enqueueOutboxEvents(finalizeCtx, repo, snap, run, &result, parcelotSARIF)
 	}
 	if result.Usage != nil && w.provider != nil {
 		costUSD, costKnown, unknownCostReason := 0.0, false, "provider usage not returned"
@@ -212,7 +263,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			UnknownCostReason: unknownCostReason,
 			Basis:             "provider",
 		}
-		if err := w.store.UpdateRunUsage(ctx, run.ID, usage); err != nil {
+		if err := w.store.UpdateRunUsage(finalizeCtx, run.ID, usage); err != nil {
 			return "", false, fmt.Errorf("update run usage: %w", err)
 		}
 	}
@@ -234,18 +285,26 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if note := strings.TrimSpace(w.runAutoFixPR(ctx, repo, snap, run, findings)); note != "" {
 		suffix += " " + note
 	}
+	if result.State != review.StateCompleted {
+		suffix += w.publishIncompleteStatus(finalizeCtx, repo, snap, run, &result)
+	}
 	return suffix, true, nil
 }
 
 // failRunIncomplete marks a pending run explicitly incomplete with the given
 // reason (never silently clean) and returns the outcome suffix.
-func (w *postgresWorker) failRunIncomplete(ctx context.Context, run *store.Run, reason, suffix string) (string, bool, error) {
+func (w *postgresWorker) failRunIncomplete(ctx context.Context, snap *store.Snapshot, repo *store.Repository, run *store.Run, reason, suffix string) (string, bool, error) {
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerFinalizeTimeout)
+	defer cancel()
+	result := &review.Result{State: review.StateIncomplete, Verdict: review.VerdictUnknown}
 	if run.State == review.StatePending {
-		if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{reason}, nil, nil, nil, nil, nil, nil); err != nil {
+		reasons := appendHeadReadinessReason([]string{reason}, snap, review.StateIncomplete)
+		if err := w.store.CompleteRun(finalizeCtx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, reasons, nil, nil, nil, nil, nil, nil); err != nil {
 			return "", false, fmt.Errorf("complete run incomplete: %w", err)
 		}
 	}
-	return fmt.Sprintf(" outcome=incomplete/unknown %s", suffix), true, nil
+	note := w.publishIncompleteStatus(finalizeCtx, repo, snap, run, result)
+	return fmt.Sprintf(" outcome=incomplete/unknown %s%s", suffix, note), true, nil
 }
 
 // enqueueOutboxEvents enqueues signed outbound webhook deliveries for the

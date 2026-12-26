@@ -284,16 +284,44 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 		Publication:    review.Publication{State: review.PublicationNotRequested},
 	}
 
-	if !snap.Complete {
-		r.State = review.StateIncomplete
-		r.Verdict = review.VerdictUnknown
-		r.Coverage = incompleteSnapshotCoverage(snap)
-		r.IncompleteReasons = snapshotReasons(snap)
-		return r
-	}
-
 	r.Coverage = snapshotCoverage(snap)
 	validator := newAnchorValidator(snap, parsed)
+
+	// An incomplete snapshot with available patch text and file metadata still
+	// runs the local deterministic analysis over its eligible files and returns
+	// incomplete/unknown with the explicit missing reasons. No provider call,
+	// support verifier, publication or auto-fix path runs on an incomplete
+	// snapshot. An incomplete capture with no usable patch metadata keeps the
+	// existing snapshot_incomplete coverage.
+	if !snap.Complete {
+		hasExplicitSkipped := false
+		for _, file := range snap.Files {
+			if file.Skipped || file.Binary {
+				hasExplicitSkipped = true
+				break
+			}
+		}
+		if len(snap.Files) == 0 || (len(snap.Patch) == 0 && !hasExplicitSkipped) {
+			r.State = review.StateIncomplete
+			r.Verdict = review.VerdictUnknown
+			r.Coverage = incompleteSnapshotCoverage(snap)
+			r.IncompleteReasons = snapshotReasons(snap)
+			return r
+		}
+		detFindings, detIssues := deterministicFindings(parsed, validator, cache)
+		r.Findings = append(r.Findings, detFindings...)
+		reasons := append([]string(nil), snapshotReasons(snap)...)
+		reasons = append(reasons, detIssues...)
+		sortFindings(r.Findings)
+		if opts.Policy != nil && opts.Policy.Suggestions != nil && opts.Policy.Suggestions.Enabled {
+			r.Findings = suggest.Generate(r.Findings, parsed)
+		}
+		r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
+		r.State = review.StateIncomplete
+		r.Verdict = review.VerdictUnknown
+		r.IncompleteReasons = reasons
+		return r
+	}
 
 	detFindings, detIssues := deterministicFindings(parsed, validator, cache)
 	r.Findings = append(r.Findings, detFindings...)
@@ -302,31 +330,90 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 	var providerDropped int
 	droppedPaths := map[string]struct{}{}
 	if opts.Provider != nil {
-		if issue := budgets.PatchIssue(snap.Patch); issue != "" {
-			reasons = appendReason(reasons, issue)
-		} else {
+		batches, batchSkipped := buildProviderBatches(snap, budgets.MaxPatchBytes)
+		for _, skippedReason := range batchSkipped {
+			reasons = appendReason(reasons, skippedReason)
+		}
+		multiBatch := len(batches) > 1
+		seenSignatures := map[string]struct{}{}
+		for _, existing := range r.Findings {
+			seenSignatures[findingSignature(existing)] = struct{}{}
+		}
+		providerReturned := 0
+		var usageAgg *review.Usage
+		usageBatches := 0
+		usageKnownAll := true
+		costKnownAll := true
+		var usageReasons []string
+		addUsageReason := func(reason string) {
+			reason = strings.TrimSpace(reason)
+			if reason == "" || slices.Contains(usageReasons, reason) {
+				return
+			}
+			usageReasons = append(usageReasons, reason)
+		}
+		for batchIdx, batch := range batches {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return failedResult(r, fmt.Sprintf("provider review canceled after %d/%d batches: %s", batchIdx, len(batches), ctxErr))
+			}
 			response, err := opts.Provider.Review(ctx, Request{
 				Snapshot:       snap.Ref(),
-				Patch:          snap.Patch,
+				Patch:          batch,
 				IssueContext:   opts.IssueContext,
 				RelatedContext: opts.RelatedContext,
 			})
 			if err != nil {
-				return failedResult(r, fmt.Sprintf("provider review failed: %s", err))
+				reason := fmt.Sprintf("provider review failed: %s", err)
+				if multiBatch {
+					reason = fmt.Sprintf("provider review failed on batch %d/%d: %s", batchIdx+1, len(batches), err)
+				}
+				return failedResult(r, reason)
 			}
 			if response.Usage != nil {
-				usage := *response.Usage
-				if usage.Provider == "" {
-					usage.Provider = providerID
+				usageBatches++
+				if usageAgg == nil {
+					copied := *response.Usage
+					if copied.Provider == "" {
+						copied.Provider = providerID
+					}
+					usageAgg = &copied
+				} else {
+					u := *response.Usage
+					if u.Provider == "" {
+						u.Provider = providerID
+					}
+					if usageAgg.Provider != u.Provider {
+						usageAgg.Provider = providerID
+					}
+					usageAgg.InputTokens += u.InputTokens
+					usageAgg.OutputTokens += u.OutputTokens
+					usageAgg.TotalTokens += u.TotalTokens
+					usageAgg.CostUSD += u.CostUSD
 				}
-				r.Usage = &usage
+				if !response.Usage.UsageKnown {
+					usageKnownAll = false
+					if response.Usage.UnknownReason != "" {
+						addUsageReason(response.Usage.UnknownReason)
+					}
+				}
+				if !response.Usage.CostKnown {
+					costKnownAll = false
+				}
 			}
-			if len(response.Findings) > budgets.MaxFindings {
-				reasons = appendReason(reasons, fmt.Sprintf(
-					"provider returned %d findings, limit %d; extra findings ignored",
-					len(response.Findings), budgets.MaxFindings,
-				))
-				response.Findings = response.Findings[:budgets.MaxFindings]
+			returnedBefore := providerReturned
+			providerReturned += len(response.Findings)
+			if returnedBefore+len(response.Findings) > budgets.MaxFindings {
+				allowed := budgets.MaxFindings - returnedBefore
+				if allowed < 0 {
+					allowed = 0
+				}
+				if !multiBatch {
+					reasons = appendReason(reasons, fmt.Sprintf(
+						"provider returned %d findings, limit %d; extra findings ignored",
+						len(response.Findings), budgets.MaxFindings,
+					))
+				}
+				response.Findings = response.Findings[:allowed]
 			}
 			for _, reason := range response.IncompleteReasons {
 				trimmed := strings.TrimSpace(reason)
@@ -335,13 +422,14 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 				}
 				reasons = appendReason(reasons, trimmed)
 			}
-
-			seenSignatures := map[string]struct{}{}
-			for _, existing := range r.Findings {
-				seenSignatures[findingSignature(existing)] = struct{}{}
+			batchValidator := validator
+			if multiBatch || len(batches) != 1 {
+				batchValidator = newAnchorValidator(snap, patch.Parse(batch))
+			} else if len(batch) > 0 && len(batch) != len(snap.Patch) {
+				batchValidator = newAnchorValidator(snap, patch.Parse(batch))
 			}
 			for _, candidate := range response.Findings {
-				finding, structuralReason, resolved := validateCandidate(candidate, validator)
+				finding, structuralReason, resolved := validateCandidate(candidate, batchValidator)
 				if structuralReason != "" {
 					return failedResult(r, structuralReason)
 				}
@@ -362,6 +450,37 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 				seenSignatures[findingSignature(finding)] = struct{}{}
 				r.Findings = append(r.Findings, finding)
 			}
+		}
+		if multiBatch && providerReturned > budgets.MaxFindings {
+			reasons = appendReason(reasons, fmt.Sprintf(
+				"provider returned %d findings across batches, limit %d; extra findings ignored",
+				providerReturned, budgets.MaxFindings,
+			))
+		}
+		if usageAgg != nil {
+			if usageBatches < len(batches) {
+				usageKnownAll = false
+				costKnownAll = false
+				addUsageReason("usage missing for one or more batches")
+			}
+			usage := *usageAgg
+			usage.UsageKnown = usageKnownAll
+			usage.CostKnown = costKnownAll
+			if !costKnownAll {
+				usage.CostUSD = 0
+			}
+			if usage.TotalTokens == 0 {
+				usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+			}
+			if !usageKnownAll {
+				if len(usageReasons) == 0 {
+					usageReasons = append(usageReasons, "provider omitted usage object for one or more batches")
+				}
+				usage.UnknownReason = strings.Join(usageReasons, "; ")
+			} else if len(usageReasons) > 0 {
+				usage.UnknownReason = strings.Join(usageReasons, "; ")
+			}
+			r.Usage = &usage
 		}
 	}
 	for _, sarifInput := range sarifInputs {
@@ -434,7 +553,7 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 func failedResult(r review.Result, reason string) review.Result {
 	r.State = review.StateFailed
 	r.Verdict = review.VerdictUnknown
-	r.IncompleteReasons = []string{reason}
+	r.IncompleteReasons = appendReason(r.IncompleteReasons, reason)
 	if r.Findings == nil {
 		r.Findings = []review.Finding{}
 	}

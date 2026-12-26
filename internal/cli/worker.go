@@ -352,6 +352,7 @@ func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgre
 		}
 	}()
 	total = 0
+	worker.finalizeStalePendingRuns(ctx)
 	for total < workerClaimBatch {
 		claimed, claimErr := pgStore.ClaimDeliveries(ctx, 1, workerMaxAttempts, workerClaimStaleAfter)
 		if claimErr != nil {

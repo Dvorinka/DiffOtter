@@ -617,6 +617,20 @@ func (i *PreMergeCheckIgnore) Validate() error {
 	return nil
 }
 
+// StaleRunFinalization records one pending run finalized after its bound.
+type StaleRunFinalization struct {
+	RunID        ID
+	SnapshotID   ID
+	RepositoryID ID
+	WorkspaceID  ID
+}
+
+// PendingRunCleanupStore is the additive persistence surface for bounded
+// finalization of expired pending runs left behind by interrupted workers.
+type PendingRunCleanupStore interface {
+	FinalizeStalePendingRuns(ctx Context, olderThan time.Time, reasons []string) ([]StaleRunFinalization, error)
+}
+
 // Store is the persistence interface for the 0.2 GitHub shadow service. A
 // Postgres implementation satisfies this interface using pgx; no Postgres
 // dependency is imported here so the package compiles offline.
