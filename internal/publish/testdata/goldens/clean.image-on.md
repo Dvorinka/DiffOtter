@@ -1,5 +1,7 @@
-<img src="https://static.diffotter.example/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">
-<img src="https://static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-dark.png">
+<img src="https://static.diffotter.example/review/review-hero-light.png" alt="" width="360">
+</picture>
 
 ## No actionable findings in this review
 
@@ -11,15 +13,15 @@
 
 ## What changed
 
-**2 files changed, +2 across 2 responsibilities.**
+**2 files changed, +2 across 2 areas.**
 
-| Responsibility | Change | Signals | Files |
-| --- | --- | --- | --- |
-| Runtime and core | 1 file, +1 | 1 sensitive path | `internal/auth/token.go` |
-| Tests | 1 file, +1 | 1 test file, 1 sensitive path | `internal/auth/token_test.go` |
+| Area | Change | Files |
+| --- | --- | --- |
+| Runtime and core | 1 file, +1, 1 sensitive path | `token.go` |
+| Tests | 1 file, +1, 1 sensitive path | `token_test.go` |
 
 <details>
-<summary>Files and review scope (2 files, grouped by responsibility)</summary>
+<summary>Files and review scope (2 files)</summary>
 
 Compared `111111111111` to `a94f3c2d88b1`. 2 of 2 files analyzed.
 

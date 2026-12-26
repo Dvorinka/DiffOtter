@@ -254,6 +254,9 @@ func renderPolicyReportText(r policyReport) string {
 			if r.Output.InlineCommentTemplate != "" {
 				fmt.Fprintf(&b, "  inline comment template: %d bytes\n", len(r.Output.InlineCommentTemplate))
 			}
+			if a := r.Output.Appearance; a != nil {
+				fmt.Fprintf(&b, "  appearance: heroImage=%t codeContext=%t applySuggestions=%t\n", a.SafeBaseURL() != "", a.ShowCodeContext(), a.AllowApplySuggestions())
+			}
 			if len(r.Output.PathInstructions) > 0 {
 				fmt.Fprintf(&b, "  path instructions: %d\n", len(r.Output.PathInstructions))
 			}

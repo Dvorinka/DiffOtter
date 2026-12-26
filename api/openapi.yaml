@@ -6321,6 +6321,19 @@ components:
         instruction:
           type: string
 
+    StudioOutputAppearance:
+      type: object
+      description: Presentation of the review. It never changes findings, verdicts or publication gates.
+      properties:
+        heroImageBaseUrl:
+          type: string
+        codeContext:
+          type: boolean
+          description: Quote the reviewed diff under the worst open errors. Omitted means true.
+        applySuggestions:
+          type: boolean
+          description: Emit GitHub one-click suggestion blocks for exact single-line fixes. Omitted means true.
+
     StudioOutputPolicy:
       type: object
       description: Whole-block output customization; the highest-precedence layer that sets it wins.
@@ -6337,6 +6350,8 @@ components:
           type: string
         inlineCommentTemplate:
           type: string
+        appearance:
+          $ref: '#/components/schemas/StudioOutputAppearance'
         pathInstructions:
           type: array
           items:

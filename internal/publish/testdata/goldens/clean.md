@@ -8,15 +8,15 @@
 
 ## What changed
 
-**2 files changed, +2 across 2 responsibilities.**
+**2 files changed, +2 across 2 areas.**
 
-| Responsibility | Change | Signals | Files |
-| --- | --- | --- | --- |
-| Runtime and core | 1 file, +1 | 1 sensitive path | `internal/auth/token.go` |
-| Tests | 1 file, +1 | 1 test file, 1 sensitive path | `internal/auth/token_test.go` |
+| Area | Change | Files |
+| --- | --- | --- |
+| Runtime and core | 1 file, +1, 1 sensitive path | `token.go` |
+| Tests | 1 file, +1, 1 sensitive path | `token_test.go` |
 
 <details>
-<summary>Files and review scope (2 files, grouped by responsibility)</summary>
+<summary>Files and review scope (2 files)</summary>
 
 Compared `111111111111` to `a94f3c2d88b1`. 2 of 2 files analyzed.
 

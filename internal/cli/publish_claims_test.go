@@ -537,12 +537,11 @@ func TestPublishCoordinatorReviewBodyContent(t *testing.T) {
 		"> **Coverage unavailable.** No coverage record is stored for this run",
 		"> **Test gap.** 1 code file changed with no test file updates in this snapshot.",
 		"## Findings",
-		"### 1. Warning in correctness",
-		"`main.go:2` (new side, reviewed head). [Open at reviewed head](<https://github.com/octo/example/blob/" + publishHeadSHA + "/main.go#L2>)",
-		"Use `/diffotter explain <id>` with any finding ID below for stored evidence.",
+		"### 1. Warning in correctness at [`main.go:2`](<https://github.com/octo/example/blob/" + publishHeadSHA + "/main.go#L2>)",
+		"Run `/diffotter explain <id>` with any finding ID for its stored evidence.",
 		"- Head: `" + publishHeadSHA + "` (reviewed)",
 		"- Base: `" + publishBaseSHA + "`",
-		"| Runtime and core | 1 file, +1 | 1 finding | `main.go` |",
+		"| Runtime and core | 1 file, +1, 1 finding | `main.go` |",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("published body missing %q\n--- body ---\n%s", want, body)

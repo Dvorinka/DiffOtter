@@ -3,6 +3,7 @@ package publish
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -64,9 +65,9 @@ type rankedFinding struct {
 // published for the same run, snapshot and findings. It also returns the
 // inline review comments derived from the same findings.
 //
-// The body starts with a plain conclusion and reviewed short SHA, keeps one
-// risk explanation, promotes skipped/incomplete coverage, and groups the
-// change map by responsibility. The body embeds exactly one DiffOtter
+// The body starts with a plain conclusion and reviewed short SHA, keeps risk
+// and coverage gaps in one callout, lists findings before the change map, and
+// groups that map by responsibility. The body embeds exactly one DiffOtter
 // reconciliation marker, appended last. All untrusted text (finding messages,
 // categories, paths, reasons) is escaped, every section is bounded and
 // sorted, and no timestamps or map iteration order can leak into the output.
@@ -125,19 +126,25 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 		return a.f.ID < b.f.ID
 	})
 
+	// active is worst-first, so the first open finding sets the severity.
 	openActive := 0
+	var openSeverity review.Severity
 	for _, a := range active {
-		if a.f.Disposition == "" || a.f.Disposition == store.DispositionOpen {
+		if isOpen(a.f) {
+			if openActive == 0 {
+				openSeverity = a.f.Severity
+			}
 			openActive++
 		}
 	}
 
 	sum := engine.SummarizeSnapshot(string(snap.ID), complete, snap.IncompleteReasons, parsed, sumFindings)
 	fileCount := len(parsed)
+	native := isGitHub(repo)
 	coverageFull := coverageIsFull(run.Coverage, fileCount)
 
 	var blocks blockBuilder
-	if hero := heroBlockFromOutput(in.Output); hero != "" {
+	if hero := heroBlockFromOutput(in.Output, heroStateFor(complete, coverageFull, openActive)); hero != "" {
 		blocks.add(hero)
 	}
 
@@ -168,44 +175,34 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	blocks.add(fmt.Sprintf("## %s\n\n%s", heading, lead))
 
 	// One risk explanation based on stored signals.
-	if !complete {
-		blocks.add("**Risk: not assessed.** The snapshot or run is incomplete; do not treat missing findings as a clean result.")
-	} else if run.MergeRisk != nil {
-		parts := make([]string, 0, len(run.MergeRisk.Reasons))
-		for i, reason := range run.MergeRisk.Reasons {
-			if i >= 8 {
+	riskLine := "**Risk: not assessed.** Do not treat missing findings as a clean result."
+	if complete {
+		label := fmt.Sprintf("%s, score %d", escapeMarkdownText(capitalizeFirst(sum.RiskLevel)), sum.RiskScore)
+		reasons := make([]string, 0, len(sum.RiskSignals))
+		for _, sig := range sum.RiskSignals {
+			reasons = append(reasons, sig.Title)
+		}
+		if run.MergeRisk != nil {
+			label = fmt.Sprintf("%s (Level %d, score %d)", escapeMarkdownText(run.MergeRisk.LevelName), run.MergeRisk.Level, run.MergeRisk.Score)
+			reasons = run.MergeRisk.Reasons
+		}
+		parts := make([]string, 0, maxRiskReasons)
+		for i, reason := range reasons {
+			if i >= maxRiskReasons {
 				break
 			}
 			if clipped := strings.TrimRight(clippingEscaped(naturalizeCounts(reason), maxFieldReasonBytes), "."); clipped != "" {
 				parts = append(parts, clipped)
 			}
 		}
-		line := fmt.Sprintf("**Risk: %s (Level %d, score %d).**", escapeMarkdownText(run.MergeRisk.LevelName), run.MergeRisk.Level, run.MergeRisk.Score)
+		riskLine = fmt.Sprintf("**Risk: %s.**", label)
 		if len(parts) > 0 {
-			line += " " + strings.Join(parts, "; ") + "."
+			riskLine += " " + strings.Join(parts, "; ") + "."
+		} else if run.MergeRisk == nil {
+			riskLine += " No risk signals were recorded from the stored snapshot facts."
 		}
-		blocks.add(line)
-	} else {
-		line := fmt.Sprintf("**Risk: %s, score %d.**", escapeMarkdownText(capitalizeFirst(sum.RiskLevel)), sum.RiskScore)
-		parts := make([]string, 0, 6)
-		for i, sig := range sum.RiskSignals {
-			if i >= 8 {
-				break
-			}
-			if clipped := strings.TrimRight(clippingEscaped(naturalizeCounts(sig.Title), maxFieldReasonBytes), "."); clipped != "" {
-				parts = append(parts, clipped)
-			}
-		}
-		if len(parts) > 0 {
-			line += " " + strings.Join(parts, "; ") + "."
-		} else {
-			line += " No risk signals were recorded from the stored snapshot facts."
-		}
-		blocks.add(line)
 	}
 
-	// Coverage and gaps. Full clean coverage stays in one compact line; any
-	// skipped, unknown, or incomplete coverage is promoted in a callout.
 	var skippedSorted []review.SkippedFile
 	if run.Coverage != nil {
 		skippedSorted = append([]review.SkippedFile(nil), run.Coverage.Skipped...)
@@ -216,71 +213,84 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 			return skippedSorted[i].Reason < skippedSorted[j].Reason
 		})
 	}
-	if complete && coverageFull && run.Coverage != nil {
-		coverageLine := fmt.Sprintf("%d of %d files analyzed", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen)
+	testGap := ""
+	if sum.CodeFilesChanged > 0 && sum.TestFilesChanged == 0 {
+		testGap = fmt.Sprintf("**Test gap.** %s changed with no test file updates in this snapshot.", countWord(sum.CodeFilesChanged, "code file"))
+	}
+	coverageLine := ""
+	if complete && coverageFull {
+		coverageLine = fmt.Sprintf("**Coverage:** %d of %d files analyzed", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen)
 		if sum.TestFilesChanged > 0 {
 			coverageLine += fmt.Sprintf("; %s updated", countWord(sum.TestFilesChanged, "test file"))
 		}
-		blocks.add(fmt.Sprintf("**Coverage:** %s.", coverageLine))
+		coverageLine += "."
+	}
+
+	// Everything a person must weigh sits in one callout, so its color is the
+	// state of the review. A clean, fully covered review has no callout.
+	if !complete || openActive > 0 || !coverageFull {
+		notes := []string{riskLine}
+		if !complete {
+			notes = append(notes, incompleteNote(snap, run, len(active)))
+		}
+		if coverageLine == "" {
+			notes = append(notes, coverageGapNote(run.Coverage, skippedSorted))
+		}
+		notes = append(notes, testGap)
+		blocks.add(renderCallout(calloutKind(complete, coverageFull, openSeverity), native, notes))
+		blocks.add(coverageLine)
 	} else {
-		var callout strings.Builder
-		if run.Coverage == nil {
-			callout.WriteString("> **Coverage unavailable.** No coverage record is stored for this run; the analyzed file set is unknown, so findings and risk cannot be treated as a full review or approval.")
-		} else {
-			coverageLine := fmt.Sprintf("%d of %d files analyzed, %d skipped", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen, len(run.Coverage.Skipped))
-			unanalysed := run.Coverage.FilesSeen - run.Coverage.FilesAnalyzed
-			if unanalysed > len(run.Coverage.Skipped) {
-				coverageLine += fmt.Sprintf(" (%s without a recorded skip reason)", countWord(unanalysed-len(run.Coverage.Skipped), "file"))
-			}
-			callout.WriteString("> **Coverage incomplete.** ")
-			callout.WriteString(coverageLine)
-			callout.WriteString(".")
-			if len(skippedSorted) > 0 {
-				shown := skippedSorted
-				if len(shown) > maxCompactSkippedShow {
-					shown = shown[:maxCompactSkippedShow]
-				}
-				parts := make([]string, 0, len(shown))
-				for _, sf := range shown {
-					parts = append(parts, fmt.Sprintf("%s (%s)", safeCodeSpan(sf.Path, maxFieldPathBytes), clippingEscaped(sf.Reason, maxFieldReasonBytes)))
-				}
-				if len(skippedSorted) > len(shown) {
-					callout.WriteString(" Skipped: " + strings.Join(parts, "; ") + fmt.Sprintf("; and %d more.", len(skippedSorted)-len(shown)))
-				} else {
-					callout.WriteString(" Skipped: " + strings.Join(parts, "; ") + ".")
-				}
-			}
-			if len(skippedSorted) > maxCompactSkippedShow {
-				callout.WriteString(" The full skipped list is in the review scope section.")
-			}
-		}
-		blocks.add(callout.String())
+		blocks.add(riskLine)
+		blocks.add(coverageLine)
+		blocks.add(renderCallout("NOTE", native, []string{testGap}))
 	}
-	if sum.CodeFilesChanged > 0 && sum.TestFilesChanged == 0 {
-		blocks.add(fmt.Sprintf("> **Test gap.** %s changed with no test file updates in this snapshot.", countWord(sum.CodeFilesChanged, "code file")))
-	}
-	if !complete {
-		var incomplete strings.Builder
-		fmt.Fprintf(&incomplete, "> **Review incomplete.** Snapshot complete=%t, run state=%s. Findings, coverage, and risk were not assessed as a complete review.", snap.Complete, escapeMarkdownText(string(run.State)))
-		reasons := make([]string, 0, len(snap.IncompleteReasons)+len(run.IncompleteReasons))
-		for _, reason := range snap.IncompleteReasons {
-			reasons = append(reasons, "Snapshot: "+reason)
-		}
-		for _, reason := range run.IncompleteReasons {
-			reasons = append(reasons, "Run: "+reason)
-		}
-		shown := 0
-		for _, reason := range reasons {
-			if shown >= 10 {
-				break
+
+	// Findings come first after the conclusion. Incomplete runs never present
+	// stored findings as assessed.
+	if complete && len(active) > 0 {
+		blocks.add("## Findings\n\nRun `/diffotter explain <id>` with any finding ID for its stored evidence. Findings are advisory; DiffOtter never approves or merges.")
+		visible := min(len(active), maxCompactVisibleRows)
+		snippets := 0
+		for i, a := range active[:visible] {
+			snippet := ""
+			if out := in.Output; snippets < maxCodeContexts && a.f.Severity == review.SeverityError && isOpen(a.f) && (out == nil || out.Appearance.ShowCodeContext()) {
+				if snippet = codeContext(parsed, a.f); snippet != "" {
+					snippets++
+				}
 			}
-			shown++
-			fmt.Fprintf(&incomplete, "\n> - %s", clippingEscaped(reason, maxFieldReasonBytes))
+			blocks.add(renderFindingBlock(i+1, a.f, repo, snap, snippet))
 		}
-		if len(reasons) > shown {
-			fmt.Fprintf(&incomplete, "\n> - %s not listed.", countWord(len(reasons)-shown, "more incomplete reason"))
+		if len(active) > visible {
+			var more strings.Builder
+			fmt.Fprintf(&more, "<details>\n<summary>More findings (%d)</summary>\n\n", len(active)-visible)
+			listed := visible
+			for _, a := range active[visible:] {
+				if listed >= maxFindingRows {
+					break
+				}
+				listed++
+				more.WriteString("- " + renderCompactFinding(a.f, repo, snap) + "\n")
+			}
+			if len(active) > listed {
+				fmt.Fprintf(&more, "- ... and %s not listed (row bound %d).\n", countWord(len(active)-listed, "more finding"), maxFindingRows)
+			}
+			more.WriteString("</details>")
+			blocks.add(more.String())
 		}
-		blocks.add(incomplete.String())
+	}
+	if complete && (suppressed > 0 || dismissed > 0) {
+		var parts []string
+		if suppressed > 0 {
+			parts = append(parts, countWord(suppressed, "finding")+" suppressed by policy")
+		}
+		if dismissed > 0 {
+			parts = append(parts, countWord(dismissed, "finding")+" dismissed by a reviewer")
+		}
+		blocks.add(strings.Join(parts, "; ") + ".")
+	}
+
+	if len(run.PreMergeChecks) > 0 {
+		blocks.add(renderPreMergeChecks(run.PreMergeChecks))
 	}
 
 	// Change map grouped by responsibility with factual counts and filenames.
@@ -310,85 +320,6 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 		}
 		sd.WriteString("</details>")
 		blocks.add(sd.String())
-	}
-
-	if len(run.PreMergeChecks) > 0 {
-		var pc strings.Builder
-		pc.WriteString("## Pre-merge checks\n\n")
-		listed := 0
-		for _, c := range run.PreMergeChecks {
-			if listed >= maxPreMergeRows {
-				break
-			}
-			listed++
-			fmt.Fprintf(&pc, "- [%s] %s (mode %s): %s",
-				clippingEscaped(string(c.Status), 40),
-				clippingEscaped(naturalizeCounts(c.Title), 160),
-				clippingEscaped(c.Mode, 40),
-				clippingEscaped(naturalizeCounts(c.Detail), maxFieldReasonBytes))
-			if c.Ignored != nil {
-				fmt.Fprintf(&pc, " (ignored by %s: %s)",
-					clippingEscaped(c.Ignored.Actor, 120),
-					clippingEscaped(c.Ignored.Reason, maxFieldReasonBytes))
-			}
-			pc.WriteString("\n")
-		}
-		if len(run.PreMergeChecks) > listed {
-			fmt.Fprintf(&pc, "- ... and %s not listed (row bound %d).\n", countWord(len(run.PreMergeChecks)-listed, "more check"), maxPreMergeRows)
-		}
-		blocks.add(pc.String())
-	}
-
-	// Findings: actionable evidence, pinned source links, next action and
-	// supported commands. Incomplete runs never present stored findings as
-	// assessed.
-	if !complete {
-		var fb strings.Builder
-		fb.WriteString("## Findings\n\nFindings not assessed because the run is incomplete.")
-		if len(active) > 0 {
-			verb := "are"
-			if len(active) == 1 {
-				verb = "is"
-			}
-			fmt.Fprintf(&fb, " %s %s not treated as actionable.", countWord(len(active), "stored finding record"), verb)
-		}
-		blocks.add(fb.String())
-	} else if len(active) > 0 {
-		blocks.add("## Findings\n\nUse `/diffotter explain <id>` with any finding ID below for stored evidence. Findings are advisory; DiffOtter never approves or merges.")
-		visible := len(active)
-		if visible > maxCompactVisibleRows {
-			visible = maxCompactVisibleRows
-		}
-		for i, a := range active[:visible] {
-			blocks.add(renderFindingBlock(i+1, a.f, repo, snap))
-		}
-		if len(active) > visible {
-			var more strings.Builder
-			fmt.Fprintf(&more, "<details>\n<summary>More findings (%d)</summary>\n\n", len(active)-visible)
-			listed := visible
-			for _, a := range active[visible:] {
-				if listed >= maxFindingRows {
-					break
-				}
-				listed++
-				more.WriteString("- " + renderCompactFinding(a.f, repo, snap) + "\n")
-			}
-			if len(active) > listed {
-				fmt.Fprintf(&more, "- ... and %s not listed (row bound %d).\n", countWord(len(active)-listed, "more finding"), maxFindingRows)
-			}
-			more.WriteString("</details>")
-			blocks.add(more.String())
-		}
-	}
-	if complete && (suppressed > 0 || dismissed > 0) {
-		var parts []string
-		if suppressed > 0 {
-			parts = append(parts, countWord(suppressed, "finding")+" suppressed by policy")
-		}
-		if dismissed > 0 {
-			parts = append(parts, countWord(dismissed, "finding")+" dismissed by a reviewer")
-		}
-		blocks.add(strings.Join(parts, "; ") + ".")
 	}
 
 	// Identity and policy details keep full hashes out of the busy top and
@@ -438,7 +369,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 				Path: ev.Path,
 				Line: ev.StartLine,
 				Side: side,
-				Body: defaultInlineComment(repo, snap, f, ev, side),
+				Body: defaultInlineComment(repo, snap, f, inlineFix(in, parsed, f)),
 			})
 		}
 	}
@@ -486,14 +417,14 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int)
 	if len(changeParts) > 0 {
 		line += ", " + strings.Join(changeParts, " / ")
 	}
-	line += fmt.Sprintf(" across %d responsibilities.**", len(layers))
+	line += fmt.Sprintf(" across %s.**", countWord(len(layers), "area"))
 	b.WriteString(line + "\n\n")
 	if len(layers) == 0 {
 		b.WriteString("No file changes are visible in this snapshot.\n")
 		return b.String()
 	}
-	b.WriteString("| Responsibility | Change | Signals | Files |\n")
-	b.WriteString("| --- | --- | --- | --- |\n")
+	b.WriteString("| Area | Change | Files |\n")
+	b.WriteString("| --- | --- | --- |\n")
 	for _, layer := range layers {
 		change := countWord(layer.FileCount, "file")
 		if layer.Added > 0 || layer.Deleted > 0 {
@@ -506,7 +437,7 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int)
 			}
 			change += ", " + strings.Join(parts, " / ")
 		}
-		var signals []string
+		signals := []string{change}
 		if layer.FindingCount > 0 {
 			signals = append(signals, findingWord(layer.FindingCount))
 		}
@@ -525,7 +456,8 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int)
 				binaries++
 			}
 		}
-		if tests > 0 {
+		// The Tests area already says so in its name.
+		if tests > 0 && tests < layer.FileCount {
 			signals = append(signals, countWord(tests, "test file"))
 		}
 		if migrations > 0 {
@@ -537,17 +469,13 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int)
 		if binaries > 0 {
 			signals = append(signals, countWord(binaries, "binary file"))
 		}
-		signalText := "-"
-		if len(signals) > 0 {
-			signalText = strings.Join(signals, ", ")
-		}
 		var names []string
 		shown := layer.Files
 		if len(shown) > maxTableFilesPerRow {
 			shown = shown[:maxTableFilesPerRow]
 		}
 		for _, f := range shown {
-			names = append(names, safeTableCodeSpan(shortenPath(f.Path, maxTablePathBytes), maxTablePathBytes+8))
+			names = append(names, safeTableCodeSpan(path.Base(f.Path), maxTablePathBytes))
 		}
 		if layer.FileCount > len(shown) {
 			names = append(names, fmt.Sprintf("+%d more", layer.FileCount-len(shown)))
@@ -555,8 +483,8 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int)
 		if len(names) == 0 {
 			names = append(names, "-")
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n",
-			escapeMarkdownText(layer.Title), change, signalText, strings.Join(names, ", "))
+		fmt.Fprintf(&b, "| %s | %s | %s |\n",
+			escapeMarkdownText(layer.Title), strings.Join(signals, ", "), strings.Join(names, ", "))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -570,7 +498,7 @@ func findingWord(n int) string {
 
 func renderFileScope(layers []review.ChangeLayer, fileCount int, snap *store.Snapshot, run *store.Run) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<details>\n<summary>Files and review scope (%d files, grouped by responsibility)</summary>\n\n", fileCount)
+	fmt.Fprintf(&b, "<details>\n<summary>Files and review scope (%s)</summary>\n\n", countWord(fileCount, "file"))
 	fmt.Fprintf(&b, "Compared %s to %s. ", safeCodeSpan(shortSHA(snap.Base), 24), safeCodeSpan(shortSHA(snap.Head), 24))
 	if run.Coverage == nil {
 		b.WriteString("Coverage is unavailable for this run.")
@@ -633,49 +561,42 @@ func renderFileScope(layers []review.ChangeLayer, fileCount int, snap *store.Sna
 	return b.String()
 }
 
-func renderFindingBlock(index int, f *store.Finding, repo *store.Repository, snap *store.Snapshot) string {
+// renderFindingBlock renders one finding as a located heading and its message.
+// snippet is an optional fenced excerpt of the reviewed diff.
+func renderFindingBlock(index int, f *store.Finding, repo *store.Repository, snap *store.Snapshot, snippet string) string {
 	var b strings.Builder
-	severity := severityWord(f.Severity)
-	category := clippingEscaped(f.Category, maxFieldCategoryBytes)
+	fmt.Fprintf(&b, "### %d. %s in %s", index, severityWord(f.Severity), clippingEscaped(f.Category, maxFieldCategoryBytes))
+	var facts []string
 	if id := safeFindingID(f.ID); id != "" {
-		fmt.Fprintf(&b, "### %d. %s in %s (`%s`)\n\n", index, severity, category, id)
-	} else {
-		fmt.Fprintf(&b, "### %d. %s in %s\n\n", index, severity, category)
+		facts = append(facts, "`"+id+"`")
 	}
-	fmt.Fprintf(&b, "%s\n\n", clippingEscaped(f.Message, maxFieldMessageBytes))
-	b.WriteString("**Evidence:** ")
 	if len(f.Evidence) == 0 {
-		b.WriteString("No line anchor is stored for this finding.")
+		facts = append(facts, "no line anchor stored")
 	} else {
-		shown := f.Evidence
-		if len(shown) > 3 {
-			shown = shown[:3]
+		fmt.Fprintf(&b, " at %s", linkedAnchor(repo, snap, f.Evidence[0]))
+		if f.Evidence[0].Side == review.SideOld {
+			facts = append(facts, "old side")
 		}
-		parts := make([]string, 0, len(shown))
-		for _, ev := range shown {
-			parts = append(parts, sourceSentence(repo, snap, ev))
-		}
-		line := strings.Join(parts, " ")
-		if len(f.Evidence) > len(shown) {
-			line += fmt.Sprintf(" +%s not listed.", countWord(len(f.Evidence)-len(shown), "more anchor"))
-		}
-		b.WriteString(line)
 	}
-	b.WriteString("\n\n")
-	if disp := dispositionLine(f); disp != "" {
-		b.WriteString(disp + "\n\n")
+	fmt.Fprintf(&b, "\n\n%s", clippingEscaped(f.Message, maxFieldMessageBytes))
+	if len(facts) > 0 {
+		fmt.Fprintf(&b, " (%s)", strings.Join(facts, ", "))
 	}
-	fmt.Fprintf(&b, "**Next:** %s\n", nextActionShort(f))
+	for _, extra := range []string{alsoCited(repo, snap, f), dispositionLine(f), snippet} {
+		if extra != "" {
+			b.WriteString("\n\n" + extra)
+		}
+	}
 	if len(f.Suggestions) > 0 {
 		suggestion := f.Suggestions[0]
-		fmt.Fprintf(&b, "\n<details>\n<summary>Stored suggestion: %s</summary>\n\n", clippingEscaped(suggestion.Title, 160))
+		fmt.Fprintf(&b, "\n\n<details>\n<summary>Suggested fix: %s</summary>\n\n", clippingEscaped(suggestion.Title, 160))
 		if strings.TrimSpace(suggestion.Summary) != "" {
 			b.WriteString(clippingEscaped(suggestion.Summary, maxFieldReasonBytes) + "\n\n")
 		}
 		b.WriteString(fencedCodeBlock("diff", suggestion.Diff, maxFieldDiffBytes))
 		b.WriteString("\n</details>")
 		if len(f.Suggestions) > 1 {
-			fmt.Fprintf(&b, "\n\n%s are listed in the Review Desk.", countWord(len(f.Suggestions)-1, "more stored suggestion"))
+			fmt.Fprintf(&b, "\n\nThe Review Desk lists %s.", countWord(len(f.Suggestions)-1, "more suggestion"))
 		}
 	}
 	return b.String()
@@ -701,30 +622,37 @@ func renderCompactFinding(f *store.Finding, repo *store.Repository, snap *store.
 	return out + "."
 }
 
-// defaultInlineComment renders a targeted inline review comment with the same
-// evidence, source link, next action and supported command model as the body.
-func defaultInlineComment(repo *store.Repository, snap *store.Snapshot, f *store.Finding, ev review.Evidence, _ string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "**%s in %s:** %s", severityWord(f.Severity), clippingEscaped(f.Category, maxFieldCategoryBytes), clippingEscaped(f.Message, maxFieldMessageBytes))
-	b.WriteString("\n\n")
-	fmt.Fprintf(&b, "**Evidence:** %s\n", sourceSentence(repo, snap, ev))
-	if disp := dispositionLine(f); disp != "" {
-		b.WriteString(disp + "\n")
+// defaultInlineComment renders a targeted inline review comment. The comment
+// already sits on the cited line, so it does not repeat the anchor. fix is an
+// optional committable suggestion block and is dropped whole rather than cut.
+func defaultInlineComment(repo *store.Repository, snap *store.Snapshot, f *store.Finding, fix string) string {
+	parts := []string{
+		fmt.Sprintf("**%s in %s:** %s", severityWord(f.Severity), clippingEscaped(f.Category, maxFieldCategoryBytes), clippingEscaped(f.Message, maxFieldMessageBytes)),
+		alsoCited(repo, snap, f),
+		dispositionLine(f),
 	}
-	fmt.Fprintf(&b, "**Next:** %s", nextActionShort(f))
+	if fix != "" {
+		parts = append(parts, fix)
+	} else if len(f.Suggestions) > 0 {
+		parts = append(parts, "A suggested fix is stored in the Review Desk. Apply it by hand only if it fits.")
+	}
+	footer := "Advisory only. DiffOtter does not approve or merge."
 	if id := safeFindingID(f.ID); id != "" {
-		fmt.Fprintf(&b, " Run `/diffotter explain %s` for the stored evidence.", id)
+		footer = fmt.Sprintf("Run `/diffotter explain %s` for the stored evidence. ", id) + footer
 	}
-	b.WriteString("\n\nAdvisory only. Does not approve or merge.")
-	out := strings.TrimRight(b.String(), "\n")
-	if len(out) > maxInlineBodyBytes {
-		keep := maxInlineBodyBytes - len(inlineTruncationNote)
-		if keep < 0 {
-			keep = 0
-		}
-		out = truncateMarkdownSafe(out, keep) + inlineTruncationNote
+	parts = append(parts, footer)
+	var blocks blockBuilder
+	for _, part := range parts {
+		blocks.add(part)
 	}
-	return out
+	out := strings.Join(blocks.blocks, "\n\n")
+	if len(out) <= maxInlineBodyBytes {
+		return out
+	}
+	if fix != "" {
+		return defaultInlineComment(repo, snap, f, "")
+	}
+	return truncateMarkdownSafe(out, maxInlineBodyBytes-len(inlineTruncationNote)) + inlineTruncationNote
 }
 
 // severityRank orders errors before warnings before info for deterministic

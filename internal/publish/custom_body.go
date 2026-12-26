@@ -97,7 +97,7 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 			}
 			var commentBody string
 			if strings.TrimSpace(out.InlineCommentTemplate) == "" {
-				commentBody = defaultInlineComment(repo, snap, f, ev, side)
+				commentBody = defaultInlineComment(repo, snap, f, inlineFix(in, parsed, f))
 			} else {
 				commentBody = formatInlineComment(out.InlineCommentTemplate, f, ev, side)
 			}
@@ -108,7 +108,13 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 	}
 
 	var b strings.Builder
-	if hero := heroBlockFromOutput(out); hero != "" {
+	openFindings := 0
+	for _, a := range active {
+		if isOpen(a.f) {
+			openFindings++
+		}
+	}
+	if hero := heroBlockFromOutput(out, heroStateFor(complete, coverageIsFull(run.Coverage, len(parsed)), openFindings)); hero != "" {
 		b.WriteString(hero)
 		b.WriteString("\n\n")
 	}

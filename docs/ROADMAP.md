@@ -87,6 +87,8 @@ Owned slice: `internal/publish` review body and inline formatting, goldens/tests
 - [x] Ship original hero vector sources and optimized 720x160 light/dark PNGs using the approved mark and amber diff motif, usable at 360px; opt-in `output.appearance.heroImageBaseUrl` accepts only a bounded operator-controlled public static URL (fixed filenames, no per-PR data, tokens, query, tracking, external badges, or default egress); invalid/unsafe values fail closed to intentional text-first GFM.
 - [x] Regression tests and goldens for clean, actionable, partial, large, hostile formatting, suppression/decided findings, stale/incomplete, truncation balance, mobile readability, image on/off, dashboard safety and preview parity; local rendered light/dark synthetic gallery with all four examples and images on/off; documentation for self-hosting the assets and preview UI integration contract.
 
+- [x] Restyle follow-up (2026-12-26): findings before the change map, one state-colored native alert, linked finding headings, three-column change table, code excerpts for the three worst errors, exact-match one-click suggestion blocks, clean/attention/incomplete hero scenes in a theme-aware `<picture>`, and a single GitHub-like preview page. These replace the per-finding evidence/next-action lines and the two theme-fragment images described above.
+
 Exit criteria: focused publish/policy/API/CLI parity tests pass without skips where runnable, `just check` passes, gallery screenshots inspected at 1440 and 390 light/dark, docs freshness clean. Verification evidence is recorded in the handoff.
 
 ### External gates

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 160" width="720" height="160" role="img" aria-labelledby="title desc">
+  <title id="title">DiffOtter review hero, incomplete, dark</title>
+  <desc id="desc">The DiffOtter otter upstream of a river that turns dashed where hatching marks files that were not analyzed.</desc>
+  <defs>
+    <clipPath id="card"><rect width="720" height="160" rx="16"/></clipPath>
+    <clipPath id="known"><rect width="452" height="160"/></clipPath>
+    <pattern id="hatch" width="11" height="11" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V11" stroke="#2c3027" stroke-width="5"/></pattern>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="720" height="160" fill="#171914"/>
+    <rect x="452" width="268" height="160" fill="url(#hatch)"/>
+  </g>
+  <g clip-path="url(#known)" fill="none" stroke="#2c3027" stroke-width="1.2">
+    <path d="M-10 138 C96 134 152 94 238 94 S394 120 480 84 S610 90 730 52"/>
+    <path d="M-10 148 C102 143 160 107 244 106 S392 131 478 96 S612 101 730 65"/>
+    <path d="M-10 128 C90 123 146 81 232 83 S396 107 484 70 S608 78 730 39"/>
+    <path d="M-10 116 C84 111 140 68 228 71 S398 95 488 57 S604 66 730 26"/>
+    <path d="M18 160 C112 153 164 119 250 119 S392 143 472 110 S606 115 728 80"/>
+  </g>
+  <path d="M56 119 C132 112 168 54 250 55 S382 92 452 65" fill="none" stroke="#fcfaf1" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M480 55 C540 34 604 66 704 24" fill="none" stroke="#171914" stroke-width="11" stroke-linecap="round"/>
+  <path d="M484 54 C540 34 604 66 700 26" fill="none" stroke="#fcfaf1" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="3 12"/>
+  <g transform="translate(452 65) rotate(-14)">
+    <rect x="-28" y="-17" width="56" height="34" rx="10" fill="#ffb24e" stroke="#171914" stroke-width="2"/>
+    <path d="M-18 0h13 M5 0h13 M11.5 -6.5v13" fill="none" stroke="#171914" stroke-width="3.2" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(40 27) scale(0.84) translate(-8 -3)">
+    <path fill="#fcfaf1" fill-rule="evenodd" d="M18 45C18 40 22 37 28 35C34 33 38 27 47 25C55 23 62 24 68 27C72 23 77 23 80 26C83 29 83 34 80 37C86 43 88 49 90 55C104 64 109 78 104 91C111 91 116 87 121 83C124 80 127 83 125 87C117 101 104 109 87 110C68 111 53 106 46 94C42 88 40 81 41 73C31 71 25 65 25 58C20 56 17 51 18 45Z M58 37A3.6 3.6 0 1 1 50.8 37A3.6 3.6 0 0 1 58 37Z M28 48C34 42 46 42 54 44C58 46 62 48 64 52C63 59 69 64 77 68C88 73 94 83 90 92C85 100 71 98 62 91C56 85 51 76 49 68C38 66 28 62 28 55Z"/>
+    <path fill="#fcfaf1" d="M19 43C21 40 28 39 32 42C35 44 33 49 30 52C26 55 21 51 19 47Z"/>
+    <path fill="#fcfaf1" d="M34.26 50.43L45.26 48.43A1.45 1.45 0 0 0 44.74 45.57L33.74 47.57A1.45 1.45 0 0 0 34.26 50.43ZM35.00 55.45L48.00 55.45A1.45 1.45 0 0 0 48.00 52.55L35.00 52.55A1.45 1.45 0 0 0 35.00 55.45ZM34.72 60.42L44.72 62.42A1.45 1.45 0 0 0 45.28 59.58L35.28 57.58A1.45 1.45 0 0 0 34.72 60.42Z"/>
+    <path fill="#ffb24e" d="M31 68H73C78 68 81 71 81 76V84C81 89 78 92 73 92H31C26 92 23 89 23 84V76C23 71 26 68 31 68Z"/>
+    <path fill="#171914" d="M32 77H44V83H32ZM54 77H60V71H66V77H72V83H66V89H60V83H54Z"/>
+    <path fill="#fcfaf1" d="M25 64C28 62 33 62 37 65L40 67C44 70 42 75 38 76L29 76C23 75 20 68 25 64ZM71 65C75 62 81 63 84 67C88 72 83 78 78 78L71 76.12C66 75 66 69 71 65Z"/>
+  </g>
+</svg>

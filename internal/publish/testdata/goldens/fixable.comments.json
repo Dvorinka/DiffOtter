@@ -1,0 +1,20 @@
+[
+  {
+    "path": "internal/webhook/client.go",
+    "line": 16,
+    "side": "RIGHT",
+    "body": "**Error in security:** TLS certificate verification is disabled for webhook delivery.\n\n**Suggested fix:** Flip the TLS verification bypass back to the secure default, preserving formatting.\n\n```suggestion\n\t\t\tInsecureSkipVerify: false,\n```\n\nRun `/diffotter explain f_fix_1` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/webhook/client.go",
+    "line": 17,
+    "side": "RIGHT",
+    "body": "**Warning in security:** Weak TLS MinVersion allows TLS 1.0 connections.\n\n**Suggested fix:** Replace weak TLS MinVersion constants with tls.VersionTLS12.\n\n```suggestion\n\t\t\tMinVersion: tls.VersionTLS12,\n```\n\nRun `/diffotter explain f_fix_2` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "web/src/checkout.js",
+    "line": 31,
+    "side": "RIGHT",
+    "body": "**Warning in debug-leftover:** Debugger statement was added.\n\n**Suggested fix:** Delete the leftover debugger breakpoint line.\n\n```suggestion\n```\n\nRun `/diffotter explain f_fix_3` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  }
+]

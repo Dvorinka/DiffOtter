@@ -3,12 +3,12 @@
     "path": "internal/auth/token.go",
     "line": 1,
     "side": "LEFT",
-    "body": "**Error in security:** token compared with ==\n\n**Evidence:** `internal/auth/token.go:1` (old side, base). [Open at reviewed base](\u003chttps://github.com/octo/example/blob/1111111111111111111111111111111111111111/internal/auth/token.go#L1\u003e).\n**Next:** Review the cited line. Run `/diffotter explain f_1` for the stored evidence.\n\nAdvisory only. Does not approve or merge."
+    "body": "**Error in security:** token compared with ==\n\nRun `/diffotter explain f_1` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
   },
   {
     "path": "internal/auth/token.go",
     "line": 2,
     "side": "RIGHT",
-    "body": "**Warning in correctness:** handle expiry\n\n**Evidence:** `internal/auth/token.go:2` (new side, reviewed head). [Open at reviewed head](\u003chttps://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/auth/token.go#L2\u003e).\n**Next:** Review the cited line. Run `/diffotter explain f_2` for the stored evidence.\n\nAdvisory only. Does not approve or merge."
+    "body": "**Warning in correctness:** handle expiry\n\nRun `/diffotter explain f_2` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
   }
 ]

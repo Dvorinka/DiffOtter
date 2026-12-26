@@ -37,12 +37,28 @@ type OutputPolicy struct {
 	Appearance *OutputAppearance `json:"appearance,omitempty"`
 }
 
-// OutputAppearance configures the optional review hero artwork. The base URL
+// OutputAppearance configures presentation of the review. The hero base URL
 // is operator-controlled and must point at a public static directory that
 // serves the fixed, per-release asset names; DiffOtter appends no per-PR data,
 // query string, token, or tracking parameter.
 type OutputAppearance struct {
 	HeroImageBaseURL string `json:"heroImageBaseUrl,omitempty"`
+	// CodeContext quotes the reviewed diff under the worst open errors.
+	// Omitted means on.
+	CodeContext *bool `json:"codeContext,omitempty"`
+	// ApplySuggestions emits GitHub one-click suggestion blocks for stored
+	// fixes that match the commented line exactly. Omitted means on.
+	ApplySuggestions *bool `json:"applySuggestions,omitempty"`
+}
+
+// ShowCodeContext resolves an omitted codeContext to true.
+func (a *OutputAppearance) ShowCodeContext() bool {
+	return a == nil || a.CodeContext == nil || *a.CodeContext
+}
+
+// AllowApplySuggestions resolves an omitted applySuggestions to true.
+func (a *OutputAppearance) AllowApplySuggestions() bool {
+	return a == nil || a.ApplySuggestions == nil || *a.ApplySuggestions
 }
 
 // OutputSections toggles deterministic review body sections. Omitted fields

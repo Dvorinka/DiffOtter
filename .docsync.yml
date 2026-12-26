@@ -20,6 +20,10 @@ ignore:
   # in docs examples and test fixtures; the real files live under assets/review/.
   - review-hero-light.png
   - review-hero-dark.png
+  - review-hero-attention-light.png
+  - review-hero-attention-dark.png
+  - review-hero-incomplete-light.png
+  - review-hero-incomplete-dark.png
   # Test-only golden regeneration switch in internal/publish/goldens_test.go.
   - UPDATE_GOLDEN
   # Dev-only showcase renderer overrides in scripts/render_showcase.sh and scripts/showcase/*.mjs.

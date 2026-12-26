@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/DiffOtter/internal/forge"
+	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
+	"github.com/Dvorinka/DiffOtter/internal/suggest"
 )
 
 const goldenHeroBase = "https://static.diffotter.example/review"
@@ -142,19 +144,192 @@ func largeInput(t *testing.T) ReviewBodyInput {
 	return in
 }
 
-func goldenScenarios(t *testing.T) []struct {
+type goldenScenario struct {
 	name string
+	hero heroState
 	in   ReviewBodyInput
-} {
+}
+
+func goldenScenarios(t *testing.T) []goldenScenario {
 	t.Helper()
-	return []struct {
-		name string
-		in   ReviewBodyInput
+	return []goldenScenario{
+		{"clean", heroClean, cleanInput(t)},
+		{"actionable", heroAttention, testInput(t)},
+		{"fixable", heroAttention, fixableInput(t)},
+		{"partial", heroIncomplete, partialInput(t)},
+		{"large", heroAttention, largeInput(t)},
+	}
+}
+
+// fixableInput runs the real suggestion generator, so the golden shows the
+// fixes a worker would store.
+func fixableInput(t *testing.T) ReviewBodyInput {
+	t.Helper()
+	in := testInput(t)
+	in.Snapshot.Patch = []byte(strings.Join([]string{
+		"diff --git a/internal/webhook/client.go b/internal/webhook/client.go",
+		"--- a/internal/webhook/client.go",
+		"+++ b/internal/webhook/client.go",
+		"@@ -14,4 +14,6 @@ func newTransport() *http.Transport {",
+		" \treturn &http.Transport{",
+		" \t\tTLSClientConfig: &tls.Config{",
+		"+\t\t\tInsecureSkipVerify: true,",
+		"+\t\t\tMinVersion: tls.VersionTLS10,",
+		" \t\t},",
+		" \t}",
+		"diff --git a/web/src/checkout.js b/web/src/checkout.js",
+		"--- a/web/src/checkout.js",
+		"+++ b/web/src/checkout.js",
+		"@@ -30,2 +30,3 @@",
+		" export function total(items) {",
+		"+  debugger;",
+		"   return items.reduce((sum, item) => sum + item.price, 0);",
+		"diff --git a/internal/webhook/client_test.go b/internal/webhook/client_test.go",
+		"--- a/internal/webhook/client_test.go",
+		"+++ b/internal/webhook/client_test.go",
+		"@@ -8,1 +8,2 @@",
+		" func TestDeliver(t *testing.T) {",
+		"+\tt.Parallel()",
+	}, "\n") + "\n")
+	in.Run.Coverage = &review.Coverage{FilesSeen: 3, FilesAnalyzed: 3}
+	raw := suggest.Generate([]review.Finding{
+		{Severity: review.SeverityError, Category: "security", Message: "TLS certificate verification is disabled for webhook delivery.",
+			Evidence: []review.Evidence{{Path: "internal/webhook/client.go", Side: review.SideNew, StartLine: 16, EndLine: 16}}},
+		{Severity: review.SeverityWarning, Category: "security", Message: "Weak TLS MinVersion allows TLS 1.0 connections.",
+			Evidence: []review.Evidence{{Path: "internal/webhook/client.go", Side: review.SideNew, StartLine: 17, EndLine: 17}}},
+		{Severity: review.SeverityWarning, Category: "debug-leftover", Message: "Debugger statement was added.",
+			Evidence: []review.Evidence{{Path: "web/src/checkout.js", Side: review.SideNew, StartLine: 31, EndLine: 31}}},
+	}, patch.Parse(in.Snapshot.Patch))
+	in.Findings = nil
+	for i, f := range raw {
+		if len(f.Suggestions) != 1 {
+			t.Fatalf("finding %d got %d generated suggestions, want 1", i, len(f.Suggestions))
+		}
+		in.Findings = append(in.Findings, &store.Finding{
+			ID: store.ID(fmt.Sprintf("f_fix_%d", i+1)), RunID: "run_1", Severity: f.Severity, Category: f.Category, Message: f.Message,
+			Evidence: f.Evidence, Suggestions: f.Suggestions, Disposition: store.DispositionOpen,
+		})
+	}
+	return in
+}
+
+func TestInlineFixOffersOnlyExactLineReplacements(t *testing.T) {
+	_, comments := BuildReviewBody(fixableInput(t))
+	for i, want := range []string{
+		"\n\n```suggestion\n\t\t\tInsecureSkipVerify: false,\n```\n\n",
+		"\n\n```suggestion\n\t\t\tMinVersion: tls.VersionTLS12,\n```\n\n",
+		"\n\n```suggestion\n```\n\n",
+	} {
+		if !strings.Contains(comments[i].Body, want) {
+			t.Errorf("comment %d missing %q\n%s", i, want, comments[i].Body)
+		}
+	}
+
+	off := false
+	for name, change := range map[string]func(in *ReviewBodyInput, f *store.Finding){
+		"other forge": func(in *ReviewBodyInput, _ *store.Finding) { in.Repo.Forge = store.ForgeGitLab },
+		"decided":     func(_ *ReviewBodyInput, f *store.Finding) { f.Disposition = store.DispositionAccepted },
+		"stale line text": func(_ *ReviewBodyInput, f *store.Finding) {
+			f.Suggestions[0].Diff = strings.Replace(f.Suggestions[0].Diff, "-\t\t\tInsecure", "-\t\tInsecure", 1)
+		},
+		"extra deletion": func(_ *ReviewBodyInput, f *store.Finding) {
+			f.Suggestions[0].Diff = strings.Replace(f.Suggestions[0].Diff, " \t\t},", "-\t\t},", 1)
+		},
+		"detached line": func(_ *ReviewBodyInput, f *store.Finding) { f.Suggestions[0].Diff += "+\t// tail\n" },
+		"other line": func(_ *ReviewBodyInput, f *store.Finding) {
+			f.Suggestions[0].StartLine, f.Suggestions[0].EndLine = 17, 17
+		},
+		"range": func(_ *ReviewBodyInput, f *store.Finding) { f.Suggestions[0].EndLine = 17 },
+		"comment opener": func(_ *ReviewBodyInput, f *store.Finding) {
+			f.Suggestions[0].Diff = strings.Replace(f.Suggestions[0].Diff, "false,", "false, <!--", 1)
+		},
+		"oversized": func(_ *ReviewBodyInput, f *store.Finding) { f.Message = strings.Repeat("<", 1200) },
+		"crlf": func(in *ReviewBodyInput, _ *store.Finding) {
+			in.Snapshot.Patch = []byte(strings.ReplaceAll(string(in.Snapshot.Patch), "\n", "\r\n"))
+		},
+		"operator off": func(in *ReviewBodyInput, _ *store.Finding) {
+			in.Output = &policy.OutputPolicy{Appearance: &policy.OutputAppearance{ApplySuggestions: &off}}
+		},
+		"section off": func(in *ReviewBodyInput, _ *store.Finding) {
+			in.Output = &policy.OutputPolicy{Sections: &policy.OutputSections{Suggestions: &off}}
+		},
+	} {
+		in := fixableInput(t)
+		change(&in, in.Findings[0])
+		_, comments := BuildReviewBody(in)
+		if strings.Contains(comments[0].Body, "suggestion\n") {
+			t.Errorf("%s: offered a one-click fix\n%s", name, comments[0].Body)
+		}
+	}
+}
+
+func TestCodeContextIsBoundedAndNeverQuotesCredentials(t *testing.T) {
+	in := fixableInput(t)
+	body, _ := BuildReviewBody(in)
+	want := "```diff\n \treturn &http.Transport{\n \t\tTLSClientConfig: &tls.Config{\n+\t\t\tInsecureSkipVerify: true,\n+\t\t\tMinVersion: tls.VersionTLS10,\n \t\t},\n```"
+	if strings.Count(body, want) != 1 {
+		t.Errorf("cited lines missing\n%s", body)
+	}
+	if large, _ := BuildReviewBody(largeInput(t)); strings.Count(large, "(`f_large_") != 12 || strings.Count(large, ")\n\n```diff\n") != maxCodeContexts {
+		t.Errorf("large review must quote exactly %d errors\n%s", maxCodeContexts, large)
+	}
+	off := false
+	in.Output = &policy.OutputPolicy{Appearance: &policy.OutputAppearance{CodeContext: &off}}
+	if quiet, _ := BuildReviewBody(in); strings.Contains(quiet, want) {
+		t.Errorf("codeContext=false still quoted code")
+	}
+
+	for name, change := range map[string]func(in *ReviewBodyInput){
+		"finding names a credential": func(in *ReviewBodyInput) { in.Findings[0].Message = "Stripe credential was added." },
+		"neighbour holds a password": func(in *ReviewBodyInput) {
+			in.Snapshot.Patch = []byte(strings.Replace(string(in.Snapshot.Patch), "MinVersion: tls.VersionTLS10", `password := "hunter2"`, 1))
+		},
+		"neighbour holds a known key shape": func(in *ReviewBodyInput) {
+			in.Snapshot.Patch = []byte(strings.Replace(string(in.Snapshot.Patch), "MinVersion: tls.VersionTLS10", "x = "+"AK"+"IA"+strings.Repeat("Q", 16), 1))
+		},
+	} {
+		in := fixableInput(t)
+		change(&in)
+		in.Findings[0].Suggestions = nil
+		body, _ := BuildReviewBody(in)
+		if first, _, _ := strings.Cut(body, "### 2."); strings.Contains(first, "```") {
+			t.Errorf("%s: quoted code\n%s", name, first)
+		}
+	}
+}
+
+func TestCalloutMatchesReviewState(t *testing.T) {
+	kind := func(in ReviewBodyInput) string {
+		body, _ := BuildReviewBody(in)
+		if strings.Count(body, "\n> [!") > 1 {
+			t.Errorf("more than one alert\n%s", body)
+		}
+		_, rest, ok := strings.Cut(body, "\n> [!")
+		if !ok {
+			return ""
+		}
+		name, _, _ := strings.Cut(rest, "]")
+		return name
+	}
+	warning, info, gap, stale := fixableInput(t), fixableInput(t), cleanInput(t), testInput(t)
+	warning.Findings = warning.Findings[1:]
+	info.Findings = info.Findings[:1]
+	info.Findings[0].Severity = review.SeverityInfo
+	code, _, _ := strings.Cut(string(gap.Snapshot.Patch), "diff --git a/internal/auth/token_test.go")
+	gap.Snapshot.Patch, gap.Run.Coverage = []byte(code), &review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}
+	stale.Snapshot.Complete = false
+	gitlab := testInput(t)
+	gitlab.Repo.Forge = store.ForgeGitLab
+	for _, tc := range []struct {
+		name, want string
+		in         ReviewBodyInput
 	}{
-		{"clean", cleanInput(t)},
-		{"actionable", testInput(t)},
-		{"partial", partialInput(t)},
-		{"large", largeInput(t)},
+		{"error", "CAUTION", testInput(t)}, {"warning", "WARNING", warning}, {"info", "NOTE", info}, {"partial", "WARNING", partialInput(t)},
+		{"incomplete", "WARNING", stale}, {"clean with test gap", "NOTE", gap}, {"clean", "", cleanInput(t)}, {"other forge", "", gitlab},
+	} {
+		if got := kind(tc.in); got != tc.want {
+			t.Errorf("%s: alert = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -185,7 +360,8 @@ func TestReviewBodyGoldens(t *testing.T) {
 				t.Fatalf("%s image-on inline comment %d changed", sc.name, i)
 			}
 		}
-		if got := removeHeroImages(imageBody); got != body {
+		_, textOnly, _ := strings.Cut(imageBody, "</picture>\n\n")
+		if textOnly != body {
 			t.Fatalf("%s image-off fallback must match text-only body", sc.name)
 		}
 		if sc.name == "partial" {
@@ -195,8 +371,8 @@ func TestReviewBodyGoldens(t *testing.T) {
 				}
 			}
 		}
-		if !strings.HasPrefix(imageBody, `<img src="`+goldenHeroBase+`/review-hero-light.png#gh-light-mode-only"`) {
-			t.Fatalf("%s missing light hero asset URL", sc.name)
+		if !strings.HasPrefix(imageBody, "<picture>\n") || !strings.Contains(imageBody, `<img src="`+goldenHeroBase+`/`+sc.hero.asset("light")+`"`) {
+			t.Fatalf("%s missing its %q hero asset", sc.name, sc.hero)
 		}
 		checkGoldenFile(t, filepath.Join(dir, sc.name+".image-on.md"), []byte(imageBody), update)
 	}
@@ -241,10 +417,10 @@ func TestLargeCaseWorstFirstDrilldownEvidence(t *testing.T) {
 	if !strings.Contains(body, "**Warning in correctness (`f_large_11`):**") || !strings.Contains(body, "[open line](<https://github.com/acme/platform/blob/9f5edfb0c9d34e1a2b3c4d5e6f708192a3b4c5d6/") {
 		t.Fatalf("compact remainder row missing preserved ID/anchor/link")
 	}
-	if !strings.Contains(body, "| Runtime and core | 15 files, +15 | 9 findings, 5 sensitive paths |") {
+	if !strings.Contains(body, "| Runtime and core | 15 files, +15, 9 findings, 5 sensitive paths |") {
 		t.Fatalf("large change map summary missing")
 	}
-	if !strings.Contains(body, "<summary>Files and review scope (24 files, grouped by responsibility)</summary>") {
+	if !strings.Contains(body, "<summary>Files and review scope (24 files)</summary>") {
 		t.Fatalf("large file drilldown missing")
 	}
 	if len(comments) != 12 {
@@ -266,7 +442,7 @@ func TestLargeCaseWorstFirstDrilldownEvidence(t *testing.T) {
 	if len(top) > 2600 {
 		t.Errorf("large top screen = %d bytes, want scannable <= 2600", len(top))
 	}
-	if strings.Count(body, "## Findings") != 1 || strings.Count(body, "Use `/diffotter explain <id>`") != 1 {
+	if strings.Count(body, "## Findings") != 1 || strings.Count(body, "Run `/diffotter explain <id>`") != 1 {
 		t.Errorf("shared findings intro should appear once")
 	}
 }

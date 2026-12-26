@@ -30,10 +30,10 @@ func TestBuildReviewBodyMergeRiskAndChecks(t *testing.T) {
 	if !strings.Contains(body, "## Pre-merge checks") {
 		t.Fatalf("body missing pre-merge checks section:\n%s", body)
 	}
-	if !strings.Contains(body, "[error] Tests updated (mode error)") {
+	if !strings.Contains(body, "- **Error:** Tests updated. ") {
 		t.Fatalf("body missing check result:\n%s", body)
 	}
-	if !strings.Contains(body, "[skipped] PR title requirements (mode warning)") {
+	if !strings.Contains(body, "- **Skipped:** PR title requirements. ") {
 		t.Fatalf("body missing skipped check:\n%s", body)
 	}
 	// Exactly one marker survives.
@@ -65,7 +65,7 @@ func TestBuildReviewBodyIgnoredCheckKeepsStatus(t *testing.T) {
 		},
 	}
 	body, _ := BuildReviewBody(in)
-	if !strings.Contains(body, "[error] Tests updated") {
+	if !strings.Contains(body, "- **Error:** Tests updated. ") {
 		t.Fatalf("ignored check must keep its error status:\n%s", body)
 	}
 	if !strings.Contains(body, "(ignored by alice: accepted risk)") {

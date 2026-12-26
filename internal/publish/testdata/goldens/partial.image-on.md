@@ -1,28 +1,31 @@
-<img src="https://static.diffotter.example/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">
-<img src="https://static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-incomplete-dark.png">
+<img src="https://static.diffotter.example/review/review-hero-incomplete-light.png" alt="" width="360">
+</picture>
 
 ## Coverage incomplete: no actionable findings in analyzed files
 
 **octo/example PR #42** at `a94f3c2d88b1`. Partial coverage is not a clean review or approval.
 
-**Risk: Low (Level 2, score 2).** 2 code files changed with 0 test files in this snapshot.
-
+> [!WARNING]
+> **Risk: Low (Level 2, score 2).** 2 code files changed with 0 test files in this snapshot.
+>
 > **Coverage incomplete.** 2 of 4 files analyzed, 2 skipped. Skipped: `assets/logo.png` (binary file); `docs/old.md` (deleted file).
-
+>
 > **Test gap.** 2 code files changed with no test file updates in this snapshot.
 
 ## What changed
 
-**4 files changed, +2 / -1 across 3 responsibilities.**
+**4 files changed, +2 / -1 across 3 areas.**
 
-| Responsibility | Change | Signals | Files |
-| --- | --- | --- | --- |
-| Data and migrations | 1 file, +1 | 1 migration file | `internal/store/migrations/0021_expiry.sql` |
-| Runtime and core | 1 file, +1 | 1 sensitive path | `internal/auth/token.go` |
-| Docs, config and assets | 2 files, -1 | 1 binary file | `assets/logo.png`, `docs/old.md` |
+| Area | Change | Files |
+| --- | --- | --- |
+| Data and migrations | 1 file, +1, 1 migration file | `0021_expiry.sql` |
+| Runtime and core | 1 file, +1, 1 sensitive path | `token.go` |
+| Docs, config and assets | 2 files, -1, 1 binary file | `logo.png`, `old.md` |
 
 <details>
-<summary>Files and review scope (4 files, grouped by responsibility)</summary>
+<summary>Files and review scope (4 files)</summary>
 
 Compared `111111111111` to `a94f3c2d88b1`. 2 of 4 files analyzed, 2 skipped.
 
