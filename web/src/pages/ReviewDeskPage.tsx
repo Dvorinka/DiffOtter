@@ -157,6 +157,12 @@ export function ReviewDeskPage({
     handleIgnoreCheck,
   } = snapshot;
 
+  const currentRevisionIndex = siblingRevisions.findIndex((r) => r.snapshotId === snapshotId);
+  const previousHead =
+    (since?.previousHead && since.previousHead.trim()) ||
+    (currentRevisionIndex >= 0 ? siblingRevisions[currentRevisionIndex + 1]?.head : undefined);
+  const latestHead = latestSibling?.head;
+
   const {
     sheet,
     setSheet,
@@ -734,6 +740,12 @@ export function ReviewDeskPage({
         onCopyText={copyText}
         onGeneratePreview={handleGeneratePublishPreview}
         onPublishLive={handlePublishLive}
+        previousHead={previousHead}
+        latestHead={latestHead}
+        snapshotComplete={diff.complete}
+        activeRunState={activeRun?.state}
+        runIncompleteReasons={activeRun?.incompleteReasons}
+        snapshotIncompleteReasons={diff.incompleteReasons}
       />
 
       <AskDrawer
