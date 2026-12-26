@@ -7,10 +7,19 @@
 
 **octo/example PR #42** at `a94f3c2d88b1`. Partial coverage is not a clean review or approval.
 
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/charts/risk-2-dark.svg">
+<img src="https://static.diffotter.example/review/charts/risk-2-light.svg" alt="Merge risk level 2 of 5, Low" width="320">
+</picture>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/charts/coverage-5-dark.svg">
+<img src="https://static.diffotter.example/review/charts/coverage-5-light.svg" alt="2 of 4 files analyzed" width="320">
+</picture>
+
 > [!WARNING]
-> `■■■■□□□□□□` **Risk: Low (Level 2, score 2).**
+> **Risk: Low (Level 2, score 2).**
 >
-> `█████░░░░░` **Coverage incomplete.** 2 of 4 files analyzed, 2 skipped. Skipped: `assets/logo.png` (binary file); `docs/old.md` (deleted file).
+> **Coverage incomplete.** 2 of 4 files analyzed, 2 skipped. Skipped: `assets/logo.png` (binary file); `docs/old.md` (deleted file).
 >
 > **Test gap.** 2 code files changed with no test file updates in this snapshot.
 
@@ -18,11 +27,13 @@
 
 **4 files changed, +2 / -1 across 3 areas.**
 
+<img src="https://static.diffotter.example/review/charts/current-done-4.svg" alt="Data and migrations: 1 line changed" title="Data and migrations: 1 line changed" width="100"><img src="https://static.diffotter.example/review/charts/current-done-4.svg" alt="Runtime and core: 1 line changed" title="Runtime and core: 1 line changed" width="100"><img src="https://static.diffotter.example/review/charts/current-gap-4.svg" alt="Docs, config and assets: 1 line changed, 2 files not analyzed" title="Docs, config and assets: 1 line changed, 2 files not analyzed" width="100">
+
 | Area | Lines changed | Files |
 | --- | --- | --- |
-| Data and migrations | `████████` +1 | `0021_expiry.sql` |
-| Runtime and core | `████████` +1 | `token.go` |
-| Docs, config and assets | `░░░░░░░░` -1, 2 not analyzed | `logo.png`, `old.md` |
+| Data and migrations | +1 | `0021_expiry.sql` |
+| Runtime and core | +1 | `token.go` |
+| Docs, config and assets | -1, 2 not analyzed | `logo.png`, `old.md` |
 
 <details>
 <summary>Files and review scope (4 files)</summary>

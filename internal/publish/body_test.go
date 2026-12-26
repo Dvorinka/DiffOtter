@@ -693,7 +693,7 @@ func TestBuildReviewBodyHeroImageAppearance(t *testing.T) {
 	without, _ := BuildReviewBody(in)
 	withOutput := testInput(t)
 	withOutput.Output = &policy.OutputPolicy{Appearance: &policy.OutputAppearance{
-		HeroImageBaseURL: "https://static.example.com/diffotter/review/",
+		HeroImageBaseURL: "https://static.example.com/diffotter/review/", Charts: boolPtr(false),
 	}}
 	with, _ := BuildReviewBody(withOutput)
 	heroLines := `<picture>

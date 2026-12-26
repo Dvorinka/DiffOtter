@@ -52,6 +52,10 @@ type OutputAppearance struct {
 	// AgentView adds a collapsed JSON copy of the review for coding agents to
 	// the default layout. Omitted means on.
 	AgentView *bool `json:"agentView,omitempty"`
+	// Charts draws risk, coverage and change size from the static pieces in
+	// the charts folder under HeroImageBaseURL. Omitted means on; without a
+	// base URL the default layout keeps its text bars.
+	Charts *bool `json:"charts,omitempty"`
 }
 
 // ShowCodeContext resolves an omitted codeContext to true.
@@ -62,6 +66,11 @@ func (a *OutputAppearance) ShowCodeContext() bool {
 // AllowApplySuggestions resolves an omitted applySuggestions to true.
 func (a *OutputAppearance) AllowApplySuggestions() bool {
 	return a == nil || a.ApplySuggestions == nil || *a.ApplySuggestions
+}
+
+// ShowCharts resolves an omitted charts to true. Charts still need a base URL.
+func (a *OutputAppearance) ShowCharts() bool {
+	return a != nil && (a.Charts == nil || *a.Charts)
 }
 
 // ShowAgentView resolves an omitted agentView to true.

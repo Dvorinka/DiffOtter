@@ -18,9 +18,10 @@ const SCENARIOS = [
 fs.mkdirSync(OUT, { recursive: true });
 
 // Assets are inlined so the page is one portable file.
-function heroDataUri(url) {
-  const file = path.join(ROOT, "assets/review", path.basename(url));
-  return `data:image/png;base64,${fs.readFileSync(file).toString("base64")}`;
+function assetUri(url) {
+  const name = url.split("/review/")[1];
+  const type = name.endsWith(".svg") ? "svg+xml" : "png";
+  return `data:image/${type};base64,${fs.readFileSync(path.join(ROOT, "assets/review", name)).toString("base64")}`;
 }
 
 function escapeHtml(s) {
@@ -33,6 +34,11 @@ function escapeAttr(s) {
 
 function inlineMarkdown(raw) {
   const tokens = [];
+  // The renderer's own images: severity marks and linked ribbon segments.
+  raw = raw.replace(/(<a href="[^"]*">)?<img src="([^"]+)"([^<>]*)>(<\/a>)?/g, (_, open = "", src, rest, close = "") => {
+    tokens.push(`${open}<img src="${assetUri(src)}"${rest}>${close}`);
+    return `\u0000${tokens.length - 1}\u0000`;
+  });
   let text = raw.replace(/(`+)([\s\S]*?)\1/g, (_, _fence, inner) => {
     let content = inner;
     if (content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "") {
@@ -119,12 +125,13 @@ function renderMarkdown(md) {
     }
     if (/^<picture/i.test(line)) {
       const block = [];
-      while (i < lines.length && !/^<\/picture/i.test(lines[i])) block.push(lines[i++]);
-      i++;
-      const html = block.join("\n");
-      const dark = /srcset="([^"]+)"/.exec(html)[1];
-      const light = /<img src="([^"]+)"/.exec(html)[1];
-      out.push(`<img class="hero on-light" src="${heroDataUri(light)}" alt="" width="360"><img class="hero on-dark" src="${heroDataUri(dark)}" alt="" width="360">`);
+      while (i < lines.length && lines[i].trim() !== "") block.push(lines[i++]);
+      const pictures = block.join("\n").split("</picture>").filter((p) => p.trim());
+      out.push(`<p class="pictures">${pictures.map((html) => {
+        const dark = /srcset="([^"]+)"/.exec(html)[1];
+        const [, light, attrs] = /<img src="([^"]+)"([^>]*)>/.exec(html);
+        return `<img class="on-light" src="${assetUri(light)}"${attrs}><img class="on-dark" src="${assetUri(dark)}"${attrs}>`;
+      }).join(" ")}</p>`);
       continue;
     }
     if (/^<\/?details/i.test(line) || /^<summary/i.test(line)) {
@@ -250,12 +257,13 @@ function agentPane(body) {
 
 function scenarioSection({ key, label }, index) {
   const body = fs.readFileSync(path.join(GOLDENS, `${key}.image-on.md`), "utf8");
+  const text = fs.readFileSync(path.join(GOLDENS, `${key}.md`), "utf8");
   const comments = JSON.parse(fs.readFileSync(path.join(GOLDENS, `${key}.comments.json`), "utf8"));
   const inline = comments.length
     ? `<h2 class="inline-title">${comments.length} inline ${comments.length === 1 ? "comment" : "comments"} on the diff</h2>${comments.map(commentCard).join("")}`
     : `<p class="quiet">No inline comments: nothing needs a person.</p>`;
   return `<section data-scenario="${key}" aria-label="${label}"${index ? " hidden" : ""}>
-    <div class="review"><article class="comment"><header><strong>diffotter</strong> <span class="bot">bot</span> reviewed</header><div class="md">${renderMarkdown(body)}</div></article>
+    <div class="review"><article class="comment"><header><strong>diffotter</strong> <span class="bot">bot</span> reviewed</header><div class="md with-images">${renderMarkdown(body)}</div><div class="md text-only">${renderMarkdown(text)}</div></article>
     ${inline}</div>
     ${agentPane(body)}
   </section>`;
@@ -276,7 +284,7 @@ function renderPage() {
   <div class="group" role="group" aria-label="Review state">${tabs}</div>
   <div class="group" role="group" aria-label="View"><button type="button" data-set="view" data-value="both" aria-pressed="true">Both</button><button type="button" data-set="view" data-value="review" aria-pressed="false">Review</button><button type="button" data-set="view" data-value="agent" aria-pressed="false">Agent JSON</button></div>
   <div class="group" role="group" aria-label="Theme"><button type="button" data-set="theme" data-value="light" aria-pressed="true">Light</button><button type="button" data-set="theme" data-value="dark" aria-pressed="false">Dark</button></div>
-  <div class="group" role="group" aria-label="Artwork"><button type="button" data-set="images" data-value="on" aria-pressed="true">Artwork on</button><button type="button" data-set="images" data-value="off" aria-pressed="false">Artwork off</button></div>
+  <div class="group" role="group" aria-label="Images"><button type="button" data-set="images" data-value="on" aria-pressed="true">Images on</button><button type="button" data-set="images" data-value="off" aria-pressed="false">Images off</button></div>
 </nav>
 <main>${SCENARIOS.map(scenarioSection).join("\n")}</main>
 <p class="quiet page-note">Sample data. The text is the renderer's exact output; the frame around it imitates GitHub.</p>
@@ -346,8 +354,8 @@ section{display:grid;gap:24px;align-items:start;grid-template-columns:minmax(0,1
 .md pre code{display:inline-block;min-width:100%;padding:0;background:none;white-space:pre;tab-size:4}
 .md pre span{display:inline-block;min-width:100%;padding:0 16px}
 .add{background:var(--add)}.del{background:var(--del)}
-.hero{display:block;max-width:100%;height:auto;margin:0 0 16px}
-[data-theme=light] .on-dark,[data-theme=dark] .on-light,[data-images=off] .hero{display:none}
+.md img{max-width:100%;height:auto;vertical-align:middle}
+[data-theme=light] .on-dark,[data-theme=dark] .on-light,[data-images=off] .with-images,[data-images=on] .text-only{display:none}
 .md table{display:block;width:max-content;max-width:100%;overflow:auto;border-spacing:0;border-collapse:collapse}
 .md th,.md td{padding:6px 13px;border:1px solid var(--line);text-align:left}
 .md tr:nth-child(2n){background:var(--soft)}

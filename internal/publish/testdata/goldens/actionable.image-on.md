@@ -7,16 +7,21 @@
 
 **octo/example PR #42** at `a94f3c2d88b1`.
 
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/charts/coverage-6-dark.svg">
+<img src="https://static.diffotter.example/review/charts/coverage-6-light.svg" alt="3 of 5 files analyzed" width="320">
+</picture>
+
 > [!CAUTION]
 > **Risk: High, score 11.** 2 sensitive paths touched; 1 database/SQL file; 1 binary file skipped.
 >
-> `██████░░░░` **Coverage incomplete.** 3 of 5 files analyzed, 2 skipped. Skipped: `assets/logo.png` (binary file); `docs/old.md` (deleted file).
+> **Coverage incomplete.** 3 of 5 files analyzed, 2 skipped. Skipped: `assets/logo.png` (binary file); `docs/old.md` (deleted file).
 
 ## Findings
 
 Run `/diffotter explain <id>` for the stored evidence. Findings are advisory; DiffOtter never approves or merges.
 
-### ◆ Error in security at [`internal/auth/token.go:1`](<https://github.com/octo/example/blob/1111111111111111111111111111111111111111/internal/auth/token.go#L1>)
+### <img src="https://static.diffotter.example/review/charts/mark-error.svg" alt="◆" width="20"> Error in security at [`internal/auth/token.go:1`](<https://github.com/octo/example/blob/1111111111111111111111111111111111111111/internal/auth/token.go#L1>)
 
 token compared with == (`f_1`, old side)
 
@@ -26,7 +31,7 @@ token compared with == (`f_1`, old side)
  var token = 1
 ```
 
-### ▲ Warning in correctness at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/auth/token.go#L2>)
+### <img src="https://static.diffotter.example/review/charts/mark-warning.svg" alt="▲" width="20"> Warning in correctness at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/auth/token.go#L2>)
 
 handle expiry (`f_2`)
 
@@ -36,12 +41,14 @@ handle expiry (`f_2`)
 
 **5 files changed, +3 / -1 across 4 areas.**
 
+<img src="https://static.diffotter.example/review/charts/current-done-3.svg" alt="Data and migrations: 1 line changed" title="Data and migrations: 1 line changed" width="75"><a href="https://github.com/octo/example/blob/1111111111111111111111111111111111111111/internal/auth/token.go#L1"><img src="https://static.diffotter.example/review/charts/current-error-3.svg" alt="Runtime and core: 1 line changed, 1 error, 1 warning" title="Runtime and core: 1 line changed, 1 error, 1 warning" width="75"></a><img src="https://static.diffotter.example/review/charts/current-done-3.svg" alt="Tests: 1 line changed" title="Tests: 1 line changed" width="75"><img src="https://static.diffotter.example/review/charts/current-gap-3.svg" alt="Docs, config and assets: 1 line changed, 2 files not analyzed" title="Docs, config and assets: 1 line changed, 2 files not analyzed" width="75">
+
 | Area | Lines changed | Open findings | Files |
 | --- | --- | --- | --- |
-| Data and migrations | `████████` +1 | - | `0021_expiry.sql` |
-| Runtime and core | `████████` +1 | ◆ 1 ▲ 1 | `token.go` |
-| Tests | `████████` +1 | - | `token_test.go` |
-| Docs, config and assets | `░░░░░░░░` -1, 2 not analyzed | - | `logo.png`, `old.md` |
+| Data and migrations | +1 | - | `0021_expiry.sql` |
+| Runtime and core | +1 | <img src="https://static.diffotter.example/review/charts/mark-error.svg" alt="◆" width="16"> 1 <img src="https://static.diffotter.example/review/charts/mark-warning.svg" alt="▲" width="16"> 1 | `token.go` |
+| Tests | +1 | - | `token_test.go` |
+| Docs, config and assets | -1, 2 not analyzed | - | `logo.png`, `old.md` |
 
 <details>
 <summary>Files and review scope (5 files)</summary>

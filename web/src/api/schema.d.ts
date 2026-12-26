@@ -5794,6 +5794,8 @@ export interface components {
             applySuggestions?: boolean;
             /** @description Add a collapsed JSON copy of the review for coding agents to the default layout. Omitted means true. */
             agentView?: boolean;
+            /** @description Draw risk, coverage and change size from the static chart images under heroImageBaseUrl. Omitted means true; without a base URL the text bars stay. */
+            charts?: boolean;
         };
         /** @description Whole-block output customization; the highest-precedence layer that sets it wins. */
         StudioOutputPolicy: {

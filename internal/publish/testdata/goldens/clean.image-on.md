@@ -7,18 +7,29 @@
 
 **octo/example PR #42** at `a94f3c2d88b1`. Advisory only. DiffOtter does not approve or merge.
 
-`■■□□□□□□□□` **Risk: Minimal (Level 1, score 0).** Small focused change.
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/charts/risk-1-dark.svg">
+<img src="https://static.diffotter.example/review/charts/risk-1-light.svg" alt="Merge risk level 1 of 5, Minimal" width="320">
+</picture>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/charts/coverage-10-dark.svg">
+<img src="https://static.diffotter.example/review/charts/coverage-10-light.svg" alt="2 of 2 files analyzed" width="320">
+</picture>
 
-`██████████` **Coverage:** 2 of 2 files analyzed; 1 test file updated.
+**Risk: Minimal (Level 1, score 0).** Small focused change.
+
+**Coverage:** 2 of 2 files analyzed; 1 test file updated.
 
 ## What changed
 
 **2 files changed, +2 across 2 areas.**
 
+<img src="https://static.diffotter.example/review/charts/current-done-6.svg" alt="Runtime and core: 1 line changed" title="Runtime and core: 1 line changed" width="150"><img src="https://static.diffotter.example/review/charts/current-done-6.svg" alt="Tests: 1 line changed" title="Tests: 1 line changed" width="150">
+
 | Area | Lines changed | Files |
 | --- | --- | --- |
-| Runtime and core | `████████` +1 | `token.go` |
-| Tests | `████████` +1 | `token_test.go` |
+| Runtime and core | +1 | `token.go` |
+| Tests | +1 | `token_test.go` |
 
 <details>
 <summary>Files and review scope (2 files)</summary>

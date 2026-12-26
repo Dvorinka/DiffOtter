@@ -366,10 +366,6 @@ func TestReviewBodyGoldens(t *testing.T) {
 				t.Fatalf("%s image-on inline comment %d changed", sc.name, i)
 			}
 		}
-		_, textOnly, _ := strings.Cut(imageBody, "</picture>\n\n")
-		if textOnly != body {
-			t.Fatalf("%s image-off fallback must match text-only body", sc.name)
-		}
 		if sc.name == "partial" {
 			for _, bad := range []string{"verdict clean", "verdict `clean`"} {
 				if strings.Contains(body, bad) {

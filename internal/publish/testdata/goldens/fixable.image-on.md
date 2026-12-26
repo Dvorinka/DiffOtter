@@ -7,16 +7,25 @@
 
 **octo/example PR #42** at `a94f3c2d88b1`.
 
-> [!CAUTION]
-> `■■■■■■■■■■` **Risk: Critical (Level 5, score 11).** 2 security-sensitive paths touched (auth, webhook, security, secret or publish handling).
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/charts/risk-5-dark.svg">
+<img src="https://static.diffotter.example/review/charts/risk-5-light.svg" alt="Merge risk level 5 of 5, Critical" width="320">
+</picture>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/charts/coverage-10-dark.svg">
+<img src="https://static.diffotter.example/review/charts/coverage-10-light.svg" alt="3 of 3 files analyzed" width="320">
+</picture>
 
-`██████████` **Coverage:** 3 of 3 files analyzed; 1 test file updated.
+> [!CAUTION]
+> **Risk: Critical (Level 5, score 11).** 2 security-sensitive paths touched (auth, webhook, security, secret or publish handling).
+
+**Coverage:** 3 of 3 files analyzed; 1 test file updated.
 
 ## Findings
 
 Run `/diffotter explain <id>` for the stored evidence. Findings are advisory; DiffOtter never approves or merges.
 
-### ◆ Error in security at [`internal/webhook/client.go:16`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/webhook/client.go#L16>)
+### <img src="https://static.diffotter.example/review/charts/mark-error.svg" alt="◆" width="20"> Error in security at [`internal/webhook/client.go:16`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/webhook/client.go#L16>)
 
 TLS certificate verification is disabled for webhook delivery. (`f_fix_1`)
 
@@ -47,7 +56,7 @@ Flip the TLS verification bypass back to the secure default, preserving formatti
 ```
 </details>
 
-### ▲ Warning in security at [`internal/webhook/client.go:17`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/webhook/client.go#L17>)
+### <img src="https://static.diffotter.example/review/charts/mark-warning.svg" alt="▲" width="20"> Warning in security at [`internal/webhook/client.go:17`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/webhook/client.go#L17>)
 
 Weak TLS MinVersion allows TLS 1.0 connections. (`f_fix_2`)
 
@@ -70,7 +79,7 @@ Replace weak TLS MinVersion constants with tls.VersionTLS12.
 ```
 </details>
 
-### ▲ Warning in debug-leftover at [`web/src/checkout.js:31`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/web/src/checkout.js#L31>)
+### <img src="https://static.diffotter.example/review/charts/mark-warning.svg" alt="▲" width="20"> Warning in debug-leftover at [`web/src/checkout.js:31`](<https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/web/src/checkout.js#L31>)
 
 Debugger statement was added. (`f_fix_3`)
 
@@ -93,11 +102,13 @@ Delete the leftover debugger breakpoint line.
 
 **3 files changed, +4 across 3 areas.**
 
+<a href="https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/web/src/checkout.js#L31"><img src="https://static.diffotter.example/review/charts/current-warning-3.svg" alt="UI and frontend: 1 line changed, 1 warning" title="UI and frontend: 1 line changed, 1 warning" width="75"></a><a href="https://github.com/octo/example/blob/a94f3c2d88b1e60722c3481a95d11e8f7b02c410/internal/webhook/client.go#L16"><img src="https://static.diffotter.example/review/charts/current-error-6.svg" alt="Runtime and core: 2 lines changed, 1 error, 1 warning" title="Runtime and core: 2 lines changed, 1 error, 1 warning" width="150"></a><img src="https://static.diffotter.example/review/charts/current-done-3.svg" alt="Tests: 1 line changed" title="Tests: 1 line changed" width="75">
+
 | Area | Lines changed | Open findings | Files |
 | --- | --- | --- | --- |
-| UI and frontend | `████` +1 | ▲ 1 | `checkout.js` |
-| Runtime and core | `████████` +2 | ◆ 1 ▲ 1 | `client.go` |
-| Tests | `████` +1 | - | `client_test.go` |
+| UI and frontend | +1 | <img src="https://static.diffotter.example/review/charts/mark-warning.svg" alt="▲" width="16"> 1 | `checkout.js` |
+| Runtime and core | +2 | <img src="https://static.diffotter.example/review/charts/mark-error.svg" alt="◆" width="16"> 1 <img src="https://static.diffotter.example/review/charts/mark-warning.svg" alt="▲" width="16"> 1 | `client.go` |
+| Tests | +1 | - | `client_test.go` |
 
 <details>
 <summary>Files and review scope (3 files)</summary>

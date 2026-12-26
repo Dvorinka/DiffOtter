@@ -150,6 +150,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	native := isGitHub(repo)
 	coverageFull := coverageIsFull(run.Coverage, fileCount)
 
+	charts := chartsFromOutput(in.Output)
 	var blocks blockBuilder
 	if hero := heroBlockFromOutput(in.Output, heroStateFor(complete, coverageFull, openActive)); hero != "" {
 		blocks.add(hero)
@@ -180,6 +181,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 		lead = fmt.Sprintf("**%s PR #%d** at %s. Unknown coverage is not a clean review or approval.", repoName, snap.PullRequestNumber, shortHead)
 	}
 	blocks.add(fmt.Sprintf("## %s\n\n%s", heading, lead))
+	blocks.add(charts.panels(complete, run.MergeRisk, run.Coverage, coverageFull))
 
 	var skippedSorted []review.SkippedFile
 	if run.Coverage != nil {
@@ -222,7 +224,9 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 		riskLine = fmt.Sprintf("**Risk: %s.**", label)
 		if run.MergeRisk != nil {
 			agentRisk = &agentMergeRisk{Level: run.MergeRisk.Level, LevelName: run.MergeRisk.LevelName, Score: run.MergeRisk.Score}
-			riskLine = meter(run.MergeRisk.Level, review.MergeRiskLevelCritical, "■", "□") + " " + riskLine
+			if !charts.on() {
+				riskLine = meter(run.MergeRisk.Level, review.MergeRiskLevelCritical, "■", "□") + " " + riskLine
+			}
 		}
 		parts := make([]string, 0, maxRiskReasons)
 		for _, reason := range reasons {
@@ -246,7 +250,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 
 	coverageLine := ""
 	if complete && coverageFull {
-		coverageLine = strings.TrimSpace(coverageMeter(run.Coverage)+" **Coverage:**") + fmt.Sprintf(" %d of %d files analyzed", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen)
+		coverageLine = strings.TrimSpace(charts.coverageBar(run.Coverage)+" **Coverage:**") + fmt.Sprintf(" %d of %d files analyzed", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen)
 		if sum.TestFilesChanged > 0 {
 			coverageLine += fmt.Sprintf("; %s updated", countWord(sum.TestFilesChanged, "test file"))
 		}
@@ -261,7 +265,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 			notes = append(notes, incompleteNote(snap, run, len(active)))
 		}
 		if coverageLine == "" {
-			notes = append(notes, coverageGapNote(run.Coverage, skippedSorted))
+			notes = append(notes, coverageGapNote(run.Coverage, skippedSorted, charts))
 		}
 		notes = append(notes, testGap)
 		blocks.add(renderCallout(calloutKind(complete, coverageFull, openSeverity), native, notes))
@@ -285,7 +289,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 					snippets++
 				}
 			}
-			blocks.add(renderFindingBlock(a.f, repo, snap, snippet))
+			blocks.add(renderFindingBlock(a.f, repo, snap, snippet, charts))
 		}
 		if len(active) > visible {
 			var more strings.Builder
@@ -317,7 +321,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	}
 
 	if len(run.PreMergeChecks) > 0 {
-		blocks.add(renderPreMergeChecks(run.PreMergeChecks))
+		blocks.add(renderPreMergeChecks(run.PreMergeChecks, charts))
 	}
 
 	// Change map grouped by responsibility with factual counts and filenames.
@@ -328,8 +332,14 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	if fileCount == 0 && len(layers) == 0 {
 		blocks.add("## What changed\n\nNo file changes are visible in this snapshot.")
 	} else {
-		blocks.add(renderChangeMap(layers, fileCount, sum.TotalAdded, sum.TotalDeleted, openByPath, skippedSorted))
-		blocks.add(renderFileScope(layers, fileCount, run))
+		// Stored findings of an incomplete run were not assessed, so the map
+		// and the file list do not count them either.
+		assessed := active
+		if !complete {
+			assessed, openByPath = nil, nil
+		}
+		blocks.add(renderChangeMap(layers, fileCount, sum.TotalAdded, sum.TotalDeleted, openByPath, skippedSorted, charts, worstLinks(layers, assessed, repo, snap), complete && run.Coverage != nil))
+		blocks.add(renderFileScope(layers, fileCount, run, complete))
 	}
 	if len(skippedSorted) > maxCompactSkippedShow {
 		var sd strings.Builder
@@ -455,7 +465,7 @@ func countWord(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int, openByPath map[string]severityCounts, skipped []review.SkippedFile) string {
+func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int, openByPath map[string]severityCounts, skipped []review.SkippedFile, charts chartSet, links []string, confirmed bool) string {
 	var b strings.Builder
 	b.WriteString("## What changed\n\n")
 	changeParts := make([]string, 0, 2)
@@ -481,14 +491,21 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int,
 	}
 	largest, anyOpen := 0, false
 	open := make([]severityCounts, len(layers))
+	gaps := make([]int, len(layers))
 	for i, layer := range layers {
 		largest = max(largest, layer.Added+layer.Deleted)
 		for _, f := range layer.Files {
+			if notAnalyzed[f.Path] {
+				gaps[i]++
+			}
 			for rank, n := range openByPath[f.Path] {
 				open[i][rank] += n
 				anyOpen = anyOpen || n > 0
 			}
 		}
+	}
+	if ribbon := charts.current(layers, open, gaps, links, confirmed); ribbon != "" {
+		b.WriteString(ribbon + "\n\n")
 	}
 	if anyOpen {
 		b.WriteString("| Area | Lines changed | Open findings | Files |\n| --- | --- | --- | --- |\n")
@@ -496,12 +513,6 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int,
 		b.WriteString("| Area | Lines changed | Files |\n| --- | --- | --- |\n")
 	}
 	for i, layer := range layers {
-		gaps := 0
-		for _, f := range layer.Files {
-			if notAnalyzed[f.Path] {
-				gaps++
-			}
-		}
 		var parts []string
 		if layer.Added > 0 {
 			parts = append(parts, fmt.Sprintf("+%d", layer.Added))
@@ -510,15 +521,19 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int,
 			parts = append(parts, fmt.Sprintf("-%d", layer.Deleted))
 		}
 		cell := "█"
-		if gaps == layer.FileCount {
+		if gaps[i] == layer.FileCount {
 			cell = "░"
 		}
-		change := strings.TrimSpace(sizeBar(layer.Added+layer.Deleted, largest, cell) + " " + strings.Join(parts, " / "))
+		bar := ""
+		if !charts.on() {
+			bar = sizeBar(layer.Added+layer.Deleted, largest, cell)
+		}
+		change := strings.TrimSpace(bar + " " + strings.Join(parts, " / "))
 		if change == "" {
 			change = "none"
 		}
-		if gaps > 0 {
-			change += fmt.Sprintf(", %d not analyzed", gaps)
+		if gaps[i] > 0 {
+			change += fmt.Sprintf(", %d not analyzed", gaps[i])
 		}
 		var names []string
 		shown := layer.Files
@@ -536,7 +551,7 @@ func renderChangeMap(layers []review.ChangeLayer, fileCount, added, deleted int,
 		}
 		row := []string{escapeMarkdownText(layer.Title), change}
 		if anyOpen {
-			counts := open[i].shapes()
+			counts := charts.openShapes(open[i])
 			if counts == "" {
 				counts = "-"
 			}
@@ -554,7 +569,7 @@ func findingWord(n int) string {
 	return fmt.Sprintf("%d findings", n)
 }
 
-func renderFileScope(layers []review.ChangeLayer, fileCount int, run *store.Run) string {
+func renderFileScope(layers []review.ChangeLayer, fileCount int, run *store.Run, complete bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<details>\n<summary>Files and review scope (%s)</summary>\n\n", countWord(fileCount, "file"))
 	if run.Coverage == nil {
@@ -587,7 +602,7 @@ func renderFileScope(layers []review.ChangeLayer, fileCount int, run *store.Run)
 			if len(changeParts) > 0 {
 				meta += ", " + strings.Join(changeParts, " / ")
 			}
-			if f.FindingCount > 0 {
+			if complete && f.FindingCount > 0 {
 				meta += ", " + findingWord(f.FindingCount)
 			}
 			var markers []string
@@ -620,9 +635,9 @@ func renderFileScope(layers []review.ChangeLayer, fileCount int, run *store.Run)
 
 // renderFindingBlock renders one finding as a located heading and its message.
 // snippet is an optional fenced excerpt of the reviewed diff.
-func renderFindingBlock(f *store.Finding, repo *store.Repository, snap *store.Snapshot, snippet string) string {
+func renderFindingBlock(f *store.Finding, repo *store.Repository, snap *store.Snapshot, snippet string, charts chartSet) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "### %s in %s", severityLabel(f.Severity), clippingEscaped(f.Category, maxFieldCategoryBytes))
+	fmt.Fprintf(&b, "### %s %s in %s", charts.severityMark(f.Severity), severityWord(f.Severity), clippingEscaped(f.Category, maxFieldCategoryBytes))
 	var facts []string
 	if id := safeFindingID(f.ID); id != "" {
 		facts = append(facts, "`"+id+"`")

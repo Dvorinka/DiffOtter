@@ -372,11 +372,11 @@ func renderCallout(kind string, native bool, notes []string) string {
 	return out
 }
 
-func coverageGapNote(cov *review.Coverage, skippedSorted []review.SkippedFile) string {
+func coverageGapNote(cov *review.Coverage, skippedSorted []review.SkippedFile, charts chartSet) string {
 	if cov == nil {
 		return "**Coverage unavailable.** No coverage record is stored for this run; the analyzed file set is unknown, so findings and risk cannot be treated as a full review or approval."
 	}
-	note := strings.TrimSpace(coverageMeter(cov)+" **Coverage incomplete.**") + fmt.Sprintf(" %d of %d files analyzed, %d skipped", cov.FilesAnalyzed, cov.FilesSeen, len(cov.Skipped))
+	note := strings.TrimSpace(charts.coverageBar(cov)+" **Coverage incomplete.**") + fmt.Sprintf(" %d of %d files analyzed, %d skipped", cov.FilesAnalyzed, cov.FilesSeen, len(cov.Skipped))
 	if unexplained := cov.FilesSeen - cov.FilesAnalyzed - len(cov.Skipped); unexplained > 0 {
 		note += fmt.Sprintf(" (%s without a recorded skip reason)", countWord(unexplained, "file"))
 	}
@@ -426,7 +426,7 @@ func incompleteNote(snap *store.Snapshot, run *store.Run, storedFindings int) st
 	return b.String()
 }
 
-func renderPreMergeChecks(checks []review.PreMergeCheckResult) string {
+func renderPreMergeChecks(checks []review.PreMergeCheckResult, charts chartSet) string {
 	rank := map[string]int{
 		review.PreMergeCheckStatusError: 0, review.PreMergeCheckStatusWarning: 1, review.PreMergeCheckStatusUnknown: 2,
 		review.PreMergeCheckStatusSkipped: 3, review.PreMergeCheckStatusNotApplicable: 4, review.PreMergeCheckStatusPass: 5,
@@ -440,8 +440,8 @@ func renderPreMergeChecks(checks []review.PreMergeCheckResult) string {
 			fmt.Fprintf(&b, "\n- ... and %s not listed (row bound %d).", countWord(len(sorted)-i, "more check"), maxPreMergeRows)
 			break
 		}
-		shape := map[string]string{review.PreMergeCheckStatusError: "◆ ", review.PreMergeCheckStatusWarning: "▲ "}[c.Status]
-		fmt.Fprintf(&b, "\n- **%s%s:** %s", shape, clippingEscaped(capitalizeFirst(strings.ReplaceAll(c.Status, "_", " ")), 40), clippingEscaped(naturalizeCounts(c.Title), 160))
+		word := clippingEscaped(capitalizeFirst(strings.ReplaceAll(c.Status, "_", " ")), 40)
+		fmt.Fprintf(&b, "\n- %s %s", charts.checkLabel(c.Status, word), clippingEscaped(naturalizeCounts(c.Title), 160))
 		if detail := strings.TrimRight(clippingEscaped(naturalizeCounts(c.Detail), maxFieldReasonBytes), "."); detail != "" {
 			fmt.Fprintf(&b, ". %s", detail)
 		}
@@ -622,17 +622,6 @@ func (c severityCounts) words() string {
 	return strings.Join(parts, ", ")
 }
 
-// shapes is the compact table form. The heading and findings spell it out.
-func (c severityCounts) shapes() string {
-	var parts []string
-	for i, sev := range []review.Severity{review.SeverityError, review.SeverityWarning, review.SeverityInfo} {
-		if c[i] > 0 {
-			parts = append(parts, fmt.Sprintf("%s\u00a0%d", severityShape(sev), c[i]))
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
 // meter draws part of whole as a fixed-width text bar. Only a complete whole
 // fills every cell and only zero leaves none filled. The caller always prints
 // the numbers next to it.
@@ -648,7 +637,11 @@ func meter(part, whole int, filled, empty string) string {
 	return "`" + strings.Repeat(filled, cells) + strings.Repeat(empty, meterCells-cells) + "`"
 }
 
-func coverageMeter(cov *review.Coverage) string {
+// coverageBar is the text form of the coverage panel, so charts replace it.
+func (c chartSet) coverageBar(cov *review.Coverage) string {
+	if c.on() {
+		return ""
+	}
 	return meter(cov.FilesAnalyzed, cov.FilesSeen, "█", "░")
 }
 

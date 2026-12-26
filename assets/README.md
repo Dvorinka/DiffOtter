@@ -47,9 +47,13 @@ The GitHub review body can show one small, operator-hosted hero illustration: th
 
 The PNGs are palette-optimized, under 24 KiB each, and named exactly as the renderer expects. The renderer emits one `<picture>` with a dark `<source>` and a light `<img>` at `alt=""` and `width="360"`, so GitHub picks the matching theme and the image stays useful at a 360px comment width.
 
+### Review charts
+
+[review/charts](review/charts/) holds the pieces for the functional charts: a water gauge for merge risk, river stones for coverage, ribbon segments for "the current", and severity marks. They reuse the approved mark, River Ink, Ivory and Patch Amber. Panels come in light and dark; segments and marks use one version that reads on both. See [Optional charts](../docs/GITHUB.md#optional-charts) for what each one means.
+
 ### Enable the hero on a self-hosted instance
 
-1. Copy all six `review-hero-*.png` files to a public static directory you control, for example `https://static.example.com/diffotter/review/`. Use HTTPS except on loopback. Do not add query strings, tokens, per-pull-request paths, external badge services, or tracking pixels.
+1. Copy all six `review-hero-*.png` files and the `charts/` folder to a public static directory you control, for example `https://static.example.com/diffotter/review/`. Use HTTPS except on loopback. Do not add query strings, tokens, per-pull-request paths, external badge services, or tracking pixels.
 2. Set the operator-managed policy `output.appearance.heroImageBaseUrl` to that directory without a trailing slash requirement:
 
 ```json
@@ -63,7 +67,7 @@ The PNGs are palette-optimized, under 24 KiB each, and named exactly as the rend
 }
 ```
 
-Use it in an operator policy file (`diffotter worker --policy <path>`), a workspace policy override, or the `policyJson` sent to publish preview/publish. Leave it unset for text-only reviews. The URL must be a bounded http(s) base without credentials, query string, fragment, whitespace, or dot segments; plain HTTP is accepted only for loopback. The renderer appends only the six fixed filenames above, never per-PR data. An invalid value fails policy validation; an unsafe value constructed directly fails closed to no image.
+Use it in an operator policy file (`diffotter worker --policy <path>`), a workspace policy override, or the `policyJson` sent to publish preview/publish. Leave it unset for text-only reviews. The URL must be a bounded http(s) base without credentials, query string, fragment, whitespace, or dot segments; plain HTTP is accepted only for loopback. The renderer appends only the six fixed filenames above and fixed names under `charts/`, never repository or pull request data. The host must serve `.svg` as `image/svg+xml`. If you publish only the hero files, set `charts` to `false` next to the URL. An invalid value fails policy validation; an unsafe value constructed directly fails closed to no image.
 3. Republish or preview the review. Preview and live publication share the exact same renderer bytes. DiffOtter itself never fetches the image and has no default outbound connection; GitHub's renderer requests the public asset when a person views the comment. Turning images off in the client leaves the text-first Markdown, tables, and native `details` intact.
 
 For the exact GitHub output and preview contract see [GitHub review presentation](../docs/GITHUB.md#review-presentation-and-preview-contract); for the external dependency entry see [Operations](../docs/OPERATIONS.md#external-dependencies-and-offline-requirements). A self-contained local preview page (`index.html`) with one-click-fix, clean, actionable, partial, and large examples and controls for theme and artwork can be generated with:
