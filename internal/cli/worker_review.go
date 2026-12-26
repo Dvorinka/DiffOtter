@@ -533,7 +533,9 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			snap.IssueContext = issueCtx
 			dirty = true
 		}
-		if patchFetched && !snap.Complete {
+		if patchFetched && (!snap.Complete || len(snap.Patch) == 0) {
+			// Existing snapshots are loaded as metadata only; a present but
+			// empty patch means the bytes were never hydrated, not a clean diff.
 			sum := sha256.Sum256(fetchedPatch)
 			snap.Patch = fetchedPatch
 			snap.PatchDigest = "sha256:" + hex.EncodeToString(sum[:])
