@@ -83,6 +83,7 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 73 | [R41-15](COMPLETION.md#r41-15-review-ingestion-and-completion-reliability) | Done | R41-13 | Deterministic bounded file/hunk provider batching with global budgets and exact mapping (never partial clean), partial GitHub patch ingestion/recovery with explicit binary/rename/generated/too-large/unavailable/unknown classification and preserved local evidence, guarded head-specific neutral status check plus stored readiness on incomplete/failed runs, separate bounded finalization and stale pending-run cleanup with audit; no limit increases |
 | 74 | [R41-16](#r41-16-review-desk-pr-preview-reading-view) | Done | R41-14 | Review Desk publish preview safe reading view with exact source/copy, commit freshness and gates, bundled hero + 268 chart SVGs, picture-state and chart-picture integration, legacy operator-base hero pair, exact golden parity tests and offline visual QA |
 | 75 | [R42-08](#r42-08-integrated-review-overhaul) | Done | R41-14, R41-15, R41-16, R42-07 | Single integration branch `feat/integrated-review-overhaul` (PR #17 targeting `feat/diffotter-post-rollout`) merging #11, #14, #16, #15 and #12 with normal merge commits; rebuilt embedded dist, docs/coverage map, combined CLI reference and assets; exact renderer-golden preview parity; docs/stale-claim cleanup; full combined offline gates and scratch PostgreSQL suites |
+| 76 | [R42-09](#r42-09-integration-verification-corrections) | Done | R42-08 | Independent #17 verification fixes: incomplete custom-template findings/risk/verdict/suggestions gating, escaped UTF-8-safe incomplete status reasons, clean-checkout docsync ignore for generated `web/dist`, accurate HTTP MCP batching comments, legacy hero fixture lines moved out of production, and low-risk 390 scorecard/table/diff/alert + dark chart contrast polish |
 
 
 ### R41-14 GitHub review presentation
@@ -125,6 +126,19 @@ Base `feat/diffotter-post-rollout` (#10 `b8939ec`) -> branch `feat/integrated-re
 - [x] Visual QA at 390x844 and 1440x900 light/dark using synthetic fixtures for clean, attention, incomplete, previous-head, large, chart-heavy and exact renderer goldens; inspect screenshots, zero overflow/remote requests, keyboard/focus, reduced motion and axe.
 
 Exit criteria: combined gates pass with no skipped or weakened tests, PR #17 CI `go` and `web` are green, scratch PostgreSQL/browser/evidence is cleaned up, and live GitHub rendering/publication remains explicitly external. Evidence is recorded in [HANDOFF.md](HANDOFF.md).
+
+### R42-09 Integration verification corrections
+
+Independent read-only verification of PR #17 at `6c88808a` found no blockers and 2 should-fix items, 3 nits and optional low-risk visual observations. All are addressed on the same `feat/integrated-review-overhaul` branch without rewriting history or touching #10-#16.
+
+- [x] Gate custom `output` templates on complete runs: omit unassessed findings from `active`/`sumFindings`/`findingByPath`, print "Findings not assessed" and "Suggestions not assessed" for incomplete/failed runs, withhold stored merge risk/verdict and decided-finding counts, and cover both incomplete snapshot and incomplete run with regression assertions.
+- [x] Escape and UTF-8-truncate incomplete/failed check-run status reasons through `clippingEscaped`/`truncateUTF8`; hostile Markdown/HTML/@mention and multibyte/invalid-UTF-8 reason regressions prove safe bounded output and dedup.
+- [x] Ignore generated gitignored `web/dist` in `.docsync.yml` and verify `docsync check` passes when `web/dist` is absent from a clean checkout.
+- [x] Remove stale single-only batch comments in `internal/mcpcore/server.go` and document that stdio passes single objects while Streamable HTTP splits batch arrays before `handleMessage`.
+- [x] Move the synthetic legacy hero `lightLine`/`darkLine` literals out of production [publishMarkdown.ts](../web/src/lib/publishMarkdown.ts) into test/fixture helpers while keeping exact golden contracts.
+- [x] Low-risk visual polish: tighter mobile scorecard columns/images so count coins stay inline at 390, focusable scrollable wide tables and diff blocks, slightly looser mobile alert spacing, and stronger dark/hatch chart contrast with regenerated assets and fresh 390/1440 light/dark QA + axe evidence.
+
+Exit criteria: all findings fixed with regressions, regenerated chart SVG assets match `assets/review/charts`, `web/public/brand/charts` and `internal/webui/dist/brand/charts`, full local gates and preview/demo/local browser QA pass, PR #17 `go` and `web` checks are green on the new head, and scratch state is cleaned. Evidence is recorded in [HANDOFF.md](HANDOFF.md).
 
 ### External gates
 
