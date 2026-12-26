@@ -183,7 +183,7 @@ func resolveRemoteConnection(serverFlag, workspaceFlag, profileFlag string) (rem
 func validateServerURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("server URL %q is invalid", raw)
+		return errors.New("server URL is invalid")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("server URL must start with http:// or https://")

@@ -12,27 +12,44 @@ import (
 )
 
 type mcpInstallOutput struct {
-	Client    string `json:"client"`
-	Path      string `json:"path"`
-	Changed   bool   `json:"changed"`
-	DryRun    bool   `json:"dryRun"`
-	Wrote     bool   `json:"wrote"`
-	Transport string `json:"transport"`
-	Diff      string `json:"diff,omitempty"`
-	Notice    string `json:"notice,omitempty"`
+	Client    string            `json:"client"`
+	Path      string            `json:"path"`
+	Changed   bool              `json:"changed"`
+	DryRun    bool              `json:"dryRun"`
+	Wrote     bool              `json:"wrote"`
+	Transport string            `json:"transport"`
+	Preview   mcpInstallPreview `json:"preview"`
+	Diff      string            `json:"diff"`
+	Notice    string            `json:"notice,omitempty"`
+}
+
+// mcpInstallPreview describes only the DiffOtter entry that would be written.
+// Existing config is never echoed and every value-bearing field is redacted.
+type mcpInstallPreview struct {
+	Action    string   `json:"action"`
+	Container string   `json:"container"`
+	Entry     string   `json:"entry"`
+	Transport string   `json:"transport"`
+	Type      string   `json:"type,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	URL       string   `json:"url,omitempty"`
+	Headers   []string `json:"headers,omitempty"`
+	Enabled   *bool    `json:"enabled,omitempty"`
 }
 
 func printMcpInstallUsage(w io.Writer) {
 	write(w,
 		"Usage: diffotter mcp install <claude|codex|cursor|opencode|vscode> [options]",
 		"",
-		"Preview a unified diff of the client config change, then write it",
-		"atomically while preserving every other server and setting.",
+		"Preview only the DiffOtter entry with URLs, headers and arguments",
+		"redacted, then write it atomically while preserving every other server",
+		"and setting. Existing config is never printed.",
 		"",
 		"Options:",
 		"  --home <dir>        Home directory to resolve client config paths (default: $HOME or DIFFOTTER_HOME).",
-		"  --dry-run           Show the preview diff and do not write anything.",
-		"  --json              Machine-readable JSON result (token values are redacted).",
+		"  --dry-run           Show the sanitized preview and do not write anything.",
+		"  --json              Machine-readable JSON result (URL, header, argument and token values are redacted).",
 		"  --profile <name>    Use a saved server profile for Streamable HTTP (/v1/mcp).",
 		"  --url <mcp-url>     Streamable HTTP MCP endpoint (for example http://127.0.0.1:8080/v1/mcp).",
 		"  --state-file <p>    Pass --state-file <p> to the stdio `mcp serve --local` command.",
@@ -106,10 +123,6 @@ func runMcpInstall(args []string, stdout, stderr io.Writer) int {
 	if useHTTP {
 		if strings.TrimSpace(*mcpURL) != "" {
 			urlValue = strings.TrimRight(strings.TrimSpace(*mcpURL), "/")
-			if err := validateServerURL(urlValue); err != nil {
-				printf(stderr, "diffotter: %v\n", err)
-				return 2
-			}
 		} else {
 			pf, err := loadProfiles()
 			if err != nil {
@@ -128,6 +141,10 @@ func runMcpInstall(args []string, stdout, stderr io.Writer) int {
 			}
 			urlValue = strings.TrimRight(strings.TrimSpace(prof.Server), "/") + "/v1/mcp"
 		}
+		if err := validateServerURL(urlValue); err != nil {
+			printf(stderr, "diffotter: %v\n", err)
+			return 2
+		}
 		var err error
 		tokenValue, err = readTokenFromEnvOrStdin(os.Stdin)
 		if err != nil {
@@ -136,11 +153,6 @@ func runMcpInstall(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	newContent, err := renderMCPClientConfig(client, path, useHTTP, urlValue, tokenValue, strings.TrimSpace(*stateFile))
-	if err != nil {
-		printf(stderr, "diffotter: %v\n", err)
-		return 2
-	}
 	oldContent := ""
 	if raw, err := os.ReadFile(path); err == nil {
 		oldContent = string(raw)
@@ -148,19 +160,27 @@ func runMcpInstall(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: read %s: %v\n", path, err)
 		return 1
 	}
-	changed := oldContent != newContent
-	// Preview diff with any token redacted so the preview never prints secrets.
-	redactedNew := newContent
-	if tokenValue != "" {
-		redactedNew = strings.ReplaceAll(newContent, tokenValue, "<redacted-token>")
+	newContent, hadEntry, err := renderMCPClientConfig(client, path, oldContent, useHTTP, urlValue, tokenValue, strings.TrimSpace(*stateFile))
+	if err != nil {
+		printf(stderr, "diffotter: %v\n", err)
+		return 2
 	}
-	previewDiff := unifiedDiff(oldContent, redactedNew, path, path)
+	changed := oldContent != newContent
+	action := "unchanged"
+	if changed {
+		action = "add"
+		if hadEntry {
+			action = "update"
+		}
+	}
 	transport := "stdio"
 	if useHTTP {
 		transport = "http"
 	}
+	preview := buildMCPInstallPreview(client, action, transport, useHTTP)
+	previewDiff := renderSanitizedMCPPreview(path, preview)
 	result := mcpInstallOutput{
-		Client: client, Path: path, Changed: changed, DryRun: *dryRun, Transport: transport, Diff: previewDiff,
+		Client: client, Path: path, Changed: changed, DryRun: *dryRun, Transport: transport, Preview: preview, Diff: previewDiff,
 	}
 	if changed && !*dryRun {
 		if err := writeFileAtomicSecure(path, []byte(newContent)); err != nil {
@@ -180,7 +200,11 @@ func runMcpInstall(args []string, stdout, stderr io.Writer) int {
 		write(stdout, fmt.Sprintf("%s already configured for DiffOtter", path))
 	}
 	if *dryRun {
-		write(stdout, fmt.Sprintf("dry-run: would write %s (%s)", path, transport))
+		if changed {
+			write(stdout, fmt.Sprintf("dry-run: would write %s (%s)", path, transport))
+		} else {
+			write(stdout, fmt.Sprintf("dry-run: no changes to write for %s (%s)", path, transport))
+		}
 	} else if result.Wrote {
 		write(stdout, fmt.Sprintf("wrote %s (%s, mode 0600)", path, transport))
 	}
@@ -211,17 +235,37 @@ func stdioMCPArgs(stateFile string) []string {
 	return args
 }
 
-func renderMCPClientConfig(client, path string, useHTTP bool, urlValue, tokenValue, stateFile string) (string, error) {
-	if client == "codex" {
-		old := ""
-		if raw, err := os.ReadFile(path); err == nil {
-			old = string(raw)
-		}
-		return mergeCodexTOML(old, useHTTP, urlValue, tokenValue, stateFile), nil
+func mcpJSONContainerKey(client string) string {
+	switch client {
+	case "claude", "cursor":
+		return "mcpServers"
+	case "vscode":
+		return "servers"
+	case "opencode":
+		return "mcp"
 	}
-	old := ""
-	if raw, err := os.ReadFile(path); err == nil {
-		old = string(raw)
+	return ""
+}
+
+func mcpContainerName(client string) string {
+	if client == "codex" {
+		return "mcp_servers"
+	}
+	return mcpJSONContainerKey(client)
+}
+
+func codexTOMLHasDiffotter(old string) bool {
+	for _, line := range strings.Split(old, "\n") {
+		if strings.TrimSpace(line) == "[mcp_servers.diffotter]" {
+			return true
+		}
+	}
+	return false
+}
+
+func renderMCPClientConfig(client, path, old string, useHTTP bool, urlValue, tokenValue, stateFile string) (string, bool, error) {
+	if client == "codex" {
+		return mergeCodexTOML(old, useHTTP, urlValue, tokenValue, stateFile), codexTOMLHasDiffotter(old), nil
 	}
 	root := map[string]any{}
 	if strings.TrimSpace(old) != "" {
@@ -229,31 +273,28 @@ func renderMCPClientConfig(client, path string, useHTTP bool, urlValue, tokenVal
 		// keep numbers as json.Number so existing values round-trip exactly.
 		dec.UseNumber()
 		if err := dec.Decode(&root); err != nil {
-			return "", fmt.Errorf("%s is not a valid JSON object; fix or back it up before installing (file left untouched)", path)
+			return "", false, fmt.Errorf("%s is not a valid JSON object; fix or back it up before installing (file left untouched)", path)
 		}
 		if root == nil {
 			root = map[string]any{}
 		}
 	}
+	containerKey := mcpJSONContainerKey(client)
 	var entry map[string]any
-	var containerKey string
 	switch client {
 	case "claude", "cursor":
-		containerKey = "mcpServers"
 		if useHTTP {
 			entry = map[string]any{"type": "http", "url": urlValue, "headers": map[string]any{"Authorization": "Bearer " + tokenValue}}
 		} else {
 			entry = map[string]any{"command": "diffotter", "args": stdioMCPArgs(stateFile)}
 		}
 	case "vscode":
-		containerKey = "servers"
 		if useHTTP {
 			entry = map[string]any{"type": "http", "url": urlValue, "headers": map[string]any{"Authorization": "Bearer " + tokenValue}}
 		} else {
 			entry = map[string]any{"type": "stdio", "command": "diffotter", "args": stdioMCPArgs(stateFile)}
 		}
 	case "opencode":
-		containerKey = "mcp"
 		if useHTTP {
 			entry = map[string]any{"type": "remote", "url": urlValue, "headers": map[string]any{"Authorization": "Bearer " + tokenValue}, "enabled": true}
 		} else {
@@ -262,16 +303,86 @@ func renderMCPClientConfig(client, path string, useHTTP bool, urlValue, tokenVal
 		}
 	}
 	container, ok := root[containerKey].(map[string]any)
-	if !ok || container == nil {
+	hadEntry := false
+	if ok && container != nil {
+		_, hadEntry = container["diffotter"]
+	} else {
 		container = map[string]any{}
 	}
 	container["diffotter"] = entry
 	root[containerKey] = container
 	raw, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
-		return "", err
+		return "", hadEntry, err
 	}
-	return string(raw) + "\n", nil
+	return string(raw) + "\n", hadEntry, nil
+}
+
+func buildMCPInstallPreview(client, action, transport string, useHTTP bool) mcpInstallPreview {
+	p := mcpInstallPreview{
+		Action:    action,
+		Container: mcpContainerName(client),
+		Entry:     "diffotter",
+		Transport: transport,
+	}
+	if useHTTP {
+		p.URL = "<redacted>"
+		p.Headers = []string{"Authorization"}
+		switch client {
+		case "claude", "cursor", "vscode":
+			p.Type = "http"
+		case "opencode":
+			p.Type = "remote"
+		}
+		return p
+	}
+	p.Command = "diffotter"
+	p.Args = []string{"<redacted>"}
+	switch client {
+	case "vscode":
+		p.Type = "stdio"
+	case "opencode":
+		p.Type = "local"
+		enabled := true
+		p.Enabled = &enabled
+	}
+	return p
+}
+
+func renderSanitizedMCPPreview(path string, p mcpInstallPreview) string {
+	if p.Action == "unchanged" {
+		return ""
+	}
+	lines := []string{
+		"--- a/" + path,
+		"+++ b/" + path,
+		fmt.Sprintf("@@ %s entry in %s (action=%s; old values and secrets redacted) @@", p.Entry, p.Container, p.Action),
+		fmt.Sprintf("+[%s.%s]", p.Container, p.Entry),
+		fmt.Sprintf("+transport = %q", p.Transport),
+	}
+	if p.Type != "" {
+		lines = append(lines, fmt.Sprintf("+type = %q", p.Type))
+	}
+	if p.Command != "" {
+		lines = append(lines, fmt.Sprintf("+command = %q", p.Command))
+	}
+	if len(p.Args) > 0 {
+		lines = append(lines, `+args = ["<redacted>"]`)
+	}
+	if p.URL != "" {
+		lines = append(lines, fmt.Sprintf("+url = %q", p.URL))
+	}
+	if len(p.Headers) > 0 {
+		quoted := make([]string, 0, len(p.Headers))
+		for _, h := range p.Headers {
+			quoted = append(quoted, fmt.Sprintf("%q", h))
+		}
+		lines = append(lines, "+headers = ["+strings.Join(quoted, ", ")+"] (names only; values redacted)")
+	}
+	if p.Enabled != nil {
+		lines = append(lines, fmt.Sprintf("+enabled = %t", *p.Enabled))
+	}
+	return strings.Join(lines, "\n") + "\n"
 }
 
 // mergeCodexTOML replaces or appends the [mcp_servers.diffotter] section while
@@ -379,60 +490,4 @@ func writeFileAtomicSecure(path string, data []byte) error {
 		return err
 	}
 	return nil
-}
-
-// unifiedDiff produces a compact unified diff of two small text files using a
-// standard LCS table.
-func unifiedDiff(oldText, newText, oldName, newName string) string {
-	if oldText == newText {
-		return ""
-	}
-	a := splitKeepLines(oldText)
-	b := splitKeepLines(newText)
-	n, m := len(a), len(b)
-	lcs := make([][]int, n+1)
-	for i := range lcs {
-		lcs[i] = make([]int, m+1)
-	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if a[i] == b[j] {
-				lcs[i][j] = lcs[i+1][j+1] + 1
-			} else if lcs[i+1][j] >= lcs[i][j+1] {
-				lcs[i][j] = lcs[i+1][j]
-			} else {
-				lcs[i][j] = lcs[i][j+1]
-			}
-		}
-	}
-	var out []string
-	out = append(out, "--- a/"+oldName, "+++ b/"+newName)
-	i, j := 0, 0
-	for i < n || j < m {
-		if i < n && j < m && a[i] == b[j] {
-			out = append(out, " "+strings.TrimRight(a[i], "\n"))
-			i++
-			j++
-			continue
-		}
-		if j < m && (i == n || lcs[i][j+1] >= lcs[i+1][j]) {
-			out = append(out, "+"+strings.TrimRight(b[j], "\n"))
-			j++
-		} else if i < n {
-			out = append(out, "-"+strings.TrimRight(a[i], "\n"))
-			i++
-		}
-	}
-	return strings.Join(out, "\n") + "\n"
-}
-
-func splitKeepLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	lines := strings.SplitAfter(s, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
 }

@@ -23,15 +23,15 @@ diffotter login --server http://127.0.0.1:8080
 diffotter whoami --json
 ```
 
-Install a client config with a preview diff and preserved existing entries:
+Install a client config with a sanitized preview of only the DiffOtter entry and preserved existing entries:
 
 ```sh
-diffotter mcp install claude --dry-run     # preview only
+diffotter mcp install claude --dry-run     # preview only; URLs, headers and arguments are redacted
 diffotter mcp install codex               # writes ~/.codex/config.toml, keeps other servers
 diffotter mcp install cursor --profile prod  # writes Streamable HTTP /v1/mcp config, token read from env/stdin
 ```
 
-Supported clients: `claude`, `codex`, `cursor`, `opencode`, `vscode`.
+Supported clients: `claude`, `codex`, `cursor`, `opencode`, `vscode`. The preview never includes existing config, unchanged context or secret values; no-op installs report an empty diff.
 
 ## Safety and scoping
 

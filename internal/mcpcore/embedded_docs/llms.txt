@@ -25,7 +25,7 @@ bin/diffotter mcp serve --demo
 - MCP stdio: `diffotter mcp serve (--dsn <dsn> | --demo | --local) [--allow-write]`
 - MCP Streamable HTTP: `POST /v1/mcp` on `diffotter api serve`, behind normal bearer auth and workspace scoping.
 - Scoped agent tokens default to read-only; `review` and `operate` are explicit opt-ins. Token creation stays a human action (`diffotter connect create` or the Connect page); tokens are shown once.
-- Install client configs: `diffotter mcp install <claude|codex|cursor|opencode|vscode> [--dry-run]`.
+- Install client configs: `diffotter mcp install <claude|codex|cursor|opencode|vscode> [--dry-run]`; previews only the redacted DiffOtter entry, never existing config or secret values, with an empty diff on no-op.
 - Every agent write is recorded in the audit log with the token identity. Risky actions return a preview and require explicit confirmation (`--yes` / `confirm: true`).
 
 ## CLI essentials

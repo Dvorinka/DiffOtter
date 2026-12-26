@@ -16,6 +16,10 @@ ignore:
   - KUBECTL
   # External model identifier (OpenRouter Jev model id), not a repository file path.
   - typesafe/jev-1.14
+  # Standard OS/user environment variables isolated by CLI tests, not runtime
+  # DiffOtter configuration.
+  - HOME
+  - DBUS_SESSION_BUS_ADDRESS
   # Dev-only showcase renderer overrides in scripts/render_showcase.sh and scripts/showcase/*.mjs.
   - AUTH_URL
   - CHROME_BIN
