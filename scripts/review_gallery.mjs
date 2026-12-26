@@ -235,6 +235,19 @@ function commentCard(comment) {
   </article>`;
 }
 
+// The same lines an agent reads: between the bare json fence and its close.
+function agentPane(body) {
+  const json = /\n```json\n([\s\S]*?)\n```\n/.exec(body)[1];
+  const view = JSON.parse(json);
+  const fixes = view.findings.filter((f) => f.fix).length;
+  const facts = [["conclusion", view.conclusion], ["findings", view.findings.length], ["exact fixes", fixes], ["size", `${(json.length / 1024).toFixed(1)} KB`]];
+  const code = escapeHtml(json).replace(/("(?:[^"\\]|\\.)*")(\s*:)?|\b(-?\d+(?:\.\d+)?|true|false|null)\b/g, (m, str, colon, lit) =>
+    str ? (colon ? `<b class="k">${str}</b>${colon}` : `<b class="s">${str}</b>`) : `<b class="n">${lit}</b>`);
+  return `<aside class="agent" aria-label="Agent view"><header><strong>Agent view</strong> the JSON in this comment</header>
+    <dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(String(v))}</dd></div>`).join("")}</dl>
+    <pre tabindex="0"><code>${code}</code></pre></aside>`;
+}
+
 function scenarioSection({ key, label }, index) {
   const body = fs.readFileSync(path.join(GOLDENS, `${key}.image-on.md`), "utf8");
   const comments = JSON.parse(fs.readFileSync(path.join(GOLDENS, `${key}.comments.json`), "utf8"));
@@ -242,15 +255,16 @@ function scenarioSection({ key, label }, index) {
     ? `<h2 class="inline-title">${comments.length} inline ${comments.length === 1 ? "comment" : "comments"} on the diff</h2>${comments.map(commentCard).join("")}`
     : `<p class="quiet">No inline comments: nothing needs a person.</p>`;
   return `<section data-scenario="${key}" aria-label="${label}"${index ? " hidden" : ""}>
-    <article class="comment"><header><strong>diffotter</strong> <span class="bot">bot</span> reviewed</header><div class="md">${renderMarkdown(body)}</div></article>
-    ${inline}
+    <div class="review"><article class="comment"><header><strong>diffotter</strong> <span class="bot">bot</span> reviewed</header><div class="md">${renderMarkdown(body)}</div></article>
+    ${inline}</div>
+    ${agentPane(body)}
   </section>`;
 }
 
 function renderPage() {
   const tabs = SCENARIOS.map(({ key, label }, i) => `<button type="button" data-set="scenario" data-value="${key}" aria-pressed="${i === 0}">${label}</button>`).join("");
   return `<!doctype html>
-<html lang="en" data-theme="light" data-images="on">
+<html lang="en" data-theme="light" data-images="on" data-view="both">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -260,6 +274,7 @@ function renderPage() {
 <body>
 <nav aria-label="Preview controls">
   <div class="group" role="group" aria-label="Review state">${tabs}</div>
+  <div class="group" role="group" aria-label="View"><button type="button" data-set="view" data-value="both" aria-pressed="true">Both</button><button type="button" data-set="view" data-value="review" aria-pressed="false">Review</button><button type="button" data-set="view" data-value="agent" aria-pressed="false">Agent JSON</button></div>
   <div class="group" role="group" aria-label="Theme"><button type="button" data-set="theme" data-value="light" aria-pressed="true">Light</button><button type="button" data-set="theme" data-value="dark" aria-pressed="false">Dark</button></div>
   <div class="group" role="group" aria-label="Artwork"><button type="button" data-set="images" data-value="on" aria-pressed="true">Artwork on</button><button type="button" data-set="images" data-value="off" aria-pressed="false">Artwork off</button></div>
 </nav>
@@ -287,18 +302,30 @@ function renderPage() {
 }
 
 const CSS = `
-:root{color-scheme:light;--bg:#fff;--soft:#f6f8fa;--fg:#1f2328;--quiet:#59636e;--line:#d1d9e0;--link:#0969da;--note:#0969da;--warn:#9a6700;--caution:#cf222e;--add:#dafbe1;--del:#ffebe9;--code:#818b981f}
-:root[data-theme=dark]{color-scheme:dark;--bg:#0d1117;--soft:#151b23;--fg:#f0f6fc;--quiet:#9198a1;--line:#3d444d;--link:#4493f8;--note:#4493f8;--warn:#d29922;--caution:#f85149;--add:#2ea04326;--del:#f8514926;--code:#656c7633}
+:root{color-scheme:light;--bg:#fff;--soft:#f6f8fa;--fg:#1f2328;--quiet:#59636e;--line:#d1d9e0;--link:#0969da;--note:#0969da;--warn:#9a6700;--caution:#cf222e;--add:#dafbe1;--del:#ffebe9;--code:#818b981f;--str:#0a3069}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1117;--soft:#151b23;--fg:#f0f6fc;--quiet:#9198a1;--line:#3d444d;--link:#4493f8;--note:#4493f8;--warn:#d29922;--caution:#f85149;--add:#2ea04326;--del:#f8514926;--code:#656c7633;--str:#a5d6ff}
 *{box-sizing:border-box}
 body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}
-nav{max-width:920px;margin:0 auto 16px;display:flex;flex-wrap:wrap;gap:8px}
+nav{max-width:1480px;margin:0 auto 16px;display:flex;flex-wrap:wrap;gap:8px}
 .group{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px}
 button{font:inherit;font-size:13px;min-height:32px;padding:4px 10px;border:0;border-radius:6px;background:none;color:var(--quiet);cursor:pointer}
 button:hover{color:var(--fg)}
 button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
 button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
-main{max-width:920px;margin:0 auto}
+main{max-width:1480px;margin:0 auto}
+section{display:grid;gap:24px;align-items:start;grid-template-columns:minmax(0,1fr)}
 [hidden]{display:none}
+[data-view=review] .agent,[data-view=agent] .review{display:none}
+.review,.agent{min-width:0;width:100%;max-width:920px}
+.agent{border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.agent>header{padding:8px 16px;background:var(--soft);border-bottom:1px solid var(--line);color:var(--quiet);font-size:13px}
+.agent>header strong{color:var(--fg)}
+.agent dl{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line)}
+.agent dt{color:var(--quiet);font-size:12px}
+.agent dd{margin:0;font-weight:600}
+.agent pre{margin:0;padding:12px 16px 24px;overflow:auto;max-height:640px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.agent b{font-weight:400}.k{color:var(--link)}.s{color:var(--str)}.n{color:var(--caution)}
+@media (min-width:1100px){[data-view=both] section{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}.agent{position:sticky;top:16px}}
 .comment,.inline-comment{border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .comment>header,.inline-comment>header{padding:8px 16px;background:var(--soft);border-bottom:1px solid var(--line);color:var(--quiet);font-size:13px;overflow-wrap:anywhere}
 .comment>header strong{color:var(--fg)}
@@ -307,7 +334,7 @@ main{max-width:920px;margin:0 auto}
 .inline-title{font-size:16px;margin:24px 0 8px}
 .inline-comment{margin:0 0 12px;max-width:760px}
 .quiet{color:var(--quiet);font-size:13px}
-.page-note{max-width:920px;margin:16px auto 0}
+.page-note{max-width:1480px;margin:16px auto 0}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
 .md h2{font-size:21px;line-height:1.25;margin:24px 0 16px;padding-bottom:.3em;border-bottom:1px solid var(--line)}
 .md h3{font-size:17.5px;line-height:1.35;margin:24px 0 12px}

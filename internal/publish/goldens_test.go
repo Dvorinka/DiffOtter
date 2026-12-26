@@ -11,6 +11,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/patch"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/prereview"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/suggest"
@@ -42,7 +43,7 @@ func partialInput(t *testing.T) ReviewBodyInput {
 	}
 	in.Run.MergeRisk = &review.MergeRisk{
 		Level: 2, LevelName: "Low", Score: 2,
-		Reasons: []string{"2 code files changed with 0 test files in this snapshot."},
+		Reasons: []string{"2 code file(s) changed with no test file updates", "Coverage gap: 2 of 4 seen file(s) were not analyzed"},
 	}
 	return in
 }
@@ -57,10 +58,10 @@ func largeInput(t *testing.T) ReviewBodyInput {
 	in.Run.MergeRisk = &review.MergeRisk{
 		Level: 5, LevelName: "Critical", Score: 14,
 		Reasons: []string{
-			"6 error findings",
-			"6 warning findings",
-			"5 sensitive paths touched",
-			"1 database/SQL file",
+			"6 error finding(s) require attention before merge",
+			"6 warning finding(s) anchored in changed lines",
+			"5 security-sensitive path(s) touched (auth, webhook, security, secret or publish handling)",
+			"1 database migration or SQL file(s) changed; verify forward compatibility and rollback safety",
 		},
 	}
 	in.Run.PreMergeChecks = []review.PreMergeCheckResult{
@@ -210,6 +211,11 @@ func fixableInput(t *testing.T) ReviewBodyInput {
 			Evidence: f.Evidence, Suggestions: f.Suggestions, Disposition: store.DispositionOpen,
 		})
 	}
+	risk := prereview.EvaluateRisk(prereview.Facts{
+		Complete: true, ErrorFindings: 1, WarningFindings: 2, CodeFiles: 2, TestFiles: 1, FilesSeen: 3, FilesAnalyzed: 3, Added: 4,
+		SensitivePaths: []string{"internal/webhook/client.go", "internal/webhook/client_test.go"},
+	})
+	in.Run.MergeRisk = &risk
 	return in
 }
 
@@ -292,7 +298,7 @@ func TestCodeContextIsBoundedAndNeverQuotesCredentials(t *testing.T) {
 		change(&in)
 		in.Findings[0].Suggestions = nil
 		body, _ := BuildReviewBody(in)
-		if first, _, _ := strings.Cut(body, "### 2."); strings.Contains(first, "```") {
+		if first, _, _ := strings.Cut(body, "### ▲"); strings.Contains(first, "```") {
 			t.Errorf("%s: quoted code\n%s", name, first)
 		}
 	}
@@ -404,20 +410,18 @@ func TestLargeCaseWorstFirstDrilldownEvidence(t *testing.T) {
 	if len(body) > maxBodyBytes {
 		t.Fatalf("large body = %d bytes, exceeds %d", len(body), maxBodyBytes)
 	}
-	// Errors sort before warnings; the first six detailed entries are errors.
-	firstError := strings.Index(body, "### 1. Error in")
-	lastError := strings.Index(body, "### 6. Error in")
-	firstWarning := strings.Index(body, "### 7. Warning in")
-	if firstError < 0 || lastError < 0 || firstWarning < 0 || firstError >= lastError || lastError >= firstWarning {
-		t.Fatalf("findings are not worst-first: error=%d lastError=%d warning=%d", firstError, lastError, firstWarning)
+	// Errors sort before warnings; every detailed entry is an error.
+	detailed, rest, _ := strings.Cut(body, "<summary>More findings (7)</summary>")
+	if strings.Count(detailed, "### ◆ Error in") != maxCompactVisibleRows || strings.Contains(detailed, "### ▲") || strings.Index(rest, "**◆ Error in") > strings.Index(rest, "**▲ Warning in") {
+		t.Fatalf("findings are not worst-first\n%s", body)
 	}
-	if !strings.Contains(body, "<summary>More findings (4)</summary>") {
+	if !strings.Contains(body, "<summary>More findings (7)</summary>") {
 		t.Fatalf("large finding drilldown missing")
 	}
-	if !strings.Contains(body, "**Warning in correctness (`f_large_11`):**") || !strings.Contains(body, "[open line](<https://github.com/acme/platform/blob/9f5edfb0c9d34e1a2b3c4d5e6f708192a3b4c5d6/") {
+	if !strings.Contains(body, "**▲ Warning in correctness (`f_large_11`):**") || !strings.Contains(body, "[open line](<https://github.com/acme/platform/blob/9f5edfb0c9d34e1a2b3c4d5e6f708192a3b4c5d6/") {
 		t.Fatalf("compact remainder row missing preserved ID/anchor/link")
 	}
-	if !strings.Contains(body, "| Runtime and core | 15 files, +15, 9 findings, 5 sensitive paths |") {
+	if !strings.Contains(body, "| Runtime and core | `████████` +15 | ◆\u00a04 ▲\u00a05 |") {
 		t.Fatalf("large change map summary missing")
 	}
 	if !strings.Contains(body, "<summary>Files and review scope (24 files)</summary>") {
@@ -427,9 +431,9 @@ func TestLargeCaseWorstFirstDrilldownEvidence(t *testing.T) {
 		t.Fatalf("large inline comments = %d, want 12", len(comments))
 	}
 	for i, cm := range comments {
-		want := "**Error in "
+		want := "**◆ Error in "
 		if i >= 6 {
-			want = "**Warning in "
+			want = "**▲ Warning in "
 		}
 		if !strings.HasPrefix(cm.Body, want) {
 			t.Errorf("comment %d not worst-first: %q", i, cm.Body[:min(40, len(cm.Body))])

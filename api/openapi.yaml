@@ -6333,6 +6333,9 @@ components:
         applySuggestions:
           type: boolean
           description: Emit GitHub one-click suggestion blocks for exact single-line fixes. Omitted means true.
+        agentView:
+          type: boolean
+          description: Add a collapsed JSON copy of the review for coding agents to the default layout. Omitted means true.
 
     StudioOutputPolicy:
       type: object

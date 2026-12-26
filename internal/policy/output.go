@@ -49,6 +49,9 @@ type OutputAppearance struct {
 	// ApplySuggestions emits GitHub one-click suggestion blocks for stored
 	// fixes that match the commented line exactly. Omitted means on.
 	ApplySuggestions *bool `json:"applySuggestions,omitempty"`
+	// AgentView adds a collapsed JSON copy of the review for coding agents to
+	// the default layout. Omitted means on.
+	AgentView *bool `json:"agentView,omitempty"`
 }
 
 // ShowCodeContext resolves an omitted codeContext to true.
@@ -59,6 +62,11 @@ func (a *OutputAppearance) ShowCodeContext() bool {
 // AllowApplySuggestions resolves an omitted applySuggestions to true.
 func (a *OutputAppearance) AllowApplySuggestions() bool {
 	return a == nil || a.ApplySuggestions == nil || *a.ApplySuggestions
+}
+
+// ShowAgentView resolves an omitted agentView to true.
+func (a *OutputAppearance) ShowAgentView() bool {
+	return a == nil || a.AgentView == nil || *a.AgentView
 }
 
 // OutputSections toggles deterministic review body sections. Omitted fields

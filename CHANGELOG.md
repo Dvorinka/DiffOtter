@@ -8,7 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### GitHub review presentation
 
-- Restyled the review: findings now come before the change map, one native GitHub alert carries risk and coverage gaps, each finding is a linked heading plus its message, the change table has three columns, and pre-merge checks list errors first.
+- Added a collapsed JSON agent view to each review: conclusion, risk, coverage, checks, findings and exact line fixes in one bounded document. It defaults on; turn it off with `output.appearance.agentView: false`.
+- Added text bars for merge risk, coverage and lines changed per area, severity shapes with words, and open findings by severity in the change table. The heading counts errors and warnings, repeated risk reasons are gone, and the five worst findings render in full instead of eight.
+- Restyled the review: findings now come before the change map, one native GitHub alert carries risk and coverage gaps, each finding is a linked heading plus its message, and pre-merge checks list errors first.
 - Added GitHub one-click `suggestion` blocks for stored fixes that match the commented line exactly, and short diff excerpts under the three worst open errors (never for anything that suggests a credential). Both default on and can be turned off with `output.appearance.applySuggestions` and `output.appearance.codeContext`.
 - Added attention and incomplete hero scenes next to the clean one, emitted as a theme-aware `<picture>`. Operators who host the artwork need to publish the four new PNGs.
 - Reworked `internal/publish` review bodies and inline comments into a conclusion-first GitHub format: reviewed short SHA, one stored risk explanation, prominent partial/incomplete/skipped coverage and test-gap callouts, compact responsibility-grouped change map with factual counts/filenames/signals, native GFM tables and accessible details drilldown, actionable findings with safe exact-commit/line source links, next actions, stored suggestions, supported `/diffotter explain <id>` commands, and no invented approvals, fixes, test results, or model claims.

@@ -166,7 +166,7 @@ func TestCoordinatorLoopbackReviewCommentBody(t *testing.T) {
 	if len(call.comments) != len(wantComments) {
 		t.Fatalf("inline comments = %d, want %d", len(call.comments), len(wantComments))
 	}
-	for _, section := range []string{"## Needs attention", "## What changed", "## Findings", "**Coverage", "**Risk:", "> **Coverage incomplete.**"} {
+	for _, section := range []string{"## Needs attention", "## What changed", "## Findings", "**Coverage", "**Risk:", " **Coverage incomplete.** "} {
 		if !strings.Contains(call.body, section) {
 			t.Errorf("published body missing %q", section)
 		}

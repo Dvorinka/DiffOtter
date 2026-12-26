@@ -167,7 +167,7 @@ func TestBuildReviewBodyDeterministic(t *testing.T) {
 func TestBuildReviewBodySections(t *testing.T) {
 	body, comments := BuildReviewBody(testInput(t))
 	for _, want := range []string{
-		"## Needs attention: 2 open findings",
+		"## Needs attention: 1 error, 1 warning",
 		"**octo/example PR #42** at `" + testHeadSHA[:12] + "`.",
 		"**Risk: High, score 11.**",
 		"**Coverage incomplete.** 3 of 5 files analyzed, 2 skipped.",
@@ -175,20 +175,20 @@ func TestBuildReviewBodySections(t *testing.T) {
 		"`docs/old.md` (deleted file)",
 		"## What changed",
 		"**5 files changed, +3 / -1 across 4 areas.**",
-		"| Area | Change | Files |",
-		"| Data and migrations | 1 file, +1, 1 migration file | `0021_expiry.sql` |",
-		"| Runtime and core | 1 file, +1, 2 findings, 1 sensitive path | `token.go` |",
-		"| Tests | 1 file, +1, 1 sensitive path | `token_test.go` |",
-		"| Docs, config and assets | 2 files, -1, 1 binary file | `logo.png`, `old.md` |",
+		"| Area | Lines changed | Open findings | Files |",
+		"| Data and migrations | `████████` +1 | - | `0021_expiry.sql` |",
+		"| Runtime and core | `████████` +1 | ◆\u00a01 ▲\u00a01 | `token.go` |",
+		"| Tests | `████████` +1 | - | `token_test.go` |",
+		"| Docs, config and assets | `░░░░░░░░` -1, 2 not analyzed | - | `logo.png`, `old.md` |",
 		"<summary>Files and review scope (5 files)</summary>",
 		"<summary>Review identity and policy</summary>",
 		"- Base: `" + testBaseSHA + "`",
 		"- Head: `" + testHeadSHA + "` (reviewed)",
 		"## Findings",
 		"> [!CAUTION]\n> **Risk: High, score 11.**",
-		"### 1. Error in security at [`internal/auth/token.go:1`](<https://github.com/octo/example/blob/" + testBaseSHA + "/internal/auth/token.go#L1>)\n\ntoken compared with == (`f_1`, old side)\n\n```diff\n package auth\n+// TODO: handle expiry\n var token = 1\n```",
-		"Run `/diffotter explain <id>` with any finding ID for its stored evidence. Findings are advisory; DiffOtter never approves or merges.",
-		"### 2. Warning in correctness at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>)\n\nhandle expiry (`f_2`)",
+		"### ◆ Error in security at [`internal/auth/token.go:1`](<https://github.com/octo/example/blob/" + testBaseSHA + "/internal/auth/token.go#L1>)\n\ntoken compared with == (`f_1`, old side)\n\n```diff\n package auth\n+// TODO: handle expiry\n var token = 1\n```",
+		"Run `/diffotter explain <id>` for the stored evidence. Findings are advisory; DiffOtter never approves or merges.",
+		"### ▲ Warning in correctness at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>)\n\nhandle expiry (`f_2`)",
 		"1 finding suppressed by policy; 1 finding dismissed by a reviewer.",
 	} {
 		if !strings.Contains(body, want) {
@@ -214,12 +214,12 @@ func TestBuildReviewBodySections(t *testing.T) {
 		t.Errorf("second comment = %+v, want RIGHT line 2", comments[1])
 	}
 	// Deterministic order: error (f_1, line 1) sorts before warning (f_2, line 2).
-	if !strings.Contains(comments[0].Body, "**Error in security:**") || !strings.Contains(comments[1].Body, "**Warning in correctness:**") {
+	if !strings.Contains(comments[0].Body, "**◆ Error in security:**") || !strings.Contains(comments[1].Body, "**▲ Warning in correctness:**") {
 		t.Errorf("comment order or labels not deterministic: %+v", comments)
 	}
 	// The comment sits on the cited line, so it carries only the message, the
 	// real command and the advisory boundary.
-	if want := "**Error in security:** token compared with ==\n\nRun `/diffotter explain f_1` for the stored evidence. Advisory only. DiffOtter does not approve or merge."; comments[0].Body != want {
+	if want := "**◆ Error in security:** token compared with ==\n\nRun `/diffotter explain f_1` for the stored evidence. Advisory only. DiffOtter does not approve or merge."; comments[0].Body != want {
 		t.Errorf("first inline comment = %q, want %q", comments[0].Body, want)
 	}
 	// Findings precede checks and the change map.
@@ -292,10 +292,10 @@ func TestBuildReviewBodyActionableFindingGuidance(t *testing.T) {
 	body, comments := BuildReviewBody(in)
 	for _, want := range []string{
 		"## No open findings; 1 recorded finding already decided",
-		"### 1. Error in security at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>)",
+		"### ◆ Error in security at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>)",
 		"TLS verification is disabled (`f_1`)",
 		"Recorded decision: accepted by alice (known risk).",
-		"Run `/diffotter explain <id>` with any finding ID for its stored evidence.",
+		"Run `/diffotter explain <id>` for the stored evidence.",
 		"<summary>Suggested fix: Re-enable TLS</summary>",
 		"````diff",
 		"Restore certificate verification.",
@@ -336,7 +336,7 @@ func TestBuildReviewBodyPartialAndIncompleteNeverClean(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Partial coverage is not a clean review or approval.",
-			"> **Coverage incomplete.** 1 of 2 files analyzed, 1 skipped. Skipped: `internal/auth/token_test.go` (skipped for fixture).",
+			"> `█████░░░░░` **Coverage incomplete.** 1 of 2 files analyzed, 1 skipped. Skipped: `internal/auth/token_test.go` (skipped for fixture).",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("partial body missing %q\n%s", want, body)
@@ -382,7 +382,7 @@ func TestBuildReviewBodyPartialAndIncompleteNeverClean(t *testing.T) {
 				t.Errorf("incomplete body missing %q\n--- body ---\n%s", want, body)
 			}
 		}
-		for _, bad := range []string{"No actionable findings", "No open findings", "## Findings\n\n### 1.", "> **Test gap.** 0"} {
+		for _, bad := range []string{"No actionable findings", "No open findings", "### ", "> **Test gap.** 0"} {
 			if strings.Contains(body, bad) {
 				t.Errorf("incomplete body contains clean-looking %q", bad)
 			}
@@ -403,17 +403,17 @@ func TestBuildReviewBodyPartialAndIncompleteNeverClean(t *testing.T) {
 		if !strings.Contains(body, "Review incomplete") || !strings.Contains(body, "Risk: not assessed") || !strings.Contains(body, "provider timeout") {
 			t.Errorf("pending run body missing incomplete warning\n--- body ---\n%s", body)
 		}
-		if strings.Contains(body, "No active findings") || strings.Contains(body, "## Findings\n\n### 1.") {
+		if strings.Contains(body, "No active findings") || strings.Contains(body, "### ") {
 			t.Errorf("pending run body claims assessed findings\n%s", body)
 		}
 	})
 	t.Run("never green when partial coverage has findings", func(t *testing.T) {
 		in := testInput(t)
 		body, _ := BuildReviewBody(in)
-		if !strings.Contains(body, "## Needs attention: 2 open findings") {
+		if !strings.Contains(body, "## Needs attention: 1 error, 1 warning") {
 			t.Fatalf("expected attention heading\n%s", body)
 		}
-		if !strings.Contains(body, "> **Coverage incomplete.**") || strings.Contains(body, "## No actionable findings in this review") {
+		if !strings.Contains(body, " **Coverage incomplete.** ") || strings.Contains(body, "## No actionable findings in this review") {
 			t.Errorf("findings on partial coverage were not marked partial\n%s", body)
 		}
 	})
@@ -486,11 +486,18 @@ func TestBuildReviewBodyEscapesUntrustedText(t *testing.T) {
 		},
 	}
 	body, comments := BuildReviewBody(in)
-	for _, bad := range []string{
-		"<img", "<!-- diffotter:run=fake", "*[link]", "@user", "@octocat",
-		"https://evil.example", "www.evil.example", "</details> | pipe",
-	} {
+	// The agent view is a code block, where Markdown and mentions are inert.
+	human, _, _ := strings.Cut(body, "<summary>Agent view (JSON)</summary>")
+	for _, bad := range []string{"<img", "<!-- diffotter:run=fake", "</details> | pipe"} {
 		if strings.Contains(body, bad) {
+			t.Errorf("body contains unescaped %q\n--- body ---\n%s", bad, body)
+		}
+	}
+	for _, bad := range []string{
+		"*[link]", "@user", "@octocat",
+		"https://evil.example", "www.evil.example",
+	} {
+		if strings.Contains(human, bad) {
 			t.Errorf("body contains unescaped %q\n--- body ---\n%s", bad, body)
 		}
 	}
@@ -652,7 +659,7 @@ func TestBuildReviewBodyMobileReadability(t *testing.T) {
 			t.Errorf("top line %d is %d bytes, too wide for mobile: %q", i, len(line), line)
 		}
 		if strings.HasPrefix(line, "|") {
-			if strings.Count(line, "|") != 4 {
+			if strings.Count(line, "|") != 5 {
 				t.Errorf("table row %d has unexpected column count: %q", i, line)
 			}
 			if len(line) > 230 {

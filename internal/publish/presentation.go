@@ -31,12 +31,15 @@ const (
 	maxFieldIDBytes       = 128
 	maxTablePathBytes     = 52
 	maxTableFilesPerRow   = 2
-	maxCompactVisibleRows = 8
+	maxCompactVisibleRows = 5
 	maxCompactSkippedShow = 3
 	maxRiskReasons        = 8
+	maxIncompleteReasons  = 10
 	maxCodeContexts       = 3
 	codeContextLines      = 2
 	maxCodeLineBytes      = 160
+	meterCells            = 10
+	maxSizeBarCells       = 8
 )
 
 // heroState picks the static artwork for a review. It repeats what the heading
@@ -373,7 +376,7 @@ func coverageGapNote(cov *review.Coverage, skippedSorted []review.SkippedFile) s
 	if cov == nil {
 		return "**Coverage unavailable.** No coverage record is stored for this run; the analyzed file set is unknown, so findings and risk cannot be treated as a full review or approval."
 	}
-	note := fmt.Sprintf("**Coverage incomplete.** %d of %d files analyzed, %d skipped", cov.FilesAnalyzed, cov.FilesSeen, len(cov.Skipped))
+	note := strings.TrimSpace(coverageMeter(cov)+" **Coverage incomplete.**") + fmt.Sprintf(" %d of %d files analyzed, %d skipped", cov.FilesAnalyzed, cov.FilesSeen, len(cov.Skipped))
 	if unexplained := cov.FilesSeen - cov.FilesAnalyzed - len(cov.Skipped); unexplained > 0 {
 		note += fmt.Sprintf(" (%s without a recorded skip reason)", countWord(unexplained, "file"))
 	}
@@ -410,7 +413,7 @@ func incompleteNote(snap *store.Snapshot, run *store.Run, storedFindings int) st
 	for _, reason := range run.IncompleteReasons {
 		reasons = append(reasons, "Run: "+reason)
 	}
-	shown := reasons[:min(len(reasons), 10)]
+	shown := reasons[:min(len(reasons), maxIncompleteReasons)]
 	for i, reason := range shown {
 		if i == 0 {
 			b.WriteString("\n")
@@ -437,7 +440,8 @@ func renderPreMergeChecks(checks []review.PreMergeCheckResult) string {
 			fmt.Fprintf(&b, "\n- ... and %s not listed (row bound %d).", countWord(len(sorted)-i, "more check"), maxPreMergeRows)
 			break
 		}
-		fmt.Fprintf(&b, "\n- **%s:** %s", clippingEscaped(capitalizeFirst(strings.ReplaceAll(c.Status, "_", " ")), 40), clippingEscaped(naturalizeCounts(c.Title), 160))
+		shape := map[string]string{review.PreMergeCheckStatusError: "◆ ", review.PreMergeCheckStatusWarning: "▲ "}[c.Status]
+		fmt.Fprintf(&b, "\n- **%s%s:** %s", shape, clippingEscaped(capitalizeFirst(strings.ReplaceAll(c.Status, "_", " ")), 40), clippingEscaped(naturalizeCounts(c.Title), 160))
 		if detail := strings.TrimRight(clippingEscaped(naturalizeCounts(c.Detail), maxFieldReasonBytes), "."); detail != "" {
 			fmt.Fprintf(&b, ". %s", detail)
 		}
@@ -489,29 +493,25 @@ func codeContext(parsed []patch.File, f *store.Finding) string {
 	return fencedCodeBlock("diff", b.String(), maxFieldDiffBytes)
 }
 
-// inlineFix returns a one-click GitHub suggestion block for the comment on a
-// finding's primary anchor, or an empty string. GitHub replaces the commented
-// line with the block verbatim, so the stored fix must change exactly that
-// line, still match the reviewed head, and need no escaping.
-func inlineFix(in ReviewBodyInput, parsed []patch.File, f *store.Finding) string {
-	if out := in.Output; out != nil && (!out.Appearance.AllowApplySuggestions() || !out.EffectiveSections().Suggestions) {
-		return ""
-	}
-	if !isGitHub(in.Repo) || !isOpen(f) || len(f.Suggestions) == 0 || len(f.Evidence) == 0 || bytes.ContainsRune(in.Snapshot.Patch, '\r') {
-		return ""
+// exactLineFix returns the lines that replace a finding's primary anchor. It
+// succeeds only when the stored fix changes exactly that line, still matches
+// the reviewed head, and needs no escaping. No lines means delete the anchor.
+func exactLineFix(in ReviewBodyInput, parsed []patch.File, f *store.Finding) ([]string, bool) {
+	if !isOpen(f) || len(f.Suggestions) == 0 || len(f.Evidence) == 0 || bytes.ContainsRune(in.Snapshot.Patch, '\r') {
+		return nil, false
 	}
 	ev, s := f.Evidence[0], f.Suggestions[0]
 	if ev.Side == review.SideOld || s.Side == review.SideOld || s.Path != ev.Path || s.StartLine != ev.StartLine || s.EndLine != s.StartLine {
-		return ""
+		return nil, false
 	}
 	lines, at := hunkAt(parsed, ev)
 	fix := patch.Parse([]byte(s.Diff))
 	if at < 0 || len(fix) != 1 || len(fix[0].Hunks) != 1 || fix[0].Deleted != 1 {
-		return ""
+		return nil, false
 	}
 	// The replacement is the run of added lines touching the deleted line.
 	hunk := fix[0].Hunks[0].Lines
-	var replacement []string
+	replacement := []string{}
 	first, last := -1, -1
 	for i, l := range hunk {
 		if l.Kind == "context" {
@@ -525,20 +525,34 @@ func inlineFix(in ReviewBodyInput, parsed []patch.File, f *store.Finding) string
 		case l.Kind == "add":
 			replacement = append(replacement, l.Text)
 		case l.OldLine != ev.StartLine || l.Text != lines[at].Text:
-			return ""
+			return nil, false
 		}
 	}
 	if last-first != len(replacement) {
-		return ""
+		return nil, false
 	}
 	text := strings.Join(replacement, "\n")
 	if strings.Contains(text, "<!--") || strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) }) || suggest.ContainsCredential(text) {
-		return ""
+		return nil, false
 	}
 	if len(text) > maxFieldDiffBytes {
+		return nil, false
+	}
+	return replacement, true
+}
+
+// inlineFix renders the exact fix as a one-click GitHub suggestion block, or
+// returns an empty string. GitHub replaces the commented line verbatim.
+func inlineFix(in ReviewBodyInput, parsed []patch.File, f *store.Finding) string {
+	if out := in.Output; out != nil && (!out.Appearance.AllowApplySuggestions() || !out.EffectiveSections().Suggestions) {
 		return ""
 	}
-	label := "**Suggested fix:** " + clippingEscaped(s.Summary, maxFieldReasonBytes)
+	replacement, ok := exactLineFix(in, parsed, f)
+	if !ok || !isGitHub(in.Repo) {
+		return ""
+	}
+	text := strings.Join(replacement, "\n")
+	label := "**Suggested fix:** " + clippingEscaped(f.Suggestions[0].Summary, maxFieldReasonBytes)
 	if len(replacement) == 0 {
 		return label + "\n\n```suggestion\n```"
 	}
@@ -582,6 +596,68 @@ func severityWord(s review.Severity) string {
 	default:
 		return "Info"
 	}
+}
+
+// severityLabel pairs the severity word with its Review Desk shape, so severity
+// never depends on color.
+func severityLabel(s review.Severity) string {
+	return severityShape(s) + " " + severityWord(s)
+}
+
+func severityShape(s review.Severity) string {
+	return []string{"◆", "▲", "●"}[severityRank(s)]
+}
+
+// severityCounts holds open findings indexed by severityRank.
+type severityCounts [3]int
+
+// words spells the counts out, for example "1 error, 2 warnings".
+func (c severityCounts) words() string {
+	var parts []string
+	for i, noun := range []string{"error", "warning", "info finding"} {
+		if c[i] > 0 {
+			parts = append(parts, countWord(c[i], noun))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// shapes is the compact table form. The heading and findings spell it out.
+func (c severityCounts) shapes() string {
+	var parts []string
+	for i, sev := range []review.Severity{review.SeverityError, review.SeverityWarning, review.SeverityInfo} {
+		if c[i] > 0 {
+			parts = append(parts, fmt.Sprintf("%s\u00a0%d", severityShape(sev), c[i]))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// meter draws part of whole as a fixed-width text bar. Only a complete whole
+// fills every cell and only zero leaves none filled. The caller always prints
+// the numbers next to it.
+func meter(part, whole int, filled, empty string) string {
+	if whole <= 0 {
+		return ""
+	}
+	part = min(max(part, 0), whole)
+	cells := part * meterCells / whole
+	if part > 0 {
+		cells = max(cells, 1)
+	}
+	return "`" + strings.Repeat(filled, cells) + strings.Repeat(empty, meterCells-cells) + "`"
+}
+
+func coverageMeter(cov *review.Coverage) string {
+	return meter(cov.FilesAnalyzed, cov.FilesSeen, "█", "░")
+}
+
+// sizeBar scales lines against the largest area.
+func sizeBar(lines, largest int, cell string) string {
+	if lines <= 0 || largest <= 0 {
+		return ""
+	}
+	return "`" + strings.Repeat(cell, max(1, lines*maxSizeBarCells/largest)) + "`"
 }
 
 // fencedCodeBlock renders a safe fenced code block with a fence longer than

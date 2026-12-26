@@ -5792,6 +5792,8 @@ export interface components {
             codeContext?: boolean;
             /** @description Emit GitHub one-click suggestion blocks for exact single-line fixes. Omitted means true. */
             applySuggestions?: boolean;
+            /** @description Add a collapsed JSON copy of the review for coding agents to the default layout. Omitted means true. */
+            agentView?: boolean;
         };
         /** @description Whole-block output customization; the highest-precedence layer that sets it wins. */
         StudioOutputPolicy: {
