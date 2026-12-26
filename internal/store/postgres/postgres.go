@@ -200,8 +200,9 @@ func (s *Store) CreateRepository(ctx context.Context, r *store.Repository) error
 
 // UpsertRepository inserts or updates a repository keyed by its immutable
 // forge ID and returns the stored row. On insert the caller may leave ID
-// empty; on update the existing ID is preserved. Webhooks cannot opt into
-// publishing or overwrite concurrent operator edits. Losing access revokes consent.
+// empty; on update the existing ID is preserved. Repository webhook
+// reconciliation in the worker copies publish consent explicitly; direct
+// callers such as the operator API may update it.
 func (s *Store) UpsertRepository(ctx context.Context, r *store.Repository) (*store.Repository, error) {
 	if r.AccessState == "" {
 		r.AccessState = store.RepositoryUnknown
@@ -233,7 +234,7 @@ func (s *Store) UpsertRepository(ctx context.Context, r *store.Repository) (*sto
 		   full_name = EXCLUDED.full_name,
 		   repository_selection = EXCLUDED.repository_selection,
 		   access_state = EXCLUDED.access_state,
-		   publish_enabled = repositories.publish_enabled AND repositories.access_state = 'active' AND EXCLUDED.access_state = 'active',
+		   publish_enabled = EXCLUDED.publish_enabled,
 		   last_event_at = EXCLUDED.last_event_at,
 		   last_event_action = EXCLUDED.last_event_action,
 		   last_event_delivery_id = EXCLUDED.last_event_delivery_id,

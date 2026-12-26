@@ -82,6 +82,7 @@ func (w *postgresWorker) applyInstallation(ctx context.Context, deliveryID strin
 			record.ID = prior.ID
 			record.WorkspaceID = prior.WorkspaceID
 			record.LastSuccessAt = prior.LastSuccessAt
+			record.PublishEnabled = prior.PublishEnabled && prior.AccessState == store.RepositoryActive
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return 0, fmt.Errorf("get repository: %w", err)
 		}
@@ -228,6 +229,7 @@ func (w *postgresWorker) applyInstallationRepositories(ctx context.Context, deli
 			record.ID = prior.ID
 			record.WorkspaceID = prior.WorkspaceID
 			record.LastSuccessAt = prior.LastSuccessAt
+			record.PublishEnabled = prior.PublishEnabled && prior.AccessState == store.RepositoryActive
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return 0, fmt.Errorf("get repository: %w", err)
 		}
@@ -248,6 +250,7 @@ func (w *postgresWorker) applyInstallationRepositories(ctx context.Context, deli
 			return 0, err
 		}
 		prior.AccessState = store.RepositoryInactive
+		prior.PublishEnabled = false
 		prior.LastEventAt = &now
 		prior.LastEventAction = event.Action
 		prior.LastEventDeliveryID = deliveryID
@@ -305,6 +308,7 @@ func (w *postgresWorker) applyRepositoryDelete(ctx context.Context, deliveryID s
 	}
 	now := time.Now().UTC()
 	prior.AccessState = store.RepositoryInactive
+	prior.PublishEnabled = false
 	prior.LastEventAt = &now
 	prior.LastEventAction = event.Action
 	prior.LastEventDeliveryID = deliveryID
