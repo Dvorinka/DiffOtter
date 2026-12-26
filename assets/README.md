@@ -31,6 +31,43 @@ The Geist wordmark is outlined in the delivered SVGs. It needs no font installat
 
 Leave clear space around the visible artwork equal to half the height of the amber patch. That is about 12 units when the square mark spans 128 units. Use the horizontal lockup at 160 px wide or more, the stacked lockup at 128 px wide or more, and the standalone mark at 32 px square or more. At smaller sizes, use the dedicated favicon artwork. At 16 px the silhouette and amber patch carry recognition. The whiskers and diff symbols are easier to distinguish at 32 px.
 
+
+## Review hero artwork
+
+The GitHub review body can show one small, operator-hosted hero illustration: the approved otter mark and an amber diff patch floating along a river branch. It carries no text, repository data, or tracking parameter, and every review still reads completely with images disabled.
+
+| Surface | Source vector | Optimized asset (720x160, 2x for 360px display) |
+| --- | --- | --- |
+| Light comments | [review hero light SVG](review/diffotter-review-hero-light.svg) | [review-hero-light.png](review/review-hero-light.png) |
+| Dark comments | [review hero dark SVG](review/diffotter-review-hero-dark.svg) | [review-hero-dark.png](review/review-hero-dark.png) |
+
+The PNGs are palette-optimized, under 24 KiB each, and named exactly as the renderer expects. The renderer emits two `<img>` tags with `alt=""` and `width="360"`, one with `#gh-light-mode-only` and one with `#gh-dark-mode-only`, so GitHub picks the matching theme and the image stays useful at a 360px comment width.
+
+### Enable the hero on a self-hosted instance
+
+1. Copy `review-hero-light.png` and `review-hero-dark.png` to a public static directory you control, for example `https://static.example.com/diffotter/review/`. Use HTTPS except on loopback. Do not add query strings, tokens, per-pull-request paths, external badge services, or tracking pixels.
+2. Set the operator-managed policy `output.appearance.heroImageBaseUrl` to that directory without a trailing slash requirement:
+
+```json
+{
+  "schemaVersion": 1,
+  "output": {
+    "appearance": {
+      "heroImageBaseUrl": "https://static.example.com/diffotter/review"
+    }
+  }
+}
+```
+
+Use it in an operator policy file (`diffotter worker --policy <path>`), a workspace policy override, or the `policyJson` sent to publish preview/publish. Leave it unset for text-only reviews. The URL must be a bounded http(s) base without credentials, query string, fragment, whitespace, or dot segments; plain HTTP is accepted only for loopback. The renderer appends only the fixed filenames `review-hero-light.png` and `review-hero-dark.png`, never per-PR data. An invalid value fails policy validation; an unsafe value constructed directly fails closed to no image.
+3. Republish or preview the review. Preview and live publication share the exact same renderer bytes. DiffOtter itself never fetches the image and has no default outbound connection; GitHub's renderer requests the public asset when a person views the comment. Turning images off in the client leaves the text-first Markdown, tables, and native `details` intact.
+
+For the exact GitHub output and preview contract see [GitHub review presentation](../docs/GITHUB.md#review-presentation-and-preview-contract); for the external dependency entry see [Operations](../docs/OPERATIONS.md#external-dependencies-and-offline-requirements). A local synthetic light/dark gallery with clean, actionable, partial, and large examples, each shown with images on and off, can be generated with:
+
+```sh
+node scripts/review_gallery.mjs internal/publish/testdata/goldens "$HOME/.cache/diffotter-work/review-gallery"
+```
+
 ## Browser and app icons
 
 | File | Use |

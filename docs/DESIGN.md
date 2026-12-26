@@ -120,6 +120,10 @@ Every view covers: loading, empty, failed or denied, and its real content. The d
 
 Before calling a UI change done, run `web/scripts/qa_browser.sh` and `web/scripts/qa_local_mode.sh`, and look at 1440 and 390 px in both themes.
 
+## GitHub review output
+
+Published GitHub review bodies and inline comments follow the same rules without custom CSS or images: a plain conclusion and reviewed short SHA first, one risk explanation from stored signals, partial or skipped coverage called out before any clean reading, and a responsibility-grouped change map with native GFM tables and collapsible `details` for drilldown. Findings carry evidence, safe pinned source links, next actions and only supported commands; they never imply approval, merge, automatic fixes, test results or model claims. With images disabled the body stays complete and intentional. Optional hero artwork uses the approved otter mark and amber diff patch at 360px width from an operator-controlled public static URL only. The exact presentation and preview integration contract are in [GitHub review presentation](GITHUB.md#review-presentation-and-preview-contract), and asset setup is in [assets/README.md](../assets/README.md#review-hero-artwork).
+
 ## Anti-patterns that read as generic
 
 - Identical rounded cards with the same soft shadow.

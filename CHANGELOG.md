@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### GitHub review presentation
+
+- Reworked `internal/publish` review bodies and inline comments into a conclusion-first GitHub format: reviewed short SHA, one stored risk explanation, prominent partial/incomplete/skipped coverage and test-gap callouts, compact responsibility-grouped change map with factual counts/filenames/signals, native GFM tables and accessible details drilldown, actionable findings with safe exact-commit/line source links, next actions, stored suggestions, supported `/diffotter explain <id>` commands, and no invented approvals, fixes, test results, or model claims.
+- Added deterministic escaping for untrusted Markdown/HTML/links/mentions, balanced marker-last truncation, compact clean output, and expanded regression coverage and goldens for clean, actionable, partial, large, hostile, mobile-readability, suppression, stale/incomplete, truncation, image-on/off, and preview parity cases.
+- Added `assets/review/` original vector sources and palette-optimized 720x160 light/dark PNGs (approved otter mark and amber diff patch floating on a river branch), plus opt-in `output.appearance.heroImageBaseUrl` for operator-hosted public static URLs only (fixed filenames, no per-PR data, tokens, queries, tracking, external badges, or default egress; text-first fallback when images are disabled). Added a local synthetic light/dark gallery generator and documented self-hosting and preview UI integration contract.
+
 ### Added
 
 - R40-01 atomic delivery claiming: `ClaimDeliveries` now runs one atomic Postgres CTE with index-ordered `pending_candidates` and `claimed_candidates` branches merged by `UNION ALL` over partial indexes, preserving attempts fencing, dead-lettering exhausted stale claims, `ErrClaimLost` and oldest-first ordering after `RETURNING`. Migration `0029_delivery_claim_indexes.sql` adds `deliveries_pending_due_idx`, `deliveries_claimed_expiry_idx` and `snapshots_repo_pr_created_idx` (PR-scoped snapshot metadata ordered by `created_at, id`); `EXPLAIN (ANALYZE, BUFFERS)` shows both hot paths using the new indexes (`Index Scan using deliveries_pending_due_idx` and `Index Scan using snapshots_repo_pr_created_idx`) instead of full pending scans and per-repository snapshot filtering. 1,000-delivery benchmark: 1/2/4 workers `1,169.76`/`2,175.60`/`2,798.89 del/s`, `tupFetchedDelta` ~`18K` (down from ~`1.02M`), 0 deadlocks (evidence in `docs/bench/r40-01-scale-bench-results.json` and `docs/bench/r40-01-claim-plan.txt`).

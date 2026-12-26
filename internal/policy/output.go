@@ -2,20 +2,22 @@ package policy
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
 )
 
 const (
-	MaxOutputToneBytes           = 240
-	MaxOutputLanguageBytes       = 32
-	MaxOutputFormattingNoteBytes = 800
-	MaxOutputPRTemplateBytes     = 2000
-	MaxOutputInlineTemplateBytes = 1000
-	MaxOutputPathInstructions    = 20
-	MaxOutputPathPatternBytes    = 200
-	MaxOutputInstructionBytes    = 500
+	MaxOutputToneBytes             = 240
+	MaxOutputLanguageBytes         = 32
+	MaxOutputFormattingNoteBytes   = 800
+	MaxOutputPRTemplateBytes       = 2000
+	MaxOutputInlineTemplateBytes   = 1000
+	MaxOutputPathInstructions      = 20
+	MaxOutputPathPatternBytes      = 200
+	MaxOutputInstructionBytes      = 500
+	MaxOutputHeroImageBaseURLBytes = 300
 )
 
 // OutputPolicy controls opt-in customization of the PR review body and inline
@@ -30,6 +32,17 @@ type OutputPolicy struct {
 	PRMessageTemplate     string            `json:"prMessageTemplate,omitempty"`
 	InlineCommentTemplate string            `json:"inlineCommentTemplate,omitempty"`
 	PathInstructions      []PathInstruction `json:"pathInstructions,omitempty"`
+	// Appearance controls bounded presentation assets. It never changes the
+	// findings, verdict, or publication gates.
+	Appearance *OutputAppearance `json:"appearance,omitempty"`
+}
+
+// OutputAppearance configures the optional review hero artwork. The base URL
+// is operator-controlled and must point at a public static directory that
+// serves the fixed, per-release asset names; DiffOtter appends no per-PR data,
+// query string, token, or tracking parameter.
+type OutputAppearance struct {
+	HeroImageBaseURL string `json:"heroImageBaseUrl,omitempty"`
 }
 
 // OutputSections toggles deterministic review body sections. Omitted fields
@@ -173,10 +186,100 @@ func (o *OutputPolicy) Validate() error {
 			add("%s.instruction must not contain executable markup", prefix)
 		}
 	}
+	if o.Appearance != nil {
+		if err := o.Appearance.Validate(); err != nil {
+			if ve, ok := err.(*ValidationError); ok {
+				problems = append(problems, ve.Problems...)
+			} else {
+				add("%v", err)
+			}
+		}
+	}
 	if len(problems) > 0 {
 		return &ValidationError{Problems: problems}
 	}
 	return nil
+}
+
+// Validate checks the optional hero artwork base URL. It accepts an empty
+// value (no image) or a bounded http(s) base without credentials, query string,
+// fragment, whitespace, or traversal segments. Public deployment requires HTTPS;
+// plain http is accepted only on loopback for local self-hosted previews.
+func (a *OutputAppearance) Validate() error {
+	if a == nil {
+		return nil
+	}
+	if a.HeroImageBaseURL == "" {
+		return nil
+	}
+	if strings.TrimSpace(a.HeroImageBaseURL) == "" {
+		return &ValidationError{Problems: []string{"output.appearance.heroImageBaseUrl must not be whitespace only"}}
+	}
+	if err := ValidateHeroImageBaseURL(a.HeroImageBaseURL); err != nil {
+		return &ValidationError{Problems: []string{err.Error()}}
+	}
+	return nil
+}
+
+// ValidateHeroImageBaseURL validates one operator-controlled static asset base.
+func ValidateHeroImageBaseURL(raw string) error {
+	if len(raw) > MaxOutputHeroImageBaseURLBytes {
+		return fmt.Errorf("output.appearance.heroImageBaseUrl exceeds %d bytes", MaxOutputHeroImageBaseURLBytes)
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != raw {
+		return fmt.Errorf("output.appearance.heroImageBaseUrl must not have leading or trailing whitespace")
+	}
+	if raw == "" {
+		return nil
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r == 0x7f || strings.ContainsRune("\\\"<>`", r) {
+			return fmt.Errorf("output.appearance.heroImageBaseUrl contains an unsafe character")
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("output.appearance.heroImageBaseUrl is not a valid URL")
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("output.appearance.heroImageBaseUrl must use http or https")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("output.appearance.heroImageBaseUrl must not include credentials, query, or fragment")
+	}
+	if parsed.Host == "" || parsed.Hostname() == "" {
+		return fmt.Errorf("output.appearance.heroImageBaseUrl requires a host")
+	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+		return fmt.Errorf("output.appearance.heroImageBaseUrl requires https except on loopback")
+	}
+	if parsed.Path != "" {
+		for _, segment := range strings.Split(parsed.Path, "/") {
+			if segment == "." || segment == ".." {
+				return fmt.Errorf("output.appearance.heroImageBaseUrl must not contain dot segments")
+			}
+		}
+	}
+	return nil
+}
+
+// SafeBaseURL returns the trimmed base URL when valid, otherwise an empty
+// string so callers fail closed to text-only output.
+func (a *OutputAppearance) SafeBaseURL() string {
+	if a == nil || a.HeroImageBaseURL == "" || ValidateHeroImageBaseURL(a.HeroImageBaseURL) != nil {
+		return ""
+	}
+	return strings.TrimRight(a.HeroImageBaseURL, "/")
+}
+
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidateTemplate validates bounded template text using only the allowed

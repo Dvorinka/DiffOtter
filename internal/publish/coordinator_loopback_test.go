@@ -166,7 +166,7 @@ func TestCoordinatorLoopbackReviewCommentBody(t *testing.T) {
 	if len(call.comments) != len(wantComments) {
 		t.Fatalf("inline comments = %d, want %d", len(call.comments), len(wantComments))
 	}
-	for _, section := range []string{"## Summary", "## Walkthrough", "## Test gaps", "## Findings", "- Coverage:", "- Risk:"} {
+	for _, section := range []string{"## Needs attention", "## What changed", "## Findings", "**Coverage", "**Risk:", "> **Coverage incomplete.**"} {
 		if !strings.Contains(call.body, section) {
 			t.Errorf("published body missing %q", section)
 		}
@@ -213,7 +213,7 @@ func TestCoordinatorLoopbackAdvisoryCheckBody(t *testing.T) {
 	if call.summary != wantBody {
 		t.Errorf("advisory check summary differs from renderer output")
 	}
-	for _, section := range []string{"## Summary", "## Walkthrough", "## Test gaps", "- Coverage:"} {
+	for _, section := range []string{"## Needs attention", "## What changed", "**Coverage", "**Risk:"} {
 		if !strings.Contains(call.summary, section) {
 			t.Errorf("advisory check summary missing %q", section)
 		}
