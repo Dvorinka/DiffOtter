@@ -2,6 +2,13 @@
 
 **v2.0.0 is published as the signed stable release (2026-12-25; Release workflow `51737831333`) after finalizing the local workflow and self-hostable shadow stack on source fixtures; v1.0.0 is the prior baseline.** Release availability, live readiness, and permission to publish reviews are separate. The queue below is authoritative for remaining work. The [handoff](HANDOFF.md) records the baseline and the [completion brief](COMPLETION.md) gives every open item a testable finish line.
 
+## Configuration and settings contract
+
+The planned settings-parity workstream is [settings-contract.md](settings-contract.md):
+every non-bootstrap operator setting must be configurable from Setup/Settings,
+CLI, and MCP; persisted app/CLI/MCP settings win over ENV and update the managed
+ENV file. Slices `R50-01`..`R50-05` are queued in the table below.
+
 ## Remaining execution order
 
 Take the first row that is **Ready**, or **Queued** with every dependency Done. **External** rows need the operator, other people or elapsed time: skip them, do not wait. Do not reimplement shipped features.
@@ -85,6 +92,11 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 74 | [R41-16](#r41-16-review-desk-pr-preview-reading-view) | Done | R41-14 | Review Desk publish preview safe reading view with exact source/copy, commit freshness and gates, bundled hero + 268 chart SVGs, picture-state and chart-picture integration, legacy operator-base hero pair, exact golden parity tests and offline visual QA |
 | 75 | [R42-08](#r42-08-integrated-review-overhaul) | Done | R41-14, R41-15, R41-16, R42-07 | Single integration branch `feat/integrated-review-overhaul` (PR #17 targeting `feat/diffotter-post-rollout`) merging #11, #14, #16, #15 and #12 with normal merge commits; rebuilt embedded dist, docs/coverage map, combined CLI reference and assets; exact renderer-golden preview parity; docs/stale-claim cleanup; full combined offline gates and scratch PostgreSQL suites |
 | 76 | [R42-09](#r42-09-integration-verification-corrections) | Done | R42-08 | Independent #17 verification fixes: incomplete custom-template findings/risk/verdict/suggestions gating, escaped UTF-8-safe incomplete status reasons, clean-checkout docsync ignore for generated `web/dist`, accurate HTTP MCP batching comments, legacy hero fixture lines moved out of production, and low-risk 390 scorecard/table/diff/alert + dark chart contrast polish |
+| 77 | [R50-01](COMPLETION.md#r50-01-typed-settings-registry-and-precedence-contract) | Queued | - | One typed config registry with persisted-settings-over-ENV precedence and schema surface |
+| 78 | [R50-02](COMPLETION.md#r50-02-atomic-managed-env-writeback-and-sync) | Queued | R50-01 | Atomic `DIFFOTTER_ENV_FILE` projection, drift detection, sync and backups |
+| 79 | [R50-03](COMPLETION.md#r50-03-schema-driven-settings-api-and-ui) | Queued | R50-01 | General settings API and schema-driven Setup UI with source/restart/sync state |
+| 80 | [R50-04](COMPLETION.md#r50-04-cli-and-mcp-settings-parity) | Queued | R50-02, R50-03 | `diffotter settings` CLI and MCP read/preview/confirm settings tools |
+| 81 | [R50-05](COMPLETION.md#r50-05-end-to-end-settings-proof-and-env-only-cleanup) | Queued | R50-02..R50-04 | UI + CLI + MCP setup E2E, restart/drift/unset proof and docs cleanup |
 
 
 ### R41-14 GitHub review presentation

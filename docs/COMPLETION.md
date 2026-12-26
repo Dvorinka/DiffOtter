@@ -611,6 +611,104 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 
 **Closes:** `just check`, focused loopback/scratch Postgres regression tests (0 skips), `git diff --check`, `docsync check` 0 findings; no default egress, no paid path, no migration, no web UI/MCP changes, publishing remains off by default.
 
+
+### R50-01 Typed settings registry and precedence contract
+
+**Problem.** `internal/configstore/configstore.go` resolves effective values as
+ENV over file (`ResolveEnv`), so an ENV variable silently wins over the Setup
+UI. Two-way setup needs one typed registry and persisted settings to outrank
+ENV, with ENV remaining a fallback/seed.
+
+**Work.**
+1. Add a typed registry for every configstore field: key, type, default, ENV
+   variable, scope, secret flag, validation, hot/restart behavior and
+   bootstrap-only flag. Keep bootstrap values (`DIFFOTTER_CONFIG`, `DSN`, initial
+   API token fallback) ENV-only and read-only in settings surfaces.
+2. Change effective resolution to persisted `Config` setting > ENV > default;
+   rename/document the resolver (`LoadEffective`/`ResolveEffective`) and update
+   `internal/api/handlers_setup.go`, CLI setup/worker/doctor, and every call site. Keep
+   secrets redacted and zero-egress behavior unchanged when unset.
+3. Add a `GET /v1/settings/schema` (or include registry metadata in
+   `/v1/setup`) returning groups/types/defaults/env hints/restart flags without
+   secret values.
+
+**Closes:** unit tests cover precedence (file over env, env fallback, unset,
+secret redaction, invalid values, restart vs hot); `docsync check` and existing
+setup tests pass.
+
+### R50-02 Atomic managed ENV writeback and sync
+
+**Problem.** Setup writes the config file only; a deployment that injects ENV
+or restarts from the ENV file can drift from persisted settings. Operators asked that
+app/CLI/MCP settings update the ENV entries.
+
+**Work.**
+1. Add `DIFFOTTER_ENV_FILE` managed projection writer (default
+   `/data/operator.env` or the deployment path): per-file lock, temp file mode
+   `0600`, fsync/rename, bounded backups, symlink refusal, comment/order and
+   unmanaged-key preservation, secret values written only to the managed file.
+2. On persisted settings write, update matching ENV entry and return explicit
+   `envSync` status; on startup reconcile persisted overrides into the file and
+   detect manual drift. Failed writes report `pending`/`error` and never claim
+   success.
+3. Add `POST /v1/settings/sync` plus `diff` preview to compute drift without
+   writing.
+
+**Closes:** tests cover atomic writeback, comments/unknown keys, permissions,
+symlink, concurrent writers, read-only path, drift repair and backup retention.
+
+### R50-03 Schema-driven settings API and UI
+
+**Problem.** `/v1/setup` and `web/src/pages/SetupPage.tsx` cover the main operator fields but
+not the complete settings surface, source labels, reset/sync actions or runtime
+state.
+
+**Work.**
+1. Add general settings GET/PATCH/unset/sync/preview routes sharing the
+   registry, audit, capability checks, CSRF and secret redaction with existing
+   `/v1/setup`; keep `/v1/setup` compatible as a compatibility facade.
+2. Make `web/src/pages/SetupPage.tsx` (and Settings navigation) schema-driven:
+   source badges (`App override`, `Environment`, `Default`), write-only secrets,
+   reset/apply preview, sync state, restart markers, and zero-overflow
+   accessible fields at 1440/390 light/dark.
+3. Update OpenAPI/TS generation, docs and browser QA assertions.
+
+**Closes:** API/UI tests and browser QA prove a fresh operator configures
+provider/forge/GitHub/OIDC/publishing values without direct file or env edits.
+
+### R50-04 CLI and MCP settings parity
+
+**Problem.** `diffotter setup` and `diffotter config` exist, but there is no
+complete registry-driven settings noun and MCP exposes no settings tools.
+
+**Work.**
+1. Add `diffotter settings list|get|set|unset|sync|diff|schema` with `--json`,
+   `--dry-run`, `--yes`, secrets via prompt/stdin, source/restart/envSync
+   output, and stable exit codes.
+2. Add MCP read/preview/confirm-write settings tools and a schema resource with
+   same scopes/redaction/audit as REST; read-only tokens cannot write.
+3. Generate `docs/cli.md`/`docs/mcp.md` entries and completion scripts.
+
+**Closes:** CLI/MCP parity tests prove same state/audit as REST and no secrets
+leak; help/usage tests pass.
+
+### R50-05 End-to-end settings proof and ENV-only cleanup
+
+**Problem.** The contract only counts when a fresh install can be configured
+through every surface, survives restart and drift, and docs stop telling
+operators to hand-edit env.
+
+**Work.**
+1. Add E2E starting with bootstrap-only config that configures providers,
+   support model, GitHub App, publishing and OIDC through UI, CLI, and MCP;
+   verifies managed ENV writeback, restart persistence, manual ENV drift and
+   sync repair, unset fallback, and secret redaction.
+2. Update Setup/Operations/README/CONTRIBUTING docs to use app/CLI/MCP settings;
+   list only bootstrap and deployment-location values as ENV-only.
+
+**Closes:** `just check`, `just web-check`, `docsync check`, backup drill and
+new E2E pass; the settings contract acceptance matrix is green.
+
 ## Definition of finished
 
 The agent's work is finished when every row marked Ready or Queued in the [roadmap](ROADMAP.md#remaining-execution-order) is Done with evidence, `just check`, `just test-db`, `just web-check`, `just qa-browser`, `just qa-local` and `just backup-drill` pass on one checkout with no skips, and the only open rows are External with their missing operator action listed. Report that state plainly. Do not call the product fully promoted while an external gate is open.
