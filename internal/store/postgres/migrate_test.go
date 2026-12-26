@@ -302,3 +302,122 @@ func TestMigrateForgeColumnsPreserveRowsAndAllowCrossForgeIDs(t *testing.T) {
 		t.Fatalf("delivery forges = %v, want one github and one gitlab", forges)
 	}
 }
+
+func TestMigrateAgentTokenColumnsDefaultsAndPartialSchema(t *testing.T) {
+	ctx := context.Background()
+	t.Run("defaults on existing principals", func(t *testing.T) {
+		dsn := createTestDatabase(t)
+		db := openRawDB(t, dsn)
+		// Apply 0001..0031 via raw SQL so the 0032 columns and ledger rows are absent.
+		applyMigrationUps(t, db, 0, 31)
+		if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-pre', 'pre-existing')`); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO principals (id, name, token_hash) VALUES ('pr-existing', 'existing-agent', 'hash-existing')`); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		_ = db.Close()
+
+		applied, err := Migrate(ctx, dsn)
+		if err != nil {
+			t.Fatalf("Migrate: %v", err)
+		}
+		if len(applied) != 1 || applied[0] != "0032_agent_tokens.sql" {
+			t.Fatalf("applied = %v, want only 0032_agent_tokens.sql", applied)
+		}
+		s, err := Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		p, err := s.GetPrincipal(ctx, "pr-existing")
+		if err != nil {
+			t.Fatalf("GetPrincipal: %v", err)
+		}
+		if p.Name != "existing-agent" || p.Description != "" || p.LastClient != "" || p.LastConnectedAt != nil {
+			t.Fatalf("existing principal metadata = %+v, want blank defaults and nil last-connected", p)
+		}
+	})
+
+	for _, missing := range []string{"description", "last_client", "last_connected_at"} {
+		t.Run("partial schema missing "+missing, func(t *testing.T) {
+			dsn := createTestDatabase(t)
+			db := openRawDB(t, dsn)
+			applyMigrationUps(t, db, 0, 31)
+			if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-part', 'partial')`); err != nil {
+				_ = db.Close()
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO principals (id, name, token_hash) VALUES ('pr-part', 'partial-agent', 'hash-part')`); err != nil {
+				_ = db.Close()
+				t.Fatal(err)
+			}
+			cols := map[string]string{
+				"description":       "TEXT NOT NULL DEFAULT 'manual description'",
+				"last_client":       "TEXT NOT NULL DEFAULT 'manual-client'",
+				"last_connected_at": "TIMESTAMPTZ",
+			}
+			for col, ddl := range cols {
+				if col == missing {
+					continue
+				}
+				if _, err := db.Exec(`ALTER TABLE principals ADD COLUMN ` + col + ` ` + ddl); err != nil {
+					_ = db.Close()
+					t.Fatal(err)
+				}
+			}
+			if missing != "last_connected_at" {
+				if _, err := db.Exec(`UPDATE principals SET last_connected_at = NOW() WHERE id = 'pr-part'`); err != nil {
+					_ = db.Close()
+					t.Fatal(err)
+				}
+			}
+			_ = db.Close()
+
+			applied, err := Migrate(ctx, dsn)
+			if err != nil {
+				t.Fatalf("Migrate partial schema missing %s: %v", missing, err)
+			}
+			if len(applied) != 1 || applied[0] != "0032_agent_tokens.sql" {
+				t.Fatalf("applied = %v, want 0032 to finish the incomplete schema", applied)
+			}
+			s, err := Open(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			p, err := s.GetPrincipal(ctx, "pr-part")
+			if err != nil {
+				t.Fatalf("GetPrincipal: %v", err)
+			}
+			if p.Name != "partial-agent" {
+				t.Fatalf("principal lost: %+v", p)
+			}
+			if missing == "description" && p.Description != "" {
+				t.Fatalf("description = %q, want default empty", p.Description)
+			}
+			if missing == "last_client" && p.LastClient != "" {
+				t.Fatalf("last_client = %q, want default empty", p.LastClient)
+			}
+			if missing != "description" && p.Description != "manual description" {
+				t.Fatalf("existing description = %q, want preserved", p.Description)
+			}
+			if missing != "last_client" && p.LastClient != "manual-client" {
+				t.Fatalf("existing last_client = %q, want preserved", p.LastClient)
+			}
+			if missing == "last_connected_at" && p.LastConnectedAt != nil {
+				t.Fatalf("last_connected_at = %v, want nil", p.LastConnectedAt)
+			}
+			if missing != "last_connected_at" && p.LastConnectedAt == nil {
+				t.Fatalf("existing last_connected_at was lost")
+			}
+			// A second Migrate is a no-op and records 0032 exactly once.
+			again, err := Migrate(ctx, dsn)
+			if err != nil || len(again) != 0 {
+				t.Fatalf("second Migrate = %v err=%v", again, err)
+			}
+		})
+	}
+}
