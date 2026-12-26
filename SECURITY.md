@@ -7,7 +7,7 @@ Security fixes are developed on `main` and released on the supported stable line
 | Version | Supported |
 | --- | --- |
 | `main` (latest) | Yes |
-| Latest stable release (`v2.0.0`) | Yes |
+| Latest stable release (`v2.1.0`) | Yes |
 | Older releases and release-trial tags | No |
 
 ## Reporting a Vulnerability

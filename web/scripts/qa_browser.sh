@@ -45,7 +45,7 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_URL}/v1/health" | grep '"version":"2.0.0"' >/dev/null
+curl -sf "${BASE_URL}/v1/health" | grep '"version":"2.1.0"' >/dev/null
 curl -sf "${BASE_URL}/v1/readyz" | grep '"status":"ready"' >/dev/null
 curl -sf "${BASE_URL}/v1/metrics" | grep 'diffotter_info' >/dev/null
 curl -sf "${BASE_URL}/theme-init.js" >/dev/null

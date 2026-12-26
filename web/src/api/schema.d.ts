@@ -3011,7 +3011,7 @@ export interface paths {
                              * @enum {string}
                              */
                             status?: "ok";
-                            /** @example 2.0.0 */
+                            /** @example 2.1.0 */
                             version?: string;
                         };
                     };
@@ -5904,7 +5904,7 @@ export interface components {
         ReadyResponse: {
             /** @enum {string} */
             status: "ready" | "not_ready";
-            /** @example 2.0.0 */
+            /** @example 2.1.0 */
             version: string;
             reason?: string;
             appliedMigrations?: number;

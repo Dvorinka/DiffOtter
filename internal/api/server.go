@@ -173,7 +173,7 @@ func New(st ReadStore, opts ...ServerOption) *Server {
 			Mode:       "postgres",
 			SampleData: false,
 			ShadowOnly: true,
-			Version:    "2.0.0",
+			Version:    "2.1.0",
 			Workspace:  "shadow",
 		},
 	}

@@ -151,7 +151,7 @@ Local mode notes (R40): pass `--state-file <path>` (or `DIFFOTTER_LOCAL_STATE_FI
 
 For local Compose, create an environment file from [the template](../.env.example) without overwriting an existing one. Set `POSTGRES_PASSWORD` and `DIFFOTTER_API_TOKEN`. The checked-in port mappings publish to host interfaces; bind them to loopback or restrict them with a proxy/firewall. Run `docker compose up --build` for Postgres and the API. For approved shadow work, configure the webhook secret, then use `docker compose --profile shadow up --build` to also run ingress and the continuous worker. API, webhook and worker share the private `/data` config volume and use `--auto-migrate`. Route only the webhook endpoint through the public HTTPS ingress; keep the operator API private.
 
-The [release workflow](../.github/workflows/release.yml) publishes a multi-arch GHCR image. Pin the intended revision by digest and disable unattended `latest` upgrades. The v2.0.0 deployment manifests reference `ghcr.io/dvorinka/diffotter:v2.0.0`; pin its verified digest in [Handoff](HANDOFF.md#current-verification). See [release verification](../CONTRIBUTING.md#release-distribution).
+The [release workflow](../.github/workflows/release.yml) publishes a multi-arch GHCR image. Pin the intended revision by digest and disable unattended `latest` upgrades. The v2.1.0 deployment manifests reference `ghcr.io/dvorinka/diffotter:v2.1.0`; pin its verified digest in [Handoff](HANDOFF.md#current-verification). See [release verification](../CONTRIBUTING.md#release-distribution).
 
 Provider fallback and publishing environment (worker service in `docker-compose.yml` passes these through):
 
@@ -380,7 +380,7 @@ bin/diffotter doctor --offline --format json
 # On a connected machine: download the release archive and its SHA256SUMS,
 # transfer both to the air-gapped host by approved media, then:
 bash scripts/offline_install.sh \
-  --archive diffotter_2.0.0_linux_amd64.tar.gz \
+  --archive diffotter_2.1.0_linux_amd64.tar.gz \
   --checksums SHA256SUMS \
   --prefix /usr/local
 ```

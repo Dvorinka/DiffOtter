@@ -31,7 +31,7 @@
 - **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
 - **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication: conclusion-first and worst-first with one callout for risk and coverage gaps, code excerpts and exact-commit links on findings, one-click fixes a person commits, native change-map drilldown, and an optional operator-hosted hero illustration that falls back to complete text-only output when images are off.
 
-**Project status:** [v2.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v2.0.0) is the published, signed stable release (Release workflow run `51737831333`; Linux/macOS amd64+arm64 and Windows amd64 archives, checksums, CycloneDX SBOM, provenance, and multi-arch GHCR images). Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), `R30-01`..`R30-21` and `R40-01`..`R40-08` on fixtures, disposable Postgres and automated browser QA. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
+**Project status:** [v2.1.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v2.1.0) is the current stable release line (see GitHub Releases for Linux/macOS amd64+arm64 and Windows amd64 archives, checksums, CycloneDX SBOM, provenance, and multi-arch GHCR images). Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), `R30-01`..`R30-21`, `R40-01`..`R40-08`, `R41-01`..`R41-16` and `R42-01`..`R42-08` on fixtures, disposable Postgres and automated browser QA. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
 
 ## Open-source CodeRabbit alternative
 
@@ -276,7 +276,7 @@ All 44 built-in checks execute locally inside the Go binary with zero network eg
 - **Air-gap and offline install:** verify zero configured egress with `bin/diffotter doctor --offline`, verify runtime isolation with `just test-airgap`, and install prebuilt archives without network using checksum validation:
 
 ```sh
-bash scripts/offline_install.sh --archive diffotter_2.0.0_linux_amd64.tar.gz --checksums SHA256SUMS --prefix /usr/local
+bash scripts/offline_install.sh --archive diffotter_2.1.0_linux_amd64.tar.gz --checksums SHA256SUMS --prefix /usr/local
 ```
 
 **Residency:** the operator chooses the host. DiffOtter makes no compliance or certification claim (SOC 2, ISO 27001, HIPAA, FedRAMP). See [Operations](docs/OPERATIONS.md#air-gap-operation-egress-audit-and-residency) for the complete outbound-connection inventory and per-connection opt-in switches.

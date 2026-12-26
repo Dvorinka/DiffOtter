@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DiffOtter Read API
-  version: 2.0.0
+  version: 2.1.0
   description: |
     Read-only API for DiffOtter shadow-mode review data. Every resource is
     authorized by workspace/repository. Cross-repo reads are denied with 403.
@@ -1809,7 +1809,7 @@ paths:
                     example: ok
                   version:
                     type: string
-                    example: 2.0.0
+                    example: 2.1.0
 
   /v1/readyz:
     get:
@@ -6273,7 +6273,7 @@ components:
           enum: [ready, not_ready]
         version:
           type: string
-          example: 2.0.0
+          example: 2.1.0
         reason:
           type: string
         appliedMigrations:
