@@ -32,12 +32,14 @@ import (
 // Postgres worker claim bounds: one pass processes at most workerClaimBatch
 // deliveries one at a time; a crashed claim becomes reclaimable after
 // workerClaimStaleAfter, processing is bounded below that lease, and
-// processing gives up (dead) after workerMaxAttempts claims.
+// processing gives up (dead) after workerMaxAttempts claims. The lease sits
+// above the slowest accepted free-provider fallback chain (two slow free
+// models at --provider-timeout 180s plus fast 429/404 rejections).
 const (
 	workerClaimBatch      = 100
 	workerMaxAttempts     = 3
-	workerClaimStaleAfter = 5 * time.Minute
-	workerClaimTimeout    = 4 * time.Minute
+	workerClaimStaleAfter = 15 * time.Minute
+	workerClaimTimeout    = 13 * time.Minute
 	workerMarkTimeout     = 10 * time.Second
 )
 
