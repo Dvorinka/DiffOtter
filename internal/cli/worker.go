@@ -114,6 +114,8 @@ type workerConfig struct {
 	ProviderURL         string
 	ProviderTimeout     time.Duration
 	AllowPrivateHTTP    bool
+	ProviderFreeOnly    bool
+	ProviderRoutes      []configstore.ProviderRoute
 	FallbackModels      []string
 	FallbackProviderURL string
 	PublishEnabled      bool
@@ -228,6 +230,10 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		}
 		provider, providerErr := workerProvider(cfg, stderr)
 		if providerErr != nil {
+			return 2
+		}
+		if cfg.ProviderFreeOnly && workerSupportConfigured(cfg) {
+			write(stderr, "diffotter: support model is disabled in provider free-only mode (no paid support paths)")
 			return 2
 		}
 		supportVerifier, supportErr := buildSupportVerifier(supportBuildConfig{
@@ -553,6 +559,17 @@ func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries [
 	}
 }
 
+// workerSupportConfigured reports whether either stored or flag-resolved
+// support settings would enable a support model request.
+func workerSupportConfigured(cfg *workerConfig) bool {
+	return supportSettingsConfigured(cfg.OperatorConfig) ||
+		strings.TrimSpace(cfg.SupportProvider) != "" ||
+		strings.TrimSpace(cfg.SupportURL) != "" ||
+		strings.TrimSpace(cfg.SupportModel) != "" ||
+		cfg.SupportAllowPrivate ||
+		len(cfg.SupportProviderOnly) > 0
+}
+
 func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error) {
 	if cfg.Model == "" && cfg.LocalCommand == "" {
 		return nil, nil
@@ -587,7 +604,18 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 		fbURL = strings.TrimSpace(cfg.OperatorConfig.FallbackURL)
 	}
 	fbKey := strings.TrimSpace(cfg.OperatorConfig.FallbackAPIKey)
-	client, err := buildOpenAIProvider(endpoint, cfg.Model, apiKey, cfg.ProviderTimeout, cfg.AllowPrivateHTTP, cfg.FallbackModels, fbURL, fbKey)
+	client, err := engine.BuildProviderChain(engine.ProviderChainConfig{
+		Endpoint:         endpoint,
+		Model:            cfg.Model,
+		APIKey:           apiKey,
+		Timeout:          cfg.ProviderTimeout,
+		AllowPrivateHTTP: cfg.AllowPrivateHTTP,
+		FreeOnly:         cfg.ProviderFreeOnly,
+		Routes:           cfg.ProviderRoutes,
+		FallbackModels:   cfg.FallbackModels,
+		FallbackEndpoint: fbURL,
+		FallbackAPIKey:   fbKey,
+	})
 	if err != nil {
 		printf(stderr, "diffotter: invalid provider config: %v\n", err)
 		return nil, err
@@ -597,8 +625,13 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 		auth = "API key from DIFFOTTER_PROVIDER_API_KEY attached"
 	}
 	fbNote := ""
-	if len(cfg.FallbackModels) > 0 {
+	if len(cfg.ProviderRoutes) > 0 {
+		fbNote = fmt.Sprintf(", %d route node(s)", len(cfg.ProviderRoutes))
+	} else if len(cfg.FallbackModels) > 0 {
 		fbNote = fmt.Sprintf(", %d fallback model(s)", len(cfg.FallbackModels))
+	}
+	if cfg.ProviderFreeOnly {
+		fbNote += ", free-only"
 	}
 	printf(stderr, "diffotter: provider requests: POST %s model %s%s (%s); sends snapshot identifiers and patches\n", endpoint, cfg.Model, fbNote, auth)
 	return client, nil
@@ -782,8 +815,12 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		allowPriv = opCfg.ProviderAllowPrivate
 	}
 	fbModels := splitCSV(*fallbackModel)
+	routes := opCfg.ProviderRoutes
 	if !setFlags["fallback-model"] {
 		fbModels = opCfg.FallbackModels
+	} else {
+		// Explicit CLI fallback models replace the configured route tree.
+		routes = nil
 	}
 	pubEnabled := *publishEnabled
 	if !setFlags["publish-enabled"] {
@@ -818,6 +855,8 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		ProviderURL:         strings.TrimSpace(*providerURL),
 		ProviderTimeout:     *providerTimeout,
 		AllowPrivateHTTP:    allowPriv,
+		ProviderFreeOnly:    opCfg.ProviderFreeOnly,
+		ProviderRoutes:      routes,
 		FallbackModels:      fbModels,
 		FallbackProviderURL: strings.TrimSpace(*fallbackURL),
 		PublishEnabled:      pubEnabled,

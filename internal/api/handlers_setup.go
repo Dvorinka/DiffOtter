@@ -20,69 +20,73 @@ import (
 // SetupConfigResponse is returned by GET /v1/setup with redacted secrets,
 // presence booleans, and only the basename of the operator config file.
 type SetupConfigResponse struct {
-	ProviderURL            string   `json:"providerUrl"`
-	ProviderModel          string   `json:"providerModel"`
-	ProviderAPIKey         string   `json:"providerApiKey,omitempty"`
-	ProviderAllowPrivate   bool     `json:"providerAllowPrivateHttp"`
-	FallbackModels         []string `json:"fallbackModels"`
-	FallbackURL            string   `json:"fallbackProviderUrl"`
-	FallbackAPIKey         string   `json:"fallbackProviderApiKey,omitempty"`
-	SupportProvider        string   `json:"supportProvider"`
-	SupportURL             string   `json:"supportUrl"`
-	SupportModel           string   `json:"supportModel"`
-	SupportAPIKey          string   `json:"supportApiKey,omitempty"`
-	SupportAllowPrivate    bool     `json:"supportAllowPrivateHttp"`
-	SupportZDR             bool     `json:"supportZdr"`
-	SupportProviderOnly    []string `json:"supportProviderOnly"`
-	GitHubAppID            string   `json:"githubAppId"`
-	GitHubAppPrivateKey    string   `json:"githubAppPrivateKey,omitempty"`
-	GitHubWebhookSecret    string   `json:"githubWebhookSecret,omitempty"`
-	GitHubAPIBaseURL       string   `json:"githubApiBaseUrl"`
-	GitHubInstallationID   int64    `json:"githubInstallationId"`
-	DSN                    string   `json:"dsn"`
-	APIToken               string   `json:"apiToken,omitempty"`
-	APIBaseURL             string   `json:"apiBaseUrl"`
-	PublishEnabled         bool     `json:"publishEnabled"`
-	AutoPublishMode        string   `json:"autoPublishMode"`
-	ProviderAPIKeySet      bool     `json:"providerApiKeySet"`
-	FallbackAPIKeySet      bool     `json:"fallbackProviderApiKeySet"`
-	SupportAPIKeySet       bool     `json:"supportApiKeySet"`
-	GitHubAppPrivateKeySet bool     `json:"githubAppPrivateKeySet"`
-	GitHubWebhookSecretSet bool     `json:"githubWebhookSecretSet"`
-	APITokenSet            bool     `json:"apiTokenSet"`
-	DSNSet                 bool     `json:"dsnSet"`
-	ConfigFile             string   `json:"configFile"`
+	ProviderURL            string                      `json:"providerUrl"`
+	ProviderModel          string                      `json:"providerModel"`
+	ProviderAPIKey         string                      `json:"providerApiKey,omitempty"`
+	ProviderAllowPrivate   bool                        `json:"providerAllowPrivateHttp"`
+	ProviderFreeOnly       bool                        `json:"providerFreeOnly"`
+	ProviderRoutes         []configstore.ProviderRoute `json:"providerRoutes"`
+	FallbackModels         []string                    `json:"fallbackModels"`
+	FallbackURL            string                      `json:"fallbackProviderUrl"`
+	FallbackAPIKey         string                      `json:"fallbackProviderApiKey,omitempty"`
+	SupportProvider        string                      `json:"supportProvider"`
+	SupportURL             string                      `json:"supportUrl"`
+	SupportModel           string                      `json:"supportModel"`
+	SupportAPIKey          string                      `json:"supportApiKey,omitempty"`
+	SupportAllowPrivate    bool                        `json:"supportAllowPrivateHttp"`
+	SupportZDR             bool                        `json:"supportZdr"`
+	SupportProviderOnly    []string                    `json:"supportProviderOnly"`
+	GitHubAppID            string                      `json:"githubAppId"`
+	GitHubAppPrivateKey    string                      `json:"githubAppPrivateKey,omitempty"`
+	GitHubWebhookSecret    string                      `json:"githubWebhookSecret,omitempty"`
+	GitHubAPIBaseURL       string                      `json:"githubApiBaseUrl"`
+	GitHubInstallationID   int64                       `json:"githubInstallationId"`
+	DSN                    string                      `json:"dsn"`
+	APIToken               string                      `json:"apiToken,omitempty"`
+	APIBaseURL             string                      `json:"apiBaseUrl"`
+	PublishEnabled         bool                        `json:"publishEnabled"`
+	AutoPublishMode        string                      `json:"autoPublishMode"`
+	ProviderAPIKeySet      bool                        `json:"providerApiKeySet"`
+	FallbackAPIKeySet      bool                        `json:"fallbackProviderApiKeySet"`
+	SupportAPIKeySet       bool                        `json:"supportApiKeySet"`
+	GitHubAppPrivateKeySet bool                        `json:"githubAppPrivateKeySet"`
+	GitHubWebhookSecretSet bool                        `json:"githubWebhookSecretSet"`
+	APITokenSet            bool                        `json:"apiTokenSet"`
+	DSNSet                 bool                        `json:"dsnSet"`
+	ConfigFile             string                      `json:"configFile"`
 }
 
 // SetupConfigUpdateRequest is accepted by POST /v1/setup. Leaving a secret
 // blank or sending the redacted placeholder preserves the existing value
 // unless the matching clearSecrets flag is true.
 type SetupConfigUpdateRequest struct {
-	ProviderURL          string                   `json:"providerUrl"`
-	ProviderModel        string                   `json:"providerModel"`
-	ProviderAPIKey       string                   `json:"providerApiKey,omitempty"`
-	ProviderAllowPrivate bool                     `json:"providerAllowPrivateHttp"`
-	FallbackModels       []string                 `json:"fallbackModels"`
-	FallbackURL          string                   `json:"fallbackProviderUrl"`
-	FallbackAPIKey       string                   `json:"fallbackProviderApiKey,omitempty"`
-	SupportProvider      string                   `json:"supportProvider"`
-	SupportURL           string                   `json:"supportUrl"`
-	SupportModel         string                   `json:"supportModel"`
-	SupportAPIKey        string                   `json:"supportApiKey,omitempty"`
-	SupportAllowPrivate  bool                     `json:"supportAllowPrivateHttp"`
-	SupportZDR           *bool                    `json:"supportZdr,omitempty"`
-	SupportProviderOnly  []string                 `json:"supportProviderOnly"`
-	GitHubAppID          string                   `json:"githubAppId"`
-	GitHubAppPrivateKey  string                   `json:"githubAppPrivateKey,omitempty"`
-	GitHubWebhookSecret  string                   `json:"githubWebhookSecret,omitempty"`
-	GitHubAPIBaseURL     string                   `json:"githubApiBaseUrl"`
-	GitHubInstallationID int64                    `json:"githubInstallationId"`
-	DSN                  string                   `json:"dsn"`
-	APIToken             string                   `json:"apiToken,omitempty"`
-	APIBaseURL           string                   `json:"apiBaseUrl"`
-	PublishEnabled       bool                     `json:"publishEnabled"`
-	AutoPublishMode      string                   `json:"autoPublishMode"`
-	ClearSecrets         configstore.ClearSecrets `json:"clearSecrets,omitempty"`
+	ProviderURL          string                      `json:"providerUrl"`
+	ProviderModel        string                      `json:"providerModel"`
+	ProviderAPIKey       string                      `json:"providerApiKey,omitempty"`
+	ProviderAllowPrivate bool                        `json:"providerAllowPrivateHttp"`
+	ProviderFreeOnly     bool                        `json:"providerFreeOnly"`
+	ProviderRoutes       []configstore.ProviderRoute `json:"providerRoutes"`
+	FallbackModels       []string                    `json:"fallbackModels"`
+	FallbackURL          string                      `json:"fallbackProviderUrl"`
+	FallbackAPIKey       string                      `json:"fallbackProviderApiKey,omitempty"`
+	SupportProvider      string                      `json:"supportProvider"`
+	SupportURL           string                      `json:"supportUrl"`
+	SupportModel         string                      `json:"supportModel"`
+	SupportAPIKey        string                      `json:"supportApiKey,omitempty"`
+	SupportAllowPrivate  bool                        `json:"supportAllowPrivateHttp"`
+	SupportZDR           *bool                       `json:"supportZdr,omitempty"`
+	SupportProviderOnly  []string                    `json:"supportProviderOnly"`
+	GitHubAppID          string                      `json:"githubAppId"`
+	GitHubAppPrivateKey  string                      `json:"githubAppPrivateKey,omitempty"`
+	GitHubWebhookSecret  string                      `json:"githubWebhookSecret,omitempty"`
+	GitHubAPIBaseURL     string                      `json:"githubApiBaseUrl"`
+	GitHubInstallationID int64                       `json:"githubInstallationId"`
+	DSN                  string                      `json:"dsn"`
+	APIToken             string                      `json:"apiToken,omitempty"`
+	APIBaseURL           string                      `json:"apiBaseUrl"`
+	PublishEnabled       bool                        `json:"publishEnabled"`
+	AutoPublishMode      string                      `json:"autoPublishMode"`
+	ClearSecrets         configstore.ClearSecrets    `json:"clearSecrets,omitempty"`
 }
 
 type setupVerifyResponse struct {
@@ -120,6 +124,10 @@ func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 	if fallbacks == nil {
 		fallbacks = []string{}
 	}
+	routes := red.ProviderRoutes
+	if routes == nil {
+		routes = []configstore.ProviderRoute{}
+	}
 	providerOnly := red.SupportProviderOnly
 	if providerOnly == nil {
 		providerOnly = []string{}
@@ -137,6 +145,8 @@ func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 		ProviderModel:          red.ProviderModel,
 		ProviderAPIKey:         red.ProviderAPIKey,
 		ProviderAllowPrivate:   red.ProviderAllowPrivate,
+		ProviderFreeOnly:       red.ProviderFreeOnly,
+		ProviderRoutes:         routes,
 		FallbackModels:         fallbacks,
 		FallbackURL:            red.FallbackURL,
 		FallbackAPIKey:         red.FallbackAPIKey,
@@ -200,6 +210,8 @@ func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
 		ProviderModel:        payload.ProviderModel,
 		ProviderAPIKey:       payload.ProviderAPIKey,
 		ProviderAllowPrivate: payload.ProviderAllowPrivate,
+		ProviderFreeOnly:     payload.ProviderFreeOnly,
+		ProviderRoutes:       payload.ProviderRoutes,
 		FallbackModels:       payload.FallbackModels,
 		FallbackURL:          payload.FallbackURL,
 		FallbackAPIKey:       payload.FallbackAPIKey,
@@ -293,7 +305,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 	cfgErr := configstore.Validate(eff)
 
 	// Provider check: validate by constructing the provider chain (no request sent).
-	if eff.ProviderURL == "" && eff.ProviderModel == "" && len(eff.FallbackModels) == 0 {
+	if eff.ProviderURL == "" && eff.ProviderModel == "" && len(eff.FallbackModels) == 0 && len(eff.ProviderRoutes) == 0 && !eff.ProviderFreeOnly {
 		add("provider", "warn", "not configured (offline deterministic review only); configure in Setup")
 	} else {
 		_, err := engine.BuildProviderChain(engine.ProviderChainConfig{
@@ -302,6 +314,8 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 			APIKey:           eff.ProviderAPIKey,
 			Timeout:          defaultProviderTimeout,
 			AllowPrivateHTTP: eff.ProviderAllowPrivate,
+			FreeOnly:         eff.ProviderFreeOnly,
+			Routes:           eff.ProviderRoutes,
 			FallbackModels:   eff.FallbackModels,
 			FallbackEndpoint: eff.FallbackURL,
 			FallbackAPIKey:   eff.FallbackAPIKey,
@@ -310,8 +324,13 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 			add("provider", "fail", err.Error())
 		} else {
 			detail := "endpoint configured; primary key never sent to a different endpoint"
-			if len(eff.FallbackModels) > 0 {
+			if len(eff.ProviderRoutes) > 0 {
+				detail = fmt.Sprintf("endpoint configured with %d route node(s)", len(eff.ProviderRoutes))
+			} else if len(eff.FallbackModels) > 0 {
 				detail = fmt.Sprintf("endpoint configured with %d fallback model(s)", len(eff.FallbackModels))
+			}
+			if eff.ProviderFreeOnly {
+				detail += "; free-only zero-price policy enforced"
 			}
 			if eff.ProviderAllowPrivate {
 				detail += "; private-LAN HTTP enabled"
@@ -467,7 +486,7 @@ func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if cfgErr != nil && !strings.Contains(cfgErr.Error(), "githubApiBaseUrl") && !strings.Contains(cfgErr.Error(), "supportUrl") && !strings.Contains(cfgErr.Error(), "supportProvider") && !strings.Contains(cfgErr.Error(), "providerUrl") && !strings.Contains(cfgErr.Error(), "fallbackProviderUrl") {
+	if cfgErr != nil && !strings.Contains(cfgErr.Error(), "githubApiBaseUrl") && !strings.Contains(cfgErr.Error(), "supportUrl") && !strings.Contains(cfgErr.Error(), "supportProvider") && !strings.Contains(cfgErr.Error(), "providerUrl") && !strings.Contains(cfgErr.Error(), "providerModel") && !strings.Contains(cfgErr.Error(), "providerRoutes") && !strings.Contains(cfgErr.Error(), "providerFreeOnly") && !strings.Contains(cfgErr.Error(), "fallbackProviderUrl") && !strings.Contains(cfgErr.Error(), "fallback provider") && !strings.Contains(cfgErr.Error(), "fallbackModels") && !strings.Contains(cfgErr.Error(), "providerAllowPrivate") {
 		add("publishing", "fail", cfgErr.Error())
 	} else if eff.PublishEnabled {
 		add("publishing", "ok", fmt.Sprintf("enabled (auto-publish mode: %s; per-repo opt-in still required)", eff.AutoPublishMode))

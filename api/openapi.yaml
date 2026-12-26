@@ -5667,12 +5667,34 @@ components:
         dsn:
           type: boolean
 
+    ProviderRoute:
+      type: object
+      required: [id, parentId, model]
+      properties:
+        id:
+          type: string
+          description: Unique route node id; "primary" is reserved for the implicit providerModel/providerUrl root.
+        parentId:
+          type: string
+          description: Parent route id or "primary" for the root's children.
+        model:
+          type: string
+        endpoint:
+          type: string
+          description: Optional chat completions endpoint; blank inherits the parent endpoint.
+        credential:
+          type: string
+          enum: [primary, fallback, none]
+          description: Optional credential selection; blank inherits the parent credential only on the same origin.
+
     SetupConfigResponse:
       type: object
       required:
         - providerUrl
         - providerModel
         - providerAllowPrivateHttp
+        - providerFreeOnly
+        - providerRoutes
         - fallbackModels
         - fallbackProviderUrl
         - supportProvider
@@ -5705,6 +5727,13 @@ components:
           type: string
         providerAllowPrivateHttp:
           type: boolean
+        providerFreeOnly:
+          type: boolean
+          description: Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request and data_collection=deny; disables paid support and unsafe overrides.
+        providerRoutes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderRoute'
         fallbackModels:
           type: array
           items:
@@ -5773,6 +5802,8 @@ components:
         - providerUrl
         - providerModel
         - providerAllowPrivateHttp
+        - providerFreeOnly
+        - providerRoutes
         - fallbackModels
         - fallbackProviderUrl
         - githubAppId
@@ -5791,6 +5822,13 @@ components:
           type: string
         providerAllowPrivateHttp:
           type: boolean
+        providerFreeOnly:
+          type: boolean
+          description: Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request and data_collection=deny; disables paid support and unsafe overrides.
+        providerRoutes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderRoute'
         fallbackModels:
           type: array
           items:

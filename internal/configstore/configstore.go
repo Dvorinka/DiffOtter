@@ -149,13 +149,16 @@ func DefaultPath() string {
 // values fall back to env vars then defaults elsewhere in the codebase.
 type Config struct {
 	// Provider
-	ProviderURL          string   `json:"providerUrl,omitempty"`
-	ProviderModel        string   `json:"providerModel,omitempty"`
-	ProviderAPIKey       string   `json:"providerApiKey,omitempty"`
-	ProviderAllowPrivate bool     `json:"providerAllowPrivateHttp,omitempty"`
-	FallbackModels       []string `json:"fallbackModels,omitempty"`
-	FallbackURL          string   `json:"fallbackProviderUrl,omitempty"`
-	FallbackAPIKey       string   `json:"fallbackProviderApiKey,omitempty"`
+	ProviderURL          string          `json:"providerUrl,omitempty"`
+	ProviderModel        string          `json:"providerModel,omitempty"`
+	ProviderAPIKey       string          `json:"providerApiKey,omitempty"`
+	ProviderAllowPrivate bool            `json:"providerAllowPrivateHttp,omitempty"`
+	ProviderFreeOnly     bool            `json:"providerFreeOnly,omitempty"`
+	ProviderRoutes       []ProviderRoute `json:"providerRoutes,omitempty"`
+	ProviderRoutesErr    string          `json:"-"`
+	FallbackModels       []string        `json:"fallbackModels,omitempty"`
+	FallbackURL          string          `json:"fallbackProviderUrl,omitempty"`
+	FallbackAPIKey       string          `json:"fallbackProviderApiKey,omitempty"`
 	// GitHub App
 	GitHubAppID          string `json:"githubAppId,omitempty"`
 	GitHubAppPrivateKey  string `json:"githubAppPrivateKey,omitempty"`
@@ -338,6 +341,7 @@ func Redacted(cfg Config) Config {
 	if out.FallbackAPIKey != "" {
 		out.FallbackAPIKey = RedactedPlaceholder
 	}
+	out.ProviderRoutes = append([]ProviderRoute(nil), cfg.ProviderRoutes...)
 	if out.GitHubAppPrivateKey != "" {
 		out.GitHubAppPrivateKey = RedactedPlaceholder
 	}
@@ -527,6 +531,8 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	if out.AutoPublishMode == "" {
 		out.AutoPublishMode = "off"
 	}
+	out.ProviderFreeOnly = incoming.ProviderFreeOnly
+	out.ProviderRoutes = normalizedProviderRoutes(incoming.ProviderRoutes)
 	if len(incoming.FallbackModels) > 0 {
 		cleaned := make([]string, 0, len(incoming.FallbackModels))
 		for _, m := range incoming.FallbackModels {
@@ -587,6 +593,18 @@ func ResolveEnv(fileCfg Config) Config {
 	}
 	out.FallbackURL = firstNonEmpty(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"), fileCfg.FallbackURL)
 	out.FallbackAPIKey = firstNonEmpty(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"), fileCfg.FallbackAPIKey)
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FREE_ONLY")); raw != "" {
+		out.ProviderFreeOnly = strings.EqualFold(raw, "true")
+	}
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_ROUTES")); raw != "" {
+		routes, err := ParseProviderRoutes(raw)
+		if err != nil {
+			out.ProviderRoutesErr = err.Error()
+		} else {
+			out.ProviderRoutes = routes
+			out.ProviderRoutesErr = ""
+		}
+	}
 
 	out.GitHubAppID = firstNonEmpty(os.Getenv("DIFFOTTER_GITHUB_APP_ID"), fileCfg.GitHubAppID)
 	out.GitHubAppPrivateKey = resolveEnvPrivateKey(fileCfg.GitHubAppPrivateKey)
@@ -694,15 +712,8 @@ func Validate(cfg Config) error {
 	if cfg.GitHubInstallationID < 0 {
 		return errors.New("githubInstallationId must be positive or zero")
 	}
-	if strings.TrimSpace(cfg.ProviderURL) != "" {
-		if err := validateEndpointURL("providerUrl", cfg.ProviderURL, cfg.ProviderAllowPrivate); err != nil {
-			return err
-		}
-	}
-	if strings.TrimSpace(cfg.FallbackURL) != "" {
-		if err := validateEndpointURL("fallbackProviderUrl", cfg.FallbackURL, cfg.ProviderAllowPrivate); err != nil {
-			return err
-		}
+	if err := ValidateProviderConfig(cfg); err != nil {
+		return err
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.SupportProvider)) {
 	case "", "jev", "decisions":

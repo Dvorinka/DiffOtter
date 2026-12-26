@@ -128,16 +128,32 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		auth = "API key attached (DIFFOTTER_PROVIDER_API_KEY)"
 	}
 	var endpointURL *url.URL
-	if endpoint == "" {
+	if endpoint == "" && !opCfg.ProviderFreeOnly && len(opCfg.ProviderRoutes) == 0 {
 		add("provider", "ok", "not configured (offline deterministic review only); "+auth)
 	} else {
-		if _, err := engine.NewOpenAICompatible(engine.OpenAIConfig{
-			Endpoint:         endpoint,
-			Model:            "doctor",
-			APIKey:           apiKey,
-			AllowPrivateHTTP: allowPrivateHTTP,
-		}); err != nil {
-			add("provider", "fail", fmt.Sprintf("%s; %s", err.Error(), auth))
+		var providerErr error
+		if opCfg.ProviderModel != "" || opCfg.ProviderFreeOnly || len(opCfg.ProviderRoutes) > 0 {
+			_, providerErr = engine.BuildProviderChain(engine.ProviderChainConfig{
+				Endpoint:         endpoint,
+				Model:            opCfg.ProviderModel,
+				APIKey:           apiKey,
+				AllowPrivateHTTP: allowPrivateHTTP,
+				FreeOnly:         opCfg.ProviderFreeOnly,
+				Routes:           opCfg.ProviderRoutes,
+				FallbackModels:   fallbackModels,
+				FallbackEndpoint: opCfg.FallbackURL,
+				FallbackAPIKey:   opCfg.FallbackAPIKey,
+			})
+		} else {
+			_, providerErr = engine.NewOpenAICompatible(engine.OpenAIConfig{
+				Endpoint:         endpoint,
+				Model:            "doctor",
+				APIKey:           apiKey,
+				AllowPrivateHTTP: allowPrivateHTTP,
+			})
+		}
+		if providerErr != nil {
+			add("provider", "fail", fmt.Sprintf("%s; %s", providerErr.Error(), auth))
 		} else {
 			parsed, parseErr := url.Parse(endpoint)
 			if parseErr == nil {
@@ -147,8 +163,13 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			if allowPrivateHTTP {
 				extra += "; private HTTP enabled"
 			}
-			if len(fallbackModels) > 0 {
+			if len(opCfg.ProviderRoutes) > 0 {
+				extra += fmt.Sprintf("; %d route node(s)", len(opCfg.ProviderRoutes))
+			} else if len(fallbackModels) > 0 {
 				extra += fmt.Sprintf("; %d fallback model(s)", len(fallbackModels))
+			}
+			if opCfg.ProviderFreeOnly {
+				extra += "; free-only zero-price policy enforced"
 			}
 			add("provider", "ok", fmt.Sprintf("endpoint configured for %s; %s%s", endpoint, auth, extra))
 		}
@@ -343,6 +364,8 @@ func doctorEgressFindings(cfg configstore.Config, dsnOverride string) []string {
 	}
 	add(cfg.ProviderURL != "", "provider endpoint configured")
 	add(cfg.ProviderAPIKey != "", "provider API key set")
+	add(cfg.ProviderFreeOnly, "provider free-only mode enabled")
+	add(len(cfg.ProviderRoutes) > 0, "provider routes configured")
 	add(cfg.FallbackURL != "", "fallback provider endpoint configured")
 	add(cfg.FallbackAPIKey != "", "fallback provider API key set")
 	add(len(cfg.FallbackModels) > 0, "fallback models configured")

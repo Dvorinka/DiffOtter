@@ -375,7 +375,23 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			fbURL = opCfg.FallbackURL
 		}
 		fbKey := opCfg.FallbackAPIKey
-		client, err := buildOpenAIProvider(endpoint, modelName, apiKey, pTimeout, allowPriv, fbModels, fbURL, fbKey)
+		routes := opCfg.ProviderRoutes
+		if fallbackSet {
+			// Explicit CLI fallback models replace the configured route tree.
+			routes = nil
+		}
+		client, err := engine.BuildProviderChain(engine.ProviderChainConfig{
+			Endpoint:         endpoint,
+			Model:            modelName,
+			APIKey:           apiKey,
+			Timeout:          pTimeout,
+			AllowPrivateHTTP: allowPriv,
+			FreeOnly:         opCfg.ProviderFreeOnly,
+			Routes:           routes,
+			FallbackModels:   fbModels,
+			FallbackEndpoint: fbURL,
+			FallbackAPIKey:   fbKey,
+		})
 		if err != nil {
 			printf(stderr, "diffotter: invalid provider config: %v\n", err)
 			return 2
@@ -396,6 +412,10 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	if supportModelSet {
 		if cfgErr := loadOpCfg(); cfgErr != nil {
 			printf(stderr, "diffotter: %v\n", cfgErr)
+			return 2
+		}
+		if opCfg.ProviderFreeOnly {
+			write(stderr, "diffotter: support model is disabled in provider free-only mode (no paid support paths)")
 			return 2
 		}
 		supportEndpoint := strings.TrimSpace(*supportURL)
