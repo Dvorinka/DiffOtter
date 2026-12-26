@@ -701,6 +701,21 @@ func TestWorkerReconcilesRepoEventsAndCancelsClosedPR(t *testing.T) {
 		t.Fatalf("add delivery output unexpected:\n%s", out)
 	}
 
+	// Replaying membership for an active repository must not undo the operator's opt-in.
+	added, err := pgStore.GetRepositoryByProvider(ctx, 88, store.ID(fmt.Sprint(repoB)))
+	if err != nil || added.PublishEnabled {
+		t.Fatalf("new repo should be in shadow mode: %+v, %v", added, err)
+	}
+	if _, err := pgStore.SetRepositoryPublishEnabled(ctx, added.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	record("installation_repositories", fmt.Sprintf("repo-ev-replay-%d", nano), addBody)
+	runWorker()
+	replayed, err := pgStore.GetRepositoryByProvider(ctx, 88, store.ID(fmt.Sprint(repoB)))
+	if err != nil || !replayed.PublishEnabled {
+		t.Fatalf("membership replay lost publish opt-in: %v", err)
+	}
+
 	// Rename repoB keeping its immutable provider ID.
 	renameBody := []byte(fmt.Sprintf(`{"action":"renamed","installation":{"id":88},"repository":{"id":%d,"full_name":"octo/renamed-svc"},"changes":{"repository":{"name":{"from":"added-svc"}}}}`, repoB))
 	record("repository", fmt.Sprintf("repo-ev-ren-%d", nano), renameBody)
@@ -738,7 +753,7 @@ func TestWorkerReconcilesRepoEventsAndCancelsClosedPR(t *testing.T) {
 	record("repository", fmt.Sprintf("repo-ev-del-%d", nano), delBody)
 	runWorker()
 	deletedRepo, err := pgStore.GetRepositoryByProvider(ctx, 88, store.ID(fmt.Sprint(repoB)))
-	if err != nil || deletedRepo.AccessState != store.RepositoryInactive {
+	if err != nil || deletedRepo.AccessState != store.RepositoryInactive || deletedRepo.PublishEnabled {
 		t.Fatalf("deletedRepo = %+v, err = %v", deletedRepo, err)
 	}
 }
