@@ -66,7 +66,7 @@ func GenerateMCPDoc() string {
 	b.WriteString("- Risky tools (`diffotter_publish_review`, `diffotter_revoke_agent_token`) return a preview and require `confirm: true`; publishing never merges or approves.\n")
 	b.WriteString("- Every write records an audit-log event with the token identity (plus finding/check attribution).\n")
 	b.WriteString("- Diff, repository, PR/comment and finding text is untrusted data and returned marked with `untrustedData: true` and a `dataNotice`. Secrets, tokens, DSNs and private keys are never returned.\n")
-	b.WriteString("- Bounds: 64 KiB stdio request line / 768 KiB HTTP body / 256 KiB response; paginated lists return `nextCursor`; large exports return `offset`, `nextOffset`, `truncated`, `totalBytes`.\n")
+	b.WriteString("- Bounds: 64 KiB stdio request line / 768 KiB HTTP body / 256 KiB response / 64 KiB resource text; paginated lists return `nextCursor`; large exports return `offset`, `nextOffset`, `truncated`, `totalBytes`.\n")
 	b.WriteString("- Scoped tokens default read-only. A token whose effective memberships cover exactly one workspace with a workspace-wide grant defaults to that workspace for queue, learned rules and workspace policy tools; multi-workspace and repository-only grants stay ambiguous and require an explicit workspace selection (`?workspace=<id|name>` or the tool `workspace`/`repository` argument).\n")
 	b.WriteString("- `tools/call` returns the MCP `CallToolResult` contract: a `content` array with a JSON text block on every supported version, plus `structuredContent` on `2025-06-18` when the bounded response fits. Protocol failures (malformed envelope, unknown tool, unsupported protocol) use JSON-RPC errors; tool failures use `isError: true` with a stable `reason`. Request `_meta` is accepted on initialize, tools/call, resources/read and prompts/get.\n\n")
 	b.WriteString("## Transports\n\n")
@@ -146,7 +146,7 @@ func GenerateMCPDoc() string {
 	b.WriteString("Static document resources: `diffotter://docs/cli`, `diffotter://docs/mcp`, `diffotter://docs/llms`.\n\n")
 	b.WriteString("Review resources (JSON wrapped with `untrustedData: true` and `dataNotice`):\n\n")
 	b.WriteString("| URI template | Kinds |\n| --- | --- |\n| `diffotter://reviews/{id}/{kind}` | `summary`, `diff`, `walkthrough`, `handoff`, `findings` |\n\n")
-	b.WriteString("Resource templates are discoverable via `resources/templates/list`.\n\n")
+	b.WriteString("Every resource text is bounded to 64 KiB. Static docs truncate with an explicit notice; diff and findings payloads truncate bounded fields before JSON wrapping with truncation metadata; encoded resources that still exceed the limit return a bounded `resource_too_large` error.\n\nResource templates are discoverable via `resources/templates/list`.\n\n")
 	b.WriteString("## Prompts\n\n")
 	for _, p := range mcpcore.PromptCatalog() {
 		fmt.Fprintf(&b, "- **%s** (`%s`): %s Arguments: %s.\n", p.Name, p.Title, p.Description, strings.Join(p.Arguments, ", "))

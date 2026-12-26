@@ -214,9 +214,14 @@ export function ConnectPage({
         area.style.position = "fixed";
         area.style.opacity = "0";
         document.body.appendChild(area);
-        area.select();
-        document.execCommand("copy");
-        document.body.removeChild(area);
+        let ok = false;
+        try {
+          area.select();
+          ok = document.execCommand("copy");
+        } finally {
+          document.body.removeChild(area);
+        }
+        if (!ok) throw new Error("copy command failed");
       }
       setCopied(key);
       onNotify(`Copied ${label}.`, "ok");
@@ -479,6 +484,10 @@ export function ConnectPage({
           <div className="flex flex-col gap-2 p-4">
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-10 w-full" />
+          </div>
+        ) : error ? (
+          <div className="p-4 text-[13px] text-ink-muted" data-testid="connect-agents-unavailable">
+            Agent tokens are unavailable until the error above is resolved. Use Reload to try again.
           </div>
         ) : agents.length === 0 ? (
           <EmptyState title="No agent tokens yet" testId="connect-empty">

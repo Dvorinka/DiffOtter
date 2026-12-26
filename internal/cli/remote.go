@@ -628,6 +628,19 @@ func runRuns(args []string, stdout, stderr io.Writer) int {
 	}
 	verb := args[0]
 	rest := args[1:]
+	usage := func(w io.Writer) {
+		write(w, "Usage: diffotter runs <list|show|findings|export|ask|publish-intents|publish-preview|publish|recreate|rerun-checks|ignore-check|watch> [options]")
+		write(w, "  list --snapshot <id> | show <runId> | findings <runId> | publish-intents <runId>")
+		write(w, "  export <runId> [--format sarif|markdown|json|prompt|handoff] [--output <path>] [--json]")
+		write(w, "  ask <runId> --question <text> | recreate <snapshotId>")
+		write(w, "  publish-preview <runId> [--policy-file <path>] | publish <runId> --mode advisory_check|review_comment [--yes]")
+		write(w, "  rerun-checks <runId> [--policy-file <path>] | ignore-check <runId> --check <id> --reason <text>")
+		write(w, "  watch <runId> [--max n] [--timeout d] [--json]")
+	}
+	if verb == "help" || verb == "-h" || verb == "--help" {
+		usage(stdout)
+		return 0
+	}
 	fs := flag.NewFlagSet("runs "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c := addRemoteFlags(fs)
@@ -655,15 +668,6 @@ func runRuns(args []string, stdout, stderr io.Writer) int {
 	case "watch":
 		fs.IntVar(&maxEvents, "max", 0, "")
 		fs.DurationVar(&timeout, "timeout", 0, "")
-	}
-	usage := func(w io.Writer) {
-		write(w, "Usage: diffotter runs <list|show|findings|export|ask|publish-intents|publish-preview|publish|recreate|rerun-checks|ignore-check|watch> [options]")
-		write(w, "  list --snapshot <id> | show <runId> | findings <runId> | publish-intents <runId>")
-		write(w, "  export <runId> [--format sarif|markdown|json|prompt|handoff] [--output <path>] [--json]")
-		write(w, "  ask <runId> --question <text> | recreate <snapshotId>")
-		write(w, "  publish-preview <runId> [--policy-file <path>] | publish <runId> --mode advisory_check|review_comment [--yes]")
-		write(w, "  rerun-checks <runId> [--policy-file <path>] | ignore-check <runId> --check <id> --reason <text>")
-		write(w, "  watch <runId> [--max n] [--timeout d] [--json]")
 	}
 	api, code := connectFromFlags(fs, c, rest, stderr, usage)
 	if api == nil {
@@ -842,15 +846,19 @@ func runFindings(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	verb := args[0]
+	usage := func(w io.Writer) {
+		write(w, "Usage: diffotter findings show <findingId> | audits <findingId> | triage <findingId> --disposition open|accepted|dismissed|resolved [--note <text>]")
+	}
+	if verb == "help" || verb == "-h" || verb == "--help" {
+		usage(stdout)
+		return 0
+	}
 	fs := flag.NewFlagSet("findings "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c := addRemoteFlags(fs)
 	disposition := fs.String("disposition", "", "")
 	note := fs.String("note", "", "")
 	expectedVersion := fs.Int("expected-version", 0, "")
-	usage := func(w io.Writer) {
-		write(w, "Usage: diffotter findings show <findingId> | audits <findingId> | triage <findingId> --disposition open|accepted|dismissed|resolved [--note <text>]")
-	}
 	api, code := connectFromFlags(fs, c, args[1:], stderr, usage)
 	if api == nil {
 		return code
@@ -1063,6 +1071,15 @@ func runWorkspace(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	verb := args[0]
+	usage := func(w io.Writer) {
+		write(w, "Usage: diffotter workspace <digest|posture|usage|queue> [options]")
+		write(w, "  digest [--from date] [--to date] | posture | usage [--from date] [--to date]")
+		write(w, "  queue [--repository owner/repo] [--state ready|attention|blocked|unknown] [--min-risk-level 0..5] [--view <id|name>]")
+	}
+	if verb == "help" || verb == "-h" || verb == "--help" {
+		usage(stdout)
+		return 0
+	}
 	switch verb {
 	case "queue-views":
 		return runWorkspaceQueueViews(args[1:], stdout, stderr)
@@ -1088,11 +1105,6 @@ func runWorkspace(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&author, "author-association", "", "")
 		fs.IntVar(&riskLevel, "min-risk-level", 0, "")
 		fs.StringVar(&mode, "view", "", "")
-	}
-	usage := func(w io.Writer) {
-		write(w, "Usage: diffotter workspace <digest|posture|usage|queue> [options]")
-		write(w, "  digest [--from date] [--to date] | posture | usage [--from date] [--to date]")
-		write(w, "  queue [--repository owner/repo] [--state ready|attention|blocked|unknown] [--min-risk-level 0..5] [--view <id|name>]")
 	}
 	api, code := connectFromFlags(fs, c, args[1:], stderr, usage)
 	if api == nil {
@@ -1426,6 +1438,16 @@ func runConnect(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	verb := args[0]
+	usage := func(w io.Writer) {
+		write(w, "Usage: diffotter connect <list|create|revoke> [options]")
+		write(w, "  list | create <name> --workspace <id|name> [--capability read|review|operate] [--description <text>]")
+		write(w, "  revoke <agentId> [--yes] (without --yes returns a preview; --yes sends confirm=true)")
+		write(w, "Tokens default to read-only; review/operate opt into writes. The token is printed once and never stored by the CLI.")
+	}
+	if verb == "help" || verb == "-h" || verb == "--help" {
+		usage(stdout)
+		return 0
+	}
 	fs := flag.NewFlagSet("connect "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c := addRemoteFlags(fs)
@@ -1435,12 +1457,6 @@ func runConnect(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&name, "name", "", "")
 		fs.StringVar(&description, "description", "", "")
 		fs.StringVar(&capability, "capability", "read", "")
-	}
-	usage := func(w io.Writer) {
-		write(w, "Usage: diffotter connect <list|create|revoke> [options]")
-		write(w, "  list | create <name> --workspace <id|name> [--capability read|review|operate] [--description <text>]")
-		write(w, "  revoke <agentId> [--yes] (without --yes returns a preview; --yes sends confirm=true)")
-		write(w, "Tokens default to read-only; review/operate opt into writes. The token is printed once and never stored by the CLI.")
 	}
 	api, code := connectFromFlags(fs, c, args[1:], stderr, usage)
 	if api == nil {

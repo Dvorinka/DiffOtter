@@ -234,6 +234,37 @@ type reviewSummary struct {
 	Complete    bool   `json:"complete"`
 }
 
+// legacyWorkspaceFilter resolves an optional workspace filter argument and
+// rejects a filter that conflicts with an already configured server scope.
+func (s *Server) legacyWorkspaceFilter(ctx context.Context, scopeID store.ID, raw string) (store.ID, *Error) {
+	filterWS := strings.TrimSpace(raw)
+	if filterWS == "" {
+		return scopeID, nil
+	}
+	target := store.ID("")
+	if ws, err := s.cfg.Store.GetWorkspace(ctx, store.ID(filterWS)); err == nil && ws != nil {
+		target = ws.ID
+	} else {
+		wss, err := s.cfg.Store.ListWorkspaces(ctx)
+		if err != nil {
+			return "", storeErr(err)
+		}
+		for _, ws := range wss {
+			if ws.Name == filterWS {
+				target = ws.ID
+				break
+			}
+		}
+	}
+	if target == "" {
+		return "", notFound("workspace")
+	}
+	if scopeID != "" && scopeID != target {
+		return "", notFound("workspace")
+	}
+	return target, nil
+}
+
 // callListReviews implements diffotter_list_reviews.
 func callListReviews(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
@@ -261,7 +292,7 @@ func callListReviews(ctx context.Context, s *Server, args json.RawMessage) (any,
 		return nil, invalidParams("verdict has an invalid value")
 	}
 
-	// Resolve workspace scope: flag scope first, then the filter argument.
+	// Resolve workspace scope and reject a conflicting workspace filter.
 	scopeID, err := s.resolveWorkspace(ctx)
 	if err != nil {
 		if errors.Is(err, errWorkspaceNotFound) {
@@ -269,28 +300,9 @@ func callListReviews(ctx context.Context, s *Server, args json.RawMessage) (any,
 		}
 		return nil, storeErr(err)
 	}
-	filterWS := strings.TrimSpace(in.Workspace)
-	if filterWS != "" && scopeID == "" {
-		// Resolve the filter workspace to an ID.
-		if ws, err := s.cfg.Store.GetWorkspace(ctx, store.ID(filterWS)); err == nil && ws != nil {
-			scopeID = ws.ID
-		} else {
-			wss, err := s.cfg.Store.ListWorkspaces(ctx)
-			if err != nil {
-				return nil, storeErr(err)
-			}
-			found := false
-			for _, ws := range wss {
-				if ws.Name == filterWS {
-					scopeID = ws.ID
-					found = true
-					break
-				}
-			}
-			if !found {
-				return nil, notFound("workspace")
-			}
-		}
+	scopeID, rpcErr := s.legacyWorkspaceFilter(ctx, scopeID, in.Workspace)
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
 
 	// Enumerate repositories in scope.
@@ -585,32 +597,14 @@ func callGetPolicy(ctx context.Context, s *Server, args json.RawMessage) (any, *
 		}
 		return nil, storeErr(err)
 	}
-	filterWS := strings.TrimSpace(in.Workspace)
-	if filterWS != "" {
+	if filterWS := strings.TrimSpace(in.Workspace); filterWS != "" {
 		if err := validateID(filterWS, "workspace"); err != nil {
 			return nil, invalidParams(err.Error())
 		}
-		if scopeID == "" {
-			if ws, err := s.cfg.Store.GetWorkspace(ctx, store.ID(filterWS)); err == nil && ws != nil {
-				scopeID = ws.ID
-			} else {
-				wss, err := s.cfg.Store.ListWorkspaces(ctx)
-				if err != nil {
-					return nil, storeErr(err)
-				}
-				found := false
-				for _, ws := range wss {
-					if ws.Name == filterWS {
-						scopeID = ws.ID
-						found = true
-						break
-					}
-				}
-				if !found {
-					return nil, notFound("workspace")
-				}
-			}
-		}
+	}
+	scopeID, rpcErr := s.legacyWorkspaceFilter(ctx, scopeID, in.Workspace)
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
 
 	// Resolve optional repository scope.

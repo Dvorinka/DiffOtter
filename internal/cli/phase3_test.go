@@ -81,6 +81,39 @@ func TestWorkspaceRetentionPruneRemotePreviewConfirmAndFake(t *testing.T) {
 	}
 }
 
+func TestGroupHelpShortCircuitsBeforeProfileAndConfigRead(t *testing.T) {
+	requireIsolatedCLIEnv(t)
+	dir := t.TempDir()
+	profiles := filepath.Join(dir, "profiles.json")
+	config := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(profiles, []byte("{not-valid-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("{not-valid-config"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIFFOTTER_PROFILES_FILE", profiles)
+	t.Setenv("DIFFOTTER_CONFIG", config)
+	t.Setenv("DIFFOTTER_PROFILE", "")
+	t.Setenv("DIFFOTTER_API_URL", "")
+	t.Setenv("DIFFOTTER_API_TOKEN", "")
+	t.Setenv("DIFFOTTER_WORKSPACE", "")
+
+	// A real dispatch would load the malformed profiles file and fail.
+	code, out, errOut := runCLI(t, dir, "connect", "list")
+	if code != 2 || out != "" || !strings.Contains(errOut, "profiles file is invalid JSON") {
+		t.Fatalf("connect list with malformed profiles: code=%d out=%q err=%q", code, out, errOut)
+	}
+	for _, group := range []string{"connect", "workspace", "runs", "findings"} {
+		for _, help := range []string{"help", "-h", "--help"} {
+			code, out, errOut := runCLI(t, dir, group, help)
+			if code != 0 || errOut != "" || !strings.Contains(out, "Usage: diffotter "+group) {
+				t.Fatalf("%s %s: code=%d out=%q err=%q", group, help, code, out, errOut)
+			}
+		}
+	}
+}
+
 func TestMcpInstallCopiedCommandFormWithStdinTokenIsolated(t *testing.T) {
 	requireIsolatedCLIEnv(t)
 	home := t.TempDir()

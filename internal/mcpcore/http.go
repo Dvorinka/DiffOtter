@@ -114,6 +114,13 @@ func writeJSONRaw(w http.ResponseWriter, status int, v any) {
 		writeRPC(w, http.StatusInternalServerError, errorResponse(json.RawMessage("null"), CodeInternalError, "encode failed", "encode_failed"))
 		return
 	}
+	if len(raw) > MaxResponseBytes {
+		fallback := errorResponse(json.RawMessage("null"), CodeResponseTooBig, "response exceeds the 256 KiB bound", "response_too_large")
+		raw, err = json.Marshal(fallback)
+		if err != nil {
+			raw = []byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32004,"message":"response exceeds the 256 KiB bound","data":{"reason":"response_too_large"}}}`)
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(raw)

@@ -462,4 +462,26 @@ if [[ "$(ab_eval_str "document.activeElement?.dataset?.testid || ''")" != "conne
 fi
 echo "connect_revoke_confirm: OK"
 
+# Copy fallback must surface failure instead of reporting Copied.
+$ab eval "(() => { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); document.execCommand = () => false; })()" >/dev/null
+$ab click '[data-testid="connect-copy-snippet"]' >/dev/null
+$ab wait --fn "document.querySelector('[data-testid=\"toast\"]')?.textContent?.includes('Copy failed')" >/dev/null
+COPY_STATE="$(ab_eval_str "(() => { const toast = document.querySelector('[data-testid=\"toast\"]')?.textContent || ''; const btn = document.querySelector('[data-testid=\"connect-copy-snippet\"]')?.textContent || ''; return toast.includes('Copy failed') + '|' + !btn.includes('Copied'); })()")"
+if [[ "$COPY_STATE" != "true|true" ]]; then
+  echo "FAIL: copy fallback reported success or hid failure: $COPY_STATE" >&2; exit 1
+fi
+echo "connect_copy_fallback: OK"
+
+# A failed agent-list fetch shows the error state, never the empty state.
+$ab network route "**/v1/connect/agents*" --abort >/dev/null
+$ab reload >/dev/null
+$ab wait '[data-testid="connect-page"]' >/dev/null
+$ab wait '[data-testid="connect-error"]' >/dev/null
+$ab wait '[data-testid="connect-agents-unavailable"]' >/dev/null
+if [[ "$(ab_eval_str "Boolean(document.querySelector('[data-testid=\"connect-empty\"]'))")" == "true" ]]; then
+  echo "FAIL: empty state rendered under a fetch error" >&2; exit 1
+fi
+echo "connect_error_empty_exclusive: OK"
+$ab network unroute "**/v1/connect/agents*" >/dev/null
+
 echo "qa_agent_surface: PASS"

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Dvorinka/DiffOtter/internal/handoff"
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -24,6 +25,8 @@ func readEmbeddedDoc(name string) string {
 }
 
 const resourceMaxBytes = 65536
+
+const resourceTruncationNotice = "\n\n[truncated: resource exceeds the 64 KiB limit; see the repository docs for the complete text]"
 
 func parseReviewURI(uri string) (id, kind string, ok bool) {
 	const prefix = "diffotter://reviews/"
@@ -124,11 +127,11 @@ func (s *Server) handleResourcesRead(ctx context.Context, req jsonRPCRequest) *R
 	uri := strings.TrimSpace(params.URI)
 	switch uri {
 	case "diffotter://docs/cli":
-		return resourceText(req, uri, "text/markdown", readEmbeddedDoc("cli.md"))
+		return resourceDocText(req, uri, "text/markdown", readEmbeddedDoc("cli.md"))
 	case "diffotter://docs/mcp":
-		return resourceText(req, uri, "text/markdown", readEmbeddedDoc("mcp.md"))
+		return resourceDocText(req, uri, "text/markdown", readEmbeddedDoc("mcp.md"))
 	case "diffotter://docs/llms":
-		return resourceText(req, uri, "text/plain", readEmbeddedDoc("llms.txt"))
+		return resourceDocText(req, uri, "text/plain", readEmbeddedDoc("llms.txt"))
 	}
 	id, kind, ok := parseReviewURI(uri)
 	if !ok {
@@ -155,13 +158,43 @@ func (s *Server) handleResourcesRead(ctx context.Context, req jsonRPCRequest) *R
 		}
 		payload = res
 	case "diff":
-		patchText := string(snap.Patch)
-		truncated := false
-		if len(patchText) > resourceMaxBytes {
-			patchText = patchText[:resourceMaxBytes]
-			truncated = true
+		patch := string(snap.Patch)
+		build := func(prefix string, truncated bool) map[string]any {
+			return map[string]any{
+				"snapshotId": string(snap.ID), "head": snap.Head, "base": snap.Base,
+				"complete": snap.Complete, "truncated": truncated,
+				"totalBytes": len(snap.Patch), "returnedBytes": len(prefix), "patch": prefix,
+			}
 		}
-		payload = map[string]any{"snapshotId": string(snap.ID), "head": snap.Head, "base": snap.Base, "complete": snap.Complete, "truncated": truncated, "totalBytes": len(snap.Patch), "patch": patchText}
+		raw, err := marshalResourceEnvelope(resourceEnvelope(s, uri, notice, snap, build(patch, false)))
+		if err != nil {
+			return errorResponse(req.ID, CodeInternalError, "resource encode failed", "encode_failed")
+		}
+		if len(raw) <= resourceMaxBytes {
+			return resourceText(req, uri, "application/json", string(raw))
+		}
+		// Bound the patch field before JSON wrapping and binary search the largest
+		// valid UTF-8 prefix whose encoded resource fits within 64 KiB.
+		lo, hi := 0, len(patch)
+		var best []byte
+		for lo <= hi {
+			mid := lo + (hi-lo)/2
+			prefix := truncateUTF8Prefix(patch, mid)
+			enc, merr := marshalResourceEnvelope(resourceEnvelope(s, uri, notice, snap, build(prefix, true)))
+			if merr != nil {
+				return errorResponse(req.ID, CodeInternalError, "resource encode failed", "encode_failed")
+			}
+			if len(enc) <= resourceMaxBytes {
+				best = enc
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		if best == nil {
+			return resourceTooLarge(req)
+		}
+		return resourceText(req, uri, "application/json", string(best))
 	case "walkthrough":
 		res, rerr := callGetReviewSummary(ctx, s, mustJSON(map[string]any{"runId": string(run.ID)}))
 		if rerr != nil {
@@ -190,26 +223,92 @@ func (s *Server) handleResourcesRead(ctx context.Context, req jsonRPCRequest) *R
 			}
 			out = append(out, toBoundedFinding(f))
 		}
-		payload = map[string]any{"runId": string(run.ID), "snapshotId": string(snap.ID), "findings": out, "count": len(out), "truncated": len(findings) > len(out)}
+		build := func(list []boundedFinding) map[string]any {
+			return map[string]any{
+				"runId": string(run.ID), "snapshotId": string(snap.ID), "findings": list,
+				"count": len(list), "totalCount": len(findings), "truncated": len(findings) > len(list),
+			}
+		}
+		raw, err := marshalResourceEnvelope(resourceEnvelope(s, uri, notice, snap, build(out)))
+		if err != nil {
+			return errorResponse(req.ID, CodeInternalError, "resource encode failed", "encode_failed")
+		}
+		if len(raw) <= resourceMaxBytes {
+			return resourceText(req, uri, "application/json", string(raw))
+		}
+		lo, hi := 0, len(out)
+		var best []byte
+		for lo <= hi {
+			mid := lo + (hi-lo)/2
+			enc, merr := marshalResourceEnvelope(resourceEnvelope(s, uri, notice, snap, build(out[:mid])))
+			if merr != nil {
+				return errorResponse(req.ID, CodeInternalError, "resource encode failed", "encode_failed")
+			}
+			if len(enc) <= resourceMaxBytes {
+				best = enc
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		if best == nil {
+			return resourceTooLarge(req)
+		}
+		return resourceText(req, uri, "application/json", string(best))
 	}
-	wrapped := map[string]any{
-		"uri": uri, "untrustedData": true, "dataNotice": notice, "content": payload,
-		"links": map[string]any{"ui": deskLink(s.cfg.UIBaseURL, string(snap.ID), "")},
-	}
-	raw, err := json.MarshalIndent(wrapped, "", "  ")
+	raw, err := marshalResourceEnvelope(resourceEnvelope(s, uri, notice, snap, payload))
 	if err != nil {
 		return errorResponse(req.ID, CodeInternalError, "resource encode failed", "encode_failed")
 	}
-	text := string(raw)
-	if len(text) > resourceMaxBytes {
-		text = text[:resourceMaxBytes]
+	if len(raw) > resourceMaxBytes {
+		return resourceTooLarge(req)
 	}
-	return resourceText(req, uri, "application/json", text)
+	return resourceText(req, uri, "application/json", string(raw))
 }
 
 func mustJSON(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+func resourceDocText(req jsonRPCRequest, uri, mime, text string) *Response {
+	if len(text) > resourceMaxBytes {
+		limit := resourceMaxBytes - len(resourceTruncationNotice)
+		if limit < 0 {
+			limit = 0
+		}
+		text = truncateUTF8Prefix(text, limit) + resourceTruncationNotice
+	}
+	return resourceText(req, uri, mime, text)
+}
+
+func resourceEnvelope(s *Server, uri, notice string, snap *store.Snapshot, payload any) map[string]any {
+	return map[string]any{
+		"uri": uri, "untrustedData": true, "dataNotice": notice, "content": payload,
+		"links": map[string]any{"ui": deskLink(s.cfg.UIBaseURL, string(snap.ID), "")},
+	}
+}
+
+func marshalResourceEnvelope(envelope map[string]any) ([]byte, error) {
+	return json.MarshalIndent(envelope, "", "  ")
+}
+
+func resourceTooLarge(req jsonRPCRequest) *Response {
+	return errorResponse(req.ID, CodeResponseTooBig, "resource exceeds the 64 KiB bound", "resource_too_large")
+}
+
+func truncateUTF8Prefix(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func resourceText(req jsonRPCRequest, uri, mime, text string) *Response {

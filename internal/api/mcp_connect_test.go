@@ -214,6 +214,42 @@ func TestMCPHTTPStreamableAndCatalog(t *testing.T) {
 	}
 }
 
+func TestMCPHTTPBatchResponseEnforcesBound(t *testing.T) {
+	f := newTeamFixture(t)
+	batch := make([]any, 0, 30)
+	for i := 0; i < 30; i++ {
+		batch = append(batch, map[string]any{"jsonrpc": "2.0", "id": 100 + i, "method": "tools/list", "params": map[string]any{}})
+	}
+	rec, body := f.do(t, http.MethodPost, "/v1/mcp", f.opToken, batch)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("large batch = %d %s", rec.Code, body)
+	}
+	if len(body) > mcpcore.MaxResponseBytes {
+		t.Fatalf("large batch response = %d bytes, want <= %d", len(body), mcpcore.MaxResponseBytes)
+	}
+	if !json.Valid(body) || !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
+		t.Fatalf("large batch fallback is not a bounded JSON-RPC error object: %s", body)
+	}
+	var resp struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  json.RawMessage `json:"result"`
+		Error   *mcpcore.Error  `json:"error"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("decode large batch fallback: %v\n%s", err, body)
+	}
+	if resp.JSONRPC != "2.0" || string(resp.ID) != "null" || len(resp.Result) != 0 {
+		t.Fatalf("large batch fallback envelope = %s", body)
+	}
+	if resp.Error == nil || resp.Error.Code != mcpcore.CodeResponseTooBig || resp.Error.Message != "response exceeds the 256 KiB bound" {
+		t.Fatalf("large batch fallback error = %+v body=%s", resp.Error, body)
+	}
+	if !strings.Contains(string(body), `"reason":"response_too_large"`) {
+		t.Fatalf("large batch fallback missing reason: %s", body)
+	}
+}
+
 func TestMCPHTTPCallToolResultContractMetadataAndProtocolHeader(t *testing.T) {
 	f := newTeamFixture(t)
 	op := f.opToken

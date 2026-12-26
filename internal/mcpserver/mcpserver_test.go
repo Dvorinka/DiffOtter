@@ -968,6 +968,34 @@ func TestWorkspaceScope(t *testing.T) {
 	}
 }
 
+func TestWorkspaceScopeRejectsConflictingLegacyFilter(t *testing.T) {
+	demo := api.NewDemoStore()
+	srv, err := NewServer(Config{Store: demo, Workspace: "shadow", Version: "test"})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	// Matching filters remain allowed.
+	if _, rpcErr := callTool(t, srv, 1, "diffotter_list_reviews", `{"workspace":"shadow"}`); rpcErr != nil {
+		t.Fatalf("matching list_reviews workspace filter: %+v", rpcErr)
+	}
+	if _, rpcErr := callTool(t, srv, 2, "diffotter_get_policy", `{"workspace":"shadow"}`); rpcErr != nil {
+		t.Fatalf("matching get_policy workspace filter: %+v", rpcErr)
+	}
+	// A filter for another workspace must be rejected, not silently ignored.
+	for _, tc := range []struct {
+		tool string
+		args string
+	}{
+		{"diffotter_list_reviews", `{"workspace":"other-ws"}`},
+		{"diffotter_get_policy", `{"workspace":"other-ws"}`},
+	} {
+		result, rpcErr := callTool(t, srv, 3, tc.tool, tc.args)
+		if rpcErr == nil || rpcErr.Code != codeNotFound || !strings.Contains(string(mustJSON(rpcErr)), "workspace") {
+			t.Fatalf("%s conflicting workspace filter = %+v result=%s, want not_found workspace", tc.tool, rpcErr, result)
+		}
+	}
+}
+
 func TestWorkspaceScopeUnknown(t *testing.T) {
 	demo := api.NewDemoStore()
 	srv, err := NewServer(Config{
