@@ -969,10 +969,11 @@ export function ProviderRoutesPanel({
                     Locked to{" "}
                     <span className="break-all font-mono text-[11.5px]">{FREE_ONLY_ENDPOINT}</span>. Every route
                     model must end in <span className="font-mono text-[11.5px]">:free</span>, requests pin zero-price
-                    and deny data-collection routing, and the supporting decision model is disabled.
+                    routing, data collection follows your OpenRouter account privacy settings, and the supporting
+                    decision model is disabled.
                   </>
                 ) : (
-                  "Optional lock for OpenRouter's free models only: exact chat completions endpoint, :free model ids, zero-price and deny data-collection routing, with the optional supporting decision model disabled. The preset loads the current free model list."
+                  "Optional lock for OpenRouter's free models only: exact chat completions endpoint, :free model ids and zero-price routing (data collection follows your OpenRouter privacy settings), with the optional supporting decision model disabled. The preset loads the current free model list."
                 )}
               </p>
               {freeOnly ? (

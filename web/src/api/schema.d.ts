@@ -5491,7 +5491,7 @@ export interface components {
             providerModel: string;
             providerApiKey?: string;
             providerAllowPrivateHttp: boolean;
-            /** @description Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request and data_collection=deny; disables paid support and unsafe overrides. */
+            /** @description Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request; data collection follows OpenRouter account privacy settings; disables paid support and unsafe overrides. */
             providerFreeOnly: boolean;
             providerRoutes: components["schemas"]["ProviderRoute"][];
             fallbackModels: string[];
@@ -5531,7 +5531,7 @@ export interface components {
             providerModel: string;
             providerApiKey?: string;
             providerAllowPrivateHttp: boolean;
-            /** @description Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request and data_collection=deny; disables paid support and unsafe overrides. */
+            /** @description Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request; data collection follows OpenRouter account privacy settings; disables paid support and unsafe overrides. */
             providerFreeOnly: boolean;
             providerRoutes: components["schemas"]["ProviderRoute"][];
             fallbackModels: string[];

@@ -4,54 +4,25 @@ export const MAX_PROVIDER_ROUTES = 256;
 const PROVIDER_ROUTE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MODEL_ID_MAX = 256;
 const ENDPOINT_MAX = 2048;
-// Ordered by what this deployment has verified: the first two answer with zero
-// cost under the data-collection deny policy. The rest are live :free models on
-// OpenRouter today; they fail fast when upstream is rate-limited or the account
-// privacy policy blocks them, so traversal falls through to the next route.
+// Ordered by live verification: nemotron-3.5-lightning answered the full
+// review prompt first at zero cost, the recursive/flint pair next. Data
+// collection follows the operator's OpenRouter account privacy settings, so
+// free endpoints the operator allowed are reachable; rate-limited models fail
+// fast and traversal falls through to the next route.
 export const FREE_ONLY_MODELS = [
+  "nvidia/nemotron-3.5-lightning:free",
   "recursive/flint-v1.1:free",
   "~recursive/flint-latest:free",
+  "prime-intellect/intellect-4:free",
   "google/gemma-4-31b-it:free",
   "google/gemma-4-26b-a4b-it:free",
   "z-ai/glm-5.3:free",
   "~z-ai/glm-latest:free",
   "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "nvidia/nemotron-3.5-lightning:free",
-  "prime-intellect/intellect-4:free",
   "particle-ai/particle-1:free",
   "nvidia/nemotron-3.5-super-vl:free",
   "liquid/lfm-3-1.7b:free",
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-] as const;
-
-const FREE_ROUTE_IDS = [
-  "free-flint-latest",
-  "free-gemma",
-  "free-gemma-lite",
-  "free-glm",
-  "free-glm-latest",
-  "free-nemotron",
-  "free-nemotron-fast",
-  "free-intellect",
-  "free-particle",
-  "free-nemotron-vl",
-  "free-lfm",
-  "free-nemotron-omni",
-] as const;
-
-const FREE_ROUTE_PARENTS = [
-  PRIMARY_ROUTE_ID,
-  PRIMARY_ROUTE_ID,
-  "free-gemma",
-  PRIMARY_ROUTE_ID,
-  "free-glm",
-  PRIMARY_ROUTE_ID,
-  "free-nemotron",
-  PRIMARY_ROUTE_ID,
-  "free-intellect",
-  PRIMARY_ROUTE_ID,
-  PRIMARY_ROUTE_ID,
-  PRIMARY_ROUTE_ID,
 ] as const;
 
 export type ProviderRouteCredential = "primary" | "fallback" | "none";
@@ -473,14 +444,14 @@ export function routesFromLegacyFallbacks(cfg: {
 }
 
 /**
- * Preset tree: primary is the first free model; the rest attach under primary
- * as shallow branches so DFS visits them in FREE_ONLY_MODELS order without a
- * deep indentation ladder.
+ * Preset tree: primary is the first free model; every other free model attaches
+ * directly under primary so DFS order matches FREE_ONLY_MODELS without a deep
+ * indentation ladder.
  */
 export function freePresetRoutes(): ProviderRoute[] {
   return FREE_ONLY_MODELS.slice(1).map((model, index) => ({
-    id: FREE_ROUTE_IDS[index] ?? `free-${index + 1}`,
-    parentId: FREE_ROUTE_PARENTS[index] ?? PRIMARY_ROUTE_ID,
+    id: `free-${index + 2}`,
+    parentId: PRIMARY_ROUTE_ID,
     model,
   }));
 }

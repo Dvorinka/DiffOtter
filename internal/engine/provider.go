@@ -38,7 +38,7 @@ type OpenAIConfig struct {
 	// multicast hosts stay rejected, and hostnames never qualify.
 	AllowPrivateHTTP bool
 	// FreeOnly enforces the exact OpenRouter chat completions endpoint, a
-	// :free model id, and zero-price / deny-data-collection provider routing.
+	// :free model id, and zero-price provider routing. Data collection follows
 	FreeOnly bool
 }
 
@@ -160,10 +160,11 @@ type chatRequest struct {
 }
 
 // chatProviderRouting pins OpenRouter-compatible provider selection to free,
-// zero-price, deny-data-collection routes. It is only emitted in free-only mode.
+// zero-price routes. Data collection is governed by the operator's OpenRouter
+// account privacy settings (omitted here so training-enabled free endpoints
+// the operator allowed are reachable). It is only emitted in free-only mode.
 type chatProviderRouting struct {
-	MaxPrice       *chatProviderMaxPrice `json:"max_price,omitempty"`
-	DataCollection string                `json:"data_collection,omitempty"`
+	MaxPrice *chatProviderMaxPrice `json:"max_price,omitempty"`
 }
 
 type chatProviderMaxPrice struct {
@@ -214,8 +215,7 @@ func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, err
 	}
 	if p.freeOnly {
 		chatReq.Provider = &chatProviderRouting{
-			MaxPrice:       &chatProviderMaxPrice{Prompt: 0, Completion: 0, Request: 0},
-			DataCollection: "deny",
+			MaxPrice: &chatProviderMaxPrice{Prompt: 0, Completion: 0, Request: 0},
 		}
 	}
 	payload, err := json.Marshal(chatReq)

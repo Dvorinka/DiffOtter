@@ -351,8 +351,8 @@ func TestProviderFreeOnlyValidationAndRequestPolicy(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing provider preferences: %#v", bodies[0])
 	}
-	if prefs["data_collection"] != "deny" {
-		t.Fatalf("data_collection = %#v", prefs["data_collection"])
+	if _, present := prefs["data_collection"]; present {
+		t.Fatalf("data_collection must be omitted so OpenRouter account privacy settings apply, got %#v", prefs["data_collection"])
 	}
 	maxPrice, ok := prefs["max_price"].(map[string]any)
 	if !ok {
