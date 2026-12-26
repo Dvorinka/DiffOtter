@@ -366,9 +366,7 @@ func BuildIncompleteStatusBody(run *store.Run, snap *store.Snapshot) string {
 		if value == "" {
 			return
 		}
-		if len(value) > 200 {
-			value = value[:200]
-		}
+		value = clippingEscaped(value, 200)
 		for _, existing := range reasons {
 			if existing == value {
 				return

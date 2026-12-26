@@ -39,6 +39,8 @@ ignore:
   # Generated local files intentionally absent from the checkout.
   - .diffotter.config.json
   - .diffotter.json
+  # Gitignored Vite build output referenced only as a build parity check target.
+  - web/dist
   # External MCP client config file paths referenced in docs/mcp.md as
   # examples; they live in the user's home directory, not this repo.
   - claude_desktop_config.json

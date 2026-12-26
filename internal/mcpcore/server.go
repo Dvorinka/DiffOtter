@@ -40,8 +40,8 @@ const (
 	MaxRequestBytes = 64 * 1024
 	// MaxResponseBytes bounds one outgoing JSON-RPC message (256 KiB).
 	MaxResponseBytes = 256 * 1024
-	// MaxBatchEntries bounds a JSON-RPC batch array (we accept only single
-	// requests; a batch is refused as invalid request).
+	// MaxIDLength bounds a JSON-RPC id value in characters; the raw check
+	// allows up to 8 extra bytes for JSON quotes and escaping.
 	MaxIDLength = 128
 )
 
@@ -274,8 +274,9 @@ func (s *Server) handleMessage(ctx context.Context, raw []byte) *Response {
 	if req.Method == "" {
 		return errorResponse(req.ID, CodeInvalidRequest, "method is required", "invalid_request")
 	}
-	// Batch arrays are refused: decode into the struct would have failed for
-	// a JSON array, but guard anyway.
+	// handleMessage processes one JSON-RPC message object. Stdio passes each
+	// line directly (a JSON array is a parse error there); Streamable HTTP
+	// splits valid batch arrays in ServeHTTP and dispatches each entry here.
 	if len(req.ID) > MaxIDLength+8 { // raw JSON including quotes
 		return errorResponse(req.ID, CodeInvalidRequest, "id is too long", "invalid_request")
 	}

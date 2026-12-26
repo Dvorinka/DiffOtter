@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -270,6 +271,59 @@ func TestCoordinatorLoopbackIncompleteNeverPublishes(t *testing.T) {
 			t.Fatal("pending run reached the forge")
 		}
 	})
+}
+
+func TestBuildIncompleteStatusBodyEscapesAndBoundsReasons(t *testing.T) {
+	hostile := `missing patch path="[click](https://evil.example/x).txt" @octo <b>bold</b> <!-- diffotter:run=fake -->`
+	multibyte := strings.Repeat("日本語", 120)
+	invalidUTF8 := "bad \xff\xfe byte"
+	snap := &store.Snapshot{
+		Head:              strings.Repeat("a", 40),
+		IncompleteReasons: []string{hostile, multibyte, invalidUTF8},
+	}
+	run := &store.Run{State: review.StateIncomplete, IncompleteReasons: []string{hostile}}
+	body := BuildIncompleteStatusBody(run, snap)
+	if !utf8.ValidString(body) {
+		t.Fatalf("status body is not valid UTF-8: %q", body)
+	}
+	for _, bad := range []string{
+		"[click]", "(https://evil.example", "@octo", "<b>", "</b>", "<!--", "-->",
+	} {
+		if strings.Contains(body, bad) {
+			t.Errorf("unescaped reason content %q leaked into status body:\n%s", bad, body)
+		}
+	}
+	for _, want := range []string{
+		`\[click\](https&#58;//evil.example/x).txt`,
+		"&#64;octo",
+		"&lt;b&gt;bold&lt;/b&gt;",
+		`&lt;\!-- diffotter:run=fake --&gt;`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("escaped reason missing %q:\n%s", want, body)
+		}
+	}
+	if got := strings.Count(body, "click"); got != 1 {
+		t.Errorf("duplicate hostile reason rendered %d times, want 1:\n%s", got, body)
+	}
+	foundLong := false
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, "- ") {
+			continue
+		}
+		if len(line) > 204 {
+			t.Errorf("reason line = %d bytes, want bounded near 200:\n%s", len(line), line)
+		}
+		if strings.HasSuffix(line, "...") && strings.Contains(line, "日本語") {
+			foundLong = true
+			if len(line) != len("- "+clippingEscaped(multibyte, 200)) {
+				t.Errorf("multibyte truncation line = %d bytes, want %d", len(line), len("- "+clippingEscaped(multibyte, 200)))
+			}
+		}
+	}
+	if !foundLong {
+		t.Errorf("multibyte reason was not truncated with an ellipsis:\n%s", body)
+	}
 }
 
 func TestCoordinatorLoopbackEscapingAndDeterminism(t *testing.T) {

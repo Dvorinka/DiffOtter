@@ -162,3 +162,57 @@ func TestCustomOutputTemplatesTonePathInstructionsAndBounds(t *testing.T) {
 		t.Fatalf("template marker forgery not neutralized:\n%s", body)
 	}
 }
+
+func TestCustomOutputIncompleteRunDoesNotRenderUnassessedFindings(t *testing.T) {
+	for name, markIncomplete := range map[string]func(*ReviewBodyInput){
+		"incomplete snapshot": func(in *ReviewBodyInput) {
+			in.Snapshot.Complete = false
+			in.Snapshot.IncompleteReasons = []string{"patch capture truncated"}
+		},
+		"incomplete run": func(in *ReviewBodyInput) {
+			in.Run.State = review.StateIncomplete
+			in.Run.IncompleteReasons = []string{"provider timeout"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := customInput(t)
+			in.Run.Verdict = review.VerdictClean
+			in.Run.MergeRisk = &review.MergeRisk{Level: 5, LevelName: "Critical", Score: 14, Reasons: []string{"1 error finding"}}
+			in.Findings = append(in.Findings,
+				&store.Finding{ID: "f_s", Severity: review.SeverityWarning, Category: "style", Message: "hidden suppressed note", Suppressed: true, Evidence: []review.Evidence{{Path: "internal/auth/token.go", Side: review.SideNew, StartLine: 3}}},
+				&store.Finding{ID: "f_d", Severity: review.SeverityWarning, Category: "style", Message: "hidden dismissed note", Disposition: store.DispositionDismissed, Evidence: []review.Evidence{{Path: "internal/auth/token.go", Side: review.SideNew, StartLine: 3}}},
+			)
+			markIncomplete(&in)
+			in.Output = &policy.OutputPolicy{
+				PRMessageTemplate: "Custom status for {{repo}} PR #{{pull_number}}: {{finding_count}} findings, {{inline_count}} inline, risk {{risk_level}}/{{risk_score}}, verdict {{verdict}}.",
+			}
+			body, comments := BuildReviewBody(in)
+			for _, want := range []string{
+				"Custom status for octo/example PR #42: 0 findings, 0 inline, risk not assessed/unavailable, verdict not assessed.",
+				"| Verdict: not assessed (run incomplete) |",
+				"- Risk: not assessed (incomplete snapshot or run)",
+				"## Findings\n- Findings not assessed: the run is incomplete.",
+				"## Suggestions\n- Suggestions not assessed: the run is incomplete.",
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("incomplete custom body missing %q:\n%s", want, body)
+				}
+			}
+			for _, bad := range []string{
+				"TLS verification is disabled", "minor note", "hidden suppressed note", "hidden dismissed note",
+				"Re-enable TLS", "Flip the bypass.", "1 finding", "2 findings", "1 error finding", "Critical", "Level: 5",
+				"verdict clean", "[warning]", "suppressed by policy", "dismissed by a reviewer",
+			} {
+				if strings.Contains(body, bad) {
+					t.Errorf("incomplete custom body leaked unassessed data %q:\n%s", bad, body)
+				}
+			}
+			if len(comments) != 0 {
+				t.Errorf("incomplete custom run produced %d inline comments, want 0", len(comments))
+			}
+			if n := strings.Count(body, "<!-- diffotter:run="); n != 1 {
+				t.Errorf("marker count = %d, want 1", n)
+			}
+		})
+	}
+}

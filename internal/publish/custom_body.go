@@ -41,11 +41,16 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 		}
 		if f.Suppressed {
 			suppressed++
-			sumFindings = append(sumFindings, engine.SummaryFinding{Severity: f.Severity, Category: f.Category, Path: p, Suppressed: true})
+			if complete {
+				sumFindings = append(sumFindings, engine.SummaryFinding{Severity: f.Severity, Category: f.Category, Path: p, Suppressed: true})
+			}
 			continue
 		}
 		if f.Disposition == store.DispositionDismissed {
 			dismissed++
+			continue
+		}
+		if !complete {
 			continue
 		}
 		active = append(active, rankedFinding{f: f, path: p, line: line})
@@ -135,6 +140,7 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 		if !complete {
 			values["risk_level"] = "not assessed"
 			values["risk_score"] = "unavailable"
+			values["verdict"] = "not assessed"
 		}
 		b.WriteString(renderBoundedTemplate(out.PRMessageTemplate, policy.PRTemplatePlaceholderNames, values, 4000))
 		b.WriteString("\n\n")
@@ -170,7 +176,11 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.Summary {
 		b.WriteString("\n## Summary\n")
-		fmt.Fprintf(&b, "- State: %s | Verdict: %s | Policy: %s", escapeMarkdownText(string(run.State)), escapeMarkdownText(string(run.Verdict)), escapeMarkdownText(run.PolicyRevision))
+		verdict := escapeMarkdownText(string(run.Verdict))
+		if !complete {
+			verdict = "not assessed (run incomplete)"
+		}
+		fmt.Fprintf(&b, "- State: %s | Verdict: %s | Policy: %s", escapeMarkdownText(string(run.State)), verdict, escapeMarkdownText(run.PolicyRevision))
 		if strings.TrimSpace(run.PolicySource) != "" {
 			fmt.Fprintf(&b, " (%s)", escapeMarkdownText(run.PolicySource))
 		}
@@ -260,7 +270,9 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.MergeRisk {
 		b.WriteString("\n## Merge risk\n")
-		if run.MergeRisk != nil {
+		if !complete {
+			b.WriteString("- Risk: not assessed (incomplete snapshot or run)\n")
+		} else if run.MergeRisk != nil {
 			fmt.Fprintf(&b, "- Level: %d (%s) (score %d)\n", run.MergeRisk.Level, escapeMarkdownText(run.MergeRisk.LevelName), run.MergeRisk.Score)
 			if len(run.MergeRisk.Reasons) > 0 {
 				reasons := make([]string, 0, len(run.MergeRisk.Reasons))
@@ -269,7 +281,7 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 				}
 				fmt.Fprintf(&b, "- Reasons: %s\n", strings.Join(reasons, "; "))
 			}
-		} else if complete {
+		} else {
 			fmt.Fprintf(&b, "- Level: %s (score %d)\n", escapeMarkdownText(sum.RiskLevel), sum.RiskScore)
 			if len(sum.RiskSignals) > 0 {
 				reasons := make([]string, 0, len(sum.RiskSignals))
@@ -278,8 +290,6 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 				}
 				fmt.Fprintf(&b, "- Reasons: %s\n", strings.Join(reasons, "; "))
 			}
-		} else {
-			b.WriteString("- Risk: not assessed (incomplete snapshot or run)\n")
 		}
 	}
 
@@ -371,12 +381,10 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.Findings {
 		b.WriteString("\n## Findings\n")
-		if len(active) == 0 {
-			if complete {
-				b.WriteString("- No active findings.\n")
-			} else {
-				b.WriteString("- Findings not assessed: the run is incomplete.\n")
-			}
+		if !complete {
+			b.WriteString("- Findings not assessed: the run is incomplete.\n")
+		} else if len(active) == 0 {
+			b.WriteString("- No active findings.\n")
 		} else {
 			listed := 0
 			for _, a := range active {
@@ -396,27 +404,31 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 				fmt.Fprintf(&b, "- ... and %s not listed (row bound %d).\n", countWord(len(active)-listed, "more finding"), maxFindingRows)
 			}
 		}
-		if suppressed > 0 || dismissed > 0 {
+		if complete && (suppressed > 0 || dismissed > 0) {
 			fmt.Fprintf(&b, "- %s suppressed by policy, %s dismissed by a reviewer.\n", countWord(suppressed, "finding"), countWord(dismissed, "finding"))
 		}
 	}
 
 	if flags.Suggestions {
 		b.WriteString("\n## Suggestions\n")
-		listed := 0
-		for _, a := range active {
-			for _, s := range a.f.Suggestions {
-				if listed >= 20 {
-					break
+		if !complete {
+			b.WriteString("- Suggestions not assessed: the run is incomplete.\n")
+		} else {
+			listed := 0
+			for _, a := range active {
+				for _, s := range a.f.Suggestions {
+					if listed >= 20 {
+						break
+					}
+					listed++
+					fmt.Fprintf(&b, "- **%s** at %s line %d: %s\n\n", clippingEscaped(s.Title, 160), safeCodeSpan(s.Path, maxFieldPathBytes), s.StartLine, clippingEscaped(s.Summary, maxFieldReasonBytes))
+					b.WriteString(fencedCodeBlock("diff", s.Diff, maxFieldDiffBytes))
+					b.WriteString("\n\n")
 				}
-				listed++
-				fmt.Fprintf(&b, "- **%s** at %s line %d: %s\n\n", clippingEscaped(s.Title, 160), safeCodeSpan(s.Path, maxFieldPathBytes), s.StartLine, clippingEscaped(s.Summary, maxFieldReasonBytes))
-				b.WriteString(fencedCodeBlock("diff", s.Diff, maxFieldDiffBytes))
-				b.WriteString("\n\n")
 			}
-		}
-		if listed == 0 {
-			b.WriteString("- No deterministic suggestions recorded for this run.\n")
+			if listed == 0 {
+				b.WriteString("- No deterministic suggestions recorded for this run.\n")
+			}
 		}
 	}
 
