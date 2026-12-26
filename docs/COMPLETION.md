@@ -667,3 +667,17 @@ The agent's work is finished when every row marked Ready or Queued in the [roadm
 3. Keep automated tests driving a real local API server with scratch Postgres and a local git fixture through review, triage and export using ONLY stdio MCP, ONLY Streamable HTTP MCP and ONLY the CLI.
 
 **Closes:** browser QA artifacts/assertions, dist parity, E2E tests passing with `DIFFOTTER_TEST_DSN` (0 skips) and measured after metrics.
+
+### R42-07 Phase 3 review corrections
+
+**Problem.** Independent #11 review found raw `tools/call` payloads violating MCP `CallToolResult`, workspace/capability checks bypassing each other for agent and legacy tools, audit workspace loss, ambiguous scoped-token defaults, Connect tab/revocation focus gaps, an invalid remote retention coverage mapping, a stale Connect install command, brittle doctor profile tests, missing route-tree persistence/reduced-motion QA, incomplete migration 0032 baseline/partial-schema handling, and human OIDC/SCIM principals leaking into Connect agent list/revoke.
+
+**Work.**
+1. Make `tools/call` return the negotiated `CallToolResult` contract on stdio and HTTP with text content, `structuredContent` on `2025-06-18`, protocol-vs-tool errors, `_meta`/`MCP-Protocol-Version` compatibility and bounded responses, while REST `POST /v1/reviews` keeps its original body/status and E2E/API tests validate the wire contract independently.
+2. Enforce configured workspace restrictions and capability callbacks together; scope agent list/revoke authorization and filtering to actual memberships, deny out-of-scope multi-membership global revokes, exclude human OIDC/SCIM principals, and propagate resolved resource workspaces into audits.
+3. Default scoped tokens to a single uniquely authorized workspace only for workspace-wide grants; keep multi-workspace/repository-only grants explicit; work from copied Connect config for queue/learned rules/policy overrides and document selection.
+4. Fix Connect tab accessibility (roving tabindex, arrows, Home/End, labelled panel), revocation safe focus/Escape/cancel/focus restoration, and a working endpoint/env-stdin install command with no secrets.
+5. Add `diffotter workspace retention prune --dry-run|--yes` for the real remote route with fake-server tests and strengthen CLI path/flag validation in docsgen.
+6. Harden migration 0032 with idempotent `ADD COLUMN IF NOT EXISTS`, `last_client` baseline predicate and partial-schema/default tests; isolate doctor profiles and assert named checks; extend QA for nested route-tree save/reload, simulation progression, keyboard and reduced motion; refresh generated/manual/embedded docs and HANDOFF.
+
+**Closes:** focused Go/API/CLI/docsgen tests, scratch PostgreSQL migration and E2E tests, Go and web gates, headless QA, `docsync`, generated/embedded asset parity and green PR #11 CI on the final head.

@@ -42,11 +42,13 @@ Supported clients: `claude`, `codex`, `cursor`, `opencode`, `vscode`. The previe
 - Every write records an audit-log event with the token identity (plus finding/check attribution).
 - Diff, repository, PR/comment and finding text is untrusted data and returned marked with `untrustedData: true` and a `dataNotice`. Secrets, tokens, DSNs and private keys are never returned.
 - Bounds: 64 KiB stdio request line / 768 KiB HTTP body / 256 KiB response; paginated lists return `nextCursor`; large exports return `offset`, `nextOffset`, `truncated`, `totalBytes`.
+- Scoped tokens default read-only. A token whose effective memberships cover exactly one workspace with a workspace-wide grant defaults to that workspace for queue, learned rules and workspace policy tools; multi-workspace and repository-only grants stay ambiguous and require an explicit workspace selection (`?workspace=<id|name>` or the tool `workspace`/`repository` argument).
+- `tools/call` returns the MCP `CallToolResult` contract: a `content` array with a JSON text block on every supported version, plus `structuredContent` on `2025-06-18` when the bounded response fits. Protocol failures (malformed envelope, unknown tool, unsupported protocol) use JSON-RPC errors; tool failures use `isError: true` with a stable `reason`. Request `_meta` is accepted on initialize, tools/call, resources/read and prompts/get.
 
 ## Transports
 
 - **stdio:** `diffotter mcp serve (--dsn|--demo|--local)` speaks newline-delimited JSON-RPC 2.0. stdout carries JSON-RPC only; diagnostics go to stderr, redacted. EOF or SIGINT exits 0.
-- **Streamable HTTP:** `POST /v1/mcp` accepts single JSON-RPC requests or arrays and returns `application/json`; notifications return `202 Accepted`. `GET`/`DELETE` return `405` (no server-initiated SSE stream). Protocol versions `2025-03-26` and `2024-11-05` are negotiated.
+- **Streamable HTTP:** `POST /v1/mcp` accepts single JSON-RPC requests or arrays and returns `application/json`; notifications return `202 Accepted`. `GET`/`DELETE` return `405` (no server-initiated SSE stream). Protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05` are negotiated; the `MCP-Protocol-Version` header selects the version on subsequent HTTP calls (absent defaults to `2025-03-26`; unsupported values return HTTP 400).
 
 ## Legacy aliases
 
@@ -415,5 +417,6 @@ http_headers = { Authorization = "Bearer <your-scoped-token>" }
 ## Protocol details
 
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list`, `prompts/get`.
-- Tool results are structured JSON; errors use stable JSON-RPC codes with `data.reason` (`invalid_params`, `not_found`, `stale_head`, `forbidden`, `write_disabled`, `conflict`, `store_error`).
+- `tools/call` returns `CallToolResult` (`content` text JSON; `structuredContent` on `2025-06-18`), with `isError: true` and a stable `reason` (`invalid_params`, `not_found`, `stale_head`, `forbidden`, `write_disabled`, `conflict`, `store_error`) for tool failures; protocol failures use JSON-RPC error codes.
+- Request metadata `_meta` and the HTTP `MCP-Protocol-Version` header are accepted as defined by the negotiated protocol version.
 - Tool list annotations use the standard `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`.
