@@ -89,7 +89,7 @@ Owned slice: `internal/publish` review body and inline formatting, goldens/tests
 
 - [x] Restyle follow-up (2026-12-26): findings before the change map, one state-colored native alert, linked finding headings, text bars for risk, coverage and size with open findings by severity in the change table, a collapsed JSON agent view (`output.appearance.agentView`), optional brand charts for risk, coverage, change size and severity plus a scorecard of round number charts from static pieces (`output.appearance.charts`), code excerpts for the three worst errors, exact-match one-click suggestion blocks, clean/attention/incomplete hero scenes in a theme-aware `<picture>`, and a single GitHub-like preview page. These replace the per-finding evidence/next-action lines and the two theme-fragment images described above.
 
-Exit criteria: focused publish/policy/API/CLI parity tests pass without skips where runnable, `just check` passes, gallery screenshots inspected at 1440 and 390 light/dark, docs freshness clean. Verification evidence is recorded in the handoff.
+Exit criteria: focused publish/policy/API/CLI parity tests pass without skips where runnable, `just check` passes, gallery screenshots inspected at 1440 and 390 light/dark, docs freshness clean. Verification evidence is recorded in the handoff. The Review Desk preview in PR #12 (`4c8c6df`) now renders the hero/chart pictures, inline chart marks/scorecard/current images and bundled local assets; only merged-branch QA and live GitHub remain.
 
 ### External gates
 
