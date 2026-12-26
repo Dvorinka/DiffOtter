@@ -10,6 +10,7 @@ import {
   type StudioSettings,
 } from "@/api/client";
 import { PageHead, PanelHead } from "@/components/Page";
+import { SovereigntyPanel } from "@/components/SovereigntyPanel";
 import { Button } from "@/components/ui/button";
 import { Alert, Input, Label, SelectField, Textarea } from "@/components/ui/primitives";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -279,7 +280,12 @@ export function StudioPage({ workspace, repositories, onNotify, canOperate = tru
           <section className="flex flex-col gap-3" data-testid="studio-effective-panel">
             <PanelHead title="Effective values and sources" hint="Resolved through built-in, workspace override, then repository override precedence." />
             {effective ? (
-              <div className="overflow-x-auto">
+              <div
+                className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                tabIndex={0}
+                role="region"
+                aria-label="Effective settings table"
+              >
                 <table className="w-full text-sm" data-testid="studio-effective-table">
                   <thead>
                     <tr className="text-left text-ink-muted">
@@ -541,6 +547,7 @@ export function StudioPage({ workspace, repositories, onNotify, canOperate = tru
               </>
             ) : null}
           </section>
+          <SovereigntyPanel />
         </TabsContent>
 
         <TabsContent value="preview" className="flex flex-col gap-4">

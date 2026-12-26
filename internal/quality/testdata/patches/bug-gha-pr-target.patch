@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/synthetic-pr-target.yml b/.github/workflows/synthetic-pr-target.yml
+--- /dev/null
++++ b/.github/workflows/synthetic-pr-target.yml
+@@ -0,0 +1,9 @@
++on:
++  pull_request_target:
++jobs:
++  build:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          ref: ${{ github.event.pull_request.head.sha }}

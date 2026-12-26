@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="20" role="img" aria-label="mode: shadow safe">
+  <title>mode: shadow safe</title>
+  <rect width="48" height="20" fill="#171914"/>
+  <rect x="48" width="88" height="20" fill="#ffb24e"/>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="500" text-anchor="middle">
+    <text x="24" y="14" fill="#fcfaf1">mode</text>
+    <text x="92" y="14" fill="#171914" font-weight="600">shadow safe</text>
+  </g>
+</svg>

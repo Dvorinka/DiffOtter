@@ -1,0 +1,7 @@
+diff --git a/internal/synthetic/client.go b/internal/synthetic/client.go
+--- /dev/null
++++ b/internal/synthetic/client.go
+@@ -0,0 +1,3 @@
++package synthetic
++import "net/http"
++func Fetch(u string) { _, _ = http.Get(u) }

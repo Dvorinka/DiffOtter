@@ -51,13 +51,20 @@ func printReviewUsage(w io.Writer) {
 		"  --fallback-model <list> comma-separated fallback model(s) (or DIFFOTTER_PROVIDER_FALLBACK_MODELS)",
 		"  --fallback-provider-url <url> optional chat completions URL for fallback model(s)",
 		"  --provider-timeout <d>  provider request timeout (default 60s)",
+		"  --support-model <name>  optional advisory supporting decision model (jev or model name)",
+		"  --support-url <url>     Decisions-compatible support endpoint (requires --support-model)",
+		"  --support-timeout <d>   support model timeout (default 5s)",
+		"  --support-max-findings <n>  max active findings checked by support model (default 24)",
+		"  --support-allow-private-http  allow plain HTTP support endpoint on private LAN IPs",
 		"  --max-patch-bytes <n>   provider patch input limit in bytes (default 131072)",
 		"  --max-findings <n>      provider finding limit per run (default 50)",
 		"  -q, --quiet             suppress non-error informational notices on stderr",
 		"  -h, --help              show this help",
 		"",
 		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY (and optional",
-		"DIFFOTTER_PROVIDER_FALLBACK_API_KEY) and are never printed.",
+		"DIFFOTTER_PROVIDER_FALLBACK_API_KEY) and are never printed. Supporting",
+		"decision model assessments are advisory only: they never suppress findings,",
+		"change severity, or change verdicts, and are rejected together with --pr.",
 		"Exit codes: 0 complete below threshold, 1 threshold reached, 2 invalid input or config,",
 		"3 incomplete or failed review, or an output/capture failure.",
 	)
@@ -87,6 +94,11 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	fallbackModel := fs.String("fallback-model", envFallbackModelsRaw(), "")
 	fallbackURL := fs.String("fallback-provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
+	supportModel := fs.String("support-model", "", "")
+	supportURL := fs.String("support-url", "", "")
+	supportTimeout := fs.Duration("support-timeout", 0, "")
+	supportMaxFindings := fs.Int("support-max-findings", 0, "")
+	supportAllowPrivate := fs.Bool("support-allow-private-http", false, "")
 	maxPatchBytes := fs.Int("max-patch-bytes", engine.MaxProviderPatchBytes, "")
 	maxFindings := fs.Int("max-findings", engine.MaxProviderFindings, "")
 	quiet := fs.Bool("quiet", false, "")
@@ -104,6 +116,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	fallbackSet, allowPrivateSet := false, false
 	failOnSet, configSet, sarifSet := false, false, false
 	localCommandSet, localCommandTimeoutSet := false, false
+	supportModelSet, supportURLSet := false, false
+	supportTimeoutSet, supportMaxFindingsSet, supportAllowPrivateSet := false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "working-tree":
@@ -124,6 +138,16 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			fallbackSet = true
 		case "allow-private-http":
 			allowPrivateSet = true
+		case "support-model":
+			supportModelSet = true
+		case "support-url":
+			supportURLSet = true
+		case "support-timeout":
+			supportTimeoutSet = true
+		case "support-max-findings":
+			supportMaxFindingsSet = true
+		case "support-allow-private-http":
+			supportAllowPrivateSet = true
 		case "fail-on":
 			failOnSet = true
 		case "config":
@@ -180,8 +204,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if prSet {
-		if modelSet || urlSet || fallbackSet || sarifSet || localCommandSet || localCommandTimeoutSet || fs.NArg() > 0 {
-			write(stderr, "diffotter: --pr cannot be combined with --model, --local-command, --provider-url, fallback flags, --sarif-in, or path filters")
+		if modelSet || urlSet || fallbackSet || sarifSet || localCommandSet || localCommandTimeoutSet || supportModelSet || supportURLSet || supportTimeoutSet || supportMaxFindingsSet || supportAllowPrivateSet || fs.NArg() > 0 {
+			write(stderr, "diffotter: --pr cannot be combined with --model, --local-command, provider, support, sarif flags, or path filters")
 			return 2
 		}
 		return runReviewPR(prReviewOptions{
@@ -266,6 +290,26 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		write(stderr, "diffotter: --max-findings must be positive")
 		return 2
 	}
+	if supportURLSet && !supportModelSet {
+		write(stderr, "diffotter: --support-url requires --support-model")
+		return 2
+	}
+	if supportModelSet && strings.TrimSpace(*supportModel) == "" {
+		write(stderr, "diffotter: --support-model requires a non-empty model name or jev")
+		return 2
+	}
+	if supportURLSet && strings.TrimSpace(*supportURL) == "" {
+		write(stderr, "diffotter: --support-url requires a non-empty URL")
+		return 2
+	}
+	if supportTimeoutSet && *supportTimeout <= 0 {
+		write(stderr, "diffotter: --support-timeout must be positive")
+		return 2
+	}
+	if supportMaxFindingsSet && *supportMaxFindings <= 0 {
+		write(stderr, "diffotter: --support-max-findings must be positive")
+		return 2
+	}
 	budgets := engine.Budgets{MaxPatchBytes: *maxPatchBytes, MaxFindings: *maxFindings}
 
 	var sarifInput []byte
@@ -285,11 +329,24 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	var provider engine.Provider
 	apiKey := ""
 	pTimeout := *providerTimeout
+	opCfg := configstore.Config{}
+	opCfgLoaded := false
+	loadOpCfg := func() error {
+		if opCfgLoaded {
+			return nil
+		}
+		loaded, loadErr := configstore.LoadEffective("")
+		if loadErr != nil {
+			return loadErr
+		}
+		opCfg = loaded
+		opCfgLoaded = true
+		return nil
+	}
 	if modelRequested {
 		// Never auto-enable a provider from configstore; only consult it when
 		// the caller explicitly opted in with --model.
-		opCfg, cfgErr := configstore.LoadEffective("")
-		if cfgErr != nil {
+		if cfgErr := loadOpCfg(); cfgErr != nil {
 			printf(stderr, "diffotter: %v\n", cfgErr)
 			return 2
 		}
@@ -334,6 +391,30 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			Command: localCommandValue,
 			Timeout: lcTimeout,
 		})
+	}
+	var supportVerifier engine.SupportVerifier
+	if supportModelSet {
+		if cfgErr := loadOpCfg(); cfgErr != nil {
+			printf(stderr, "diffotter: %v\n", cfgErr)
+			return 2
+		}
+		supportEndpoint := strings.TrimSpace(*supportURL)
+		if !supportURLSet {
+			supportEndpoint = opCfg.SupportURL
+		}
+		supportAllowPriv := *supportAllowPrivate
+		if !supportAllowPrivateSet {
+			supportAllowPriv = opCfg.SupportAllowPrivate
+		}
+		verifier, err := buildSupportVerifier(supportBuildConfigFromOperator(
+			opCfg, opCfg.SupportProvider, supportEndpoint, strings.TrimSpace(*supportModel),
+			*supportTimeout, *supportMaxFindings, supportAllowPriv,
+		))
+		if err != nil {
+			printf(stderr, "diffotter: invalid support model config: %v\n", err)
+			return 2
+		}
+		supportVerifier = verifier
 	}
 
 	mode := snapshot.ModeWorkingTree
@@ -384,7 +465,11 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: policySource, Budgets: budgets, SARIFInput: sarifInput})
+	if !isQuiet && supportVerifier != nil && snap.Complete {
+		printf(stderr, "diffotter: support model: %s (advisory only; sends bounded finding excerpts)\n", supportVerifier.ID())
+	}
+
+	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: policySource, Budgets: budgets, SARIFInput: sarifInput, SupportVerifier: supportVerifier})
 	var errOut error
 	if *format == "prompt" {
 		errOut = writeReviewPrompt(stdout, result, snap.Patch)

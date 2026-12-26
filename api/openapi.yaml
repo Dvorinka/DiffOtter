@@ -639,6 +639,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/ServerMeta'
 
+  /v1/system/sovereignty:
+    get:
+      summary: Get live air-gap, storage, auth, and outbound egress posture
+      tags: [workspace]
+      description: Returns boolean flags and category names only; secret values, tokens, DSNs, and private endpoint URLs are never exposed.
+      responses:
+        '200':
+          description: Sovereignty posture report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SovereigntyReport'
+        '401':
+          description: Missing or invalid bearer token
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /v1/auth/oidc/login:
     get:
       summary: Start the OpenID Connect authorization code flow with PKCE
@@ -975,6 +994,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SnapshotSummaryResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/snapshots/{snapshotId}/since-last-look:
+    get:
+      summary: Compare a snapshot with the previous stored push for the same pull request
+      tags: [snapshots]
+      description: |
+        Read-only bounded comparison between this snapshot and the previous
+        stored snapshot for the same repository and pull request, using stored
+        patches, latest stored runs and findings. Missing, incomplete or
+        retention-pruned evidence returns available=false with an explicit
+        reason. Lists are capped with explicit truncation flags.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: path
+          name: snapshotId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comparison with the previous stored push
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotSinceResponse'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -1619,6 +1667,47 @@ paths:
                 $ref: '#/components/schemas/LocalRefreshResponse'
         '409':
           description: Not running in --local mode
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/events/stream:
+    get:
+      summary: Stream workspace-scoped invalidation events over Server-Sent Events
+      description: |
+        Long-lived text/event-stream of bounded JSON invalidation events
+        (snapshot.captured, snapshot.updated, run.updated,
+        finding.disposition.updated, local.checkout.changed). Payloads carry
+        only entity IDs and event type, never source, secrets or user content.
+        The stream uses the existing route capability and team/workspace
+        authorization, sends periodic keepalive comments, and caps concurrent
+        connections. watch=1 additionally opts into the lightweight local
+        checkout watcher in --local mode.
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: watch
+          schema:
+            type: string
+            enum: ['0', '1']
+          description: Opt into local checkout change detection in --local mode.
+      responses:
+        '200':
+          description: Server-Sent Events stream with JSON data frames
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Event stream connection limit reached
+          headers:
+            Retry-After:
+              schema:
+                type: string
           content:
             application/problem+json:
               schema:
@@ -2301,6 +2390,30 @@ components:
             $ref: '#/components/schemas/Problem'
 
   schemas:
+    EventStreamEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum:
+            - snapshot.captured
+            - snapshot.updated
+            - run.updated
+            - finding.disposition.updated
+            - local.checkout.changed
+        workspaceId:
+          type: string
+        repositoryId:
+          type: string
+        snapshotId:
+          type: string
+        runId:
+          type: string
+        findingId:
+          type: string
+
     Problem:
       type: object
       required: [type, title, status, detail]
@@ -2660,6 +2773,8 @@ components:
           description: Opt-in named finishing-touch recipe results (deterministic reviewable patches or supervised agent prompts). Human approval only; never applied automatically. Empty when the policy section is absent or disabled.
           items:
             $ref: '#/components/schemas/FinishingTouchRecipe'
+        support:
+          $ref: '#/components/schemas/SupportSummary'
         createdAt:
           type: string
           format: date-time
@@ -2672,6 +2787,99 @@ components:
         suppressedCount:
           type: integer
           example: 0
+
+    FindingSupport:
+      type: object
+      description: Advisory-only assessment of one finding by an optional supporting decision model. It never suppresses findings, changes severity, or changes the verdict.
+      required: [status, advisory]
+      properties:
+        provider:
+          type: string
+          example: jev
+        model:
+          type: string
+          example: typesafe/jev-1.14
+        status:
+          type: string
+          enum: [verified, abstained, skipped, unavailable]
+        assessment:
+          type: string
+          enum: [actionable, likely_false_positive, needs_context]
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        probability:
+          type: number
+          minimum: 0
+          maximum: 1
+        probabilities:
+          type: object
+          additionalProperties:
+            type: number
+        reason:
+          type: string
+          example: low_confidence
+        advisory:
+          type: boolean
+          example: true
+
+    SupportSummary:
+      type: object
+      description: Aggregate advisory-only supporting decision model summary. Unknown usage and cost stay explicit.
+      required: [status, checkedCount, verifiedCount, actionableCount, likelyFalsePositiveCount, needsContextCount, abstainedCount, skippedCount, unavailableCount, usageKnown, costKnown, advisoryOnly]
+      properties:
+        provider:
+          type: string
+          example: jev
+        model:
+          type: string
+          example: typesafe/jev-1.14
+        status:
+          type: string
+          enum: [completed, partial, unavailable]
+        checkedCount:
+          type: integer
+        verifiedCount:
+          type: integer
+        actionableCount:
+          type: integer
+        likelyFalsePositiveCount:
+          type: integer
+        needsContextCount:
+          type: integer
+        abstainedCount:
+          type: integer
+        skippedCount:
+          type: integer
+        unavailableCount:
+          type: integer
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        usageKnown:
+          type: boolean
+        unknownUsageReason:
+          type: string
+        costUsd:
+          type: number
+        costKnown:
+          type: boolean
+        unknownCostReason:
+          type: string
+        advisoryOnly:
+          type: boolean
+          example: true
+        errors:
+          type: array
+          items:
+            type: string
 
     MergeRisk:
       type: object
@@ -3512,6 +3720,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Suggestion'
+        support:
+          $ref: '#/components/schemas/FindingSupport'
         suppressed:
           type: boolean
           example: false
@@ -3655,6 +3865,12 @@ components:
         localRoot:
           type: string
           description: Absolute checkout root for editor links. Present only in local mode and only on loopback requests; never returned in demo, postgres or team responses.
+        localStatePersisted:
+          type: boolean
+          description: True when local mode persists human review state to a local JSON file via --state-file.
+        localStatePersistError:
+          type: string
+          description: Bounded redacted detail when the most recent local state persistence write failed. Present only in local mode on loopback requests; cleared after a successful write.
         oidcEnabled:
           type: boolean
           description: True when OpenID Connect single sign-on is configured for this instance.
@@ -4123,6 +4339,126 @@ components:
         reviewedAt:
           type: string
           format: date-time
+
+    SinceFileChange:
+      type: object
+      required: [path, change, added, deleted, previousAdded, previousDeleted, addedDelta, deletedDelta]
+      properties:
+        path:
+          type: string
+        change:
+          type: string
+          enum: [added, removed, changed, unchanged]
+        added:
+          type: integer
+        deleted:
+          type: integer
+        previousAdded:
+          type: integer
+        previousDeleted:
+          type: integer
+        addedDelta:
+          type: integer
+        deletedDelta:
+          type: integer
+
+    SinceCounts:
+      type: object
+      required: [filesAdded, filesRemoved, filesChanged, filesSame, linesAdded, linesDeleted, addedLineDelta, deletedLineDelta]
+      properties:
+        filesAdded:
+          type: integer
+        filesRemoved:
+          type: integer
+        filesChanged:
+          type: integer
+        filesSame:
+          type: integer
+        linesAdded:
+          type: integer
+        linesDeleted:
+          type: integer
+        addedLineDelta:
+          type: integer
+        deletedLineDelta:
+          type: integer
+
+    SinceFinding:
+      type: object
+      required: [severity, category, message, evidence]
+      properties:
+        severity:
+          type: string
+        category:
+          type: string
+        message:
+          type: string
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/Evidence'
+
+    SinceFindings:
+      type: object
+      required: [available, added, removed, addedCount, removedCount, unchangedCount]
+      properties:
+        available:
+          type: boolean
+        reason:
+          type: string
+        previousRunId:
+          type: string
+        currentRunId:
+          type: string
+        added:
+          type: array
+          items:
+            $ref: '#/components/schemas/SinceFinding'
+        removed:
+          type: array
+          items:
+            $ref: '#/components/schemas/SinceFinding'
+        addedCount:
+          type: integer
+        removedCount:
+          type: integer
+        unchangedCount:
+          type: integer
+        truncated:
+          type: boolean
+
+    SnapshotSinceResponse:
+      type: object
+      required: [snapshotId, repositoryId, pullRequestNumber, available, files, filesTotal, counts, findings]
+      properties:
+        snapshotId:
+          type: string
+        repositoryId:
+          type: string
+        pullRequestNumber:
+          type: integer
+        previousSnapshotId:
+          type: string
+        previousHead:
+          type: string
+        currentHead:
+          type: string
+        available:
+          type: boolean
+        reason:
+          type: string
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SinceFileChange'
+        filesTotal:
+          type: integer
+        filesTruncated:
+          type: boolean
+        counts:
+          $ref: '#/components/schemas/SinceCounts'
+        findings:
+          $ref: '#/components/schemas/SinceFindings'
 
     SnapshotSummaryResponse:
       type: object
@@ -5156,6 +5492,53 @@ components:
           type: string
         prompt:
           type: string
+        analysisMs:
+          type: number
+          description: Measured offline engine runtime in milliseconds.
+
+    EgressSwitch:
+      type: object
+      required: [id, label, category, active, envHint]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        category:
+          type: string
+        active:
+          type: boolean
+        envHint:
+          type: string
+
+    SovereigntyReport:
+      type: object
+      required: [airGapped, activeEgressCount, storageMode, authMode, publishingEnabled, autoPublishMode, builtinAnalyzers, frontendExternalOrigins, goDirectDependencies, egressSwitches]
+      properties:
+        airGapped:
+          type: boolean
+        activeEgressCount:
+          type: integer
+        storageMode:
+          type: string
+          enum: [postgres, memory, local_file]
+        authMode:
+          type: string
+          enum: [loopback, token, team, team_oidc]
+        publishingEnabled:
+          type: boolean
+        autoPublishMode:
+          type: string
+        builtinAnalyzers:
+          type: integer
+        frontendExternalOrigins:
+          type: integer
+        goDirectDependencies:
+          type: integer
+        egressSwitches:
+          type: array
+          items:
+            $ref: '#/components/schemas/EgressSwitch'
 
     RibbonFile:
       type: object
@@ -5273,6 +5656,8 @@ components:
           type: boolean
         fallbackProviderApiKey:
           type: boolean
+        supportApiKey:
+          type: boolean
         githubAppPrivateKey:
           type: boolean
         githubWebhookSecret:
@@ -5290,6 +5675,12 @@ components:
         - providerAllowPrivateHttp
         - fallbackModels
         - fallbackProviderUrl
+        - supportProvider
+        - supportUrl
+        - supportModel
+        - supportAllowPrivateHttp
+        - supportZdr
+        - supportProviderOnly
         - githubAppId
         - githubApiBaseUrl
         - githubInstallationId
@@ -5299,6 +5690,7 @@ components:
         - autoPublishMode
         - providerApiKeySet
         - fallbackProviderApiKeySet
+        - supportApiKeySet
         - githubAppPrivateKeySet
         - githubWebhookSecretSet
         - apiTokenSet
@@ -5321,6 +5713,22 @@ components:
           type: string
         fallbackProviderApiKey:
           type: string
+        supportProvider:
+          type: string
+        supportUrl:
+          type: string
+        supportModel:
+          type: string
+        supportApiKey:
+          type: string
+        supportAllowPrivateHttp:
+          type: boolean
+        supportZdr:
+          type: boolean
+        supportProviderOnly:
+          type: array
+          items:
+            type: string
         githubAppId:
           type: string
         githubAppPrivateKey:
@@ -5345,6 +5753,8 @@ components:
         providerApiKeySet:
           type: boolean
         fallbackProviderApiKeySet:
+          type: boolean
+        supportApiKeySet:
           type: boolean
         githubAppPrivateKeySet:
           type: boolean
@@ -5389,6 +5799,22 @@ components:
           type: string
         fallbackProviderApiKey:
           type: string
+        supportProvider:
+          type: string
+        supportUrl:
+          type: string
+        supportModel:
+          type: string
+        supportApiKey:
+          type: string
+        supportAllowPrivateHttp:
+          type: boolean
+        supportZdr:
+          type: boolean
+        supportProviderOnly:
+          type: array
+          items:
+            type: string
         githubAppId:
           type: string
         githubAppPrivateKey:

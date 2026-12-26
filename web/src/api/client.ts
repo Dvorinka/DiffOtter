@@ -37,6 +37,9 @@ export type AnalyzerInfo = components["schemas"]["AnalyzerInfo"];
 export type AnalyzerList = components["schemas"]["AnalyzerList"];
 export type PolicyValidateResponse = components["schemas"]["PolicyValidateResponse"];
 export type SnapshotSummaryResponse = components["schemas"]["SnapshotSummaryResponse"];
+export type SnapshotSinceResponse = components["schemas"]["SnapshotSinceResponse"];
+export type SinceFileChange = components["schemas"]["SinceFileChange"];
+export type SinceFinding = components["schemas"]["SinceFinding"];
 export type MergeRisk = components["schemas"]["MergeRisk"];
 export type PreMergeCheckResult = components["schemas"]["PreMergeCheckResult"];
 export type ChecksRerunResponse = components["schemas"]["ChecksRerunResponse"];
@@ -88,6 +91,8 @@ export type WorkspaceQueueResponse = components["schemas"]["WorkspaceQueueRespon
 export type QueueViewListResponse = components["schemas"]["QueueViewListResponse"];
 export type QueueViewResponse = components["schemas"]["QueueViewResponse"];
 export type QueueViewDeleteResponse = components["schemas"]["QueueViewDeleteResponse"];
+export type EgressSwitch = components["schemas"]["EgressSwitch"];
+export type SovereigntyReport = components["schemas"]["SovereigntyReport"];
 export type Problem = components["schemas"]["Problem"];
 
 export interface PilotCompareSummary {
@@ -310,6 +315,10 @@ export const api = {
     ),
   getSnapshot: (snapshotId: string, workspace?: string) =>
     request<Snapshot>(withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}`, { workspace })),
+  getSnapshotSinceLastLook: (snapshotId: string, workspace?: string) =>
+    request<SnapshotSinceResponse>(
+      withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/since-last-look`, { workspace }),
+    ),
   getSnapshotDiff: (snapshotId: string, workspace?: string) =>
     request<SnapshotDiff>(
       withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/diff`, { workspace }),
@@ -543,6 +552,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ olderThan, apply }),
     }),
+  getSovereignty: () => request<SovereigntyReport>("/v1/system/sovereignty"),
   getStudioSettings: (workspace: string, repository?: string) =>
     request<StudioSettings>(withQuery("/v1/settings/studio", { workspace, repository })),
   putStudioOverride: (body: { workspace: string; repository?: string; policyJson: string }) =>

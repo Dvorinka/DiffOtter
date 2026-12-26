@@ -7,7 +7,7 @@ useDefault = true
 description = "Synthetic GitLab PAT test vector used to verify the secret analyzer and demo Review Desk"
 paths = [
   '''internal/engine/analyzers_test\.go''',
-  '''internal/api/memstore\.go''',
+  '''internal/api/memstore_demo\.go''',
 ]
 regexTarget = "secret"
 regexes = [
@@ -36,4 +36,15 @@ regexes = [
   '''^tok_abcdefgh12345$''',
   '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''',
   '''^ghp_aB3xK9mQ7vZ2wR8tY5uI1oP4nS6dF0gH$''',
+]
+
+[[allowlists]]
+description = "Synthetic hardcoded-session-secret fixture value used to verify the R40 analyzer and quality corpus"
+paths = [
+  '''internal/engine/r40_analyzers_test\.go''',
+  '''internal/quality/testdata/patches/bug-hardcoded-session-secret\.patch''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^synthetic-signing-key-000111$''',
 ]

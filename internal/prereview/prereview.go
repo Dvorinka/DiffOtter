@@ -73,7 +73,12 @@ func FactsFromSnapshot(snap *snapshot.Snapshot, result review.Result, prTitle, p
 // and CLI surfaces recompute deterministic results from stored snapshot and
 // run facts without fabricating anything.
 func FactsFromParts(patchBytes []byte, complete bool, snapshotReasons []string, state review.State, coverage review.Coverage, findings []review.Finding, runReasons []string, prTitle, prBody string, linkedIssueCount int, hasPRMetadata bool) Facts {
-	parsed := patch.Parse(patchBytes)
+	return FactsFromParsed(patch.Parse(patchBytes), complete, snapshotReasons, state, coverage, findings, runReasons, prTitle, prBody, linkedIssueCount, hasPRMetadata)
+}
+
+// FactsFromParsed builds the evaluation facts from an already-parsed patch
+// slice so callers such as engine.Run avoid parsing the patch repeatedly.
+func FactsFromParsed(parsed []patch.File, complete bool, snapshotReasons []string, state review.State, coverage review.Coverage, findings []review.Finding, runReasons []string, prTitle, prBody string, linkedIssueCount int, hasPRMetadata bool) Facts {
 	f := Facts{
 		Complete:          complete && state == review.StateCompleted,
 		IncompleteReasons: append([]string(nil), runReasons...),

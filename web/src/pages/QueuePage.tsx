@@ -37,10 +37,11 @@ interface QueuePageProps {
   repositories: Repository[];
   canReview: boolean;
   onOpenSnapshot: (snapshotId: string, repoFullName: string) => void;
+  onPrefetchDesk?: () => void;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
 }
 
-export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, onNotify }: QueuePageProps): React.ReactElement {
+export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, onPrefetchDesk, onNotify }: QueuePageProps): React.ReactElement {
   const [queue, setQueue] = useState<WorkspaceQueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -426,6 +427,7 @@ export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, 
                   setExpanded((prev) => ({ ...prev, [item.snapshotId]: !prev[item.snapshotId] }))
                 }
                 onOpen={() => onOpenSnapshot(item.snapshotId, item.repository)}
+                onPrefetch={onPrefetchDesk}
               />
             ))}
           </ul>
@@ -443,9 +445,10 @@ interface QueueItemRowProps {
   onSelect: () => void;
   onToggleWhy: () => void;
   onOpen: () => void;
+  onPrefetch?: () => void;
 }
 
-function QueueItemRow({ item, selected, expanded, itemRef, onSelect, onToggleWhy, onOpen }: QueueItemRowProps): React.ReactElement {
+function QueueItemRow({ item, selected, expanded, itemRef, onSelect, onToggleWhy, onOpen, onPrefetch }: QueueItemRowProps): React.ReactElement {
   const stateMeta = STATE_META[item.state] ?? STATE_META.unknown!;
   const StateIcon =
     item.state === "ready" ? CheckCircle2 : item.state === "blocked" ? ShieldAlert : item.state === "attention" ? AlertTriangle : ShieldQuestion;
@@ -457,6 +460,7 @@ function QueueItemRow({ item, selected, expanded, itemRef, onSelect, onToggleWhy
         data-snapshot-id={item.snapshotId}
         data-state={item.state}
         onClick={onSelect}
+        onMouseEnter={onPrefetch}
         className={cn(
           "flex flex-col gap-2 px-4 py-3 sm:px-5",
           selected ? "bg-surface-hover" : "hover:bg-surface-hover",
@@ -475,7 +479,10 @@ function QueueItemRow({ item, selected, expanded, itemRef, onSelect, onToggleWhy
             tabIndex={selected ? 0 : -1}
             aria-label={`Open rank ${item.rank}: ${item.repository} pull request ${item.pullRequestNumber} ${item.title} in the Review Desk`}
             data-testid="queue-item-open"
-            onFocus={onSelect}
+            onFocus={() => {
+              onSelect();
+              onPrefetch?.();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               onOpen();

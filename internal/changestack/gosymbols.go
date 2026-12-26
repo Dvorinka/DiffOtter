@@ -3,11 +3,12 @@ package changestack
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,12 +16,25 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/review"
 )
 
+type goSymbolFileWork struct {
+	path   string
+	file   patch.File
+	hunks  []int
+	result []goSymbolHunkResult
+}
+
+type goSymbolHunkResult struct {
+	symbols     []review.ChangeGoSymbol
+	unparseable *review.ChangeUnparseableHunk
+}
+
 // extractGoSymbols detects changed Go declarations on added new-side lines of
 // visible hunks. Each hunk is parsed as Go source (raw, with a package
 // clause, or wrapped in a function body); hunks that parse yield AST-based
 // symbols, hunks that do not parse fall back to declaration patterns and are
-// recorded explicitly when nothing could be determined.
-func extractGoSymbols(parsed []patch.File, stack *review.ChangeStack) review.ChangeGoSymbolImpact {
+// recorded explicitly when nothing could be determined. Parsing runs across
+// files in parallel; caps and merging stay strictly sequential in input order.
+func extractGoSymbols(parsed []patch.File, stack *review.ChangeStack, cache *GoParseCache) review.ChangeGoSymbolImpact {
 	impact := review.ChangeGoSymbolImpact{
 		Status:      review.ChangeAnalysisOK,
 		Symbols:     []review.ChangeGoSymbol{},
@@ -29,6 +43,9 @@ func extractGoSymbols(parsed []patch.File, stack *review.ChangeStack) review.Cha
 	var reasons []string
 	seenSymbols := map[string]struct{}{}
 
+	// First pass: apply file caps and collect parse work in deterministic
+	// input order.
+	var work []*goSymbolFileWork
 	for _, pf := range parsed {
 		p := displayPath(pf)
 		if !strings.HasSuffix(strings.ToLower(p), ".go") || pf.Binary {
@@ -56,14 +73,59 @@ func extractGoSymbols(parsed []patch.File, stack *review.ChangeStack) review.Cha
 			continue
 		}
 		impact.FilesScanned++
-		fileSymbols := 0
+		w := &goSymbolFileWork{path: p, file: pf}
 		for hi := range pf.Hunks {
-			h := &pf.Hunks[hi]
-			if h.NewCount == 0 {
-				continue
+			if pf.Hunks[hi].NewCount > 0 {
+				w.hunks = append(w.hunks, hi)
 			}
-			syms, unparseable := extractHunkSymbols(p, h)
-			for _, s := range syms {
+		}
+		w.result = make([]goSymbolHunkResult, len(w.hunks))
+		work = append(work, w)
+	}
+
+	// Parse files concurrently; each work item writes only its own row.
+	if len(work) > 1 {
+		workers := runtime.GOMAXPROCS(0)
+		if workers > len(work) {
+			workers = len(work)
+		}
+		if workers > 8 {
+			workers = 8
+		}
+		jobs := make(chan int, len(work))
+		for i := range work {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					w := work[idx]
+					for k, hi := range w.hunks {
+						syms, unparseable := extractHunkSymbols(w.path, &w.file.Hunks[hi], cache)
+						w.result[k] = goSymbolHunkResult{symbols: syms, unparseable: unparseable}
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	} else if len(work) == 1 {
+		w := work[0]
+		for k, hi := range w.hunks {
+			syms, unparseable := extractHunkSymbols(w.path, &w.file.Hunks[hi], cache)
+			w.result[k] = goSymbolHunkResult{symbols: syms, unparseable: unparseable}
+		}
+	}
+
+	// Merge in the original sequential order so caps, duplicate filtering and
+	// truncation reasons stay byte-identical.
+	for _, w := range work {
+		fileSymbols := 0
+		for _, res := range w.result {
+			for _, s := range res.symbols {
 				if fileSymbols >= review.MaxChangeGoSymbolsPerFile || len(impact.Symbols) >= review.MaxChangeGoSymbols {
 					impact.Truncated = true
 					reasons = append(reasons, fmt.Sprintf("Go symbol list capped at %d entries", review.MaxChangeGoSymbols))
@@ -77,13 +139,13 @@ func extractGoSymbols(parsed []patch.File, stack *review.ChangeStack) review.Cha
 				impact.Symbols = append(impact.Symbols, s)
 				fileSymbols++
 			}
-			if unparseable != nil {
+			if res.unparseable != nil {
 				if len(impact.Unparseable) >= review.MaxChangeUnparseableHunks {
 					impact.Truncated = true
 					reasons = append(reasons, fmt.Sprintf("unparseable hunk list capped at %d entries", review.MaxChangeUnparseableHunks))
 					continue
 				}
-				impact.Unparseable = append(impact.Unparseable, *unparseable)
+				impact.Unparseable = append(impact.Unparseable, *res.unparseable)
 			}
 		}
 	}
@@ -119,7 +181,13 @@ type hunkNewSide struct {
 }
 
 func newSideOf(h *patch.Hunk) hunkNewSide {
-	ns := hunkNewSide{lineMap: map[int]int{}, addedSet: map[int]bool{}}
+	capN := len(h.Lines)
+	ns := hunkNewSide{
+		lines:    make([]string, 0, capN),
+		kinds:    make([]string, 0, capN),
+		lineMap:  make(map[int]int, capN),
+		addedSet: make(map[int]bool, capN),
+	}
 	for _, hl := range h.Lines {
 		if hl.Kind == "delete" || hl.NewLine <= 0 {
 			continue
@@ -140,6 +208,16 @@ func newSideOf(h *patch.Hunk) hunkNewSide {
 const maxTrimContextClosers = 3
 
 // isCloserLine reports whether a trimmed line is a bare closing token.
+func hasPackageClause(lines []string) bool {
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "package ") || trimmed == "package" {
+			return true
+		}
+	}
+	return false
+}
+
 func isCloserLine(trimmed string) bool {
 	switch trimmed {
 	case "}", ")", "]", "},", "),", "],":
@@ -151,7 +229,7 @@ func isCloserLine(trimmed string) bool {
 // extractHunkSymbols extracts changed declarations from one hunk. It returns
 // the symbols found and, when the hunk could not be fully analysed, an
 // explicit unparseable record.
-func extractHunkSymbols(path string, h *patch.Hunk) ([]review.ChangeGoSymbol, *review.ChangeUnparseableHunk) {
+func extractHunkSymbols(path string, h *patch.Hunk, cache *GoParseCache) ([]review.ChangeGoSymbol, *review.ChangeUnparseableHunk) {
 	ns := newSideOf(h)
 	if len(ns.lines) == 0 {
 		return nil, nil
@@ -165,16 +243,36 @@ func extractHunkSymbols(path string, h *patch.Hunk) ([]review.ChangeGoSymbol, *r
 	// body wrap, then bounded recovery wraps that drop trailing context-only
 	// closer lines (a hunk showing the end of an enclosing function otherwise
 	// unbalances the wrapper). Added lines are never dropped.
-	attempts := []struct {
+	attempts := make([]struct {
 		prefix string
 		suffix string
 		shift  int
 		trim   int
-	}{
-		{"", "", 0, 0},
-		{"package changestack\n", "", 1, 0},
-		{"package changestack\nfunc _() {\n", "}\n", 2, 0},
+	}, 0, 7)
+	// A raw snippet only parses when it carries a package clause; skip the
+	// guaranteed-failing raw attempt for ordinary partial hunks.
+	if hasPackageClause(ns.lines) {
+		attempts = append(attempts, struct {
+			prefix string
+			suffix string
+			shift  int
+			trim   int
+		}{"", "", 0, 0})
 	}
+	attempts = append(attempts,
+		struct {
+			prefix string
+			suffix string
+			shift  int
+			trim   int
+		}{"package " + SyntheticParsePackage + "\n", "", 1, 0},
+		struct {
+			prefix string
+			suffix string
+			shift  int
+			trim   int
+		}{"package " + SyntheticParsePackage + "\nfunc _() {\n", "}\n", 2, 0},
+	)
 	for trim := 1; trim <= maxTrimContextClosers; trim++ {
 		if len(ns.lines)-trim < 1 {
 			break
@@ -194,7 +292,7 @@ func extractHunkSymbols(path string, h *patch.Hunk) ([]review.ChangeGoSymbol, *r
 			suffix string
 			shift  int
 			trim   int
-		}{"package changestack\nfunc _() {\n", "}\n", 2, trim})
+		}{"package " + SyntheticParsePackage + "\nfunc _() {\n", "}\n", 2, trim})
 	}
 	for _, attempt := range attempts {
 		kept := ns.lines
@@ -202,17 +300,19 @@ func extractHunkSymbols(path string, h *patch.Hunk) ([]review.ChangeGoSymbol, *r
 			kept = ns.lines[:len(ns.lines)-attempt.trim]
 		}
 		src := attempt.prefix + strings.Join(kept, "\n") + "\n" + attempt.suffix
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, "snippet.go", src, parser.SkipObjectResolution)
-		if err != nil {
+		fset, f, ok := cache.Parse(src)
+		if !ok {
 			continue
 		}
-		lineMap := map[int]int{}
-		for synth, real := range ns.lineMap {
-			if synth > len(kept) {
-				continue
+		lineMap := ns.lineMap
+		if attempt.shift != 0 || attempt.trim != 0 {
+			lineMap = make(map[int]int, len(kept))
+			for synth, real := range ns.lineMap {
+				if synth > len(kept) {
+					continue
+				}
+				lineMap[synth+attempt.shift] = real
 			}
-			lineMap[synth+attempt.shift] = real
 		}
 		syms := collectASTSymbols(fset, f, lineMap, ns.addedSet, path)
 		return syms, nil

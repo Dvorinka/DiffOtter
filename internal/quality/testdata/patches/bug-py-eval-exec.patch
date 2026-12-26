@@ -1,0 +1,6 @@
+diff --git a/scripts/synthetic/eval_exec.py b/scripts/synthetic/eval_exec.py
+--- /dev/null
++++ b/scripts/synthetic/eval_exec.py
+@@ -0,0 +1,2 @@
++def run(expr):
++    return eval(expr)

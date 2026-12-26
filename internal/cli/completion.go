@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp quality version completion help"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -33,7 +33,7 @@ _diffotter() {
 
   case "${cmd}" in
     review)
-      COMPREPLY=( $(compgen -W "--working-tree --staged --base --pr --api-url --workspace --rerun --format --fail-on --config --sarif-in --model --local-command --local-command-timeout --provider-url --fallback-model --fallback-provider-url --allow-private-http --provider-timeout --max-patch-bytes --max-findings --quiet -q --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "--working-tree --staged --base --pr --api-url --workspace --rerun --format --fail-on --config --sarif-in --model --local-command --local-command-timeout --provider-url --fallback-model --fallback-provider-url --allow-private-http --provider-timeout --support-model --support-url --support-timeout --support-max-findings --support-allow-private-http --max-patch-bytes --max-findings --quiet -q --help" -- "${cur}") )
       ;;
     diff)
       COMPREPLY=( $(compgen -W "--staged --base --help" -- "${cur}") )
@@ -64,7 +64,7 @@ _diffotter() {
       COMPREPLY=( $(compgen -W "serve --store --dsn --config --auto-migrate --addr --max-bytes --help" -- "${cur}") )
       ;;
     worker)
-      COMPREPLY=( $(compgen -W "--store --dsn --config --auto-migrate --watch --poll-interval --policy --sarif-in --max-patch-bytes --model --local-command --local-command-timeout --provider-url --provider-timeout --allow-private-http --fallback-model --fallback-provider-url --publish-enabled --auto-publish-mode --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "--store --dsn --config --auto-migrate --watch --poll-interval --policy --sarif-in --max-patch-bytes --model --local-command --local-command-timeout --provider-url --provider-timeout --allow-private-http --fallback-model --fallback-provider-url --support-model --support-url --support-timeout --support-max-findings --support-allow-private-http --publish-enabled --auto-publish-mode --help" -- "${cur}") )
       ;;
     snapshots|installations|migrate)
       COMPREPLY=( $(compgen -W "--dsn --config --format --help" -- "${cur}") )
@@ -101,7 +101,7 @@ _diffotter() {
       fi
       ;;
     api|ui)
-      COMPREPLY=( $(compgen -W "serve --dsn --config --auto-migrate --demo --local --staged --base --policy --listen --cors-origin --help" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "serve --dsn --config --auto-migrate --demo --local --state-file --state-file-quarantine --staged --base --policy --listen --cors-origin --log-format --help" -- "${cur}") )
       ;;
     status)
       COMPREPLY=( $(compgen -W "--dsn --api-url --config --format --help" -- "${cur}") )
@@ -153,7 +153,14 @@ _diffotter() {
       if [[ ${COMP_CWORD} -eq 2 ]]; then
         COMPREPLY=( $(compgen -W "serve help" -- "${cur}") )
       else
-        COMPREPLY=( $(compgen -W "--dsn --demo --config --workspace --allow-write-proposals --help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "--dsn --demo --local --state-file --state-file-quarantine --staged --base --policy --config --workspace --allow-write-proposals --help" -- "${cur}") )
+      fi
+      ;;
+    hook)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "install uninstall status help" -- "${cur}") )
+      else
+        COMPREPLY=( $(compgen -W "--repo --hook --force --help" -- "${cur}") )
       fi
       ;;
     quality)
@@ -208,6 +215,7 @@ _diffotter() {
     'tools:Opt-in tool bridges (parcelot fetch)'
     'outbox:List, drain or retry the signed outbound webhook outbox'
     'mcp:Run the opt-in local stdio MCP review server'
+    'hook:Manage idempotent offline Git hooks'
     'quality:Run the offline synthetic review-quality calibration report'
     'version:Print version and schema compatibility'
     'completion:Generate shell completion scripts'
@@ -231,10 +239,10 @@ _diffotter() {
       fi
       ;;
     review)
-      _arguments '--working-tree' '--staged' '--base[base ref]:ref:' '--pr[pull request URL or owner/repo#n]:pr:' '--api-url[API URL]:url:' '--workspace[workspace]:ws:' '--rerun' '--format[output format]:format:(text json markdown sarif prompt)' '--fail-on[threshold]:sev:(none info warning error)' '--config[config path]:file:_files' '--sarif-in[external SARIF 2.1.0 file]:file:_files' '--model[provider model]:model:' '--local-command[local review command]:cmd:' '--local-command-timeout[local command timeout]:duration:' '--quiet' '-q' '--help'
+      _arguments '--working-tree' '--staged' '--base[base ref]:ref:' '--pr[pull request URL or owner/repo#n]:pr:' '--api-url[API URL]:url:' '--workspace[workspace]:ws:' '--rerun' '--format[output format]:format:(text json markdown sarif prompt)' '--fail-on[threshold]:sev:(none info warning error)' '--config[config path]:file:_files' '--sarif-in[external SARIF 2.1.0 file]:file:_files' '--model[provider model]:model:' '--local-command[local review command]:cmd:' '--local-command-timeout[local command timeout]:duration:' '--support-model[advisory support model]:model:' '--support-url[Decisions-compatible support endpoint]:url:' '--support-timeout[support timeout]:duration:' '--support-max-findings[max findings checked by support model]:count:' '--support-allow-private-http' '--quiet' '-q' '--help'
       ;;
     worker)
-      _arguments '--store[delivery store dir]:dir:_files' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--auto-migrate' '--watch' '--poll-interval[poll interval]:duration:' '--policy[policy file]:file:_files' '--sarif-in[external SARIF 2.1.0 file]:file:_files' '--max-patch-bytes[max patch bytes]:bytes:' '--model[provider model]:model:' '--local-command[local review command]:cmd:' '--local-command-timeout[local command timeout]:duration:' '--provider-url[provider endpoint]:url:' '--provider-timeout[provider timeout]:duration:' '--allow-private-http' '--fallback-model[fallback model list]:models:' '--fallback-provider-url[fallback provider endpoint]:url:' '--publish-enabled' '--auto-publish-mode[auto publish mode]:mode:' '--help'
+      _arguments '--store[delivery store dir]:dir:_files' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--auto-migrate' '--watch' '--poll-interval[poll interval]:duration:' '--policy[policy file]:file:_files' '--sarif-in[external SARIF 2.1.0 file]:file:_files' '--max-patch-bytes[max patch bytes]:bytes:' '--model[provider model]:model:' '--local-command[local review command]:cmd:' '--local-command-timeout[local command timeout]:duration:' '--provider-url[provider endpoint]:url:' '--provider-timeout[provider timeout]:duration:' '--allow-private-http' '--fallback-model[fallback model list]:models:' '--fallback-provider-url[fallback provider endpoint]:url:' '--support-model[advisory support model]:model:' '--support-url[Decisions-compatible support endpoint]:url:' '--support-timeout[support timeout]:duration:' '--support-max-findings[max findings checked by support model]:count:' '--support-allow-private-http' '--publish-enabled' '--auto-publish-mode[auto publish mode]:mode:' '--help'
       ;;
     audit)
       if (( CURRENT == 3 )); then
@@ -314,7 +322,14 @@ _diffotter() {
       if (( CURRENT == 3 )); then
         _values 'mcp subcommand' serve
       else
-        _arguments '--dsn[Postgres DSN]:dsn:' '--demo[Use synthetic demo data]' '--config[config path]:file:_files' '--workspace[workspace id or name]:ws:' '--allow-write-proposals[Enable proposal tool (default off)]' '--help'
+        _arguments '--dsn[Postgres DSN]:dsn:' '--demo[Use synthetic demo data]' '--local[Capture local checkout]' '--state-file[load local review state JSON]:file:_files' '--state-file-quarantine[quarantine corrupt state as .bak]' '--staged' '--base[base ref]:ref:' '--policy[policy file]:file:_files' '--config[config path]:file:_files' '--workspace[workspace id or name]:ws:' '--allow-write-proposals[Enable proposal tool (default off)]' '--help'
+      fi
+      ;;
+    hook)
+      if (( CURRENT == 3 )); then
+        _values 'hook subcommand' install uninstall status
+      else
+        _arguments '--repo[Git checkout path]:dir:_files' '--hook[hook name]:hook:(pre-commit pre-push)' '--force[append to a foreign hook]' '--help'
       fi
       ;;
     quality)
@@ -323,6 +338,9 @@ _diffotter() {
       else
         _arguments '--format[output format]:format:(text json)' '--output[output path]:file:_files' '--gate[exit 1 on gate failure]' '--corpus[custom corpus directory]:dir:_files' '--measure-latency[attach wall-clock measurements]' '--help'
       fi
+      ;;
+    api|ui)
+      _arguments '1: :(serve)' '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--auto-migrate' '--demo' '--local' '--state-file[persist local review state JSON]:file:_files' '--state-file-quarantine[quarantine corrupt state as .bak]' '--staged' '--base[base ref]:ref:' '--policy[policy file]:file:_files' '--listen[listen address]:addr:' '--cors-origin[CORS origin]:origin:' '--log-format[log format]:format:(text json)' '--help'
       ;;
     *)
       _arguments '--dsn[Postgres DSN]:dsn:' '--config[config path]:file:_files' '--format[format]:format:(text json)' '--help'
@@ -333,7 +351,7 @@ compdef _diffotter diffotter
 `
 
 const fishCompletionScript = `# fish completion for diffotter
-set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp quality version completion help
+set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help
 
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
@@ -364,6 +382,7 @@ complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a verif
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a tools -d "Opt-in tool bridges (parcelot fetch)"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a outbox -d "List, drain or retry the signed outbound webhook outbox"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a mcp -d "Run the opt-in local stdio MCP review server"
+complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a hook -d "Manage idempotent offline Git hooks"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a quality -d "Run the offline synthetic review-quality calibration report"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a version -d "Print version info"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a completion -d "Generate shell completion script"
@@ -420,9 +439,19 @@ complete -c diffotter -n "__fish_seen_subcommand_from outbox" -l limit -d "Item 
 complete -c diffotter -f -n "__fish_seen_subcommand_from mcp" -a "serve"
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l dsn -d "Postgres DSN"
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l demo -d "Use synthetic demo data"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l local -d "Capture current local Git checkout"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l state-file -d "Load local review state JSON file"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l state-file-quarantine -d "Quarantine a corrupt state file as .bak"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l staged -d "Capture staged index changes"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l base -d "Base ref"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l policy -d "Policy file"
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l config -d "Config file"
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l workspace -d "Workspace id or name"
 complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l allow-write-proposals -d "Enable proposal tool (default off)"
+complete -c diffotter -f -n "__fish_seen_subcommand_from hook" -a "install uninstall status"
+complete -c diffotter -n "__fish_seen_subcommand_from hook" -l repo -d "Git checkout path"
+complete -c diffotter -n "__fish_seen_subcommand_from hook" -l hook -a "pre-commit pre-push" -d "Hook name"
+complete -c diffotter -n "__fish_seen_subcommand_from hook" -l force -d "Append to a foreign hook"
 complete -c diffotter -f -n "__fish_seen_subcommand_from quality" -a "report"
 complete -c diffotter -n "__fish_seen_subcommand_from quality" -l format -a "text json"
 complete -c diffotter -n "__fish_seen_subcommand_from quality" -l output -d "Output path"
@@ -456,6 +485,9 @@ complete -c diffotter -n "__fish_seen_subcommand_from config" -l confirm -d "Con
 complete -c diffotter -n "__fish_seen_subcommand_from config" -l yes -d "Confirm applying suggestions"
 complete -c diffotter -f -n "__fish_seen_subcommand_from webhook" -a "serve"
 complete -c diffotter -f -n "__fish_seen_subcommand_from api" -a "serve"
+complete -c diffotter -n "__fish_seen_subcommand_from api ui" -l state-file -d "Persist local review state to JSON file"
+complete -c diffotter -n "__fish_seen_subcommand_from api ui" -l state-file-quarantine -d "Quarantine a corrupt state file as .bak"
+complete -c diffotter -n "__fish_seen_subcommand_from api ui" -l local -d "Capture current local Git checkout"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l format -a "text json markdown sarif prompt"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l fail-on -a "none info warning error"
 complete -c diffotter -n "__fish_seen_subcommand_from review" -l pr -d "PR URL or owner/repo#number"
@@ -466,6 +498,11 @@ complete -c diffotter -n "__fish_seen_subcommand_from review" -l quiet -s q -d "
 complete -c diffotter -n "__fish_seen_subcommand_from worker" -l sarif-in -d "External SARIF 2.1.0 file"
 complete -c diffotter -n "__fish_seen_subcommand_from worker" -l local-command -d "Local review command"
 complete -c diffotter -n "__fish_seen_subcommand_from worker" -l local-command-timeout -d "Local command timeout"
+complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-model -d "Advisory support model (jev or model name)"
+complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-url -d "Decisions-compatible support endpoint"
+complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-timeout -d "Support model timeout"
+complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-max-findings -d "Max findings checked by support model"
+complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-allow-private-http -d "Allow plain HTTP support endpoint on private LAN IPs"
 `
 
 func runCompletion(args []string, stdout, stderr io.Writer) int {

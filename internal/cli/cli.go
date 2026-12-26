@@ -71,6 +71,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runOutbox(args[1:], stdout, stderr)
 	case "mcp":
 		return runMcp(args[1:], stdout, stderr)
+	case "hook":
+		return runHook(args[1:], stdout, stderr)
 	case "quality":
 		return runQuality(args[1:], stdout, stderr)
 	case "version":
@@ -132,6 +134,7 @@ func printUsage(w io.Writer) {
 		"  tools     Opt-in tool bridges (parcelot fetch)",
 		"  outbox    List, drain or retry the signed outbound webhook outbox",
 		"  mcp       Run the opt-in local stdio MCP review server",
+		"  hook      Install, remove, or inspect managed offline Git hooks",
 		"  quality   Run the offline synthetic review-quality calibration report",
 		"  version  Print the version and supported result schema versions",
 		"  completion Generate shell completion script (bash, zsh, fish)",
@@ -256,6 +259,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 		printMcpUsage(stdout)
+		return 0
+	case "hook":
+		printHookUsage(stdout)
 		return 0
 	case "quality":
 		printQualityUsage(stdout)

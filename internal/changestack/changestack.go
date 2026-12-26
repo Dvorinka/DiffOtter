@@ -38,6 +38,10 @@ type Input struct {
 	// (zero values use the documented defaults). Tests use small values.
 	MaxScanFiles int
 	MaxScanBytes int64
+	// GoParseCache optionally reuses already-parsed Go snippets from the
+	// caller (for example the engine's per-file AST analysis) so the same
+	// hunk source is not parsed twice. Nil disables caching.
+	GoParseCache *GoParseCache
 }
 
 // layerDef is one fixed review layer in display order.
@@ -74,7 +78,7 @@ func Compute(ctx context.Context, in Input) review.ChangeStack {
 	}
 	stack.Layers = buildLayers(grouped, in.FindingCounts, &stack)
 
-	goImpact := extractGoSymbols(in.Parsed, &stack)
+	goImpact := extractGoSymbols(in.Parsed, &stack, in.GoParseCache)
 	apiImpact := extractAPIOperations(in.Parsed, &stack)
 	stack.Impact.GoSymbols = goImpact
 	stack.Impact.APIOperations = apiImpact

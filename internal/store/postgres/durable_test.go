@@ -410,3 +410,43 @@ func (s *Store) mustDeliveryID(t *testing.T, deliveryID string) store.ID {
 	}
 	return id
 }
+
+func TestStoreDurableClaimReturnsOldestFirst(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	base := time.Now().UTC().Add(-time.Hour)
+	// Insert out of ID order with explicit timestamps to prove RETURNING is sorted.
+	rows := []struct {
+		id         string
+		deliveryID string
+		createdAt  time.Time
+	}{
+		{"d_order_c", "order-c", base.Add(3 * time.Second)},
+		{"d_order_a", "order-a", base.Add(1 * time.Second)},
+		{"d_order_b", "order-b", base.Add(2 * time.Second)},
+	}
+	for _, r := range rows {
+		if _, err := s.db.ExecContext(ctx,
+			`INSERT INTO deliveries (id, event, delivery_id, body, created_at) VALUES ($1,$2,$3,$4,$5)`,
+			r.id, "pull_request", r.deliveryID, []byte(`{"action":"opened"}`), r.createdAt); err != nil {
+			t.Fatalf("insert delivery %s: %v", r.id, err)
+		}
+	}
+	claimed, err := s.ClaimDeliveries(ctx, 2, 3, time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimDeliveries: %v", err)
+	}
+	if len(claimed) != 2 {
+		t.Fatalf("claimed = %d, want 2", len(claimed))
+	}
+	if claimed[0].ID != "d_order_a" || claimed[1].ID != "d_order_b" {
+		t.Fatalf("claimed order = [%s %s], want [d_order_a d_order_b]", claimed[0].ID, claimed[1].ID)
+	}
+	rest, err := s.ClaimDeliveries(ctx, 2, 3, time.Minute)
+	if err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+	if len(rest) != 1 || rest[0].ID != "d_order_c" {
+		t.Fatalf("second claimed = %+v, want d_order_c", rest)
+	}
+}

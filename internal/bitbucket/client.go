@@ -17,7 +17,7 @@ import (
 const defaultHTTPTimeout = 30 * time.Second
 
 func defaultHTTPClient() *http.Client {
-	return &http.Client{Timeout: defaultHTTPTimeout}
+	return forge.NoRedirectHTTPClient(nil, defaultHTTPTimeout)
 }
 
 // TokenFunc returns the Bitbucket Cloud API token for a repository
@@ -39,10 +39,7 @@ type Client struct {
 }
 
 func (c *Client) httpClient() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
-	}
-	return defaultHTTPClient()
+	return forge.NoRedirectHTTPClient(c.HTTP, defaultHTTPTimeout)
 }
 
 func (c *Client) baseURL() string {

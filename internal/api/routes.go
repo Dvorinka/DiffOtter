@@ -85,6 +85,8 @@ func (s *Server) routeTable() []apiRoute {
 		{"DELETE /scim/v2/Groups/{groupId}", capabilitySCIM, false, s.handleSCIMDeleteGroup},
 
 		{"GET /v1/me", capabilityRead, false, s.handleMe},
+		{"GET /v1/system/sovereignty", capabilityRead, false, s.handleGetSovereignty},
+		{"GET /v1/events/stream", capabilityRead, false, s.handleEventStream},
 
 		// Instance-wide operate routes: operator token only in team mode.
 		{"GET /v1/metrics", capabilityOperate, true, s.handleMetrics},
@@ -108,6 +110,7 @@ func (s *Server) routeTable() []apiRoute {
 		{"GET /v1/snapshots/{snapshotId}", capabilityRead, false, s.handleGetSnapshot},
 		{"GET /v1/snapshots/{snapshotId}/diff", capabilityRead, false, s.handleGetSnapshotDiff},
 		{"GET /v1/snapshots/{snapshotId}/summary", capabilityRead, false, s.handleGetSnapshotSummary},
+		{"GET /v1/snapshots/{snapshotId}/since-last-look", capabilityRead, false, s.handleGetSnapshotSinceLastLook},
 		{"GET /v1/snapshots/{snapshotId}/runs", capabilityRead, false, s.handleListRuns},
 		{"GET /v1/snapshots/{snapshotId}/file-reviews", capabilityRead, false, s.handleListFileReviews},
 		{"GET /v1/snapshots/{snapshotId}/notes", capabilityRead, false, s.handleListReviewNotes},

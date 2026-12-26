@@ -20,6 +20,7 @@ import type {
 } from "@/api/client";
 import { api } from "@/api/client";
 import { PageHead, PanelHead } from "@/components/Page";
+import { SovereigntyPanel } from "@/components/SovereigntyPanel";
 import { Button } from "@/components/ui/button";
 import { Alert, Input, Label, SelectField, Textarea } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,12 @@ const EMPTY_CONFIG: SetupConfig = {
   providerAllowPrivateHttp: false,
   fallbackModels: [],
   fallbackProviderUrl: "",
+  supportProvider: "",
+  supportUrl: "",
+  supportModel: "",
+  supportAllowPrivateHttp: false,
+  supportZdr: true,
+  supportProviderOnly: [],
   githubAppId: "",
   githubApiBaseUrl: "",
   githubInstallationId: 0,
@@ -39,6 +46,7 @@ const EMPTY_CONFIG: SetupConfig = {
   autoPublishMode: "off",
   providerApiKeySet: false,
   fallbackProviderApiKeySet: false,
+  supportApiKeySet: false,
   githubAppPrivateKeySet: false,
   githubWebhookSecretSet: false,
   apiTokenSet: false,
@@ -49,6 +57,7 @@ const EMPTY_CONFIG: SetupConfig = {
 const EMPTY_SECRETS = {
   providerApiKey: "",
   fallbackProviderApiKey: "",
+  supportApiKey: "",
   githubAppPrivateKey: "",
   githubWebhookSecret: "",
   apiToken: "",
@@ -58,11 +67,39 @@ const EMPTY_SECRETS = {
 const EMPTY_CLEARS: Required<ClearSecrets> = {
   providerApiKey: false,
   fallbackProviderApiKey: false,
+  supportApiKey: false,
   githubAppPrivateKey: false,
   githubWebhookSecret: false,
   apiToken: false,
   dsn: false,
 };
+
+const PROVIDER_PRESETS = [
+  {
+    id: "ollama",
+    label: "Ollama",
+    url: "http://127.0.0.1:11434/v1/chat/completions",
+    model: "qwen2.5-coder:32b",
+  },
+  {
+    id: "vllm",
+    label: "vLLM",
+    url: "http://127.0.0.1:8000/v1/chat/completions",
+    model: "Qwen/Qwen2.5-Coder-32B-Instruct",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    url: "https://openrouter.ai/api/v1/chat/completions",
+    model: "openrouter/auto",
+  },
+] as const;
+
+const JEV_PRESET = {
+  provider: "jev",
+  url: "https://openrouter.ai/api/v1/decisions",
+  model: "typesafe/jev-1.14",
+} as const;
 
 const STATUS_STYLE: Record<SetupCheck["status"], string> = {
   ok: "border-seg-done/40 bg-seg-done/10 text-seg-done",
@@ -102,6 +139,8 @@ export function SetupPage({
         ...EMPTY_CONFIG,
         ...res,
         fallbackModels: res.fallbackModels ?? [],
+        supportProviderOnly: res.supportProviderOnly ?? [],
+        supportZdr: res.supportZdr ?? true,
       });
       // Keep secret inputs empty on load so operators never submit redacted placeholders by mistake.
       setSecrets(EMPTY_SECRETS);
@@ -186,6 +225,12 @@ export function SetupPage({
         providerAllowPrivateHttp: cfg.providerAllowPrivateHttp,
         fallbackModels: cfg.fallbackModels,
         fallbackProviderUrl: cfg.fallbackProviderUrl,
+        supportProvider: cfg.supportProvider,
+        supportUrl: cfg.supportUrl,
+        supportModel: cfg.supportModel,
+        supportAllowPrivateHttp: cfg.supportAllowPrivateHttp,
+        supportZdr: cfg.supportZdr,
+        supportProviderOnly: cfg.supportProviderOnly ?? [],
         githubAppId: cfg.githubAppId,
         githubApiBaseUrl: cfg.githubApiBaseUrl,
         githubInstallationId: cfg.githubInstallationId,
@@ -197,6 +242,7 @@ export function SetupPage({
       };
       if (secrets.providerApiKey.trim()) body.providerApiKey = secrets.providerApiKey;
       if (secrets.fallbackProviderApiKey.trim()) body.fallbackProviderApiKey = secrets.fallbackProviderApiKey;
+      if (secrets.supportApiKey.trim()) body.supportApiKey = secrets.supportApiKey;
       if (secrets.githubAppPrivateKey.trim()) body.githubAppPrivateKey = secrets.githubAppPrivateKey;
       if (secrets.githubWebhookSecret.trim()) body.githubWebhookSecret = secrets.githubWebhookSecret;
       if (secrets.apiToken.trim()) body.apiToken = secrets.apiToken;
@@ -239,7 +285,7 @@ export function SetupPage({
     <div className="flex flex-col gap-6" data-testid="setup-page">
       <PageHead
         title="Setup"
-        children="Point DiffOtter at a local or self-hosted open-weight provider, register a GitHub App, and connect Postgres. Save once and the CLI and web UI share the same config file without env vars."
+        children="Point DiffOtter at any OpenAI-compatible endpoint you control: Ollama, vLLM, llama.cpp, a self-hosted proxy, or OpenRouter. Register a GitHub App and connect Postgres. Save once and the CLI and web UI share the same config file without env vars."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={!loaded} data-testid="setup-reload">
@@ -268,12 +314,32 @@ export function SetupPage({
         </Alert>
       ) : null}
 
+      <SovereigntyPanel compact />
+
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel flex flex-col" data-testid="setup-provider-panel">
-          <PanelHead title="AI provider" hint="Any OpenAI-compatible open-weight endpoint: Ollama, vLLM, llama.cpp, or a self-hosted proxy.">
+          <PanelHead title="AI provider" hint="Any OpenAI-compatible endpoint you control: Ollama, vLLM, llama.cpp, a self-hosted proxy, or OpenRouter.">
             <CloudCog className="size-4 shrink-0 text-ink-subtle" aria-hidden />
           </PanelHead>
           <div className="flex flex-col gap-3 p-4">
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="setup-provider-presets">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-ink-subtle">Quick fill</span>
+              {PROVIDER_PRESETS.map((preset) => (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid={`setup-provider-preset-${preset.id}`}
+                  onClick={() => {
+                    setField("providerUrl", preset.url);
+                    setField("providerModel", preset.model);
+                  }}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="setup-provider-url">Provider URL</Label>
               <Input
@@ -374,6 +440,116 @@ export function SetupPage({
               <span>
                 Allow plain HTTP to private LAN IPs (operator-controlled endpoints only; link-local/metadata still rejected)
               </span>
+            </label>
+          </div>
+        </section>
+
+        <section className="panel flex flex-col" data-testid="setup-support-panel">
+          <PanelHead
+            title="Supporting decision model (optional)"
+            hint="Advisory only - never suppresses findings, changes severity, or changes the verdict. Unset means zero support requests."
+          >
+            <ShieldCheck className="size-4 shrink-0 text-ink-subtle" aria-hidden />
+          </PanelHead>
+          <div className="flex flex-col gap-3 p-4">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-ink-subtle">Quick fill</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="setup-support-preset-jev"
+                onClick={() => {
+                  setField("supportProvider", JEV_PRESET.provider);
+                  setField("supportUrl", JEV_PRESET.url);
+                  setField("supportModel", JEV_PRESET.model);
+                }}
+              >
+                OpenRouter Jev (typesafe/jev-1.14)
+              </Button>
+            </div>
+            <p className="text-[12px] text-ink-subtle">
+              Assessments are advisory only - they never suppress findings or change the verdict.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="setup-support-url">Support URL</Label>
+              <Input
+                id="setup-support-url"
+                data-testid="setup-support-url"
+                value={cfg.supportUrl}
+                onChange={(e) => setField("supportUrl", e.target.value)}
+                placeholder="https://openrouter.ai/api/v1/decisions"
+                autoComplete="off"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="setup-support-model">Support model</Label>
+              <Input
+                id="setup-support-model"
+                data-testid="setup-support-model"
+                value={cfg.supportModel}
+                onChange={(e) => setField("supportModel", e.target.value)}
+                placeholder="typesafe/jev-1.14"
+                autoComplete="off"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <SecretLabel
+                htmlFor="setup-support-key"
+                label="Support API key (never printed)"
+                isSet={cfg.supportApiKeySet}
+                clearing={clears.supportApiKey}
+                onToggleClear={() => toggleClear("supportApiKey")}
+              />
+              <Input
+                id="setup-support-key"
+                data-testid="setup-support-key"
+                type="password"
+                disabled={clears.supportApiKey}
+                value={secrets.supportApiKey}
+                onChange={(e) => setSecret("supportApiKey", e.target.value)}
+                placeholder={cfg.supportApiKeySet ? "Leave blank to keep existing" : "Optional for self-hosted endpoints"}
+                autoComplete="off"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="setup-support-provider-only">Provider allowlist</Label>
+              <Input
+                id="setup-support-provider-only"
+                data-testid="setup-support-provider-only"
+                value={(cfg.supportProviderOnly ?? []).join(", ")}
+                onChange={(e) =>
+                  setField(
+                    "supportProviderOnly",
+                    e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                  )
+                }
+                placeholder="typesafe, typesafe/zdr"
+                autoComplete="off"
+              />
+              <p className="text-[12px] text-ink-subtle">
+                Optional comma-separated allowlist. OpenRouter Jev requires TypeSafe or TypeSafe ZDR to be listed.
+              </p>
+            </div>
+            <label className="flex items-start gap-2 text-[13px] text-ink-muted">
+              <input
+                type="checkbox"
+                data-testid="setup-support-zdr"
+                checked={cfg.supportZdr}
+                onChange={(e) => setField("supportZdr", e.target.checked)}
+                className="mt-0.5 cursor-pointer"
+              />
+              <span>Strict ZDR routing (send only zero-data-retention provider routing for OpenRouter Jev)</span>
+            </label>
+            <label className="flex items-start gap-2 text-[13px] text-ink-muted">
+              <input
+                type="checkbox"
+                data-testid="setup-support-allow-private-http"
+                checked={cfg.supportAllowPrivateHttp}
+                onChange={(e) => setField("supportAllowPrivateHttp", e.target.checked)}
+                className="mt-0.5 cursor-pointer"
+              />
+              <span>Allow plain HTTP for support endpoint on private LAN IPs (link-local/metadata still rejected)</span>
             </label>
           </div>
         </section>
@@ -566,6 +742,14 @@ export function SetupPage({
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2.5 p-4 text-[13px]">
             <SummaryRow label="Provider" value={cfg.providerModel ? `${cfg.providerModel} @ ${cfg.providerUrl}` : "not set"} />
             <SummaryRow label="Fallback models" value={cfg.fallbackModels?.length ? cfg.fallbackModels.join(", ") : "none"} />
+            <SummaryRow
+              label="Support model"
+              value={
+                cfg.supportModel
+                  ? `${cfg.supportModel}${cfg.supportUrl ? ` @ ${cfg.supportUrl}` : ""}`
+                  : cfg.supportProvider || "not set"
+              }
+            />
             <SummaryRow label="GitHub App" value={cfg.githubAppId ? `id ${cfg.githubAppId}${cfg.githubInstallationId ? ` / install ${cfg.githubInstallationId}` : ""}` : "not set"} />
             <SummaryRow label="Database" value={cfg.dsnSet ? "configured" : "not set (local/demo only)"} />
             <SummaryRow label="API auth" value={cfg.apiTokenSet ? "bearer token stored" : "not set (dev mode)"} />

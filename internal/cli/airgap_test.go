@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/DiffOtter/internal/api"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/webui"
 )
 
@@ -138,6 +139,50 @@ func TestAirgapCaptureReviewAPIAndUIWithEgressGuard(t *testing.T) {
 			t.Fatalf("UI index did not serve the embedded SPA: %q", sb.String()[:200])
 		}
 	}
+
+	// Local mode needs no Postgres: a local store serves the API, the
+	// sovereignty report confirms zero configured egress, and the UI still
+	// renders with the guard counter at zero.
+	localStore, err := api.NewLocalStore(snapshot.Options{Dir: repo, Mode: snapshot.ModeWorkingTree}, "")
+	if err != nil {
+		t.Fatalf("local store: %v", err)
+	}
+	localServer := api.New(localStore, api.WithMeta(api.ServerMeta{Mode: "local", Version: "test"}))
+	localMux := http.NewServeMux()
+	localServer.Mux(localMux)
+	localUI, err := webui.Handler()
+	if err != nil {
+		t.Fatalf("local webui handler: %v", err)
+	}
+	localMux.Handle("/", localUI)
+	localTS := httptest.NewServer(localMux)
+	defer localTS.Close()
+	for _, path := range []string{"/v1/health", "/v1/meta", "/v1/system/sovereignty", "/"} {
+		resp, err := http.Get(localTS.URL + path)
+		if err != nil {
+			t.Fatalf("local GET %s: %v", path, err)
+		}
+		var sb strings.Builder
+		_, _ = io.Copy(&sb, io.LimitReader(resp.Body, 64*1024))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("local GET %s status = %d", path, resp.StatusCode)
+		}
+		if path == "/v1/system/sovereignty" {
+			var report struct {
+				AirGapped         bool   `json:"airGapped"`
+				ActiveEgressCount int    `json:"activeEgressCount"`
+				StorageMode       string `json:"storageMode"`
+			}
+			if err := json.Unmarshal([]byte(sb.String()), &report); err != nil {
+				t.Fatalf("decode sovereignty: %v", err)
+			}
+			if !report.AirGapped || report.ActiveEgressCount != 0 || report.StorageMode != "memory" {
+				t.Fatalf("local sovereignty report = %+v, want air-gapped memory mode", report)
+			}
+		}
+	}
+	_ = localServer.Close()
 
 	if violations.Load() != 0 {
 		t.Fatalf("airgap guard recorded %d non-loopback egress attempt(s)", violations.Load())

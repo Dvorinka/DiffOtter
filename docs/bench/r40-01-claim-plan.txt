@@ -1,0 +1,90 @@
+R40-01 hot-path EXPLAIN (ANALYZE, BUFFERS): ClaimDeliveries and PR-scoped snapshot metadata
+Captured: 2026-12-25
+Database: disposable PostgreSQL 18.7, seeded with 1,000 pending synthetic deliveries (scripts/scale_bench_seeder.go)
+Statement: equivalent literal-parameter EXPLAIN of the single-statement ClaimDeliveries CTE (limit=1, staleAfter=5m, maxAttempts=3)
+Note: index-ordered pending_candidates/claimed_candidates branches use deliveries_pending_due_idx and deliveries_claimed_expiry_idx.
+
+=== ClaimDeliveries (1,000 pending deliveries) ===
+                                                                                 QUERY PLAN                                                                                  
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on deliveries d  (cost=40.45..48.49 rows=1 width=122) (actual time=0.261..0.263 rows=1.00 loops=1)
+   Buffers: shared hit=31 dirtied=2 written=1
+   CTE expired
+     ->  Update on deliveries  (cost=4.14..14.37 rows=1 width=86) (actual time=0.006..0.006 rows=0.00 loops=1)
+           Buffers: shared hit=2
+           ->  Bitmap Heap Scan on deliveries  (cost=4.14..14.37 rows=1 width=86) (actual time=0.005..0.005 rows=0.00 loops=1)
+                 Recheck Cond: ((claimed_at < (now() - '00:05:00'::interval)) AND (work_state = 'claimed'::text))
+                 Filter: (attempts >= 3)
+                 Buffers: shared hit=2
+                 ->  Bitmap Index Scan on deliveries_claimed_expiry_idx  (cost=0.00..4.14 rows=3 width=0) (actual time=0.002..0.002 rows=0.00 loops=1)
+                       Index Cond: (claimed_at < (now() - '00:05:00'::interval))
+                       Index Searches: 1
+                       Buffers: shared hit=2
+   CTE pending_candidates
+     ->  Limit  (cost=0.28..11.34 rows=1 width=46) (actual time=0.034..0.034 rows=1.00 loops=1)
+           Buffers: shared hit=4
+           ->  LockRows  (cost=0.28..44.54 rows=4 width=46) (actual time=0.034..0.034 rows=1.00 loops=1)
+                 Buffers: shared hit=4
+                 ->  Index Scan using deliveries_pending_due_idx on deliveries deliveries_1  (cost=0.28..44.50 rows=4 width=46) (actual time=0.017..0.017 rows=1.00 loops=1)
+                       Filter: ((work_state = 'pending'::text) AND ((next_attempt_at IS NULL) OR (next_attempt_at <= now())))
+                       Index Searches: 1
+                       Buffers: shared hit=3
+   CTE claimed_candidates
+     ->  Limit  (cost=14.38..14.39 rows=1 width=46) (actual time=0.024..0.025 rows=0.00 loops=1)
+           Buffers: shared hit=1
+           ->  LockRows  (cost=14.38..14.39 rows=1 width=46) (actual time=0.024..0.025 rows=0.00 loops=1)
+                 Buffers: shared hit=1
+                 ->  Sort  (cost=14.38..14.38 rows=1 width=46) (actual time=0.024..0.024 rows=0.00 loops=1)
+                       Sort Key: deliveries_2.created_at, deliveries_2.id
+                       Sort Method: quicksort  Memory: 25kB
+                       Buffers: shared hit=1
+                       ->  Bitmap Heap Scan on deliveries deliveries_2  (cost=4.14..14.37 rows=1 width=46) (actual time=0.004..0.004 rows=0.00 loops=1)
+                             Recheck Cond: ((claimed_at < (now() - '00:05:00'::interval)) AND (work_state = 'claimed'::text))
+                             Filter: (attempts < 3)
+                             Buffers: shared hit=1
+                             ->  Bitmap Index Scan on deliveries_claimed_expiry_idx  (cost=0.00..4.14 rows=3 width=0) (actual time=0.001..0.001 rows=0.00 loops=1)
+                                   Index Cond: (claimed_at < (now() - '00:05:00'::interval))
+                                   Index Searches: 1
+                                   Buffers: shared hit=1
+   ->  Nested Loop  (cost=0.34..8.38 rows=1 width=122) (actual time=0.113..0.114 rows=1.00 loops=1)
+         Buffers: shared hit=14
+         ->  Subquery Scan on c  (cost=0.06..0.07 rows=1 width=96) (actual time=0.101..0.102 rows=1.00 loops=1)
+               Buffers: shared hit=11
+               ->  Limit  (cost=0.06..0.06 rows=1 width=40) (actual time=0.080..0.080 rows=1.00 loops=1)
+                     Buffers: shared hit=11
+                     ->  Sort  (cost=0.06..0.07 rows=2 width=40) (actual time=0.079..0.080 rows=1.00 loops=1)
+                           Sort Key: pending_candidates.created_at, pending_candidates.id
+                           Sort Method: quicksort  Memory: 25kB
+                           Buffers: shared hit=11
+                           ->  Append  (cost=0.00..0.05 rows=2 width=40) (actual time=0.036..0.062 rows=1.00 loops=1)
+                                 Buffers: shared hit=5
+                                 ->  CTE Scan on pending_candidates  (cost=0.00..0.02 rows=1 width=40) (actual time=0.036..0.036 rows=1.00 loops=1)
+                                       Storage: Memory  Maximum Storage: 17kB
+                                       Buffers: shared hit=4
+                                 ->  CTE Scan on claimed_candidates  (cost=0.00..0.02 rows=1 width=40) (actual time=0.025..0.025 rows=0.00 loops=1)
+                                       Storage: Memory  Maximum Storage: 17kB
+                                       Buffers: shared hit=1
+         ->  Index Scan using deliveries_pkey on deliveries d  (cost=0.28..8.30 rows=1 width=42) (actual time=0.011..0.011 rows=1.00 loops=1)
+               Index Cond: (id = c.id)
+               Index Searches: 1
+               Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=199 read=1
+ Planning Time: 0.733 ms
+ Execution Time: 0.420 ms
+(65 rows)
+
+=== ListSnapshotsMetaByPullRequest (1,000 snapshots, one pull request) ===
+Statement: SELECT ... FROM snapshots WHERE repository_id=$1 AND pull_request_number=$2 ORDER BY created_at, id
+
+                                                                  QUERY PLAN                                                                  
+----------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using snapshots_repo_pr_created_idx on snapshots  (cost=0.28..8.29 rows=1 width=465) (actual time=0.028..0.028 rows=1.00 loops=1)
+   Index Cond: ((repository_id = 'r20261225112225_0b6429f20258b2cc'::text) AND (pull_request_number = 500))
+   Index Searches: 1
+   Buffers: shared hit=6
+ Planning:
+   Buffers: shared hit=208
+ Planning Time: 0.381 ms
+ Execution Time: 0.061 ms
+(8 rows)

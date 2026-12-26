@@ -55,10 +55,10 @@ INSERT INTO repositories (id, workspace_id, installation_id, provider_repository
 VALUES ('r_drill', 'w_drill', 1, '777', 'drill-org', 'api', 'drill-org/api', 'selected', 'active');
 INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_author, base_ref, head_ref, mode, base, head, patch_digest, complete)
 VALUES ('s_drill', 'r_drill', 1, 'Drill PR', 'alice', 'main', 'feat/drill', 'base', repeat('1', 40), repeat('2', 40), 'sha256:drill', true);
-INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, merge_risk, premerge_checks)
-VALUES ('run_drill', 's_drill', 'local-review-v1', 'built-in', 'completed', 'needs_attention', '{"level":3,"levelName":"Moderate","score":4,"reasons":["drill reason"]}'::jsonb, '[{"id":"tests_updated","title":"Tests updated","kind":"tests_updated","mode":"warning","status":"pass","detail":"drill check"}]'::jsonb);
-INSERT INTO findings (id, run_id, severity, category, message, evidence, disposition, version)
-VALUES ('f_drill', 'run_drill', 'warning', 'security', 'drill finding', '[{"path":"a.go","side":"new","startLine":1,"endLine":1}]'::jsonb, 'accepted', 2);
+INSERT INTO runs (id, snapshot_id, policy_revision, policy_source, state, verdict, merge_risk, premerge_checks, support_summary)
+VALUES ('run_drill', 's_drill', 'local-review-v1', 'built-in', 'completed', 'needs_attention', '{"level":3,"levelName":"Moderate","score":4,"reasons":["drill reason"]}'::jsonb, '[{"id":"tests_updated","title":"Tests updated","kind":"tests_updated","mode":"warning","status":"pass","detail":"drill check"}]'::jsonb, '{"provider":"jev","model":"typesafe/jev-1.14","status":"completed","checkedCount":1,"verifiedCount":1,"actionableCount":1,"likelyFalsePositiveCount":0,"needsContextCount":0,"abstainedCount":0,"skippedCount":0,"unavailableCount":0,"usageKnown":true,"costKnown":true,"costUsd":0.001,"advisoryOnly":true}'::jsonb);
+INSERT INTO findings (id, run_id, severity, category, message, evidence, disposition, version, support)
+VALUES ('f_drill', 'run_drill', 'warning', 'security', 'drill finding', '[{"path":"a.go","side":"new","startLine":1,"endLine":1}]'::jsonb, 'accepted', 2, '{"provider":"jev","model":"typesafe/jev-1.14","status":"verified","assessment":"actionable","confidence":0.91,"probability":0.91,"advisory":true}'::jsonb);
 INSERT INTO finding_audits (id, finding_id, actor, previous_disposition, new_disposition, note)
 VALUES ('fa_drill', 'f_drill', 'alice', 'open', 'accepted', 'confirmed');
 INSERT INTO learned_rules (id, workspace_id, repository_id, category, path_pattern, reason, status, proposed_by)
@@ -96,13 +96,23 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "28" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 28" >&2
+if [[ "$MIGRATIONS" != "30" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 30" >&2
   exit 1
 fi
 RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"
 if [[ "$RETENTION" != "14" ]]; then
   echo "FAIL: restored workspace retention_days is '$RETENTION', want 14" >&2
+  exit 1
+fi
+SUPPORT_JSON="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT support->>'assessment' FROM findings WHERE id='f_drill';")"
+if [[ "$SUPPORT_JSON" != "actionable" ]]; then
+  echo "FAIL: restored finding support assessment is '$SUPPORT_JSON', want actionable" >&2
+  exit 1
+fi
+SUMMARY_JSON="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT support_summary->>'status' FROM runs WHERE id='run_drill';")"
+if [[ "$SUMMARY_JSON" != "completed" ]]; then
+  echo "FAIL: restored run support_summary status is '$SUMMARY_JSON', want completed" >&2
   exit 1
 fi
 

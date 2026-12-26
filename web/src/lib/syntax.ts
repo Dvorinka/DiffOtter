@@ -53,119 +53,226 @@ const KEYWORDS: Record<Exclude<SyntaxLang, "plain" | "json">, Set<string>> = {
   dockerfile: new Set(["FROM", "RUN", "CMD", "LABEL", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER", "WORKDIR", "ARG", "AS"]),
 };
 
-const WORD_RE = /^[A-Za-z_][A-Za-z0-9_]*/;
-const NUM_RE = /^(?:0x[0-9a-fA-F]+|0o[0-7]+|\d+(?:\.\d+)?)/;
+const YAML_KEY_RE = /^(-?\s*)([A-Za-z0-9_.-]+)(\s*:)/;
+const TOML_KEY_RE = /^(-?\s*)([A-Za-z0-9_.-]+)(\s*=)/;
+const MAX_TOKEN_CACHE_PER_LANG = 512;
+const MAX_CACHEABLE_LINE_LEN = 200;
+const tokenCaches: Partial<Record<SyntaxLang, Map<string, SyntaxToken[]>>> = {};
+
+function getLangCache(lang: SyntaxLang): Map<string, SyntaxToken[]> {
+  let cache = tokenCaches[lang];
+  if (!cache) {
+    cache = new Map();
+    tokenCaches[lang] = cache;
+  }
+  return cache;
+}
+
+function isIdentStart(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function isIdentPart(code: number): boolean {
+  return isIdentStart(code) || (code >= 48 && code <= 57);
+}
+
+function isDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+function isHex(code: number): boolean {
+  return isDigit(code) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+function hasLowerAlpha(word: string): boolean {
+  for (let k = 1; k < word.length; k++) {
+    const c = word.charCodeAt(k);
+    if (c >= 97 && c <= 122) return true;
+  }
+  return false;
+}
+
+function scanNumberEnd(text: string, start: number, n: number): number {
+  let j = start;
+  if (text.charCodeAt(j) === 48 && j + 1 < n) {
+    const next = text.charCodeAt(j + 1);
+    if (next === 120 || next === 88) {
+      j += 2;
+      while (j < n && isHex(text.charCodeAt(j))) j++;
+      return j > start + 2 ? j : start + 1;
+    }
+    if (next === 111 || next === 79) {
+      j += 2;
+      while (j < n && text.charCodeAt(j) >= 48 && text.charCodeAt(j) <= 55) j++;
+      return j > start + 2 ? j : start + 1;
+    }
+  }
+  while (j < n && isDigit(text.charCodeAt(j))) j++;
+  if (j < n && text.charCodeAt(j) === 46 && j + 1 < n && isDigit(text.charCodeAt(j + 1))) {
+    j++;
+    while (j < n && isDigit(text.charCodeAt(j))) j++;
+  }
+  return j;
+}
 
 export function tokenizeLine(text: string, lang: SyntaxLang): SyntaxToken[] {
   if (!text || lang === "plain") {
     return [{ kind: "plain", text }];
   }
-  const tokens: SyntaxToken[] = [];
-  const push = (kind: TokenKind, chunk: string) => {
-    if (!chunk) return;
-    const prev = tokens[tokens.length - 1];
-    if (prev && prev.kind === kind) {
-      prev.text += chunk;
-    } else {
-      tokens.push({ kind, text: chunk });
-    }
-  };
-
-  let i = 0;
   const n = text.length;
-  const trimmedStart = text.search(/\S/);
-  if ((lang === "yaml" || lang === "toml") && trimmedStart >= 0) {
-    const rest = text.slice(trimmedStart);
-    const sep = lang === "toml" ? "=" : ":";
-    const keyMatch = rest.match(new RegExp(`^(-?\\s*)([A-Za-z0-9_.-]+)(\\s*${sep})`));
+  const cacheable = n <= MAX_CACHEABLE_LINE_LEN;
+  let cache: Map<string, SyntaxToken[]> | null = null;
+  if (cacheable) {
+    cache = getLangCache(lang);
+    const hit = cache.get(text);
+    if (hit) return hit;
+  }
+
+  const tokens: SyntaxToken[] = [];
+  let plainStart = -1;
+  let i = 0;
+  let trimmedStart = 0;
+  while (trimmedStart < n && text.charCodeAt(trimmedStart) <= 32) trimmedStart++;
+  if ((lang === "yaml" || lang === "toml") && trimmedStart < n) {
+    const rest = trimmedStart === 0 ? text : text.slice(trimmedStart);
+    const keyMatch = (lang === "toml" ? TOML_KEY_RE : YAML_KEY_RE).exec(rest);
     if (keyMatch) {
-      push("plain", text.slice(0, trimmedStart) + (keyMatch[1] ?? ""));
-      push("key", keyMatch[2] ?? "");
-      push("plain", keyMatch[3] ?? "");
+      const lead = keyMatch[1] ?? "";
+      const key = keyMatch[2] ?? "";
+      const sep = keyMatch[3] ?? "";
+      const prefixEnd = trimmedStart + lead.length;
+      if (prefixEnd > 0) {
+        tokens.push({ kind: "plain", text: text.slice(0, prefixEnd) });
+      }
+      if (key) {
+        tokens.push({ kind: "key", text: key });
+      }
+      if (sep) {
+        plainStart = prefixEnd + key.length;
+      }
       i = trimmedStart + keyMatch[0].length;
     }
   }
 
+  const kwSet = lang === "json" ? null : KEYWORDS[lang];
+
   while (i < n) {
-    const ch = text[i] ?? "";
-    const next = text[i + 1] ?? "";
+    const code = text.charCodeAt(i);
+    const next = i + 1 < n ? text.charCodeAt(i + 1) : 0;
 
     // Single-line comments
     if (
-      ((lang === "go" || lang === "ts" || lang === "rust") && ch === "/" && next === "/") ||
-      (lang === "sql" && ch === "-" && next === "-") ||
-      ((lang === "python" || lang === "yaml" || lang === "toml" || lang === "bash" || lang === "dockerfile") && ch === "#")
+      ((lang === "go" || lang === "ts" || lang === "rust") && code === 47 && next === 47) ||
+      (lang === "sql" && code === 45 && next === 45) ||
+      ((lang === "python" || lang === "yaml" || lang === "toml" || lang === "bash" || lang === "dockerfile") && code === 35)
     ) {
-      push("cmt", text.slice(i));
+      if (plainStart >= 0) {
+        tokens.push({ kind: "plain", text: text.slice(plainStart, i) });
+        plainStart = -1;
+      }
+      tokens.push({ kind: "cmt", text: text.slice(i) });
       break;
     }
 
     // Quoted strings (double, single, backtick)
-    if (ch === '"' || ch === "'" || (ch === "`" && (lang === "go" || lang === "ts"))) {
-      const quote = ch;
+    if (code === 34 || code === 39 || (code === 96 && (lang === "go" || lang === "ts"))) {
       let j = i + 1;
       while (j < n) {
-        const c = text[j];
-        if (c === "\\" && quote !== "`") {
+        const c = text.charCodeAt(j);
+        if (c === 92 && code !== 96) {
           j += 2;
           continue;
         }
-        if (c === quote) {
+        if (c === code) {
           j++;
           break;
         }
         j++;
       }
+      if (plainStart >= 0) {
+        tokens.push({ kind: "plain", text: text.slice(plainStart, i) });
+        plainStart = -1;
+      }
       const lit = text.slice(i, j);
-      // JSON keys followed by ':'
-      if (lang === "json" && /^\s*:/.test(text.slice(j))) {
-        push("key", lit);
+      if (lang === "json") {
+        let k = j;
+        while (k < n && text.charCodeAt(k) <= 32) k++;
+        tokens.push({ kind: k < n && text.charCodeAt(k) === 58 ? "key" : "str", text: lit });
       } else {
-        push("str", lit);
+        tokens.push({ kind: "str", text: lit });
       }
       i = j;
       continue;
     }
 
     // Numbers
-    if (ch >= "0" && ch <= "9") {
-      const m = text.slice(i).match(NUM_RE);
-      if (m) {
-        push("num", m[0]);
-        i += m[0].length;
-        continue;
+    if (isDigit(code)) {
+      if (plainStart >= 0) {
+        tokens.push({ kind: "plain", text: text.slice(plainStart, i) });
+        plainStart = -1;
       }
+      const end = scanNumberEnd(text, i, n);
+      tokens.push({ kind: "num", text: text.slice(i, end) });
+      i = end;
+      continue;
     }
 
     // Words (keywords, types, function calls)
-    if ((ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || ch === "_") {
-      const m = text.slice(i).match(WORD_RE);
-      if (m) {
-        const word = m[0];
-        const after = text[i + word.length];
-        if (lang === "json" && (word === "true" || word === "false" || word === "null")) {
-          push("kw", word);
-        } else if (lang !== "json") {
-          const kwSet = KEYWORDS[lang];
-          if (kwSet.has(word) || (lang === "sql" && kwSet.has(word.toUpperCase())) || (lang === "dockerfile" && i === trimmedStart && kwSet.has(word.toUpperCase()))) {
-            push("kw", word);
-          } else if (after === "(") {
-            push("fn", word);
-          } else if (word[0] && word[0] >= "A" && word[0] <= "Z" && word.length > 1 && /[a-z]/.test(word)) {
-            push("type", word);
-          } else {
-            push("plain", word);
-          }
-        } else {
-          push("plain", word);
-        }
-        i += word.length;
-        continue;
+    if (isIdentStart(code)) {
+      let j = i + 1;
+      while (j < n && isIdentPart(text.charCodeAt(j))) j++;
+      const word = text.slice(i, j);
+      const after = j < n ? text.charCodeAt(j) : 0;
+      let kind: TokenKind = "plain";
+      if (lang === "json") {
+        if (word === "true" || word === "false" || word === "null") kind = "kw";
+      } else if (
+        kwSet &&
+        (kwSet.has(word) ||
+          (lang === "sql" && kwSet.has(word.toUpperCase())) ||
+          (lang === "dockerfile" && i === trimmedStart && kwSet.has(word.toUpperCase())))
+      ) {
+        kind = "kw";
+      } else if (after === 40) {
+        kind = "fn";
+      } else if (code >= 65 && code <= 90 && word.length > 1 && hasLowerAlpha(word)) {
+        kind = "type";
       }
+      if (kind === "plain") {
+        if (plainStart < 0) plainStart = i;
+      } else {
+        if (plainStart >= 0) {
+          tokens.push({ kind: "plain", text: text.slice(plainStart, i) });
+          plainStart = -1;
+        }
+        tokens.push({ kind, text: word });
+      }
+      i = j;
+      continue;
     }
 
-    push("plain", ch);
-    i++;
+    // Track consecutive punctuation/whitespace in O(1) until the next non-plain token.
+    if (plainStart < 0) plainStart = i;
+    let j = i + 1;
+    while (j < n) {
+      const c = text.charCodeAt(j);
+      if (isIdentStart(c) || isDigit(c) || c === 34 || c === 39 || c === 96 || c === 47 || c === 45 || c === 35) {
+        break;
+      }
+      j++;
+    }
+    i = j;
+  }
+
+  if (plainStart >= 0) {
+    tokens.push({ kind: "plain", text: text.slice(plainStart) });
+  }
+
+  if (cache) {
+    if (cache.size >= MAX_TOKEN_CACHE_PER_LANG) {
+      cache.clear();
+    }
+    cache.set(text, tokens);
   }
   return tokens;
 }

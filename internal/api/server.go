@@ -83,6 +83,12 @@ type Server struct {
 	metaMu                 sync.RWMutex
 	meta                   ServerMeta
 	metrics                httpMetrics
+	events                 *EventBroker
+	eventHeartbeat         time.Duration
+	watchMu                sync.Mutex
+	watchUsers             int
+	watchCancel            context.CancelFunc
+	eventListenCancel      context.CancelFunc
 }
 
 // ServerOption configures optional server metadata or integrations.
@@ -159,8 +165,10 @@ func WithOIDC(provider *oidc.Provider, sessions *oidc.SessionManager, states *oi
 // DIFFOTTER_API_TOKEN; when unset every request is authenticated (dev mode).
 func New(st ReadStore, opts ...ServerOption) *Server {
 	s := &Server{
-		store: st,
-		token: strings.TrimSpace(os.Getenv("DIFFOTTER_API_TOKEN")),
+		store:          st,
+		events:         newEventBroker(),
+		eventHeartbeat: 15 * time.Second,
+		token:          strings.TrimSpace(os.Getenv("DIFFOTTER_API_TOKEN")),
 		meta: ServerMeta{
 			Mode:       "postgres",
 			SampleData: false,
@@ -173,6 +181,16 @@ func New(st ReadStore, opts ...ServerOption) *Server {
 		if opt != nil {
 			opt(s)
 		}
+	}
+	if setter, ok := st.(interface{ SetEventSink(store.EventSink) }); ok && st != nil {
+		setter.SetEventSink(s.events.Publish)
+	}
+	if listener, ok := st.(interface {
+		ListenEvents(context.Context, func(store.ChangeEvent)) error
+	}); ok && st != nil {
+		listenCtx, cancel := context.WithCancel(context.Background())
+		s.eventListenCancel = cancel
+		go func() { _ = listener.ListenEvents(listenCtx, s.events.Publish) }()
 	}
 	s.meta.AuthRequired = s.token != "" || s.teamMode
 	s.meta.PublishGloballyEnabled = s.publishGloballyEnabled
@@ -188,7 +206,15 @@ func (s *Server) workspaceStore() (WorkspaceStore, bool) {
 }
 
 // Close releases server resources. The store is owned by the caller.
-func (s *Server) Close() error { return nil }
+func (s *Server) Close() error {
+	if s.eventListenCancel != nil {
+		s.eventListenCancel()
+	}
+	if s.events != nil {
+		s.events.Close()
+	}
+	return nil
+}
 
 const (
 	defaultLimit = 20

@@ -275,18 +275,20 @@ func TestGitHubHTTPClientDefaults(t *testing.T) {
 	if got := c.httpClient().Timeout; got != defaultHTTPTimeout {
 		t.Fatalf("default client timeout = %v, want %v", got, defaultHTTPTimeout)
 	}
-	custom := &http.Client{Timeout: time.Second}
+	custom := &http.Client{Timeout: time.Second, Transport: &http.Transport{MaxIdleConns: 7}}
 	c.HTTP = custom
-	if c.httpClient() != custom {
-		t.Fatal("custom HTTP client was not used")
+	got := c.httpClient()
+	if got == custom || got.Transport != custom.Transport || got.Timeout != custom.Timeout || got.CheckRedirect == nil {
+		t.Fatal("custom HTTP client transport/timeout were not preserved with redirect refusal")
 	}
 	s := &AppTokenSource{}
 	if got := s.httpClient().Timeout; got != defaultHTTPTimeout {
 		t.Fatalf("default app token client timeout = %v, want %v", got, defaultHTTPTimeout)
 	}
 	s.HTTP = custom
-	if s.httpClient() != custom {
-		t.Fatal("custom app token HTTP client was not used")
+	gotApp := s.httpClient()
+	if gotApp == custom || gotApp.Transport != custom.Transport || gotApp.Timeout != custom.Timeout || gotApp.CheckRedirect == nil {
+		t.Fatal("custom app token HTTP client transport/timeout were not preserved with redirect refusal")
 	}
 }
 

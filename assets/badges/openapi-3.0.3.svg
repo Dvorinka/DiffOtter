@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="20" role="img" aria-label="OpenAPI: 3.0.3">
+  <title>OpenAPI: 3.0.3</title>
+  <rect width="66" height="20" fill="#171914"/>
+  <rect x="66" width="54" height="20" fill="#474c41"/>
+  <g fill="#fcfaf1" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="500" text-anchor="middle">
+    <text x="33" y="14">OpenAPI</text>
+    <text x="93" y="14" font-weight="600">3.0.3</text>
+  </g>
+</svg>

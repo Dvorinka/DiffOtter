@@ -115,7 +115,162 @@ const PRESETS: Preset[] = [
       "+w.Header().Set(\"Access-Control-Allow-Origin\", \"*\")",
     ].join("\n"),
   },
+  {
+    id: "go-k8s",
+    label: "Go concurrency and K8s",
+    desc: "time.After in a loop, context.Background in a handler, unchecked rows.Err, weak TLS 1.0, privileged pod.",
+    patch: [
+      "diff --git a/internal/sync/runner.go b/internal/sync/runner.go",
+      "--- /dev/null",
+      "+++ b/internal/sync/runner.go",
+      "@@ -0,0 +1,22 @@",
+      "+package syncer",
+      "+import (",
+      "+\t\"context\"",
+      "+\t\"crypto/tls\"",
+      "+\t\"database/sql\"",
+      "+\t\"time\"",
+      "+)",
+      "+func Run(ctx context.Context, db *sql.DB) error {",
+      "+\t_ = &tls.Config{MinVersion: tls.VersionTLS10}",
+      "+\trows, err := db.QueryContext(context.Background(), \"SELECT id FROM jobs\")",
+      "+\tif err != nil {",
+      "+\t\treturn err",
+      "+\t}",
+      "+\tdefer rows.Close()",
+      "+\tfor rows.Next() {",
+      "+\t\tselect {",
+      "+\t\tcase <-time.After(time.Second):",
+      "+\t\t}",
+      "+\t}",
+      "+\treturn nil",
+      "+}",
+      "diff --git a/deploy/worker.yaml b/deploy/worker.yaml",
+      "--- /dev/null",
+      "+++ b/deploy/worker.yaml",
+      "@@ -0,0 +1,4 @@",
+      "+securityContext:",
+      "+  privileged: true",
+      "+  allowPrivilegeEscalation: true",
+    ].join("\n"),
+  },
 ];
+
+interface PolicyFindingSummary {
+  id: string;
+  key: string;
+  severity: string;
+  category: string;
+  message: string;
+  path: string;
+  line: number;
+}
+
+interface PolicyComparison {
+  custom: boolean;
+  error: string;
+  added: PolicyFindingSummary[];
+  removed: PolicyFindingSummary[];
+  unchanged: number;
+  defaultCount: number;
+  customCount: number;
+  defaultSuppressed: number;
+  customSuppressed: number;
+  defaultMs: number | null;
+  customMs: number | null;
+}
+
+function resultFindings(res: PatchReviewResponse): PolicyFindingSummary[] {
+  const result = res.result as {
+    findings?: Array<{
+      id?: string;
+      severity?: string;
+      category?: string;
+      message?: string;
+      evidence?: Array<{ path?: string; side?: "old" | "new"; startLine?: number; endLine?: number }>;
+    }>;
+  };
+  return (result.findings ?? []).map((f, idx) => {
+    const ev = f.evidence?.[0];
+    const path = ev?.path ?? "";
+    const line = ev?.startLine ?? 0;
+    const category = f.category ?? "";
+    const message = f.message ?? "";
+    const side = ev?.side ?? "";
+    const endLine = ev?.endLine ?? line;
+    return {
+      id: f.id ?? `policy-${idx}`,
+      key: `${category}|${message}|${path}|${side}|${line}|${endLine}`,
+      severity: f.severity ?? "",
+      category,
+      message,
+      path,
+      line,
+    };
+  });
+}
+
+function resultSuppressed(res: PatchReviewResponse): number {
+  const result = res.result as { suppressed?: unknown[] };
+  return Array.isArray(result.suppressed) ? result.suppressed.length : 0;
+}
+
+function buildPolicyComparison(
+  base: PatchReviewResponse,
+  active: PatchReviewResponse,
+  custom: boolean,
+  error: string,
+): PolicyComparison {
+  const baseFindings = resultFindings(base);
+  const activeFindings = resultFindings(active);
+  const baseKeys = new Set(baseFindings.map((f) => f.key));
+  const activeKeys = new Set(activeFindings.map((f) => f.key));
+  const added = activeFindings.filter((f) => !baseKeys.has(f.key));
+  const removed = baseFindings.filter((f) => !activeKeys.has(f.key));
+  const unchanged = activeFindings.filter((f) => baseKeys.has(f.key)).length;
+  return {
+    custom,
+    error,
+    added,
+    removed,
+    unchanged,
+    defaultCount: baseFindings.length,
+    customCount: activeFindings.length,
+    defaultSuppressed: resultSuppressed(base),
+    customSuppressed: resultSuppressed(active),
+    defaultMs: typeof base.analysisMs === "number" ? base.analysisMs : null,
+    customMs: typeof active.analysisMs === "number" ? active.analysisMs : null,
+  };
+}
+
+function formatMs(value: number | null): string {
+  if (value === null) return "not measured";
+  return `${value < 1 ? value.toFixed(2) : value.toFixed(1)} ms`;
+}
+
+function formatDeltaMs(base: number | null, active: number | null): string {
+  if (base === null || active === null) return "not measured";
+  const delta = active - base;
+  const sign = delta > 0 ? "+" : delta < 0 ? "-" : "";
+  return `${sign}${Math.abs(delta) < 1 ? Math.abs(delta).toFixed(2) : Math.abs(delta).toFixed(1)} ms`;
+}
+
+function PolicyFindingList({ label, items, testId }: { label: string; items: PolicyFindingSummary[]; testId: string }): React.ReactElement {
+  if (items.length === 0) {
+    return <p className="text-[12.5px] text-ink-subtle">No {label.toLowerCase()}.</p>;
+  }
+  return (
+    <ul className="flex flex-col gap-1 text-[12.5px] text-ink-muted" data-testid={testId}>
+      {items.slice(0, 8).map((f) => (
+        <li key={f.key} className="break-words">
+          <span className="font-medium text-ink">{f.severity || "finding"}</span> {f.category}: {f.message}
+          {f.path ? <span className="font-mono text-xs text-ink-subtle"> ({f.path}:{f.line})</span> : null}
+        </li>
+      ))}
+      {items.length > 8 ? <li className="text-ink-subtle">and {items.length - 8} more</li> : null}
+    </ul>
+  );
+}
 
 interface WorkbenchPageProps {
   onNotify: (msg: string, kind?: "ok" | "error") => void;
@@ -132,6 +287,7 @@ export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElem
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<PatchReviewResponse | null>(null);
+  const [comparison, setComparison] = useState<PolicyComparison | null>(null);
   const [selectedFile, setSelectedFile] = useState("");
   const [diffMode, setDiffMode] = useState<"unified" | "split">(() => (window.innerWidth < 900 ? "unified" : "split"));
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
@@ -150,15 +306,44 @@ export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElem
       setError("Paste a diff first, or pick an example.");
       return;
     }
+    const customPolicy = nextPolicy.trim();
     setRunning(true);
     setError(null);
     try {
-      const res = await api.reviewPatch({
-        patch: nextPatch,
-        policyJson: nextPolicy.trim() || undefined,
-      });
-      setResponse(res);
-      const firstFile = res.diff.files[0]?.path ?? "";
+      let active: PatchReviewResponse;
+      if (!customPolicy) {
+        active = await api.reviewPatch({ patch: nextPatch });
+        setComparison(buildPolicyComparison(active, active, false, ""));
+      } else {
+        const [customOutcome, defaultOutcome] = await Promise.allSettled([
+          api.reviewPatch({ patch: nextPatch, policyJson: customPolicy }),
+          api.reviewPatch({ patch: nextPatch }),
+        ]);
+        const customRes = customOutcome.status === "fulfilled" ? customOutcome.value : null;
+        const defaultRes = defaultOutcome.status === "fulfilled" ? defaultOutcome.value : null;
+        if (customRes && defaultRes) {
+          active = customRes;
+          setComparison(buildPolicyComparison(defaultRes, customRes, true, ""));
+        } else if (customRes) {
+          active = customRes;
+          const message = defaultOutcome.status === "rejected" && defaultOutcome.reason instanceof Error
+            ? defaultOutcome.reason.message
+            : "Default policy comparison failed";
+          setComparison(null);
+          setError(message);
+        } else if (defaultRes) {
+          active = defaultRes;
+          const message = customOutcome.status === "rejected" && customOutcome.reason instanceof Error
+            ? customOutcome.reason.message
+            : "Custom policy could not be applied";
+          setComparison(buildPolicyComparison(defaultRes, defaultRes, true, message));
+          setError(message);
+        } else {
+          throw customOutcome.status === "rejected" ? customOutcome.reason : new Error("Failed to analyze patch");
+        }
+      }
+      setResponse(active);
+      const firstFile = active.diff.files[0]?.path ?? "";
       setSelectedFile(firstFile);
       setCatFilter("all");
       setSelectedFindingId(null);
@@ -166,6 +351,7 @@ export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElem
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to analyze patch");
       setResponse(null);
+      setComparison(null);
     } finally {
       setRunning(false);
     }
@@ -307,7 +493,7 @@ export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElem
       </PageHead>
 
       <section className="panel overflow-hidden" aria-label="Patch to check">
-        <div className="no-scrollbar flex snap-x divide-x divide-line overflow-x-auto border-b border-line md:grid md:grid-cols-4">
+        <div className="no-scrollbar flex snap-x divide-x divide-line overflow-x-auto border-b border-line md:grid md:grid-cols-5">
           {PRESETS.map((preset) => {
             const isSelected = activePreset === preset.id;
             return (
@@ -403,12 +589,76 @@ export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElem
                 {findings.length === 0 ? "Nothing found" : plural(findings.length, "finding")}
               </strong>{" "}
               in {plural(response.diff.files.length, "file")}.
+              {typeof response.analysisMs === "number" ? (
+                <span className="ml-2 text-[13px] tabular-nums text-ink-subtle" data-testid="workbench-latency">
+                  Analyzed in {response.analysisMs < 1 ? response.analysisMs.toFixed(2) : response.analysisMs.toFixed(1)} ms, 0 network calls.
+                </span>
+              ) : null}
             </p>
             <div className="flex items-center gap-4 text-[13px]">
               <RiskMeter score={response.summary.riskScore} level={response.summary.riskLevel} />
               <Churn added={response.summary.totalAdded} deleted={response.summary.totalDeleted} />
             </div>
           </div>
+
+          {comparison ? (
+            <section className="panel mt-3 flex flex-col gap-3 p-4" data-testid="workbench-policy-diff" aria-label="Policy comparison">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 className="text-[15px] font-semibold text-ink">Policy comparison</h2>
+                <span className="text-[13px] text-ink-subtle">
+                  {comparison.custom ? "Built-in default against your custom policy" : "Built-in default policy only"}
+                </span>
+              </div>
+              {!comparison.custom ? (
+                <p className="text-[13px] text-ink-muted" data-testid="policy-diff-no-custom">
+                  {plural(comparison.defaultCount, "finding")}, {comparison.defaultSuppressed} suppressed under the built-in default policy.
+                  Open the policy field and add JSON to compare two policies on the same patch.
+                </p>
+              ) : (
+                <>
+                  {comparison.error ? (
+                    <Alert variant="danger">
+                      <p className="font-semibold">The custom policy could not be applied</p>
+                      <p className="break-words text-[13px] text-ink-muted">{comparison.error}</p>
+                      <p className="text-[13px] text-ink-muted">The built-in default result stays visible below.</p>
+                    </Alert>
+                  ) : null}
+                  <div className="grid gap-x-6 gap-y-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
+                    <div data-testid="policy-diff-added">
+                      <p className="text-ink-subtle">Findings added by policy</p>
+                      <p className="font-semibold tabular-nums text-ink">+{comparison.added.length}</p>
+                      <PolicyFindingList label="Added findings" items={comparison.added} testId="policy-diff-added-list" />
+                    </div>
+                    <div data-testid="policy-diff-removed">
+                      <p className="text-ink-subtle">Findings removed by policy</p>
+                      <p className="font-semibold tabular-nums text-ink">-{comparison.removed.length}</p>
+                      <PolicyFindingList label="Removed findings" items={comparison.removed} testId="policy-diff-removed-list" />
+                    </div>
+                    <div data-testid="policy-diff-suppressed">
+                      <p className="text-ink-subtle">Suppressed findings</p>
+                      <p className="font-semibold tabular-nums text-ink">
+                        {comparison.defaultSuppressed} default, {comparison.customSuppressed} custom (
+                        {comparison.customSuppressed - comparison.defaultSuppressed >= 0 ? "+" : ""}
+                        {comparison.customSuppressed - comparison.defaultSuppressed})
+                      </p>
+                      <p className="text-[12.5px] text-ink-subtle" data-testid="policy-diff-counts">
+                        {comparison.defaultCount} default, {comparison.customCount} custom findings; {comparison.unchanged} unchanged.
+                      </p>
+                    </div>
+                    <div data-testid="policy-diff-analysis-ms">
+                      <p className="text-ink-subtle">Analysis time</p>
+                      <p className="font-semibold tabular-nums text-ink">
+                        {formatDeltaMs(comparison.defaultMs, comparison.customMs)} delta
+                      </p>
+                      <p className="text-[12.5px] text-ink-subtle">
+                        {formatMs(comparison.defaultMs)} default, {formatMs(comparison.customMs)} custom.
+                      </p>
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+          ) : null}
 
           {response.diff.files.length > 0 ? (
             <div className="sticky top-0 z-20 -mx-1.5 bg-canvas px-1.5 pb-2 pt-3 max-sm:-mx-4 max-sm:px-4">

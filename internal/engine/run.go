@@ -121,6 +121,11 @@ type Options struct {
 	PRBody           string
 	LinkedIssueCount int
 	HasPRMetadata    bool
+	// SupportVerifier is an optional advisory-only supporting decision model.
+	// It runs after deterministic analysis and suppressions, never removes
+	// findings, never changes severity or the verdict, and its failures stay
+	// visible in the result support summary without failing the run.
+	SupportVerifier SupportVerifier
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -188,24 +193,30 @@ func ProviderPatchIssue(patchBytes []byte) string {
 // configured pre-merge check results; an incomplete snapshot or run never
 // reports low risk or clean checks.
 func Run(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
-	r := runReview(ctx, snap, opts)
-	facts := prereview.FactsFromSnapshot(snap, r, opts.PRTitle, opts.PRBody, opts.LinkedIssueCount, opts.HasPRMetadata)
+	var parsed []patch.File
+	if len(snap.Patch) > 0 {
+		parsed = patch.Parse(snap.Patch)
+	}
+	cache := changestack.NewGoParseCache()
+	r := runReviewWithParsed(ctx, snap, parsed, opts, cache)
+	facts := prereview.FactsFromParsed(parsed, snap.Complete, snap.IncompleteReasons, r.State, r.Coverage, r.Findings, r.IncompleteReasons, opts.PRTitle, opts.PRBody, opts.LinkedIssueCount, opts.HasPRMetadata)
 	risk := prereview.EvaluateRisk(facts)
 	r.MergeRisk = &risk
 	if opts.Policy != nil && opts.Policy.PreMergeChecks != nil {
 		r.PreMergeChecks = prereview.EvaluateChecks(opts.Policy.PreMergeChecks, facts)
 	}
 	stack := changestack.Compute(ctx, changestack.Input{
-		Parsed:            patch.Parse(snap.Patch),
+		Parsed:            parsed,
 		FindingCounts:     findingCountsByPath(r.Findings),
 		Complete:          snap.Complete && r.State == review.StateCompleted,
 		IncompleteReasons: append(append([]string(nil), snap.IncompleteReasons...), r.IncompleteReasons...),
 		RepoRoot:          snap.RepoRoot,
+		GoParseCache:      cache,
 	})
 	r.ChangeStack = &stack
 	if opts.Policy != nil && opts.Policy.FinishingTouches != nil && opts.Policy.FinishingTouches.Enabled {
 		r.FinishingTouches = recipes.Generate(recipes.Input{
-			Parsed:            patch.Parse(snap.Patch),
+			Parsed:            parsed,
 			Findings:          r.Findings,
 			Docstrings:        r.Docstrings,
 			Complete:          snap.Complete && r.State == review.StateCompleted,
@@ -232,9 +243,10 @@ func findingCountsByPath(findings []review.Finding) map[string]int {
 	return counts
 }
 
-// runReview is the deterministic review engine proper. Run wraps it with
-// the additive merge-risk and pre-merge check evaluation.
-func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) review.Result {
+// runReviewWithParsed is the deterministic review engine proper. Run wraps it
+// with the additive merge-risk and pre-merge check evaluation while reusing the
+// single parsed patch slice.
+func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []patch.File, opts Options, cache *changestack.GoParseCache) review.Result {
 	providerID := ""
 	if opts.Provider != nil {
 		providerID = opts.Provider.ID()
@@ -252,8 +264,12 @@ func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) revie
 			sarifInputs = append(sarifInputs, input)
 		}
 	}
+	supportID := ""
+	if opts.SupportVerifier != nil {
+		supportID = "support:" + opts.SupportVerifier.ID()
+	}
 	if runID == "" {
-		runID = deriveRunID(snap, providerID, policyRevision, budgets, sarifInputs)
+		runID = deriveRunID(snap, providerID, policyRevision, budgets, sarifInputs, supportID)
 	}
 
 	r := review.Result{
@@ -277,10 +293,9 @@ func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) revie
 	}
 
 	r.Coverage = snapshotCoverage(snap)
-	parsed := patch.Parse(snap.Patch)
 	validator := newAnchorValidator(snap, parsed)
 
-	detFindings, detIssues := deterministicFindings(parsed, validator)
+	detFindings, detIssues := deterministicFindings(parsed, validator, cache)
 	r.Findings = append(r.Findings, detFindings...)
 	reasons := append([]string(nil), detIssues...)
 
@@ -410,6 +425,9 @@ func runReview(ctx context.Context, snap *snapshot.Snapshot, opts Options) revie
 			break
 		}
 	}
+	if opts.SupportVerifier != nil && len(reasons) == 0 {
+		attachSupport(ctx, opts.SupportVerifier, &r, parsed)
+	}
 	return r
 }
 
@@ -479,7 +497,7 @@ func appendReason(reasons []string, reason string) []string {
 	return append(reasons, reason)
 }
 
-func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInputs [][]byte) string {
+func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, budgets Budgets, sarifInputs [][]byte, supportID string) string {
 	h := sha256.New()
 	ref := snap.Ref()
 	parts := []string{
@@ -494,6 +512,9 @@ func deriveRunID(snap *snapshot.Snapshot, providerID, policyRevision string, bud
 		}
 		sum := sha256.Sum256(sarifInput)
 		parts = append(parts, "sarif:"+hex.EncodeToString(sum[:]))
+	}
+	if supportID != "" {
+		parts = append(parts, supportID)
 	}
 	for _, part := range parts {
 		_, _ = fmt.Fprintf(h, "%d:%s\x00", len(part), part)

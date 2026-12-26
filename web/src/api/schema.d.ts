@@ -915,6 +915,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/system/sovereignty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get live air-gap, storage, auth, and outbound egress posture
+         * @description Returns boolean flags and category names only; secret values, tokens, DSNs, and private endpoint URLs are never exposed.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sovereignty posture report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SovereigntyReport"];
+                    };
+                };
+                /** @description Missing or invalid bearer token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/oidc/login": {
         parameters: {
             query?: never;
@@ -1656,6 +1704,60 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["SnapshotSummaryResponse"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/snapshots/{snapshotId}/since-last-look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare a snapshot with the previous stored push for the same pull request
+         * @description Read-only bounded comparison between this snapshot and the previous
+         *     stored snapshot for the same repository and pull request, using stored
+         *     patches, latest stored runs and findings. Missing, incomplete or
+         *     retention-pruned evidence returns available=false with an explicit
+         *     reason. Lists are capped with explicit truncation flags.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                };
+                header?: never;
+                path: {
+                    snapshotId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Comparison with the previous stored push */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SnapshotSinceResponse"];
                     };
                 };
                 403: components["responses"]["Forbidden"];
@@ -2700,6 +2802,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream workspace-scoped invalidation events over Server-Sent Events
+         * @description Long-lived text/event-stream of bounded JSON invalidation events
+         *     (snapshot.captured, snapshot.updated, run.updated,
+         *     finding.disposition.updated, local.checkout.changed). Payloads carry
+         *     only entity IDs and event type, never source, secrets or user content.
+         *     The stream uses the existing route capability and team/workspace
+         *     authorization, sends periodic keepalive comments, and caps concurrent
+         *     connections. watch=1 additionally opts into the lightweight local
+         *     checkout watcher in --local mode.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Workspace scope for authorization. Every resource is authorized by
+                     *     workspace/repository; omitting this parameter limits results to the
+                     *     caller's default workspace.
+                     */
+                    workspace?: components["parameters"]["WorkspaceID"];
+                    /** @description Opt into local checkout change detection in --local mode. */
+                    watch?: "0" | "1";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Server-Sent Events stream with JSON data frames */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                /** @description Event stream connection limit reached */
+                503: {
+                    headers: {
+                        "Retry-After"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/review/patch": {
         parameters: {
             query?: never;
@@ -3596,6 +3764,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        EventStreamEvent: {
+            /** @enum {string} */
+            type: "snapshot.captured" | "snapshot.updated" | "run.updated" | "finding.disposition.updated" | "local.checkout.changed";
+            workspaceId?: string;
+            repositoryId?: string;
+            snapshotId?: string;
+            runId?: string;
+            findingId?: string;
+        };
         Problem: {
             /** @example https://diffotter.example.com/problems/not-found */
             type: string;
@@ -3824,6 +4001,7 @@ export interface components {
             preMergeChecks?: components["schemas"]["PreMergeCheckResult"][];
             /** @description Opt-in named finishing-touch recipe results (deterministic reviewable patches or supervised agent prompts). Human approval only; never applied automatically. Empty when the policy section is absent or disabled. */
             finishingTouches?: components["schemas"]["FinishingTouchRecipe"][];
+            support?: components["schemas"]["SupportSummary"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -3832,6 +4010,57 @@ export interface components {
             findingsCount?: number;
             /** @example 0 */
             suppressedCount?: number;
+        };
+        /** @description Advisory-only assessment of one finding by an optional supporting decision model. It never suppresses findings, changes severity, or changes the verdict. */
+        FindingSupport: {
+            /** @example jev */
+            provider?: string;
+            /** @example typesafe/jev-1.14 */
+            model?: string;
+            /** @enum {string} */
+            status: "verified" | "abstained" | "skipped" | "unavailable";
+            /** @enum {string} */
+            assessment?: "actionable" | "likely_false_positive" | "needs_context";
+            confidence?: number;
+            probability?: number;
+            probabilities?: {
+                [key: string]: number;
+            };
+            /** @example low_confidence */
+            reason?: string;
+            /** @example true */
+            advisory: boolean;
+        };
+        /** @description Aggregate advisory-only supporting decision model summary. Unknown usage and cost stay explicit. */
+        SupportSummary: {
+            /** @example jev */
+            provider?: string;
+            /** @example typesafe/jev-1.14 */
+            model?: string;
+            /** @enum {string} */
+            status: "completed" | "partial" | "unavailable";
+            checkedCount: number;
+            verifiedCount: number;
+            actionableCount: number;
+            likelyFalsePositiveCount: number;
+            needsContextCount: number;
+            abstainedCount: number;
+            skippedCount: number;
+            unavailableCount: number;
+            /** Format: int64 */
+            inputTokens?: number;
+            /** Format: int64 */
+            outputTokens?: number;
+            /** Format: int64 */
+            totalTokens?: number;
+            usageKnown: boolean;
+            unknownUsageReason?: string;
+            costUsd?: number;
+            costKnown: boolean;
+            unknownCostReason?: string;
+            /** @example true */
+            advisoryOnly: boolean;
+            errors?: string[];
         };
         /** @description Additive deterministic merge-risk rating (Level 1 Minimal to Level 5 Critical) with explainable reasons. An incomplete snapshot or run never reports below Level 4 High. */
         MergeRisk: {
@@ -4263,6 +4492,7 @@ export interface components {
             message: string;
             evidence: components["schemas"]["Evidence"][];
             suggestions?: components["schemas"]["Suggestion"][];
+            support?: components["schemas"]["FindingSupport"];
             /** @example false */
             suppressed?: boolean;
             /**
@@ -4344,6 +4574,10 @@ export interface components {
             localBaseRef?: string;
             /** @description Absolute checkout root for editor links. Present only in local mode and only on loopback requests; never returned in demo, postgres or team responses. */
             localRoot?: string;
+            /** @description True when local mode persists human review state to a local JSON file via --state-file. */
+            localStatePersisted?: boolean;
+            /** @description Bounded redacted detail when the most recent local state persistence write failed. Present only in local mode on loopback requests; cleared after a successful write. */
+            localStatePersistError?: string;
             /** @description True when OpenID Connect single sign-on is configured for this instance. */
             oidcEnabled?: boolean;
             /** @description Relative URL to start the OIDC login flow. Present only when oidcEnabled is true. */
@@ -4563,6 +4797,60 @@ export interface components {
             reviewer: string;
             /** Format: date-time */
             reviewedAt: string;
+        };
+        SinceFileChange: {
+            path: string;
+            /** @enum {string} */
+            change: "added" | "removed" | "changed" | "unchanged";
+            added: number;
+            deleted: number;
+            previousAdded: number;
+            previousDeleted: number;
+            addedDelta: number;
+            deletedDelta: number;
+        };
+        SinceCounts: {
+            filesAdded: number;
+            filesRemoved: number;
+            filesChanged: number;
+            filesSame: number;
+            linesAdded: number;
+            linesDeleted: number;
+            addedLineDelta: number;
+            deletedLineDelta: number;
+        };
+        SinceFinding: {
+            severity: string;
+            category: string;
+            message: string;
+            evidence: components["schemas"]["Evidence"][];
+        };
+        SinceFindings: {
+            available: boolean;
+            reason?: string;
+            previousRunId?: string;
+            currentRunId?: string;
+            added: components["schemas"]["SinceFinding"][];
+            removed: components["schemas"]["SinceFinding"][];
+            addedCount: number;
+            removedCount: number;
+            unchangedCount: number;
+            truncated?: boolean;
+        };
+        SnapshotSinceResponse: {
+            snapshotId: string;
+            repositoryId: string;
+            pullRequestNumber: number;
+            previousSnapshotId?: string;
+            previousHead?: string;
+            currentHead?: string;
+            available: boolean;
+            reason?: string;
+            files: components["schemas"]["SinceFileChange"][];
+            filesTotal: number;
+            filesTruncated?: boolean;
+            counts: components["schemas"]["SinceCounts"];
+            findings: components["schemas"]["SinceFindings"];
         };
         SnapshotSummaryResponse: {
             snapshotId: string;
@@ -5101,6 +5389,29 @@ export interface components {
             sarif: string;
             markdown: string;
             prompt?: string;
+            /** @description Measured offline engine runtime in milliseconds. */
+            analysisMs?: number;
+        };
+        EgressSwitch: {
+            id: string;
+            label: string;
+            category: string;
+            active: boolean;
+            envHint: string;
+        };
+        SovereigntyReport: {
+            airGapped: boolean;
+            activeEgressCount: number;
+            /** @enum {string} */
+            storageMode: "postgres" | "memory" | "local_file";
+            /** @enum {string} */
+            authMode: "loopback" | "token" | "team" | "team_oidc";
+            publishingEnabled: boolean;
+            autoPublishMode: string;
+            builtinAnalyzers: number;
+            frontendExternalOrigins: number;
+            goDirectDependencies: number;
+            egressSwitches: components["schemas"]["EgressSwitch"][];
         };
         RibbonFile: {
             path: string;
@@ -5155,6 +5466,7 @@ export interface components {
         ClearSecrets: {
             providerApiKey?: boolean;
             fallbackProviderApiKey?: boolean;
+            supportApiKey?: boolean;
             githubAppPrivateKey?: boolean;
             githubWebhookSecret?: boolean;
             apiToken?: boolean;
@@ -5168,6 +5480,13 @@ export interface components {
             fallbackModels: string[];
             fallbackProviderUrl: string;
             fallbackProviderApiKey?: string;
+            supportProvider: string;
+            supportUrl: string;
+            supportModel: string;
+            supportApiKey?: string;
+            supportAllowPrivateHttp: boolean;
+            supportZdr: boolean;
+            supportProviderOnly: string[];
             githubAppId: string;
             githubAppPrivateKey?: string;
             githubWebhookSecret?: string;
@@ -5181,6 +5500,7 @@ export interface components {
             autoPublishMode: string;
             providerApiKeySet: boolean;
             fallbackProviderApiKeySet: boolean;
+            supportApiKeySet: boolean;
             githubAppPrivateKeySet: boolean;
             githubWebhookSecretSet: boolean;
             apiTokenSet: boolean;
@@ -5195,6 +5515,13 @@ export interface components {
             fallbackModels: string[];
             fallbackProviderUrl: string;
             fallbackProviderApiKey?: string;
+            supportProvider?: string;
+            supportUrl?: string;
+            supportModel?: string;
+            supportApiKey?: string;
+            supportAllowPrivateHttp?: boolean;
+            supportZdr?: boolean;
+            supportProviderOnly?: string[];
             githubAppId: string;
             githubAppPrivateKey?: string;
             githubWebhookSecret?: string;

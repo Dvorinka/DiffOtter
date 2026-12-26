@@ -13,6 +13,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/api"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/mcpserver"
+	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
 
@@ -29,7 +30,7 @@ func printMcpUsage(w io.Writer) {
 
 func printMcpServeUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter mcp serve (--dsn <dsn> | --demo) [options]",
+		"Usage: diffotter mcp serve (--dsn <dsn> | --demo | --local) [options]",
 		"",
 		"Run the opt-in local stdio MCP (Model Context Protocol) review server.",
 		"The server speaks JSON-RPC 2.0 over newline-delimited stdio and exposes",
@@ -39,6 +40,15 @@ func printMcpServeUsage(w io.Writer) {
 		"Select exactly one data source:",
 		"  --dsn <dsn>       Postgres data source name (or dsn in config file)",
 		"  --demo            Synthetic sample data in memory (no database)",
+		"  --local           Capture the current local Git checkout in memory (read-only)",
+		"",
+		"Local options (only with --local):",
+		"  --state-file <path>        Load local human review state from a JSON file",
+		"                             (default DIFFOTTER_LOCAL_STATE_FILE when set)",
+		"  --state-file-quarantine    Rename a corrupt state file to <path>.bak instead of failing",
+		"  --staged                   Capture staged index changes instead of the working tree",
+		"  --base <ref>               Compare HEAD against a local base ref",
+		"  --policy <path>            Load an explicit policy JSON file",
 		"",
 		"Options:",
 		"  --config <path>   Operator config file (default DIFFOTTER_CONFIG or .diffotter.config.json)",
@@ -81,6 +91,12 @@ func runMcpServe(args []string, stdout, stderr io.Writer) int {
 	dsn := fs.String("dsn", "", "")
 	configPath := fs.String("config", "", "")
 	demo := fs.Bool("demo", false, "")
+	local := fs.Bool("local", false, "")
+	stateFile := fs.String("state-file", "", "")
+	stateFileQuarantine := fs.Bool("state-file-quarantine", false, "")
+	staged := fs.Bool("staged", false, "")
+	baseRef := fs.String("base", "", "")
+	policyPath := fs.String("policy", "", "")
 	workspace := fs.String("workspace", "", "")
 	allowWriteProposals := fs.Bool("allow-write-proposals", false, "")
 	if err := fs.Parse(args); err != nil {
@@ -97,7 +113,7 @@ func runMcpServe(args []string, stdout, stderr io.Writer) int {
 	// Resolve DSN with the same precedence as other DB commands: explicit
 	// flag, then operator config file / env.
 	dsnValue := strings.TrimSpace(*dsn)
-	if dsnValue == "" && !*demo {
+	if dsnValue == "" && !*demo && !*local {
 		cfgPath := strings.TrimSpace(*configPath)
 		if cfgPath == "" {
 			cfgPath = configstore.DefaultPath()
@@ -110,6 +126,23 @@ func runMcpServe(args []string, stdout, stderr io.Writer) int {
 		dsnValue = strings.TrimSpace(opCfg.DSN)
 	}
 
+	stateFilePath := strings.TrimSpace(*stateFile)
+	if stateFilePath == "" && *local {
+		stateFilePath = strings.TrimSpace(os.Getenv("DIFFOTTER_LOCAL_STATE_FILE"))
+	}
+	if (stateFilePath != "" || *stateFileQuarantine || *staged || strings.TrimSpace(*baseRef) != "" || strings.TrimSpace(*policyPath) != "") && !*local {
+		write(stderr, "diffotter: --state-file, --state-file-quarantine, --staged, --base and --policy require --local")
+		return 2
+	}
+	if *staged && strings.TrimSpace(*baseRef) != "" {
+		write(stderr, "diffotter: --staged and --base are mutually exclusive")
+		return 2
+	}
+	if *stateFileQuarantine && stateFilePath == "" {
+		write(stderr, "diffotter: --state-file-quarantine requires --state-file (or DIFFOTTER_LOCAL_STATE_FILE)")
+		return 2
+	}
+
 	// Exactly one source.
 	sources := 0
 	if dsnValue != "" {
@@ -118,17 +151,49 @@ func runMcpServe(args []string, stdout, stderr io.Writer) int {
 	if *demo {
 		sources++
 	}
+	if *local {
+		sources++
+	}
 	if sources != 1 {
-		write(stderr, "diffotter: specify exactly one of --dsn or --demo")
+		write(stderr, "diffotter: specify exactly one of --dsn, --demo, or --local")
 		return 2
 	}
 
 	// Build the read store.
 	var readStore mcpserver.Store
 	var closer func()
-	if *demo {
+	switch {
+	case *demo:
 		readStore = api.NewDemoStore()
-	} else {
+	case *local:
+		mode := snapshot.ModeWorkingTree
+		if *staged {
+			mode = snapshot.ModeStaged
+		} else if strings.TrimSpace(*baseRef) != "" {
+			mode = snapshot.ModeBase
+		}
+		localStore, err := api.NewLocalStore(snapshot.Options{
+			Mode:    mode,
+			BaseRef: strings.TrimSpace(*baseRef),
+		}, strings.TrimSpace(*policyPath))
+		if err != nil {
+			// Redacted: never echo raw OS paths or Git internals.
+			write(stderr, "diffotter: local checkout capture failed")
+			return 2
+		}
+		if stateFilePath != "" {
+			quarantined, attachErr := localStore.AttachLocalStateFileWithOptions(stateFilePath, *stateFileQuarantine)
+			if attachErr != nil {
+				// Redacted: never echo state paths or file contents.
+				write(stderr, "diffotter: local state file could not be loaded")
+				return 2
+			}
+			if quarantined {
+				write(stderr, "diffotter: warning: corrupt local state file quarantined as .bak")
+			}
+		}
+		readStore = localStore
+	default:
 		pgStore, err := postgres.Open(dsnValue)
 		if err != nil {
 			printf(stderr, "diffotter: open postgres store: %s\n", redactedDSNError(err, dsnValue))

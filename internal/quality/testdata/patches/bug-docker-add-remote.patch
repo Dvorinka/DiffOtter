@@ -1,0 +1,6 @@
+diff --git a/deploy/synthetic/remote.Dockerfile b/deploy/synthetic/remote.Dockerfile
+--- /dev/null
++++ b/deploy/synthetic/remote.Dockerfile
+@@ -0,0 +1,2 @@
++FROM alpine:3.20
++ADD https://example.com/synthetic-tool.tar.gz /tmp/tool.tar.gz

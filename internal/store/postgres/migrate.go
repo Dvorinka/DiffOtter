@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/store/migrations"
 )
@@ -43,8 +45,22 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 		return nil, fmt.Errorf("migrate conn: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, migrateLockKey); err != nil {
-		return nil, fmt.Errorf("acquire migration lock: %w", err)
+	// Poll pg_try_advisory_lock instead of blocking in pg_advisory_lock:
+	// a waiting session would hold an old snapshot open, which can deadlock
+	// with CREATE INDEX CONCURRENTLY waiting for all snapshots to drain.
+	locked := false
+	for !locked {
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, migrateLockKey).Scan(&locked); err != nil {
+			return nil, fmt.Errorf("acquire migration lock: %w", err)
+		}
+		if locked {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("acquire migration lock: %w", ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	defer func() {
 		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, migrateLockKey)
@@ -90,6 +106,25 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 		stmts, err := migrations.UpStatements(file)
 		if err != nil {
 			return newlyApplied, err
+		}
+		if hasConcurrentStatement(stmts) {
+			// CREATE INDEX CONCURRENTLY cannot run in a transaction block.
+			// Run these statements without one so writes stay available while
+			// the indexes build, then record the migration row.
+			if err := dropInvalidIndexes(ctx, conn); err != nil {
+				return newlyApplied, fmt.Errorf("prepare migration %s: %w", file, err)
+			}
+			for _, stmt := range stmts {
+				if _, err := conn.ExecContext(ctx, stmt); err != nil {
+					return newlyApplied, fmt.Errorf("apply migration %s: %w", file, err)
+				}
+			}
+			if _, err := conn.ExecContext(ctx,
+				`INSERT INTO diffotter_schema_migrations (version) VALUES ($1)`, file); err != nil {
+				return newlyApplied, fmt.Errorf("record migration %s: %w", file, err)
+			}
+			newlyApplied = append(newlyApplied, file)
+			continue
 		}
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
@@ -145,6 +180,7 @@ func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, 
 		"0026_webhook_outbox.sql":              tableExists(ctx, db, "webhook_outbox"),
 		"0027_policy_overrides.sql":            tableExists(ctx, db, "policy_overrides"),
 		"0028_queue_saved_views.sql":           tableExists(ctx, db, "queue_saved_views"),
+		"0029_delivery_claim_indexes.sql":      indexExists(ctx, db, "deliveries_pending_due_idx") && indexExists(ctx, db, "deliveries_claimed_expiry_idx") && indexExists(ctx, db, "snapshots_repo_pr_created_idx"),
 	}
 	for _, file := range files {
 		if !present[file] {
@@ -173,5 +209,61 @@ func columnExists(ctx context.Context, db rowQuerier, table, column string) bool
 	_ = db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2)`,
 		table, column).Scan(&ok)
+	return ok
+}
+
+func hasConcurrentStatement(stmts []string) bool {
+	for _, stmt := range stmts {
+		if strings.Contains(strings.ToUpper(stmt), "CONCURRENTLY") {
+			return true
+		}
+	}
+	return false
+}
+
+// dropInvalidIndexes removes invalid indexes left by a failed concurrent build
+// so a retried CREATE INDEX CONCURRENTLY IF NOT EXISTS can complete.
+func dropInvalidIndexes(ctx context.Context, db *sql.Conn) error {
+	rows, err := db.QueryContext(ctx,
+		`SELECT c.relname
+		   FROM pg_index i
+		   JOIN pg_class c ON c.oid = i.indexrelid
+		   JOIN pg_namespace n ON n.oid = c.relnamespace
+		  WHERE NOT i.indisvalid AND n.nspname = 'public'`)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	for _, name := range names {
+		if _, err := db.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS "`+strings.ReplaceAll(name, `"`, `""`)+`"`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func indexExists(ctx context.Context, db rowQuerier, index string) bool {
+	var ok bool
+	_ = db.QueryRowContext(ctx,
+		`SELECT EXISTS (
+		   SELECT 1
+		     FROM pg_index i
+		     JOIN pg_class c ON c.oid = i.indexrelid
+		     JOIN pg_namespace n ON n.oid = c.relnamespace
+		    WHERE n.nspname = 'public' AND c.relname = $1 AND i.indisvalid)`,
+		index).Scan(&ok)
 	return ok
 }

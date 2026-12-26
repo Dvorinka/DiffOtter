@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/api"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 )
 
@@ -101,7 +102,7 @@ func runReviewPR(opts prReviewOptions, stdout, stderr io.Writer) int {
 	}
 	base := strings.TrimRight(apiURL, "/")
 	token := strings.TrimSpace(opCfg.APIToken)
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := forge.NoRedirectHTTPClient(nil, 30*time.Second)
 
 	wsQuery := ""
 	if ws := strings.TrimSpace(opts.Workspace); ws != "" {

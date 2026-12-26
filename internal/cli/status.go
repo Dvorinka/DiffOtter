@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/api"
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
 )
@@ -125,7 +126,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 }
 
 func fetchStatusFromAPI(baseURL, token, runID string) (statusReport, error) {
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := forge.NoRedirectHTTPClient(nil, 15*time.Second)
 	base := strings.TrimRight(baseURL, "/")
 	token = strings.TrimSpace(token)
 	getJSON := func(path string, dst any) error {

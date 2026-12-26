@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 )
 
 type AppTokenSource struct {
@@ -63,10 +65,7 @@ func (s *AppTokenSource) now() time.Time {
 }
 
 func (s *AppTokenSource) httpClient() *http.Client {
-	if s.HTTP != nil {
-		return s.HTTP
-	}
-	return defaultHTTPClient()
+	return forge.NoRedirectHTTPClient(s.HTTP, defaultHTTPTimeout)
 }
 
 func (s *AppTokenSource) baseURL() string {

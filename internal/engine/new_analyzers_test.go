@@ -8,10 +8,10 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 )
 
-func TestBuiltinAnalyzersCount28(t *testing.T) {
+func TestBuiltinAnalyzersCount43(t *testing.T) {
 	specs := BuiltinAnalyzers()
-	if len(specs) != 28 {
-		t.Fatalf("expected 28 built-in analyzers, got %d", len(specs))
+	if len(specs) != 43 {
+		t.Fatalf("expected 43 built-in analyzers, got %d", len(specs))
 	}
 }
 

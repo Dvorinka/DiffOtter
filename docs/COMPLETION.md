@@ -355,6 +355,222 @@ Add an opt-in local stdio MCP server exposing bounded read-only tools for listin
 
 Build an offline, synthetic, sanitized evaluation corpus and calibration gate for review quality. Use public CodeRabbit/T3 Code observed patterns only as research motivation (severity categories such as functional correctness, data integrity, stability/availability, security and performance; labels such as Quick win/Low value; effort/summary sections), never copy proprietary prompts, private code or raw user data. Add fixtures covering clean diffs, typical bugs, large/noisy diffs, generated/test/docs files and duplicate/regression cases; measure precision/false positives, duplicate suppression, severity/category labeling, citation accuracy, no-actionable rate, latency, token cost where known, and incomplete/uncertain reporting. Provide a deterministic CLI/eval profile or JSON report and regression gates for low-noise behavior and evidence accuracy. Improve deterministic checks and provider prompt/evidence formatting only where measured gaps exist; unsupported languages are reported as not analysed. Tests cover corpus loading/validation, deterministic outputs, calibration report and refusal to turn missing evidence into clean results.
 
+## 4.x Sovereignty, deep craft and scale track
+
+Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `56b4a7a` (uncommitted working tree). Every slice stays 100% Apache-2.0 free/open source, zero paid services, zero default outbound egress, shadow mode publishing off by default, and preserves version `2.0.0` unless an authorized release is requested.
+
+### R40-01 Atomic delivery claim CTE and partial indexes
+
+**Problem.** `ClaimDeliveries` in [postgres.go](../internal/store/postgres/postgres.go) runs inside an explicit transaction with separate `UPDATE` (expire), `SELECT ... FOR UPDATE SKIP LOCKED`, and per-row `UPDATE` statements. Migration `0009` indexes `(work_state, created_at)` without a partial index matching due pending/expired-claim predicates, and `scripts/scale_bench.sh` still fetched ~1.01M tuples across 1,000 deliveries (verify exact `EXPLAIN ANALYZE` contributor between claim scan and worker lookups).
+
+**Work.**
+1. Capture `EXPLAIN (ANALYZE, BUFFERS)` for `ClaimDeliveries` and hot worker queries on 1,000 seeded deliveries before changing code.
+2. Add the next additive migration (0029) with targeted partial indexes for claimable pending/claimed rows (and any measured missing hot-path index). Update baseline, migrate tests, backup drill, and migration/table counts per [Adding a migration](#adding-a-migration).
+3. Replace the multi-statement claim loop with a single atomic CTE (`UPDATE deliveries ... WHERE id IN (SELECT id ... FOR UPDATE SKIP LOCKED LIMIT $1) RETURNING ...`), preserving exact fencing semantics (`attempts` increment, `maxAttempts` expiry to `dead`, `ErrClaimLost`, zero deadlocks).
+4. Check `scripts/scale_bench_seeder.go` and consider an optional multi-revision PR distribution mode (keeping the default 1,000-delivery mode comparable to baseline).
+
+**Closes:** `just test-db` (`-race`, 0 skips), `just backup-drill` (29 migrations), `scripts/scale_bench.sh --count 1000 --workers "1 2 4"` showing measured improvement in throughput/latency or `tupFetchedDelta`/`blksHitDelta` with 0 deadlocks, and `just check`.
+
+### R40-02 Local MCP, hardened local state and Git hooks
+
+**Problem.** `diffotter mcp serve` requires `--dsn` or `--demo` (cannot inspect the user's real local checkout via `--local` and `--state-file`), `persistLocalStateLocked` silently ignores marshal/atomic-write errors (`return`), and DiffOtter has no first-class `git` pre-commit / pre-push hook manager for instant local adoption.
+
+**Work.**
+1. Extend `diffotter mcp serve` with `--local` (plus `--state-file`, `--staged`, `--base`, `--policy`) reusing the local capture/state loader; preserve read-only bounds, exact-SHA guards, redacted errors, and `--allow-write-proposals` default off. Update bash/zsh/fish completions and [MCP.md](MCP.md).
+2. Surface local state persistence failures honestly in [local_state.go](../internal/api/local_state.go) and [memstore.go](../internal/api/memstore.go) (bounded redacted warning/error + `lastPersistError` or `Store` error propagation, corrupt-file `.bak` quarantine option rather than silent overwrite).
+3. Add `diffotter hook install|uninstall|status` managing an idempotent, marker-delimited `pre-commit` / `pre-push` hook running offline `diffotter review` (refusing to overwrite foreign hooks without explicit marker/confirmation, preserving executable mode and clean removal).
+4. Add unit/CLI tests for local MCP stdio, corrupt/unwritable state file behavior, and hook install/reinstall/foreign-hook refusal/uninstall.
+
+**Closes:** `just check`, live `mcp serve --local --state-file` smoke check, hook fixture tests, and updated `docs/CLI.md` / `docs/MCP.md`.
+
+### R40-03 Deeper offline analyzers, fix suggestions and quality corpus
+
+**Problem.** Native analysis covers 28 checks, but only 3 rules have deterministic `git apply --check` fix suggestions in [suggest.go](../internal/suggest/suggest.go), and the embedded synthetic quality corpus holds 16 cases (narrow regression signal).
+
+**Work.**
+1. Expand `BuiltinAnalyzers()` from 28 to 38+ high-signal, low-false-positive offline checks across Go, TS/JS, Python, SQL, Dockerfile, GitHub Actions, Kubernetes, and Rust (for example: Go `filepath.Join` traversal sink, unchecked `defer f.Close()` on write paths, hardcoded JWT/session secrets, `http.DefaultClient` misuse, Python `eval`/`exec` or `tarfile.extractall`, SQL string-formatted migrations, K8s `hostNetwork`/`hostPID`, GHA `pull_request_target` checkout of PR head, TS `dangerouslySetInnerHTML`/prototype pollution guards). Every analyzer uses literal substring pre-filters before regexes so benchmarks stay fast.
+2. Expand [suggest.go](../internal/suggest/suggest.go) from 3 to 10+ deterministic line-anchored fix suggestions, all verified with `git apply --check` on temp Git fixtures and covered by the existing no-apply source scan.
+3. Expand the embedded quality corpus (`internal/quality/testdata/`) from 16 to 30+ synthetic sanitized cases covering every new analyzer, tricky false-positive traps (comments, tests, placeholders, reversible SQL down blocks), and multi-language noise.
+4. Keep `diffotter quality report --gate` passing 100% of gates with zero false positives and zero regressions on `BenchmarkEngineRunLargePR-16`.
+
+**Closes:** `just check`, `diffotter quality report --gate`, `just bench`, and updated analyzer counts in `SovereigntyReport`, `README.md`, and `web/src/pages/LandingPage.tsx`.
+
+### R40-04 Live SSE event stream and local auto-refresh
+
+**Problem.** [InboxPage.tsx](../web/src/pages/InboxPage.tsx) and [ReviewDeskPage.tsx](../web/src/pages/ReviewDeskPage.tsx) poll with `setInterval(..., 4000)` while runs are pending, and local mode requires manually clicking "Capture again" after editing files.
+
+**Work.**
+1. Add a stdlib-only, bounded, workspace-scoped Server-Sent Events endpoint `GET /v1/events/stream` (OpenAPI-first, existing capability/team authorization, heartbeat keepalive, connection cap, backpressure drop, clean disconnect handling, zero new runtime deps).
+2. Publish typed invalidation events (snapshot captured, run updated, finding disposition updated, local checkout changed) from Postgres/MemStore mutation hooks with zero secrets or raw source inside event payloads.
+3. Replace 4s blind polling in Inbox and Review Desk with `EventSource` subscription + clean exponential backoff fallback when disconnected or tab-hidden.
+4. Add opt-in lightweight local checkout polling/debounce in `--local` mode (or manual toggle in the local UI bar) that detects working-tree/index digest changes and emits a calm refresh event without breaking editor state.
+
+**Closes:** API SSE auth/scope/disconnect/race tests, `just web-check`, `just check`, and Playwright/live local refresh verification.
+
+### R40-05 Monolith decomposition and codebase hygiene
+
+**Problem.** Core files have grown into large monoliths that slow reading, reviews, and focused testing: `internal/api/workspace_handlers.go` (2,965 lines), `internal/store/postgres/postgres.go` (2,902 lines), `internal/api/memstore.go` (2,425 lines), `internal/cli/worker_store.go` (2,104 lines), `web/src/pages/ReviewDeskPage.tsx` (2,600 lines), and `web/src/components/DiffViewer.tsx` (1,198 lines).
+
+**Work.**
+1. Run `desloppify` scan to capture concrete hotspots and dead code before splitting.
+2. Decompose each monolith strictly along natural domain boundaries into cohesive, single-responsibility sibling files/hooks/components with **zero behavior or schema change** (for example: Review Desk file tree, findings pane, header/progress, publish sheet; DiffViewer unified/split/inline-finding/search modules; Postgres deliveries/snapshots/runs/findings/reviews; `workspace_handlers` by route family; `memstore` by domain).
+3. Remove unused exports, dead helpers, and unnecessary indirection surfaced by `desloppify` and `golangci-lint`/`oxlint`.
+4. Keep every public symbol, route contract, `data-testid`, and test passing intact.
+
+**Closes:** No monolith listed above exceeds ~800 lines unless justified, `just check`, `just web-check`, `diff -qr web/dist internal/webui/dist`, `just test-db` (0 skips), and improved `desloppify` score.
+
+### R40-06 Riverbed diff, mobile clustering and Workbench craft
+
+**Problem.** Audit markers and UX inspection show concrete Riverbed craft upgrades left on the table: `RiverBank` mobile patches can overlap when findings cluster on one file (`web/src/components/Current.tsx` ponytail note), hunk-to-hunk keyboard jumps are missing, local mode shows no crisp clean-tree Staged/Base nudge, Workbench cannot compare two policies side-by-side on the same patch, and Review Desk findings lack batch triage.
+
+**Work.**
+1. Cluster nearby `RiverBank` mobile patch marks just like the desktop `Current` ribbon (removing the ponytail overlap note).
+2. Add `}` / `{` hunk navigation and `g g` / `G` file top/bottom shortcuts in `DiffViewer` (documented in the shortcuts dialog).
+3. Add a calm clean-tree switcher in local mode when the active capture scope is empty (offering one-click switch to `Staged` or `Base`).
+4. Add Workbench live policy-diff comparison (evaluate current patch against default vs custom policy JSON and show exact finding delta, suppressed count, and `analysisMs` delta).
+5. Add Review Desk batch triage controls for open findings within the active file/filter (accept/dismiss/resolve with explicit confirmation and audit records, disabled when `!canReview`).
+6. Keep strict Riverbed grammar (flat `.panel` cards, amber only for human attention, sentence case, WCAG 2.2 AA contrast, zero overflow at 1440/390/320).
+
+**Closes:** `just web-check`, dist parity, `web/scripts/qa_browser.sh`, `web/scripts/qa_local_mode.sh`, and visual inspection of updated light/dark screenshots.
+
+### R40-07 Post-v2.0.0 and R40 browser QA coverage lock-in
+
+**Problem.** Several newer surfaces (Sovereignty panel, `--state-file` local persistence UI indicator, Review Desk category filter, mark-folder-read, Jump-to actions, 5th Workbench preset + `analysisMs`, SSE live updates, local clean-tree switcher, Workbench policy delta, batch triage, `RiverBank` clustering) are verified ad hoc rather than permanently asserted in [qa_browser.sh](../web/scripts/qa_browser.sh) and [qa_local_mode.sh](../web/scripts/qa_local_mode.sh).
+
+**Work.**
+1. Extend `web/scripts/qa_browser.sh` to assert every post-v2.0.0 and R40 demo surface (sovereignty panel + copy command + zero leaked secrets/URLs, category filter, mark-folder-read, reading-pace strip, Jump-to actions, 5th Workbench preset + latency readout, policy-diff comparison, batch triage, hunk keyboard nav, SSE live update fallback).
+2. Extend `web/scripts/qa_local_mode.sh` to exercise `--state-file` persistence across server restart through the real UI (`local-state-saved` badge + persisted reviewed file), local clean-tree Staged/Base switcher, and local auto-refresh.
+3. Expand the `axe-core` scan matrix to cover every new state/dialog across 1440px, 390px, and 320px in both light and dark themes with zero serious/critical violations and zero console errors.
+
+**Closes:** `env -u LD_LIBRARY_PATH bash web/scripts/qa_browser.sh` and `web/scripts/qa_local_mode.sh` exit 0 with full assertions and 0 console errors.
+
+### R40-08 Cross-model adversarial audit and full verification gate
+
+**Problem.** Large parallel changes require an independent cross-model review and one unified end-to-end verification pass on the final tree before closing the track.
+
+**Work.**
+1. Run an independent cross-model adversarial review via Mistral 5 Flash (`mistral-5-0-flash`, `thinking: max`) auditing security (SSRF, symlink/path traversal, env scrubbing, XSS/CSP, auth/team scope, secret redaction, SSE isolation), concurrency/races, Postgres claim fencing, deterministic output stability, and Riverbed accessibility. Fix every confirmed blocker/should finding and re-verify.
+2. Run the complete verification matrix on the final working tree: `just web-check`, `diff -qr web/dist internal/webui/dist`, `just build-all`, `just check`, `just bench`, disposable Postgres `just test-db` (`-race`, 0 skips), `just backup-drill`, `scripts/scale_bench.sh --count 1000 --workers "1 2 4"`, `govulncheck ./...`, `actionlint`, `gitleaks`, `just test-airgap`, `just offline-install-test`, `just release-check`, `just sbom`, `diffotter quality report --gate`, `web/scripts/qa_browser.sh`, `web/scripts/qa_local_mode.sh`, `desloppify`, `git diff --check`, and `docsync check` (0 findings).
+3. Sync `docs/ROADMAP.md` (`R40-01`..`R40-08` -> `Done`), `docs/HANDOFF.md`, `docs/CLI.md`, `docs/OPERATIONS.md`, `docs/PROJECT_MAP.md`, `CHANGELOG.md` (`Unreleased`), and `README.md`. Leave version `2.0.0`, tags, and git commit/push untouched pending explicit user authorization.
+
+**Closes:** all matrix checks exit 0 with 0 skips and 0 unresolved security/correctness findings.
+
+### R41-01 Land R40 safely and audit its release hygiene
+
+**Problem.** The R40 work existed only as uncommitted changes; deleted build assets, migration 0029 index locking, the gitleaks allowlist change and an older superseded branch need evidence before relying on them.
+
+**Work.**
+1. Commit the R40 work in logical groups, push a feature branch and open a PR; do not discard files that were not understood.
+2. Prove each deleted file is a replaced hashed bundle (unreferenced by [index.html](../internal/webui/dist/index.html) and represented by a new asset) or real dead code.
+3. Check migration [0029](../internal/store/migrations/0029_delivery_claim_indexes.sql) on a populated database, measure whether index creation blocks writes, and report the result honestly.
+4. Confirm the `.gitleaks.toml` change allowlists only exact synthetic fixture values in the fixture paths, and run `gitleaks` on the tree.
+5. Compare `feat/mira-native-local-command` (`dd70730`) read-only with merged PR #7 and report anything still missing.
+
+**Closes:** branch committed and pushed, PR opened, evidence recorded in [HANDOFF.md](HANDOFF.md), `just check` and `gitleaks` pass.
+
+### R41-02 Correctness and hygiene audit
+
+**Problem.** TODO/FIXME markers, environment-gated skipped tests and the `desloppify` objective/strict score gap need real review rather than blanket suppression.
+
+**Work.**
+1. Classify every TODO/FIXME hit and every skipped test; fix real leftovers and justify fixture/environment-gated ones with the command that exercises them.
+2. Run `desloppify` and inspect the findings behind the score gap; fix real dead code, duplication and structural issues instead of chasing the number.
+3. Remove any dead code or fake/sample data shown as real found by the audit.
+
+**Closes:** every marker and skip has an explicit reason or fix, real desloppify findings are resolved, `just check` and `just test-db` pass with zero unexercised skips.
+
+### R41-03 Forge and webhook adapter hardening
+
+**Problem.** GitHub, GitLab, Bitbucket, Azure DevOps and Forgejo webhook/forge adapters handle untrusted input; signature checks, replay, redirects to private addresses and token redaction need adversarial tests.
+
+**Work.**
+1. Add/extend tests for every adapter proving constant-time signature or token verification, replay behavior, bounded bodies, redirect refusal/private-address refusal for outbound requests and token redaction in logs, errors and exports.
+2. Fix any adapter that follows redirects, leaks credentials across hosts, accepts stale/duplicate deliveries incorrectly or emits token material.
+
+**Closes:** adapter test matrix passes for all five forges and no token or private-host leak path remains.
+
+### R41-04 Prompt-injection boundary
+
+**Problem.** Diff and related-context text reaches an optional LLM provider; a hostile diff must not change policy, leak configuration or trigger publishing.
+
+**Work.**
+1. Add adversarial fixtures (instructions in code comments, filenames, issue context and related-repo files) proving the provider path keeps data delimited and untrusted, cannot alter policy or publishing gates, and never includes secrets in prompts.
+2. Add deterministic regression tests for the rendering/sanitizing boundary and document the guarantee.
+
+**Closes:** hostile-diff tests pass; no config leak, policy change or automatic publish is reachable through model output.
+
+### R41-05 Performance: engine, large PR desk and queue workers
+
+**Problem.** The engine runs at ~20 MB/s while the parser alone reaches ~660 MB/s; a 5k+ line PR should open quickly and scroll smoothly; 4 queue workers only give ~2.4x of one.
+
+**Work.**
+1. Capture baseline profiles/measurements on the default branch before changing each path.
+2. Profile the engine run loop and remove the measured overhead; target 50% lower time per operation on the same workload (report the real number if it misses).
+3. Measure Review Desk first-file time, scroll smoothness and memory on a large generated PR; add virtualisation/bounded rendering if missing, with before/after numbers.
+4. Measure 1/2/4-worker throughput with `scripts/scale_bench.sh` and remove the measured contention; report the scaling curve.
+
+**Closes:** before/after measurements for all three paths, `just bench`, `just web-check`, and a scale run showing the real scaling result.
+
+### R41-06 Keyboard-first Review Desk triage and evidence
+
+**Problem.** Review Desk is the product: triage order, keyboard flow and "why was this finding raised" with its evidence should be one key away.
+
+**Work.**
+1. Review the existing shortcuts and finding details; add a direct keyboard path to open the selected finding's why/evidence and keep focus/escape behavior correct.
+2. Make the order of work explicit in the desk header/panes and verify desktop and phone layouts.
+
+**Closes:** keyboard and screen-reader QA assertions in [qa_browser.sh](../web/scripts/qa_browser.sh), visual inspection at 1440/390 light/dark, no axe serious/critical findings.
+
+### R41-07 "What changed since I last looked" between pushes
+
+**Problem.** Reviewers cannot see what changed between two pushes of the same PR using stored snapshots.
+
+**Work.**
+1. Add an API/store comparison from an earlier snapshot to the latest for one repository and PR, bounded and deterministic, with explicit unavailable/incomplete states and tests.
+2. Surface it in the Review Desk with a clear label, evidence anchors and keyboard access.
+
+**Closes:** API and UI tests, browser QA, OpenAPI/TS sync and docs.
+
+### R41-08 Split remaining large files where touched
+
+**Problem.** `internal/api/types.go` (1,752 lines) and `internal/api/handlers.go` (1,474 lines) remain large monoliths.
+
+**Work.** Split by resource only where already working in those files, preserving every exported symbol, route and schema contract. Keep the change behavior-neutral.
+
+**Closes:** `just check`, `just web-check`, API tests unchanged and no new file unreasonably large.
+
+### R41-09 External dependencies and zero-egress proof
+
+**Problem.** Operators need one accurate page listing every external dependency, and the default install must need nothing beyond its database with zero egress.
+
+**Work.**
+1. Maintain one accurate page with required/optional status, data leaving the machine, failure behavior and how to disable/replace each dependency, including local-command provider staying in-house and Postgres only required for server mode.
+2. Add a test proving the default installation makes zero outbound calls with no optional provider/forge/scanner configured.
+
+**Closes:** docs sync passes, the zero-egress test runs in CI, and the external dependency page matches the code.
+
+### R41-10 Optional supporting decision model (OpenRouter Jev / Decisions-compatible, advisory only)
+
+**Problem.** Operators may want a second opinion on deterministic findings from an OpenRouter Jev (`typesafe/jev-1.14`) or self-hosted Decisions-compatible endpoint, but it must remain strictly optional, local-first, fail-closed, redacted, and incapable of hiding findings or changing verdicts. DiffOtter also needs accurate provider posture wording: the product stays 100% free and open source with zero default egress, while a self-hosted operator may explicitly configure their own credentials for Ollama, vLLM, llama.cpp, OpenRouter, or another OpenAI-compatible/Decisions-compatible endpoint.
+
+**Work.**
+1. Harden `engine.NewOpenAICompatible` URL validation to reject cloud metadata hostnames/IPs, link-local, unspecified and multicast hosts on both schemes (consistent with `configstore.ValidateEndpointURL`), parse optional `usage.cost` from chat responses, add additive default-absent `costUsd`/`costKnown` to review usage, and let the worker persist exact provider cost without rate env vars. Validate provider/fallback/support URLs in `configstore.Validate`.
+2. Add `internal/jev` (stdlib only): validated endpoint, redirect refusal, default strict ZDR routing on OpenRouter, provider allowlist fail-closed with zero HTTP requests, host-isolated key fallback in CLI wiring, bounded timeout/retries/response size, thread-safe TTL cache never caching refusals, dual usage field decoding, explicit `0.0` vs omitted confidence handling, fail-closed abstention reasons, redacted categorical errors, bounded untrusted finding excerpts with prompt marker defusal and control stripping, max 24 findings in batches of 6, and the `engine.SupportVerifier` implementation.
+3. Add additive `FindingSupport`/`SupportSummary` review contracts, engine advisory boundary (never suppresses findings, changes severity/verdict/state, or fails a completed run; zero calls on clean PRs; Run ID only changes when configured), renderer annotations that keep nil-support output byte-identical (SARIF additive properties only), migration [0030](../internal/store/migrations/0030_finding_support.sql) (`findings.support`, `runs.support_summary`), `store.SupportStore.UpdateRunSupport` on Postgres and MemStore, API/export/OpenAPI/TS exposure, and a synthetic demo seed.
+4. Wire configstore fields and env (`DIFFOTTER_SUPPORT_*`), CLI `--support-model/--support-url/--support-timeout/--support-max-findings/--support-allow-private-http` on review and worker, doctor `support-model`/egress checks, setup verification and interactive prompts, shell completions, `.env.example` and Compose pass-through.
+5. Add Setup quick-fill presets and the "Supporting decision model (optional)" panel (URL/model/key/ZDR/allowlist/private HTTP, advisory-only note, summary row), Review Desk advisory support block inside "Why this finding", inline finding pill, details `Support` row, and browser QA assertions/screenshots across desktop/phone light/dark including zero overflow and axe-core checks.
+6. Keep all tests offline/loopback with synthetic fixtures; add live eval only behind the `jeveval` build tag and explicit operator env key. Update provider posture and documentation across AGENTS/README/ADAPTERS/EVALUATION/OPERATIONS/CLI/PROJECT_MAP/ARCHITECTURE/CHANGELOG/HANDOFF.
+
+**Closes:** full Go/web/Postgres/backup/air-gap/quality/gitleaks/docsync/browser QA gate passes with zero skips; supporting assessments are provably advisory in unit, engine, API, Postgres and browser tests; unset support configuration makes zero network calls; version and publishing defaults stay unchanged.
+
+### R41-11 Free-only provider routing tree and replay-safe publishing
+
+**Problem.** Flat fallback lists cannot express multi-model OpenRouter failover with an enforceable zero-price policy, and a replayed repository membership event could silently clear the operator's publish opt-in.
+
+**Work.** Add the bounded DFS provider route tree (`providerRoutes`), strict free-only lock (`providerFreeOnly`) with zero-price/deny-data-collection routing, Setup route editor and simulation, Setup API/OpenAPI/TS fields, CLI/worker/doctor/eval/config env wiring, hydration of meta-only snapshots before engine review, and membership upsert rules that preserve publish consent while access is active and revoke it when access is lost.
+
+**Closes:** focused Go and web tests pass; `just check` and `just web-check` pass; live sandbox run publishes an advisory check; composition and publication are verified on CT 920 with 30 migrations.
+
 ## Definition of finished
 
 The agent's work is finished when every row marked Ready or Queued in the [roadmap](ROADMAP.md#remaining-execution-order) is Done with evidence, `just check`, `just test-db`, `just web-check`, `just qa-browser`, `just qa-local` and `just backup-drill` pass on one checkout with no skips, and the only open rows are External with their missing operator action listed. Report that state plainly. Do not call the product fully promoted while an external gate is open.

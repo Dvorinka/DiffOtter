@@ -1,0 +1,9 @@
+diff --git a/scripts/synthetic/unpack.py b/scripts/synthetic/unpack.py
+--- /dev/null
++++ b/scripts/synthetic/unpack.py
+@@ -0,0 +1,5 @@
++import tarfile
++
++def unpack(path, dest):
++    with tarfile.open(path) as tar:
++        tar.extractall(dest)

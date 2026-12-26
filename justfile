@@ -2,32 +2,39 @@ default:
     @just --list
 
 build:
-    GOTMPDIR="$HOME/.cache/gotmp" go build -o bin/diffotter ./cmd/diffotter
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go build -o bin/diffotter ./cmd/diffotter
 
 test:
-    GOTMPDIR="$HOME/.cache/gotmp" go test ./...
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go test ./...
 
 test-race:
-    GOTMPDIR="$HOME/.cache/gotmp" go test -race ./...
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go test -race ./...
 
 vet:
-    GOTMPDIR="$HOME/.cache/gotmp" go vet ./...
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go vet ./...
 
 lint:
-    GOTMPDIR="$HOME/.cache/gotmp" golangci-lint run ./...
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" golangci-lint run ./...
 
 vuln:
-    GOTMPDIR="$HOME/.cache/gotmp" govulncheck ./...
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" govulncheck ./...
 
 fmt:
     gofmt -w cmd internal
 
 check:
     test -z "$(gofmt -l cmd internal)"
-    GOTMPDIR="$HOME/.cache/gotmp" go vet ./...
-    GOTMPDIR="$HOME/.cache/gotmp" golangci-lint run ./...
-    GOTMPDIR="$HOME/.cache/gotmp" go test ./...
-    GOTMPDIR="$HOME/.cache/gotmp" go build ./...
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go vet ./...
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" golangci-lint run ./...
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go test ./...
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go build ./...
 
 web-gen:
     pnpm --dir web run gen:api
@@ -54,7 +61,8 @@ ui-local:
     bin/diffotter ui --local --listen 127.0.0.1:8080
 
 test-db:
-    GOTMPDIR="$HOME/.cache/gotmp" DIFFOTTER_TEST_DSN="${DIFFOTTER_TEST_DSN:-host=127.0.0.1 port=5434 user=diffotter password=diffotter dbname=diffotter sslmode=disable}" go test -race -count=1 ./internal/store/postgres ./internal/cli
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" DIFFOTTER_TEST_DSN="${DIFFOTTER_TEST_DSN:-host=127.0.0.1 port=5434 user=diffotter password=diffotter dbname=diffotter sslmode=disable}" go test -race -count=1 ./internal/store/postgres ./internal/cli
 
 qa-browser:
     bash web/scripts/qa_browser.sh
@@ -69,13 +77,15 @@ offline-install-test:
     bash scripts/offline_install_test.sh
 
 test-airgap:
-    GOTMPDIR="$HOME/.cache/gotmp" go test ./internal/cli -run 'TestAirgap' -count=1 -v
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go test ./internal/cli -run 'TestAirgap' -count=1 -v
 
 release-check:
     bash scripts/release_tag_test.sh
 
 bench:
-    GOTMPDIR="$HOME/.cache/gotmp" go test -bench=. -benchtime=200ms ./internal/patch ./internal/engine
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go test -bench=. -benchtime=200ms ./internal/patch ./internal/engine
 
 scale-bench:
     bash scripts/scale_bench.sh --keep --output-dir docs/bench/run

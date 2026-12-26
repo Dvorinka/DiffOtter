@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 )
@@ -43,10 +44,10 @@ func TestDoctorHealthyLocalReport(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("doctor report invalid: %v\n%s", err, out)
 	}
-	if !report.Healthy || len(report.Checks) != 4 || report.PolicyRevision != "local-review-v1" {
+	if !report.Healthy || len(report.Checks) != 5 || report.PolicyRevision != "local-review-v1" {
 		t.Fatalf("doctor report = %+v", report)
 	}
-	names := []string{"git", "worktree", "policy", "provider"}
+	names := []string{"git", "worktree", "policy", "provider", "support-model"}
 	for i, check := range report.Checks {
 		if check.Name != names[i] || check.Status != "ok" {
 			t.Fatalf("check[%d] = %+v", i, check)
@@ -183,6 +184,9 @@ func clearEgressEnv(t *testing.T) {
 		"DIFFOTTER_BITBUCKET_TOKEN", "DIFFOTTER_BITBUCKET_API_URL",
 		"DIFFOTTER_AZUREDEVOPS_TOKEN", "DIFFOTTER_AZUREDEVOPS_API_URL", "DIFFOTTER_AZUREDEVOPS_WEBHOOK_SECRET",
 		"DIFFOTTER_PARCELOT_URL", "DIFFOTTER_PARCELOT_TOKEN", "DIFFOTTER_PARCELOT_PROJECT", "DIFFOTTER_PARCELOT_FILE",
+		"DIFFOTTER_SUPPORT_PROVIDER", "DIFFOTTER_SUPPORT_URL", "DIFFOTTER_SUPPORT_MODEL",
+		"DIFFOTTER_SUPPORT_API_KEY", "DIFFOTTER_SUPPORT_ALLOW_PRIVATE_HTTP",
+		"DIFFOTTER_SUPPORT_ZDR", "DIFFOTTER_SUPPORT_PROVIDER_ONLY",
 		"DIFFOTTER_OUTBOX_DESTINATIONS",
 		"DIFFOTTER_OIDC_ISSUER", "DIFFOTTER_OIDC_CLIENT_ID", "DIFFOTTER_OIDC_CLIENT_SECRET",
 		"DIFFOTTER_PUBLISH_ENABLED", "DIFFOTTER_AUTO_PUBLISH_MODE",
@@ -330,5 +334,45 @@ func TestDoctorEgressFindingsLoopbackAndSocketAreLocal(t *testing.T) {
 	// Inbound-only credentials are not egress.
 	if findings := doctorEgressFindings(configstore.Config{GitHubWebhookSecret: "whsec", GitLabWebhookSecret: "whsec", SCIMToken: "scim-token-value"}, ""); len(findings) != 0 {
 		t.Fatalf("inbound-only secrets produced findings %v", findings)
+	}
+}
+
+func TestDoctorOfflineSkipsRemoteDatabaseConnection(t *testing.T) {
+	clearEgressEnv(t)
+	t.Setenv("DIFFOTTER_DSN", "postgres://user:super-secret-db-pass@192.0.2.1:5432/diffotter")
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "clean\n")
+	commitAll(t, repo, "initial")
+
+	start := time.Now()
+	code, out, errOut := runCLI(t, repo, "doctor", "--offline", "--format", "json")
+	elapsed := time.Since(start)
+	if code != 1 || errOut != "" {
+		t.Fatalf("doctor --offline remote dsn: code=%d stderr=%q", code, errOut)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("doctor --offline remote dsn took %v; expected <2s with no live dial", elapsed)
+	}
+	if strings.Contains(out, "super-secret-db-pass") {
+		t.Fatalf("doctor --offline leaked database credential:\n%s", out)
+	}
+	var report doctorReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	var dbCheck, egressCheck *doctorCheck
+	for i := range report.Checks {
+		switch report.Checks[i].Name {
+		case "database":
+			dbCheck = &report.Checks[i]
+		case "egress":
+			egressCheck = &report.Checks[i]
+		}
+	}
+	if dbCheck == nil || dbCheck.Status != "fail" || !strings.Contains(dbCheck.Detail, "skipped live connection") {
+		t.Fatalf("expected skipped remote database check, got %+v", dbCheck)
+	}
+	if egressCheck == nil || egressCheck.Status != "fail" || !strings.Contains(egressCheck.Detail, "non-loopback database DSN configured") {
+		t.Fatalf("expected failing egress check, got %+v", egressCheck)
 	}
 }
