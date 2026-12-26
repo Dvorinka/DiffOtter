@@ -164,15 +164,13 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	if intent.Mode != "preview" || intent.State != "previewed" {
 		t.Fatalf("unexpected publish intent: %+v", intent)
 	}
-	// The preview body is the exact deterministic review body: summary,
-	// walkthrough, coverage, test gaps, findings and exactly one marker.
+	// The preview body is the exact deterministic review body: conclusion,
+	// change map, coverage, findings and exactly one marker.
 	for _, want := range []string{
-		"## Summary",
-		"## Walkthrough",
-		"## Test gaps",
-		"## Findings",
-		"- Coverage:",
-		"- Risk:",
+		"Findings are advisory; DiffOtter never approves or merges.",
+		"## What changed",
+		"**Coverage",
+		"**Risk:",
 		"internal/webhook/client.go",
 	} {
 		if !strings.Contains(intent.SummaryBody, want) {

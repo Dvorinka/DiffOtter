@@ -21,8 +21,11 @@ func TestBuildReviewBodyMergeRiskAndChecks(t *testing.T) {
 		{ID: "title", Title: "PR title requirements", Kind: "pr_title", Mode: "warning", Status: "skipped", Detail: "Skipped: no pull request metadata is available for this local run; the check is neither passed nor failed"},
 	}
 	body, _ := BuildReviewBody(in)
-	if !strings.Contains(body, "- Merge risk: Level 4 (High) (score 8)") {
-		t.Fatalf("body missing merge risk line:\n%s", body)
+	if !strings.Contains(body, "**Risk: High (Level 4, score 8).** 1 security-sensitive path touched; code changed without tests.") {
+		t.Fatalf("body missing merge risk explanation:\n%s", body)
+	}
+	if strings.Count(body, "**Risk:") != 1 || strings.Contains(body, "Merge risk") {
+		t.Fatalf("body must have one unified risk explanation:\n%s", body)
 	}
 	if !strings.Contains(body, "## Pre-merge checks") {
 		t.Fatalf("body missing pre-merge checks section:\n%s", body)

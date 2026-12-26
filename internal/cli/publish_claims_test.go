@@ -530,20 +530,19 @@ func TestPublishCoordinatorReviewBodyContent(t *testing.T) {
 	body := fake.reviews[0].Body
 	fake.mu.Unlock()
 	for _, want := range []string{
-		"DiffOtter review for octo/example PR #7",
-		"## Summary",
-		"## Walkthrough",
-		"## Test gaps",
+		"## Needs attention: 1 open finding",
+		"**octo/example PR #7** at `" + publishHeadSHA[:12] + "`",
+		"## What changed",
+		"**Risk:",
+		"> **Coverage unavailable.** No coverage record is stored for this run",
+		"> **Test gap.** 1 code file changed with no test file updates in this snapshot.",
 		"## Findings",
-		"State: completed | Verdict: clean | Policy: local-review-v1 (built-in)",
-		"Head: `" + publishHeadSHA + "`",
-		"Base: `" + publishBaseSHA + "`",
-		"- Risk:",
-		"- Coverage: unavailable (no coverage record stored for this run).",
-		"Missing coverage: no coverage record stored",
-		"Code changed without test updates",
-		"`main.go`: modified, +1/-0, 1 finding(s)",
-		"[warning] correctness at `main.go:2` (new side): handle error",
+		"### 1. Warning in correctness",
+		"`main.go:2` (new side, reviewed head). [Open at reviewed head](<https://github.com/octo/example/blob/" + publishHeadSHA + "/main.go#L2>)",
+		"Use `/diffotter explain <id>` with any finding ID below for stored evidence.",
+		"- Head: `" + publishHeadSHA + "` (reviewed)",
+		"- Base: `" + publishBaseSHA + "`",
+		"| Runtime and core | 1 file, +1 | 1 finding | `main.go` |",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("published body missing %q\n--- body ---\n%s", want, body)
@@ -613,7 +612,7 @@ func TestPublishCoordinatorAdvisoryCheckBodyContent(t *testing.T) {
 	summary := fake.checkRuns[0].Output.Summary
 	conclusion := fake.checkRuns[0].Conclusion
 	fake.mu.Unlock()
-	for _, want := range []string{"## Summary", "## Walkthrough", "## Test gaps", "- Coverage:", "`main.go`: modified"} {
+	for _, want := range []string{"## Needs attention", "## What changed", "> **Coverage unavailable.**", "`main.go`"} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("advisory check summary missing %q\n--- summary ---\n%s", want, summary)
 		}

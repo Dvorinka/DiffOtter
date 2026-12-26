@@ -87,3 +87,54 @@ func TestResolveHierarchyOutputHighestLayerWins(t *testing.T) {
 		t.Fatal("repository output section override not applied")
 	}
 }
+
+func TestOutputPolicyAppearanceHeroImageBaseURLValidation(t *testing.T) {
+	good := []string{
+		"https://static.example.com/diffotter/review",
+		"https://static.example.com/diffotter/review/",
+		"http://127.0.0.1:8080/assets/review",
+		"http://localhost/assets/review",
+		"http://[::1]:8080/assets",
+	}
+	for _, base := range good {
+		p, err := Parse([]byte(`{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"` + base + `"}}}`))
+		if err != nil {
+			t.Fatalf("base %q: %v", base, err)
+		}
+		if got := p.Output.Appearance.SafeBaseURL(); got == "" {
+			t.Fatalf("base %q has empty SafeBaseURL", base)
+		}
+	}
+	bad := []struct {
+		name string
+		json string
+		want string
+	}{
+		{"http public", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"http://static.example.com/review"}}}`, "https except on loopback"},
+		{"credentials", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"https://user:pass@static.example.com/review"}}}`, "credentials"},
+		{"query", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"https://static.example.com/review?token=secret"}}}`, "query"},
+		{"fragment", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"https://static.example.com/review#x"}}}`, "fragment"},
+		{"javascript", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"javascript:alert(1)"}}}`, "http or https"},
+		{"dot segment", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"https://static.example.com/a/../b"}}}`, "dot segments"},
+		{"backslash", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"https://static.example.com/a\\b"}}}`, "unsafe character"},
+		{"oversized", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"https://static.example.com/` + strings.Repeat("a", MaxOutputHeroImageBaseURLBytes) + `"}}}`, "exceeds"},
+		{"whitespace only", `{"schemaVersion":1,"output":{"appearance":{"heroImageBaseUrl":"   "}}}`, "whitespace"},
+		{"unknown appearance key", `{"schemaVersion":1,"output":{"appearance":{"script":"x"}}}`, "unknown field"},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse([]byte(tc.json)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	if got := (&OutputAppearance{HeroImageBaseURL: "https://static.example.com/review"}).SafeBaseURL(); got != "https://static.example.com/review" {
+		t.Fatalf("SafeBaseURL = %q", got)
+	}
+	if got := (&OutputAppearance{HeroImageBaseURL: "https://static.example.com/review/"}).SafeBaseURL(); got != "https://static.example.com/review" {
+		t.Fatalf("trimmed SafeBaseURL = %q", got)
+	}
+	if got := (&OutputAppearance{HeroImageBaseURL: "javascript:alert(1)"}).SafeBaseURL(); got != "" {
+		t.Fatalf("unsafe SafeBaseURL = %q, want empty", got)
+	}
+}

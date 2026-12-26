@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### GitHub review presentation
+
+- Reworked `internal/publish` review bodies and inline comments into a conclusion-first GitHub format: reviewed short SHA, one stored risk explanation, prominent partial/incomplete/skipped coverage and test-gap callouts, compact responsibility-grouped change map with factual counts/filenames/signals, native GFM tables and accessible details drilldown, actionable findings with safe exact-commit/line source links, next actions, stored suggestions, supported `/diffotter explain <id>` commands, and no invented approvals, fixes, test results, or model claims.
+- Added deterministic escaping for untrusted Markdown/HTML/links/mentions, balanced marker-last truncation, compact clean output, and expanded regression coverage and goldens for clean, actionable, partial, large, hostile, mobile-readability, suppression, stale/incomplete, truncation, image-on/off, and preview parity cases.
+- Added `assets/review/` original vector sources and palette-optimized 720x160 light/dark PNGs (approved otter mark and amber diff patch floating on a river branch), plus opt-in `output.appearance.heroImageBaseUrl` for operator-hosted public static URLs only (fixed filenames, no per-PR data, tokens, queries, tracking, external badges, or default egress; text-first fallback when images are disabled). Added a local synthetic light/dark gallery generator and documented self-hosting and preview UI integration contract.
+
 ### Added
 
 - Phase 3 verification follow-ups (existing PR #11): HTTP MCP batch responses enforce the 256 KiB bound with the same bounded `response_too_large` error as single messages; every MCP resource text is limited to 64 KiB (`docs/cli` truncates with an explicit notice, diff/findings fields truncate before JSON wrapping with metadata, other over-limit encoded resources return bounded `resource_too_large`); group-level `--help` for `connect`/`workspace`/`runs`/`findings` short-circuits before profile/config reads; pilot export redacts `dot_` tokens and secret-shaped map keys; Connect UI shows the error state without the empty state and surfaces clipboard fallback failure; scoped servers reject conflicting legacy `workspace` filters with `not_found`; regression tests and QA cover all six fixes.

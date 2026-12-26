@@ -118,7 +118,7 @@ func TestBuildCommandReplySummarize(t *testing.T) {
 		"- State: completed | Verdict: needs_attention | Policy: local-review-v1",
 		"- Risk:",
 		"- Changes: 5 file(s)",
-		"- Coverage: 4/5 file(s) analyzed, 2 skipped",
+		"- Coverage: 3/5 file(s) analyzed, 2 skipped",
 		"- Findings:",
 		"- Active findings:",
 	} {

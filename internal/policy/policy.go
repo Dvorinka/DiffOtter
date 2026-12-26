@@ -355,7 +355,7 @@ func Parse(data []byte) (*Policy, error) {
 		}
 		if strings.Contains(err.Error(), "unknown field") {
 			return nil, &ValidationError{Problems: []string{
-				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled, docstrings with enabled, output with sections/tone/language/formattingNotes/prMessageTemplate/inlineCommentTemplate/pathInstructions, preMergeChecks with checks, finishingTouches with enabled/recipes/instructions)",
+				err.Error() + " (allowed keys: schemaVersion, profile, failOn, minSeverity, suppressions with category, path, reason, context with repositories, suggestions with enabled, docstrings with enabled, output with sections/tone/language/formattingNotes/prMessageTemplate/inlineCommentTemplate/pathInstructions/appearance with heroImageBaseUrl, preMergeChecks with checks, finishingTouches with enabled/recipes/instructions)",
 			}}
 		}
 		return nil, &ValidationError{Problems: []string{"malformed policy JSON: " + err.Error()}}

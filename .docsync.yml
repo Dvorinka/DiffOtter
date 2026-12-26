@@ -20,6 +20,12 @@ ignore:
   # DiffOtter configuration.
   - HOME
   - DBUS_SESSION_BUS_ADDRESS
+  # Fixed review hero filenames appended to an operator-configured static base URL
+  # in docs examples and test fixtures; the real files live under assets/review/.
+  - review-hero-light.png
+  - review-hero-dark.png
+  # Test-only golden regeneration switch in internal/publish/goldens_test.go.
+  - UPDATE_GOLDEN
   # Dev-only showcase renderer overrides in scripts/render_showcase.sh and scripts/showcase/*.mjs.
   - AUTH_URL
   - CHROME_BIN
