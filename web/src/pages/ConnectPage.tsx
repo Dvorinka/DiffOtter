@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Clock,
@@ -126,6 +126,10 @@ export function ConnectPage({
   const [copied, setCopied] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState<string>("");
   const [busyRevoke, setBusyRevoke] = useState(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const reloadRef = useRef<HTMLButtonElement | null>(null);
+  const revokeReturnFocus = useRef<string | null>(null);
+  const focusReloadAfterRevoke = useRef(false);
 
   useEffect(() => {
     if (!targetWorkspace && workspace) setTargetWorkspace(workspace);
@@ -148,10 +152,56 @@ export function ConnectPage({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (loading || !focusReloadAfterRevoke.current) return;
+    focusReloadAfterRevoke.current = false;
+    reloadRef.current?.focus();
+  }, [loading]);
+
   const url = useMemo(() => mcpURL(), []);
   const tokenForSnippet = created?.token ?? "";
   const snippet = useMemo(() => clientSnippet(client, url, tokenForSnippet), [client, url, tokenForSnippet]);
   const activeClient = CLIENT_LABELS.find((c) => c.key === client) ?? CLIENT_LABELS[0]!;
+  const activeAgent = agents.find((a) => a.id === confirmRevoke);
+
+  const selectClient = useCallback((next: ClientKey) => {
+    setClient(next);
+    setCopied("");
+  }, []);
+
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex = -1;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % CLIENT_LABELS.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp")
+      nextIndex = (index - 1 + CLIENT_LABELS.length) % CLIENT_LABELS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = CLIENT_LABELS.length - 1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const next = CLIENT_LABELS[nextIndex]!;
+    selectClient(next.key);
+    tabRefs.current[nextIndex]?.focus();
+  };
+
+  useEffect(() => {
+    if (!confirmRevoke) {
+      const name = revokeReturnFocus.current;
+      if (!name) return;
+      revokeReturnFocus.current = null;
+      document.querySelector<HTMLButtonElement>(`[data-testid="connect-revoke-${name}"]`)?.focus();
+      return;
+    }
+    if (activeAgent) {
+      document.querySelector<HTMLButtonElement>(`[data-testid="connect-cancel-revoke-${activeAgent.name}"]`)?.focus();
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setConfirmRevoke("");
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [confirmRevoke, activeAgent]);
 
   async function copyText(text: string, key: string, label: string) {
     try {
@@ -209,12 +259,15 @@ export function ConnectPage({
 
   async function revoke(agent: ConnectAgent) {
     if (confirmRevoke !== agent.id) {
+      revokeReturnFocus.current = agent.name;
       setConfirmRevoke(agent.id);
       return;
     }
     setBusyRevoke(true);
     try {
       await api.revokeConnectAgent(agent.id, true, workspace || undefined);
+      revokeReturnFocus.current = null;
+      focusReloadAfterRevoke.current = true;
       setConfirmRevoke("");
       onNotify(`Revoked token "${agent.name}".`, "ok");
       await load();
@@ -230,7 +283,7 @@ export function ConnectPage({
       <PageHead
         title="Connect"
         actions={
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading} data-testid="connect-reload">
+          <Button ref={reloadRef} variant="outline" size="sm" onClick={() => void load()} disabled={loading} data-testid="connect-reload">
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
             Reload
           </Button>
@@ -353,19 +406,23 @@ export function ConnectPage({
           <PanelHead title="Client config" hint="Paste into your MCP client. The token field uses the token above until you reload the page." />
           <div className="flex min-w-0 flex-col gap-3 p-4">
             <div role="tablist" aria-label="MCP client config" className="flex flex-wrap gap-1.5">
-              {CLIENT_LABELS.map((c) => (
+              {CLIENT_LABELS.map((c, index) => (
                 <button
                   key={c.key}
+                  ref={(el) => {
+                    tabRefs.current[index] = el;
+                  }}
+                  id={`connect-client-tab-${c.key}`}
                   type="button"
                   role="tab"
                   aria-selected={client === c.key}
+                  aria-controls="connect-client-panel"
+                  tabIndex={client === c.key ? 0 : -1}
                   data-testid={`connect-client-tab-${c.key}`}
-                  onClick={() => {
-                    setClient(c.key);
-                    setCopied("");
-                  }}
+                  onClick={() => selectClient(c.key)}
+                  onKeyDown={(event) => onTabKeyDown(event, index)}
                   className={cn(
-                    "rounded-lg px-2.5 py-1 text-[12.5px] font-medium cursor-pointer transition-colors duration-150",
+                    "rounded-lg px-2.5 py-1 text-[12.5px] font-medium cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-subtle",
                     client === c.key
                       ? "bg-ink text-surface"
                       : "bg-surface-inset text-ink-subtle hover:text-ink",
@@ -375,6 +432,12 @@ export function ConnectPage({
                 </button>
               ))}
             </div>
+            <div
+              role="tabpanel"
+              id="connect-client-panel"
+              aria-labelledby={`connect-client-tab-${client}`}
+              className="flex min-w-0 flex-col gap-3"
+            >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[13px] text-ink-muted">
                 <Terminal className="mr-1 inline size-3.5" />
@@ -402,6 +465,7 @@ export function ConnectPage({
             <p className="text-[12.5px] text-ink-muted" data-testid="connect-install-hint">
               Terminal install: <code className="font-mono">diffotter mcp install {client === "http" ? "claude" : client}</code> previews and writes the stdio config. Local stdio server: <code className="font-mono">diffotter mcp serve --local</code>.
             </p>
+            </div>
           </div>
         </section>
       </div>
@@ -501,7 +565,12 @@ export function ConnectPage({
                       {agent.revoked ? (
                         <span className="text-[12px] text-ink-subtle">-</span>
                       ) : confirmRevoke === agent.id ? (
-                        <div className="flex flex-wrap justify-end gap-1.5" data-testid={`connect-confirm-revoke-${agent.name}`}>
+                        <div
+                          role="group"
+                          aria-label={`Confirm revoking ${agent.name}`}
+                          className="flex flex-wrap justify-end gap-1.5"
+                          data-testid={`connect-confirm-revoke-${agent.name}`}
+                        >
                           <Button
                             type="button"
                             variant="destructive"
@@ -518,6 +587,8 @@ export function ConnectPage({
                             size="sm"
                             onClick={() => setConfirmRevoke("")}
                             disabled={busyRevoke}
+                            data-testid={`connect-cancel-revoke-${agent.name}`}
+                            aria-label={`Cancel revoking ${agent.name}`}
                           >
                             Cancel
                           </Button>
@@ -556,10 +627,16 @@ export function ConnectPage({
           <div className="flex min-w-0 flex-col gap-1.5">
             <p className="text-[13px] font-medium text-ink">Install a client config</p>
             <pre className="overflow-x-auto rounded-xl border border-line bg-surface-inset p-3 font-mono text-[12.5px] text-ink" tabIndex={0} aria-label="MCP install command">
-              <code>{`diffotter mcp install claude --dry-run\ndiffotter mcp install codex --profile ${created?.agent.name ?? "default"}`}</code>
+              <code>{`diffotter mcp install codex --url ${url} --dry-run\nprintf '%s' "$DIFFOTTER_API_TOKEN" | diffotter mcp install codex --url ${url}`}</code>
             </pre>
+            <p className="text-[12.5px] text-ink-muted">
+              Export DIFFOTTER_API_TOKEN in your shell or pipe the token on stdin. Tokens are never accepted as arguments or placed in this command.
+            </p>
           </div>
         </div>
+        <p className="text-[12.5px] text-ink-subtle" data-testid="connect-workspace-scope-hint">
+          Single-workspace workspace-wide tokens default to that workspace. Multi-workspace and repository-only tokens require an explicit workspace selection (`?workspace=` on the endpoint or a tool workspace/repository argument).
+        </p>
       </section>
 
       <div className="flex items-center gap-2 text-[12.5px] text-ink-subtle">
