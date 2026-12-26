@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
-  CloudCog,
   CloudOff,
   Loader2,
   Save,
@@ -20,15 +19,27 @@ import type {
 } from "@/api/client";
 import { api } from "@/api/client";
 import { PageHead, PanelHead } from "@/components/Page";
+import { ProviderRoutesPanel } from "@/components/ProviderRoutesPanel";
+import { SecretLabel } from "@/components/SecretLabel";
 import { SovereigntyPanel } from "@/components/SovereigntyPanel";
 import { Button } from "@/components/ui/button";
 import { Alert, Input, Label, SelectField, Textarea } from "@/components/ui/primitives";
+import {
+  normalizeLoadedRoutes,
+  prepareRoutesForWire,
+  resolveProviderTree,
+  routesFromLegacyFallbacks,
+  validateProviderSetup,
+  type ProviderSetupFields,
+} from "@/lib/providerTree";
 import { cn } from "@/lib/utils";
 
 const EMPTY_CONFIG: SetupConfig = {
   providerUrl: "",
   providerModel: "",
   providerAllowPrivateHttp: false,
+  providerFreeOnly: false,
+  providerRoutes: [],
   fallbackModels: [],
   fallbackProviderUrl: "",
   supportProvider: "",
@@ -74,27 +85,6 @@ const EMPTY_CLEARS: Required<ClearSecrets> = {
   dsn: false,
 };
 
-const PROVIDER_PRESETS = [
-  {
-    id: "ollama",
-    label: "Ollama",
-    url: "http://127.0.0.1:11434/v1/chat/completions",
-    model: "qwen2.5-coder:32b",
-  },
-  {
-    id: "vllm",
-    label: "vLLM",
-    url: "http://127.0.0.1:8000/v1/chat/completions",
-    model: "Qwen/Qwen2.5-Coder-32B-Instruct",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    url: "https://openrouter.ai/api/v1/chat/completions",
-    model: "openrouter/auto",
-  },
-] as const;
-
 const JEV_PRESET = {
   provider: "jev",
   url: "https://openrouter.ai/api/v1/decisions",
@@ -115,6 +105,7 @@ export function SetupPage({
   onNotify: (msg: string, kind?: "ok" | "error") => void;
 }): React.ReactElement {
   const [cfg, setCfg] = useState<SetupConfig>(EMPTY_CONFIG);
+  const [legacyConverted, setLegacyConverted] = useState(false);
   const [secrets, setSecrets] = useState(EMPTY_SECRETS);
   const [clears, setClears] = useState<Required<ClearSecrets>>(EMPTY_CLEARS);
   const [loaded, setLoaded] = useState(false);
@@ -134,13 +125,26 @@ export function SetupPage({
   const load = useCallback(async () => {
     setLoaded(false);
     try {
-      const res = await api.getSetup();
+      const setup = await api.getSetup();
+      const rawRoutes = Array.isArray(setup.providerRoutes) ? setup.providerRoutes : [];
+      const legacyModels = setup.fallbackModels ?? [];
+      const loadedRoutes =
+        rawRoutes.length > 0
+          ? normalizeLoadedRoutes(rawRoutes)
+          : routesFromLegacyFallbacks({
+              fallbackModels: legacyModels,
+              fallbackProviderUrl: setup.fallbackProviderUrl,
+              fallbackProviderApiKeySet: setup.fallbackProviderApiKeySet,
+            });
+      setLegacyConverted(rawRoutes.length === 0 && legacyModels.length > 0);
       setCfg({
         ...EMPTY_CONFIG,
-        ...res,
-        fallbackModels: res.fallbackModels ?? [],
-        supportProviderOnly: res.supportProviderOnly ?? [],
-        supportZdr: res.supportZdr ?? true,
+        ...setup,
+        fallbackModels: legacyModels,
+        providerFreeOnly: setup.providerFreeOnly ?? false,
+        providerRoutes: loadedRoutes,
+        supportProviderOnly: setup.supportProviderOnly ?? [],
+        supportZdr: setup.supportZdr ?? true,
       });
       // Keep secret inputs empty on load so operators never submit redacted placeholders by mistake.
       setSecrets(EMPTY_SECRETS);
@@ -158,6 +162,34 @@ export function SetupPage({
 
   const setField = <K extends keyof SetupConfig>(key: K, value: SetupConfig[K]) =>
     setCfg((c) => ({ ...c, [key]: value }));
+
+  const updateProviderFields = useCallback((patch: Partial<ProviderSetupFields>) => {
+    setCfg((c) => ({ ...c, ...patch }));
+    setLegacyConverted(false);
+  }, []);
+
+  const providerValidation = useMemo(
+    () =>
+      validateProviderSetup({
+        providerUrl: cfg.providerUrl,
+        providerModel: cfg.providerModel,
+        providerFreeOnly: cfg.providerFreeOnly,
+        providerRoutes: cfg.providerRoutes,
+        fallbackProviderUrl: cfg.fallbackProviderUrl,
+      }),
+    [cfg.providerUrl, cfg.providerModel, cfg.providerFreeOnly, cfg.providerRoutes, cfg.fallbackProviderUrl],
+  );
+
+  const providerOrder = useMemo(
+    () =>
+      resolveProviderTree({
+        providerUrl: cfg.providerUrl,
+        providerModel: cfg.providerModel,
+        providerRoutes: cfg.providerRoutes,
+        fallbackProviderUrl: cfg.fallbackProviderUrl,
+      }).nodes,
+    [cfg.providerUrl, cfg.providerModel, cfg.providerRoutes, cfg.fallbackProviderUrl],
+  );
 
   const setSecret = (key: keyof typeof EMPTY_SECRETS, value: string) => {
     setSecrets((s) => ({ ...s, [key]: value }));
@@ -216,21 +248,31 @@ export function SetupPage({
   }, [onNotify]);
 
   const save = useCallback(async () => {
-    setSaving(true);
     setError("");
+    if (!providerValidation.valid) {
+      setError(providerValidation.all[0] ?? "Fix the highlighted provider fields before saving.");
+      document.querySelector<HTMLElement>('[data-provider-invalid="true"]')?.focus();
+      return;
+    }
+    setSaving(true);
     try {
+      const freeOnly = cfg.providerFreeOnly;
+      const routesForSave = prepareRoutesForWire(cfg.providerRoutes);
       const body: SetupConfigUpdate = {
-        providerUrl: cfg.providerUrl,
-        providerModel: cfg.providerModel,
-        providerAllowPrivateHttp: cfg.providerAllowPrivateHttp,
-        fallbackModels: cfg.fallbackModels,
-        fallbackProviderUrl: cfg.fallbackProviderUrl,
-        supportProvider: cfg.supportProvider,
-        supportUrl: cfg.supportUrl,
-        supportModel: cfg.supportModel,
-        supportAllowPrivateHttp: cfg.supportAllowPrivateHttp,
-        supportZdr: cfg.supportZdr,
-        supportProviderOnly: cfg.supportProviderOnly ?? [],
+        providerUrl: cfg.providerUrl.trim(),
+        providerModel: cfg.providerModel.trim(),
+        providerAllowPrivateHttp: freeOnly ? false : cfg.providerAllowPrivateHttp,
+        providerFreeOnly: freeOnly,
+        providerRoutes: routesForSave,
+        // Legacy readers keep a flat DFS projection; the tree is authoritative when present.
+        fallbackModels: routesForSave.map((route) => route.model),
+        fallbackProviderUrl: freeOnly ? "" : cfg.fallbackProviderUrl,
+        supportProvider: freeOnly ? "" : cfg.supportProvider,
+        supportUrl: freeOnly ? "" : cfg.supportUrl,
+        supportModel: freeOnly ? "" : cfg.supportModel,
+        supportAllowPrivateHttp: freeOnly ? false : cfg.supportAllowPrivateHttp,
+        supportZdr: freeOnly ? true : cfg.supportZdr,
+        supportProviderOnly: freeOnly ? [] : (cfg.supportProviderOnly ?? []),
         githubAppId: cfg.githubAppId,
         githubApiBaseUrl: cfg.githubApiBaseUrl,
         githubInstallationId: cfg.githubInstallationId,
@@ -238,11 +280,11 @@ export function SetupPage({
         apiBaseUrl: cfg.apiBaseUrl,
         publishEnabled: cfg.publishEnabled,
         autoPublishMode: cfg.autoPublishMode,
-        clearSecrets: clears,
+        clearSecrets: { ...clears, supportApiKey: freeOnly ? true : clears.supportApiKey },
       };
       if (secrets.providerApiKey.trim()) body.providerApiKey = secrets.providerApiKey;
       if (secrets.fallbackProviderApiKey.trim()) body.fallbackProviderApiKey = secrets.fallbackProviderApiKey;
-      if (secrets.supportApiKey.trim()) body.supportApiKey = secrets.supportApiKey;
+      if (!freeOnly && secrets.supportApiKey.trim()) body.supportApiKey = secrets.supportApiKey;
       if (secrets.githubAppPrivateKey.trim()) body.githubAppPrivateKey = secrets.githubAppPrivateKey;
       if (secrets.githubWebhookSecret.trim()) body.githubWebhookSecret = secrets.githubWebhookSecret;
       if (secrets.apiToken.trim()) body.apiToken = secrets.apiToken;
@@ -256,7 +298,7 @@ export function SetupPage({
     } finally {
       setSaving(false);
     }
-  }, [cfg, secrets, clears, load, onNotify, verify]);
+  }, [cfg, secrets, clears, load, onNotify, verify, providerValidation]);
 
   const runPrune = useCallback(
     async (apply: boolean) => {
@@ -280,6 +322,8 @@ export function SetupPage({
     },
     [olderThan, onNotify],
   );
+
+  const freeOnly = cfg.providerFreeOnly;
 
   return (
     <div className="flex flex-col gap-6" data-testid="setup-page">
@@ -316,134 +360,22 @@ export function SetupPage({
 
       <SovereigntyPanel compact />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="panel flex flex-col" data-testid="setup-provider-panel">
-          <PanelHead title="AI provider" hint="Any OpenAI-compatible endpoint you control: Ollama, vLLM, llama.cpp, a self-hosted proxy, or OpenRouter.">
-            <CloudCog className="size-4 shrink-0 text-ink-subtle" aria-hidden />
-          </PanelHead>
-          <div className="flex flex-col gap-3 p-4">
-            <div className="flex flex-wrap items-center gap-1.5" data-testid="setup-provider-presets">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-ink-subtle">Quick fill</span>
-              {PROVIDER_PRESETS.map((preset) => (
-                <Button
-                  key={preset.id}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid={`setup-provider-preset-${preset.id}`}
-                  onClick={() => {
-                    setField("providerUrl", preset.url);
-                    setField("providerModel", preset.model);
-                  }}
-                >
-                  {preset.label}
-                </Button>
-              ))}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="setup-provider-url">Provider URL</Label>
-              <Input
-                id="setup-provider-url"
-                data-testid="setup-provider-url"
-                value={cfg.providerUrl}
-                onChange={(e) => setField("providerUrl", e.target.value)}
-                placeholder="http://127.0.0.1:11434/v1/chat/completions"
-                autoComplete="off"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="setup-provider-model">Model</Label>
-              <Input
-                id="setup-provider-model"
-                data-testid="setup-provider-model"
-                value={cfg.providerModel}
-                onChange={(e) => setField("providerModel", e.target.value)}
-                placeholder="qwen2.5-coder:32b"
-                autoComplete="off"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <SecretLabel
-                htmlFor="setup-provider-key"
-                label="API key (never printed)"
-                isSet={cfg.providerApiKeySet}
-                clearing={clears.providerApiKey}
-                onToggleClear={() => toggleClear("providerApiKey")}
-              />
-              <Input
-                id="setup-provider-key"
-                data-testid="setup-provider-key"
-                type="password"
-                disabled={clears.providerApiKey}
-                value={secrets.providerApiKey}
-                onChange={(e) => setSecret("providerApiKey", e.target.value)}
-                placeholder={cfg.providerApiKeySet ? "Leave blank to keep existing" : "Optional for local servers"}
-                autoComplete="off"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="setup-fallback-models">Fallback models</Label>
-              <Textarea
-                id="setup-fallback-models"
-                data-testid="setup-fallback-models"
-                value={(cfg.fallbackModels ?? []).join(", ")}
-                onChange={(e) =>
-                  setField(
-                    "fallbackModels",
-                    e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-                  )
-                }
-                placeholder="llama3.3:70b, qwen2.5-coder:14b"
-              />
-              <p className="text-[12px] text-ink-subtle">Comma-separated fallback models tried when the primary fails.</p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="setup-fallback-url">Fallback URL</Label>
-                <Input
-                  id="setup-fallback-url"
-                  data-testid="setup-fallback-url"
-                  value={cfg.fallbackProviderUrl}
-                  onChange={(e) => setField("fallbackProviderUrl", e.target.value)}
-                  placeholder="http://127.0.0.1:11434/v1/chat/completions"
-                  autoComplete="off"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <SecretLabel
-                  htmlFor="setup-fallback-key"
-                  label="Fallback key"
-                  isSet={cfg.fallbackProviderApiKeySet}
-                  clearing={clears.fallbackProviderApiKey}
-                  onToggleClear={() => toggleClear("fallbackProviderApiKey")}
-                />
-                <Input
-                  id="setup-fallback-key"
-                  data-testid="setup-fallback-key"
-                  type="password"
-                  disabled={clears.fallbackProviderApiKey}
-                  value={secrets.fallbackProviderApiKey}
-                  onChange={(e) => setSecret("fallbackProviderApiKey", e.target.value)}
-                  placeholder={cfg.fallbackProviderApiKeySet ? "Leave blank to keep existing" : "Separate key if host differs"}
-                  autoComplete="off"
-                />
-              </div>
-            </div>
-            <label className="flex items-start gap-2 text-[13px] text-ink-muted">
-              <input
-                type="checkbox"
-                data-testid="setup-allow-private-http"
-                checked={cfg.providerAllowPrivateHttp}
-                onChange={(e) => setField("providerAllowPrivateHttp", e.target.checked)}
-                className="mt-0.5 cursor-pointer"
-              />
-              <span>
-                Allow plain HTTP to private LAN IPs (operator-controlled endpoints only; link-local/metadata still rejected)
-              </span>
-            </label>
-          </div>
-        </section>
+      <ProviderRoutesPanel
+        fields={cfg}
+        providerApiKeySet={cfg.providerApiKeySet}
+        fallbackProviderApiKeySet={cfg.fallbackProviderApiKeySet}
+        providerApiKey={secrets.providerApiKey}
+        fallbackProviderApiKey={secrets.fallbackProviderApiKey}
+        clearProviderApiKey={clears.providerApiKey}
+        clearFallbackProviderApiKey={clears.fallbackProviderApiKey}
+        validation={providerValidation}
+        legacyConverted={legacyConverted}
+        onFieldsChange={updateProviderFields}
+        onSecretChange={setSecret}
+        onToggleClear={toggleClear}
+      />
 
+      <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel flex flex-col" data-testid="setup-support-panel">
           <PanelHead
             title="Supporting decision model (optional)"
@@ -452,12 +384,19 @@ export function SetupPage({
             <ShieldCheck className="size-4 shrink-0 text-ink-subtle" aria-hidden />
           </PanelHead>
           <div className="flex flex-col gap-3 p-4">
+            {freeOnly ? (
+              <Alert variant="neutral" data-testid="setup-support-locked">
+                Disabled by the free-only lock. Supporting assessments are not used; saving with the lock on clears
+                these settings and the stored support key.
+              </Alert>
+            ) : null}
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-medium uppercase tracking-wide text-ink-subtle">Quick fill</span>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={freeOnly}
                 data-testid="setup-support-preset-jev"
                 onClick={() => {
                   setField("supportProvider", JEV_PRESET.provider);
@@ -479,6 +418,7 @@ export function SetupPage({
                 value={cfg.supportUrl}
                 onChange={(e) => setField("supportUrl", e.target.value)}
                 placeholder="https://openrouter.ai/api/v1/decisions"
+                disabled={freeOnly}
                 autoComplete="off"
               />
             </div>
@@ -490,6 +430,7 @@ export function SetupPage({
                 value={cfg.supportModel}
                 onChange={(e) => setField("supportModel", e.target.value)}
                 placeholder="typesafe/jev-1.14"
+                disabled={freeOnly}
                 autoComplete="off"
               />
             </div>
@@ -505,7 +446,7 @@ export function SetupPage({
                 id="setup-support-key"
                 data-testid="setup-support-key"
                 type="password"
-                disabled={clears.supportApiKey}
+                disabled={freeOnly || clears.supportApiKey}
                 value={secrets.supportApiKey}
                 onChange={(e) => setSecret("supportApiKey", e.target.value)}
                 placeholder={cfg.supportApiKeySet ? "Leave blank to keep existing" : "Optional for self-hosted endpoints"}
@@ -525,6 +466,7 @@ export function SetupPage({
                   )
                 }
                 placeholder="typesafe, typesafe/zdr"
+                disabled={freeOnly}
                 autoComplete="off"
               />
               <p className="text-[12px] text-ink-subtle">
@@ -536,8 +478,9 @@ export function SetupPage({
                 type="checkbox"
                 data-testid="setup-support-zdr"
                 checked={cfg.supportZdr}
+                disabled={freeOnly}
                 onChange={(e) => setField("supportZdr", e.target.checked)}
-                className="mt-0.5 cursor-pointer"
+                className="mt-0.5 cursor-pointer disabled:cursor-not-allowed"
               />
               <span>Strict ZDR routing (send only zero-data-retention provider routing for OpenRouter Jev)</span>
             </label>
@@ -545,9 +488,10 @@ export function SetupPage({
               <input
                 type="checkbox"
                 data-testid="setup-support-allow-private-http"
-                checked={cfg.supportAllowPrivateHttp}
+                checked={freeOnly ? false : cfg.supportAllowPrivateHttp}
+                disabled={freeOnly}
                 onChange={(e) => setField("supportAllowPrivateHttp", e.target.checked)}
-                className="mt-0.5 cursor-pointer"
+                className="mt-0.5 cursor-pointer disabled:cursor-not-allowed"
               />
               <span>Allow plain HTTP for support endpoint on private LAN IPs (link-local/metadata still rejected)</span>
             </label>
@@ -741,13 +685,28 @@ export function SetupPage({
           </PanelHead>
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2.5 p-4 text-[13px]">
             <SummaryRow label="Provider" value={cfg.providerModel ? `${cfg.providerModel} @ ${cfg.providerUrl}` : "not set"} />
-            <SummaryRow label="Fallback models" value={cfg.fallbackModels?.length ? cfg.fallbackModels.join(", ") : "none"} />
+            <SummaryRow
+              label="Failover order"
+              value={
+                cfg.providerModel.trim() || cfg.providerRoutes.length > 0
+                  ? providerOrder.length > 1
+                    ? providerOrder.map((node) => node.model.trim() || "untitled").join(" -> ")
+                    : "primary only"
+                  : "none"
+              }
+            />
+            <SummaryRow
+              label="Free-only lock"
+              value={cfg.providerFreeOnly ? "on (OpenRouter :free, zero-price)" : "off"}
+            />
             <SummaryRow
               label="Support model"
               value={
-                cfg.supportModel
-                  ? `${cfg.supportModel}${cfg.supportUrl ? ` @ ${cfg.supportUrl}` : ""}`
-                  : cfg.supportProvider || "not set"
+                cfg.providerFreeOnly
+                  ? "disabled by free-only lock"
+                  : cfg.supportModel
+                    ? `${cfg.supportModel}${cfg.supportUrl ? ` @ ${cfg.supportUrl}` : ""}`
+                    : cfg.supportProvider || "not set"
               }
             />
             <SummaryRow label="GitHub App" value={cfg.githubAppId ? `id ${cfg.githubAppId}${cfg.githubInstallationId ? ` / install ${cfg.githubInstallationId}` : ""}` : "not set"} />
@@ -857,45 +816,6 @@ export function SetupPage({
           </Button>
         </div>
       </div>
-    </div>
-  );
-}
-
-function SecretLabel({
-  htmlFor,
-  label,
-  isSet,
-  clearing,
-  onToggleClear,
-}: {
-  htmlFor: string;
-  label: string;
-  isSet: boolean;
-  clearing: boolean;
-  onToggleClear: () => void;
-}): React.ReactElement {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Label htmlFor={htmlFor}>{label}</Label>
-      {isSet && !clearing ? (
-        <span className="rounded border border-seg-done/40 bg-seg-done/10 px-1.5 py-0.5 text-[11px] font-medium text-seg-done">
-          Stored safely
-        </span>
-      ) : null}
-      {clearing ? (
-        <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[11px] font-medium text-danger">
-          Will clear on save
-        </span>
-      ) : null}
-      {isSet ? (
-        <button
-          type="button"
-          onClick={onToggleClear}
-          className="cursor-pointer text-[11px] font-medium text-ink-subtle underline-offset-2 hover:text-ink hover:underline"
-        >
-          {clearing ? "Undo clear" : "Clear"}
-        </button>
-      ) : null}
     </div>
   );
 }
