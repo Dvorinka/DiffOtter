@@ -333,19 +333,26 @@ func writeDisabledErr() *Error {
 }
 
 func (s *Server) authorize(ctx context.Context, capability string, workspaceID, repoID store.ID) *Error {
+	// Enforce the configured workspace restriction and the authenticated
+	// capability check together; neither may bypass the other.
+	if rawScope := strings.TrimSpace(s.cfg.Workspace); rawScope != "" {
+		scope, err := s.resolveWorkspace(ctx)
+		if err != nil {
+			if !errors.Is(err, errWorkspaceNotFound) {
+				return storeErr(err)
+			}
+			// review_patch can create its target workspace; allow only an exact
+			// raw configured workspace match until the workspace exists.
+			if workspaceID == "" || string(workspaceID) != rawScope {
+				return notFound("workspace")
+			}
+		} else if scope != "" && (workspaceID == "" || scope != workspaceID) {
+			return notFound("workspace")
+		}
+	}
 	if s.cfg.Authorize != nil {
 		if err := s.cfg.Authorize(ctx, capability, workspaceID, repoID); err != nil {
 			return forbiddenErr(capability)
-		}
-		return nil
-	}
-	if s.cfg.Workspace != "" && workspaceID != "" {
-		scope, err := s.resolveWorkspace(ctx)
-		if err != nil {
-			return notFound("workspace")
-		}
-		if scope != "" && scope != workspaceID {
-			return notFound("workspace")
 		}
 	}
 	return nil
@@ -371,7 +378,7 @@ func (s *Server) recordAgentWrite(ctx context.Context, workspaceID store.ID, act
 	}
 	detail["interface"] = "mcp"
 	if s.cfg.OnWrite != nil {
-		s.cfg.OnWrite(ctx, action, targetType, targetID, detail)
+		s.cfg.OnWrite(ctx, workspaceID, action, targetType, targetID, detail)
 		return
 	}
 	aw, ok := s.cfg.Store.(auditWriter)
@@ -440,19 +447,28 @@ func (s *Server) resolveReviewScope(ctx context.Context, rawWorkspace string) (s
 	if err := validateID(filter, "workspace"); err != nil {
 		return "", invalidParams(err.Error())
 	}
+	target := store.ID("")
 	if ws, err := s.cfg.Store.GetWorkspace(ctx, store.ID(filter)); err == nil && ws != nil {
-		return ws.ID, nil
-	}
-	wss, err := s.cfg.Store.ListWorkspaces(ctx)
-	if err != nil {
-		return "", storeErr(err)
-	}
-	for _, ws := range wss {
-		if ws.Name == filter {
-			return ws.ID, nil
+		target = ws.ID
+	} else {
+		wss, err := s.cfg.Store.ListWorkspaces(ctx)
+		if err != nil {
+			return "", storeErr(err)
+		}
+		for _, ws := range wss {
+			if ws.Name == filter {
+				target = ws.ID
+				break
+			}
 		}
 	}
-	return "", notFound("workspace")
+	if target == "" {
+		return "", notFound("workspace")
+	}
+	if cfgID != "" && cfgID != target {
+		return "", notFound("workspace")
+	}
+	return target, nil
 }
 
 func (s *Server) resolveRunSnapshot(ctx context.Context, runID, snapshotID string) (*store.Run, *store.Snapshot, *store.Repository, *Error) {
@@ -1846,6 +1862,93 @@ func callGetSetup(ctx context.Context, s *Server, args json.RawMessage) (any, *E
 	}, nil
 }
 
+func (s *Server) principalMemberships(ctx context.Context, id store.ID) ([]*store.Membership, error) {
+	if em, ok := s.cfg.Store.(effectiveMembershipLister); ok {
+		return em.ListEffectiveMemberships(ctx, id)
+	}
+	if ml, ok := s.cfg.Store.(membershipLister); ok {
+		return ml.ListMemberships(ctx, id)
+	}
+	return nil, errors.New("store does not support memberships")
+}
+
+// authorizedAgentWorkspaces returns the workspace IDs on which the caller may
+// administer agent tokens (workspace-wide operate capability). A non-empty
+// filter narrows the result to that workspace after resolving it.
+func (s *Server) authorizedAgentWorkspaces(ctx context.Context, rawFilter string) (map[store.ID]bool, *Error) {
+	scopeID, err := s.resolveWorkspace(ctx)
+	if err != nil {
+		if errors.Is(err, errWorkspaceNotFound) {
+			return nil, notFound("workspace")
+		}
+		return nil, storeErr(err)
+	}
+	filter := strings.TrimSpace(rawFilter)
+	var filterID store.ID
+	if filter != "" {
+		if err := validateID(filter, "workspace"); err != nil {
+			return nil, invalidParams(err.Error())
+		}
+		if ws, gerr := s.cfg.Store.GetWorkspace(ctx, store.ID(filter)); gerr == nil && ws != nil {
+			filterID = ws.ID
+		} else {
+			wss, lerr := s.cfg.Store.ListWorkspaces(ctx)
+			if lerr != nil {
+				return nil, storeErr(lerr)
+			}
+			for _, ws := range wss {
+				if ws.Name == filter || string(ws.ID) == filter {
+					filterID = ws.ID
+					break
+				}
+			}
+		}
+		if filterID == "" {
+			return nil, notFound("workspace")
+		}
+		if scopeID != "" && scopeID != filterID {
+			return nil, notFound("workspace")
+		}
+		if rpcErr := s.authorize(ctx, "operate", filterID, ""); rpcErr != nil {
+			return nil, rpcErr
+		}
+		return map[store.ID]bool{filterID: true}, nil
+	}
+	var candidates []store.ID
+	if scopeID != "" {
+		candidates = []store.ID{scopeID}
+	} else if s.cfg.Authorize == nil {
+		// Local trusted stdio server: every stored workspace is in scope.
+		wss, lerr := s.cfg.Store.ListWorkspaces(ctx)
+		if lerr != nil {
+			return nil, storeErr(lerr)
+		}
+		for _, ws := range wss {
+			candidates = append(candidates, ws.ID)
+		}
+	} else {
+		// Authenticated dispatcher (HTTP): test each actual workspace through
+		// the same authorization callback used for every other tool call.
+		wss, lerr := s.cfg.Store.ListWorkspaces(ctx)
+		if lerr != nil {
+			return nil, storeErr(lerr)
+		}
+		for _, ws := range wss {
+			candidates = append(candidates, ws.ID)
+		}
+	}
+	allowed := map[store.ID]bool{}
+	for _, wsID := range candidates {
+		if rpcErr := s.authorize(ctx, "operate", wsID, ""); rpcErr == nil {
+			allowed[wsID] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, forbiddenErr("operate")
+	}
+	return allowed, nil
+}
+
 func callListAgents(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		Workspace string `json:"workspace"`
@@ -1853,50 +1956,44 @@ func callListAgents(ctx context.Context, s *Server, args json.RawMessage) (any, 
 	if err := strictDecode(args, &in); err != nil {
 		return nil, invalidParams("malformed arguments")
 	}
-	if rpcErr := s.authorize(ctx, "operate", "", ""); rpcErr != nil {
+	allowed, rpcErr := s.authorizedAgentWorkspaces(ctx, in.Workspace)
+	if rpcErr != nil {
 		return nil, rpcErr
 	}
 	pr, ok := s.cfg.Store.(principalReader)
 	if !ok {
 		return nil, toolError(nil, CodeToolError, "store does not support agent tokens", "store_error")
 	}
-	membershipsOf := func(id store.ID) []*store.Membership {
-		if em, ok := s.cfg.Store.(effectiveMembershipLister); ok {
-			if ms, err := em.ListEffectiveMemberships(ctx, id); err == nil {
-				return ms
-			}
-		}
-		if ml, ok := s.cfg.Store.(membershipLister); ok {
-			if ms, err := ml.ListMemberships(ctx, id); err == nil {
-				return ms
-			}
-		}
-		return nil
-	}
-	wsFilter := strings.TrimSpace(in.Workspace)
 	principals, err := pr.ListPrincipals(ctx)
 	if err != nil {
 		return nil, storeErr(err)
 	}
 	agents := make([]map[string]any, 0, len(principals))
-	for i, p := range principals {
-		if i >= MaxSearchLimit {
+	for _, p := range principals {
+		if len(agents) >= MaxSearchLimit {
 			break
 		}
-		ms := membershipsOf(p.ID)
+		if !store.IsAgentTokenPrincipal(p) {
+			continue
+		}
+		ms, merr := s.principalMemberships(ctx, p.ID)
+		if merr != nil {
+			return nil, storeErr(merr)
+		}
 		workspaces := make([]string, 0, len(ms))
 		caps := make([]string, 0, len(ms))
-		match := wsFilter == ""
 		for _, m := range ms {
-			workspaces = append(workspaces, string(m.WorkspaceID))
+			if !allowed[m.WorkspaceID] {
+				continue
+			}
+			if !containsString(workspaces, string(m.WorkspaceID)) {
+				workspaces = append(workspaces, string(m.WorkspaceID))
+			}
 			if !containsString(caps, m.Capability) {
 				caps = append(caps, m.Capability)
 			}
-			if m.WorkspaceID == store.ID(wsFilter) || wsFilter == "" {
-				match = true
-			}
 		}
-		if !match {
+		if len(workspaces) == 0 {
 			continue
 		}
 		var last any
@@ -1960,11 +2057,28 @@ func callRevokeAgentToken(ctx context.Context, s *Server, args json.RawMessage) 
 			break
 		}
 	}
-	if target == nil {
+	if target == nil || !store.IsAgentTokenPrincipal(target) {
 		return nil, notFound("agent")
 	}
-	if rpcErr := s.authorizeWrite(ctx, "operate", "", ""); rpcErr != nil {
-		return nil, rpcErr
+	ms, err := s.principalMemberships(ctx, target.ID)
+	if err != nil {
+		return nil, storeErr(err)
+	}
+	if len(ms) == 0 {
+		if rpcErr := s.authorizeWrite(ctx, "operate", "", ""); rpcErr != nil {
+			return nil, rpcErr
+		}
+	} else {
+		authorized := map[store.ID]bool{}
+		for _, m := range ms {
+			if authorized[m.WorkspaceID] {
+				continue
+			}
+			if rpcErr := s.authorizeWrite(ctx, "operate", m.WorkspaceID, ""); rpcErr != nil {
+				return nil, rpcErr
+			}
+			authorized[m.WorkspaceID] = true
+		}
 	}
 	if !in.Confirm {
 		return map[string]any{
@@ -1981,7 +2095,17 @@ func callRevokeAgentToken(ctx context.Context, s *Server, args json.RawMessage) 
 	if err != nil {
 		return nil, storeErr(err)
 	}
-	s.recordAgentWrite(ctx, "", "connect.agent.revoke", "principal", string(revoked.ID), map[string]string{"state": "revoked"})
+	auditWorkspace := store.ID("")
+	seen := map[store.ID]bool{}
+	for _, m := range ms {
+		seen[m.WorkspaceID] = true
+	}
+	if len(seen) == 1 {
+		for wsID := range seen {
+			auditWorkspace = wsID
+		}
+	}
+	s.recordAgentWrite(ctx, auditWorkspace, "connect.agent.revoke", "principal", string(revoked.ID), map[string]string{"state": "revoked"})
 	return map[string]any{"revoked": true, "agentId": string(revoked.ID), "name": revoked.Name}, nil
 }
 

@@ -479,6 +479,23 @@ type Principal struct {
 	RevokedAt       *time.Time `json:"revokedAt,omitempty"`
 }
 
+// IsAgentTokenPrincipal reports whether p is a scoped Connect agent token
+// rather than a human OIDC/SCIM principal. Agent tokens are identified by the
+// absence of authoritative human identity metadata, so tokens created before
+// the description/last-client columns existed are still recognized.
+func IsAgentTokenPrincipal(p *Principal) bool {
+	if p == nil || strings.TrimSpace(p.TokenHash) == "" {
+		return false
+	}
+	if strings.TrimSpace(p.OIDCIssuer) != "" || strings.TrimSpace(p.OIDCSubject) != "" {
+		return false
+	}
+	if strings.TrimSpace(p.ExternalID) != "" || strings.TrimSpace(p.DisplayName) != "" {
+		return false
+	}
+	return true
+}
+
 // Membership grants one capability on a workspace, or on one repository in it
 // when RepositoryID is non-empty. operate includes review, which includes read.
 type Membership struct {

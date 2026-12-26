@@ -167,6 +167,43 @@ func runMcpStdio(t *testing.T, binPath string, extraArgs []string, stdin string)
 	return outBuf.String(), errBuf.String(), exitCode
 }
 
+func decodeCLIToolResult(t *testing.T, line, version string) json.RawMessage {
+	t.Helper()
+	var resp struct {
+		Result struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			StructuredContent map[string]any `json:"structuredContent"`
+			IsError           bool           `json:"isError"`
+		} `json:"result"`
+		Error *struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(line), &resp); err != nil {
+		t.Fatalf("decode tools/call response: %v\n%s", err, line)
+	}
+	if resp.Error != nil {
+		t.Fatalf("tools/call protocol error = %+v", resp.Error)
+	}
+	if len(resp.Result.Content) != 1 || resp.Result.Content[0].Type != "text" {
+		t.Fatalf("CallToolResult content invalid: %s", line)
+	}
+	if resp.Result.IsError {
+		t.Fatalf("unexpected tool error: %s", line)
+	}
+	if version == "2025-06-18" {
+		if resp.Result.StructuredContent == nil {
+			t.Fatalf("2025-06-18 missing structuredContent: %s", line)
+		}
+	} else if strings.Contains(line, `"structuredContent"`) {
+		t.Fatalf("%s must not include structuredContent: %s", version, line)
+	}
+	return json.RawMessage(resp.Result.Content[0].Text)
+}
+
 func TestMcpServeSubprocessInitialize(t *testing.T) {
 	binPath := buildDiffOtter(t)
 	stdin := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}` + "\n" +
@@ -239,47 +276,31 @@ func TestMcpServeSubprocessToolsCall(t *testing.T) {
 		t.Fatalf("expected 3 responses, got %d: %q", len(lines), stdout)
 	}
 
-	// tools/call list_reviews result.
+	// tools/call list_reviews result: CallToolResult text content, no raw payload at top level.
 	var callResp struct {
-		Result struct {
-			Reviews  []map[string]any `json:"reviews"`
-			Count    int              `json:"count"`
-			ReadOnly bool             `json:"readOnly"`
-		} `json:"result"`
-		Error *struct {
-			Code int `json:"code"`
-		} `json:"error"`
+		Reviews  []map[string]any `json:"reviews"`
+		Count    int              `json:"count"`
+		ReadOnly bool             `json:"readOnly"`
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &callResp); err != nil {
-		t.Fatalf("decode list_reviews response: %v", err)
+	if err := json.Unmarshal(decodeCLIToolResult(t, lines[1], "2025-03-26"), &callResp); err != nil {
+		t.Fatalf("decode list_reviews payload: %v", err)
 	}
-	if callResp.Error != nil {
-		t.Fatalf("list_reviews error: %+v", callResp.Error)
-	}
-	if callResp.Result.Count == 0 {
+	if callResp.Count == 0 {
 		t.Error("expected reviews from demo data")
 	}
-	if !callResp.Result.ReadOnly {
+	if !callResp.ReadOnly {
 		t.Error("readOnly must be true")
 	}
 
 	// tools/call list_findings result.
 	var findResp struct {
-		Result struct {
-			Findings []map[string]any `json:"findings"`
-			Count    int              `json:"count"`
-		} `json:"result"`
-		Error *struct {
-			Code int `json:"code"`
-		} `json:"error"`
+		Findings []map[string]any `json:"findings"`
+		Count    int              `json:"count"`
 	}
-	if err := json.Unmarshal([]byte(lines[2]), &findResp); err != nil {
-		t.Fatalf("decode list_findings response: %v", err)
+	if err := json.Unmarshal(decodeCLIToolResult(t, lines[2], "2025-03-26"), &findResp); err != nil {
+		t.Fatalf("decode list_findings payload: %v", err)
 	}
-	if findResp.Error != nil {
-		t.Fatalf("list_findings error: %+v", findResp.Error)
-	}
-	if findResp.Result.Count == 0 {
+	if findResp.Count == 0 {
 		t.Error("expected findings from demo data")
 	}
 }

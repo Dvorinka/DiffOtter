@@ -47,6 +47,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTPProblem(w, http.StatusBadRequest, "empty request body")
 		return
 	}
+	if headerVersion := strings.TrimSpace(r.Header.Get("MCP-Protocol-Version")); headerVersion != "" {
+		supported := false
+		for _, v := range supportedProtocolVersions {
+			if v == headerVersion {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			writeRPC(w, http.StatusBadRequest, errorResponse(requestIDFromBody(trimmed), CodeInvalidRequest, "unsupported MCP-Protocol-Version", "invalid_protocol_version"))
+			return
+		}
+		s.negotiatedProtocol = headerVersion
+	}
 	ctx := r.Context()
 	if trimmed[0] == '[' {
 		var batch []json.RawMessage
@@ -117,6 +131,25 @@ func writeHTTPProblem(w http.ResponseWriter, status int, detail string) {
 // returns the response value (used by tests and transports).
 func (s *Server) RawRequest(ctx context.Context, raw []byte) *Response {
 	return s.handleMessage(ctx, bytes.TrimSpace(raw))
+}
+
+func requestIDFromBody(trimmed []byte) json.RawMessage {
+	if len(trimmed) == 0 {
+		return json.RawMessage("null")
+	}
+	if trimmed[0] == '[' {
+		var batch []json.RawMessage
+		if json.Unmarshal(trimmed, &batch) == nil && len(batch) > 0 {
+			trimmed = bytes.TrimSpace(batch[0])
+		}
+	}
+	var envelope struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if json.Unmarshal(trimmed, &envelope) == nil && len(envelope.ID) > 0 {
+		return envelope.ID
+	}
+	return json.RawMessage("null")
 }
 
 var _ = fmt.Sprintf

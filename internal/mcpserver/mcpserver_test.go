@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -41,8 +42,12 @@ func serveLines(t *testing.T, srv *Server, input string) []string {
 	}
 	var lines []string
 	sc := bufio.NewScanner(&out)
+	sc.Buffer(make([]byte, 0, 4096), 1024*1024)
 	for sc.Scan() {
 		lines = append(lines, sc.Text())
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("scan response lines: %v", err)
 	}
 	return lines
 }
@@ -56,6 +61,63 @@ func rpcResult(t *testing.T, line string) (json.RawMessage, json.RawMessage, *rp
 	}
 	result, _ := json.Marshal(resp.Result)
 	return resp.ID, result, resp.Error
+}
+
+type callToolEnvelope struct {
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	StructuredContent map[string]any `json:"structuredContent"`
+	IsError           bool           `json:"isError"`
+}
+
+func decodeCallToolResultRaw(t *testing.T, raw json.RawMessage) (json.RawMessage, callToolEnvelope, error) {
+	t.Helper()
+	var env callToolEnvelope
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&env); err != nil {
+		return nil, env, fmt.Errorf("decode CallToolResult: %w", err)
+	}
+	if len(env.Content) == 0 {
+		return nil, env, errors.New("CallToolResult content is missing or empty")
+	}
+	for i, block := range env.Content {
+		if block.Type != "text" {
+			return nil, env, fmt.Errorf("CallToolResult content[%d].type = %q, want text", i, block.Type)
+		}
+	}
+	var payload json.RawMessage
+	if err := json.Unmarshal([]byte(env.Content[0].Text), &payload); err != nil {
+		return nil, env, fmt.Errorf("CallToolResult text content is not JSON: %w", err)
+	}
+	return payload, env, nil
+}
+
+func toolErrorFromPayload(t *testing.T, payload json.RawMessage) *rpcError {
+	t.Helper()
+	var parsed struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Reason  string `json:"reason"`
+		Error   struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+			Reason  string `json:"reason"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(payload, &parsed); err != nil {
+		t.Fatalf("decode tool error payload: %v\n%s", err, payload)
+	}
+	code, message, reason := parsed.Code, parsed.Message, parsed.Reason
+	if code == 0 {
+		code, message, reason = parsed.Error.Code, parsed.Error.Message, parsed.Error.Reason
+	}
+	if code == 0 {
+		t.Fatalf("tool error payload missing code: %s", payload)
+	}
+	return &rpcError{Code: code, Message: message, Data: errData{Reason: reason}}
 }
 
 // --- Lifecycle tests ---
@@ -323,7 +385,17 @@ func callTool(t *testing.T, srv *Server, id int, name string, args string) (json
 		t.Fatalf("expected 1 response, got %d", len(lines))
 	}
 	_, result, rpcErr := rpcResult(t, lines[0])
-	return result, rpcErr
+	if rpcErr != nil {
+		return result, rpcErr
+	}
+	payload, env, err := decodeCallToolResultRaw(t, result)
+	if err != nil {
+		t.Fatalf("%s: %v\nresult=%s", name, err, result)
+	}
+	if env.IsError {
+		return payload, toolErrorFromPayload(t, payload)
+	}
+	return payload, nil
 }
 
 func TestListReviews(t *testing.T) {
@@ -981,7 +1053,8 @@ func TestStoreErrorsRedacted(t *testing.T) {
 	if strings.Contains(output, "SuperSecret123") || strings.Contains(output, "password=") || strings.Contains(output, "10.0.0.5") {
 		t.Errorf("store error leaked internals: %s", output)
 	}
-	// Must still be valid JSON-RPC error responses.
+	// Store failures are tool-level isError CallToolResult values, not protocol
+	// errors, and still carry no internals.
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		if line == "" {
 			continue
@@ -989,9 +1062,15 @@ func TestStoreErrorsRedacted(t *testing.T) {
 		var resp jsonRPCResponse
 		if err := json.Unmarshal([]byte(line), &resp); err != nil {
 			t.Errorf("invalid JSON response: %v", err)
+			continue
 		}
-		if resp.Error == nil {
-			t.Error("expected error response for failing store")
+		if resp.Error != nil {
+			t.Errorf("store failure returned protocol error: %+v", resp.Error)
+			continue
+		}
+		result, _ := json.Marshal(resp.Result)
+		if _, env, err := decodeCallToolResultRaw(t, result); err != nil || !env.IsError {
+			t.Errorf("store failure CallToolResult = %s err=%v, want isError=true", result, err)
 		}
 	}
 }
@@ -1019,5 +1098,402 @@ func TestNewServerRequiresStore(t *testing.T) {
 	_, err := NewServer(Config{})
 	if err == nil {
 		t.Error("expected error for nil store")
+	}
+}
+
+// --- MCP CallToolResult contract, errors and metadata ---
+
+func validateCallToolResultWire(t *testing.T, version string, result json.RawMessage, wantStructured bool) json.RawMessage {
+	t.Helper()
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(result, &top); err != nil {
+		t.Fatalf("CallToolResult is not an object: %v", err)
+	}
+	for key := range top {
+		switch key {
+		case "content", "isError", "structuredContent", "_meta":
+		default:
+			t.Fatalf("%s CallToolResult leaked top-level key %q in %s", version, key, result)
+		}
+	}
+	if _, ok := top["content"]; !ok {
+		t.Fatalf("%s CallToolResult missing content: %s", version, result)
+	}
+	payload, env, err := decodeCallToolResultRaw(t, result)
+	if err != nil {
+		t.Fatalf("%s CallToolResult schema violation: %v", version, err)
+	}
+	if env.IsError {
+		t.Fatalf("%s expected success result, got isError: %s", version, result)
+	}
+	if wantStructured {
+		if env.StructuredContent == nil {
+			t.Fatalf("%s expected structuredContent: %s", version, result)
+		}
+		var fromText any
+		decText := json.NewDecoder(bytes.NewReader(payload))
+		decText.UseNumber()
+		if err := decText.Decode(&fromText); err != nil {
+			t.Fatalf("%s text payload invalid: %v", version, err)
+		}
+		structured := env.StructuredContent
+		textJSON, _ := json.Marshal(fromText)
+		structJSON, _ := json.Marshal(structured)
+		if string(textJSON) != string(structJSON) {
+			t.Fatalf("%s text content and structuredContent differ:\ntext=%s\nstructured=%s", version, textJSON, structJSON)
+		}
+	} else if _, ok := top["structuredContent"]; ok {
+		t.Fatalf("%s CallToolResult must not include structuredContent: %s", version, result)
+	}
+	return payload
+}
+
+func TestCallToolResultContractAcrossSupportedVersions(t *testing.T) {
+	for _, tc := range []struct {
+		version    string
+		structured bool
+	}{
+		{"2024-11-05", false},
+		{"2025-03-26", false},
+		{"2025-06-18", true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			srv, err := NewServer(Config{Store: api.NewDemoStore(), Version: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := serveLines(t, srv, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+tc.version+`","capabilities":{},"clientInfo":{"name":"schema-client","version":"1"},"_meta":{"progressToken":"init-1"}}}`+"\n")
+			_, initResult, rpcErr := rpcResult(t, lines[0])
+			if rpcErr != nil {
+				t.Fatalf("initialize error: %+v", rpcErr)
+			}
+			var initResp struct {
+				ProtocolVersion string `json:"protocolVersion"`
+			}
+			if err := json.Unmarshal(initResult, &initResp); err != nil || initResp.ProtocolVersion != tc.version {
+				t.Fatalf("initialize result = %s err=%v, want protocol %s", initResult, err, tc.version)
+			}
+			lines = serveLines(t, srv, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"diffotter_list_reviews","arguments":{"limit":1},"_meta":{"progressToken":"call-1"}}}`+"\n")
+			_, rawResult, rpcErr := rpcResult(t, lines[0])
+			if rpcErr != nil {
+				t.Fatalf("tools/call protocol error: %+v", rpcErr)
+			}
+			payload := validateCallToolResultWire(t, tc.version, rawResult, tc.structured)
+			var decoded struct {
+				Reviews []map[string]any `json:"reviews"`
+			}
+			if err := json.Unmarshal(payload, &decoded); err != nil || len(decoded.Reviews) == 0 {
+				t.Fatalf("text payload = %s err=%v", payload, err)
+			}
+			// Legacy alias remains callable and returns the same envelope.
+			lines = serveLines(t, srv, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"diffotter_list_reviews","arguments":{"limit":1},"_meta":{"progressToken":"call-2"}}}`+"\n")
+			_, rawResult, rpcErr = rpcResult(t, lines[0])
+			if rpcErr != nil {
+				t.Fatalf("legacy alias error: %+v", rpcErr)
+			}
+			_ = validateCallToolResultWire(t, tc.version, rawResult, tc.structured)
+		})
+	}
+}
+
+func TestProtocolVsToolErrorsAndRequestMetadata(t *testing.T) {
+	srv, err := NewServer(Config{Store: api.NewDemoStore(), Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := serveLines(t, srv, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"meta-client","version":"1"},"_meta":{"progressToken":"init"}}}`+"\n")
+	if _, _, rpcErr := rpcResult(t, lines[0]); rpcErr != nil {
+		t.Fatalf("initialize with metadata failed: %+v", rpcErr)
+	}
+	// Unknown tool is a protocol-level error.
+	lines = serveLines(t, srv, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"diffotter_missing","arguments":{},"_meta":{"progressToken":"p2"}}}`+"\n")
+	_, _, rpcErr := rpcResult(t, lines[0])
+	if rpcErr == nil || rpcErr.Code != codeMethodNotFound {
+		t.Fatalf("unknown tool error = %+v, want method-not-found protocol error", rpcErr)
+	}
+	// Malformed tools/call params envelope is a protocol-level error.
+	lines = serveLines(t, srv, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"arguments":{},"unknown":true}}`+"\n")
+	_, _, rpcErr = rpcResult(t, lines[0])
+	if rpcErr == nil || rpcErr.Code != codeInvalidParams {
+		t.Fatalf("malformed params error = %+v, want invalid-params protocol error", rpcErr)
+	}
+	// Invalid tool argument is a tool-level error in a CallToolResult.
+	lines = serveLines(t, srv, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"diffotter_list_reviews","arguments":{"state":"bogus"},"_meta":{"progressToken":"p4"}}}`+"\n")
+	_, rawResult, rpcErr := rpcResult(t, lines[0])
+	if rpcErr != nil {
+		t.Fatalf("tool error returned protocol error: %+v", rpcErr)
+	}
+	payload, env, err := decodeCallToolResultRaw(t, rawResult)
+	if err != nil || !env.IsError {
+		t.Fatalf("tool error CallToolResult = %s err=%v, want isError=true", rawResult, err)
+	}
+	errObj := toolErrorFromPayload(t, payload)
+	if errObj.Code != codeInvalidParams || errObj.Data.(errData).Reason != "invalid_params" {
+		t.Fatalf("tool error payload = %+v", errObj)
+	}
+	if env.StructuredContent == nil || env.StructuredContent["reason"] != "invalid_params" {
+		t.Fatalf("2025-06-18 tool error missing structuredContent reason: %s", rawResult)
+	}
+	// Resources and prompts accept _meta request metadata too.
+	for _, req := range []string{
+		`{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"diffotter://docs/cli","_meta":{"progressToken":"r1"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"prompts/get","params":{"name":"explain_finding","arguments":{"findingId":"f_pr42_extra"},"_meta":{"progressToken":"pg1"}}}`,
+	} {
+		lines = serveLines(t, srv, req+"\n")
+		_, _, rpcErr = rpcResult(t, lines[0])
+		if rpcErr != nil {
+			t.Fatalf("request metadata rejected for %s: %+v", req, rpcErr)
+		}
+	}
+}
+
+func TestAgentWorkspaceAuthorizationListRevokeAndErrors(t *testing.T) {
+	ctx := context.Background()
+	demo := api.NewDemoStore()
+	if err := demo.CreateWorkspace(ctx, &store.Workspace{ID: "ws2", Name: "ws2"}); err != nil {
+		t.Fatal(err)
+	}
+	const secretToken = "synthetic-token-never-shown"
+	mkAgent := func(name string, memberships ...store.Membership) *store.Principal {
+		p := &store.Principal{Name: name, TokenHash: "hash-" + name, Description: name + " agent"}
+		if err := demo.CreatePrincipal(ctx, p); err != nil {
+			t.Fatalf("create principal %s: %v", name, err)
+		}
+		for _, m := range memberships {
+			m.PrincipalID = p.ID
+			if _, err := demo.CreateMembership(ctx, &m); err != nil {
+				t.Fatalf("create membership %s: %v", name, err)
+			}
+		}
+		return p
+	}
+	agentA := mkAgent("agent-a", store.Membership{WorkspaceID: "shadow", Capability: "operate"})
+	mkAgent("agent-b", store.Membership{WorkspaceID: "ws2", Capability: "read"})
+	agentC := mkAgent("agent-c", store.Membership{WorkspaceID: "shadow", Capability: "read"}, store.Membership{WorkspaceID: "ws2", Capability: "operate"})
+	human := &store.Principal{Name: "human-oidc", TokenHash: "hash-human", OIDCIssuer: "https://idp.example.test", OIDCSubject: "sub-1"}
+	if err := demo.CreatePrincipal(ctx, human); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := demo.CreateMembership(ctx, &store.Membership{PrincipalID: human.ID, WorkspaceID: "shadow", Capability: "operate"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Scoped local workspace server: list shows only agent tokens visible for
+	// shadow, and only shadow membership names/capabilities for agent-c.
+	srv, err := NewServer(Config{Store: demo, Workspace: "shadow", AllowWrites: true, ActorName: "local-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, rpcErr := callTool(t, srv, 1, "diffotter_list_agents", `{}`)
+	if rpcErr != nil {
+		t.Fatalf("list agents: %+v", rpcErr)
+	}
+	var list struct {
+		Agents []struct {
+			ID           string   `json:"id"`
+			Name         string   `json:"name"`
+			Workspaces   []string `json:"workspaces"`
+			Capabilities []string `json:"capabilities"`
+		} `json:"agents"`
+		Count int `json:"count"`
+	}
+	if err := json.Unmarshal(result, &list); err != nil {
+		t.Fatalf("decode list agents: %v\n%s", err, result)
+	}
+	seen := map[string]bool{}
+	for _, a := range list.Agents {
+		seen[a.Name] = true
+		if a.Name == "agent-c" {
+			if len(a.Workspaces) != 1 || a.Workspaces[0] != "shadow" {
+				t.Fatalf("multi-workspace agent disclosed memberships outside scope: %+v", a)
+			}
+			if len(a.Capabilities) != 1 || a.Capabilities[0] != "read" {
+				t.Fatalf("multi-workspace agent disclosed capabilities outside scope: %+v", a)
+			}
+		}
+	}
+	if !seen["agent-a"] || !seen["agent-c"] || seen["agent-b"] || seen["human-oidc"] {
+		t.Fatalf("scoped list agents = %+v", seen)
+	}
+	if strings.Contains(string(result), "ws2") || strings.Contains(string(result), "human-oidc") || strings.Contains(string(result), secretToken) {
+		t.Fatalf("scoped list agents leaked unrelated membership/human/token data: %s", result)
+	}
+	// Workspace filter outside the configured scope is denied.
+	_, rpcErr = callTool(t, srv, 2, "diffotter_list_agents", `{"workspace":"ws2"}`)
+	if rpcErr == nil || rpcErr.Code != codeNotFound {
+		t.Fatalf("out-of-scope workspace list filter = %+v, want not_found", rpcErr)
+	}
+
+	// Revoke preview is authorized and changes nothing; confirm revokes and
+	// records the resolved resource workspace in data.
+	preview, rpcErr := callTool(t, srv, 3, "diffotter_revoke_agent_token", `{"agentId":"`+string(agentA.ID)+`"}`)
+	if rpcErr != nil {
+		t.Fatalf("revoke preview: %+v", rpcErr)
+	}
+	if !strings.Contains(string(preview), `"confirmationRequired":true`) || !strings.Contains(string(preview), `"revoked":false`) {
+		t.Fatalf("revoke preview = %s", preview)
+	}
+	if p, _ := demo.GetPrincipal(ctx, agentA.ID); p.RevokedAt != nil {
+		t.Fatal("preview revoked agent")
+	}
+	// A multi-membership target spanning ws2 cannot be globally revoked from a shadow-only server.
+	_, rpcErr = callTool(t, srv, 4, "diffotter_revoke_agent_token", `{"agentId":"`+string(agentC.ID)+`","confirm":true}`)
+	if rpcErr == nil || rpcErr.Code != codeNotFound {
+		t.Fatalf("out-of-scope multi-membership revoke = %+v, want not_found", rpcErr)
+	}
+	if p, _ := demo.GetPrincipal(ctx, agentC.ID); p.RevokedAt != nil {
+		t.Fatal("scoped server revoked multi-membership agent")
+	}
+	// Human OIDC principals are not agent tokens and cannot be revoked via connect tool.
+	_, rpcErr = callTool(t, srv, 5, "diffotter_revoke_agent_token", `{"agentId":"`+string(human.ID)+`","confirm":true}`)
+	if rpcErr == nil || rpcErr.Code != codeNotFound {
+		t.Fatalf("human revoke = %+v, want not_found", rpcErr)
+	}
+	if hp, _ := demo.GetPrincipal(ctx, human.ID); hp.RevokedAt != nil {
+		t.Fatal("human principal was revoked by agent token tool")
+	}
+	// Confirm revoke for agent-a succeeds and audits the workspace.
+	var auditedWorkspace store.ID
+	var auditedAction string
+	writeSrv, err := NewServer(Config{
+		Store: demo, Workspace: "shadow", AllowWrites: true, ActorName: "local-agent",
+		OnWrite: func(_ context.Context, workspaceID store.ID, action, _, _ string, _ map[string]string) {
+			auditedWorkspace = workspaceID
+			auditedAction = action
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed, rpcErr := callTool(t, writeSrv, 6, "diffotter_revoke_agent_token", `{"agentId":"`+string(agentA.ID)+`","confirm":true}`)
+	if rpcErr != nil || !strings.Contains(string(confirmed), `"revoked":true`) {
+		t.Fatalf("confirm revoke = %s err=%+v", confirmed, rpcErr)
+	}
+	if p, _ := demo.GetPrincipal(ctx, agentA.ID); p.RevokedAt == nil {
+		t.Fatal("confirm revoke did not revoke agent-a")
+	}
+	if auditedWorkspace != "shadow" || auditedAction != "connect.agent.revoke" {
+		t.Fatalf("revoke audit = workspace=%q action=%q, want shadow/connect.agent.revoke", auditedWorkspace, auditedAction)
+	}
+
+	// Membership store errors are surfaced as redacted store_error results, not empty successes.
+	errStore := &failingMembershipStore{MemStore: demo}
+	errSrv, err := NewServer(Config{Store: errStore, Workspace: "shadow", AllowWrites: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct {
+		id         int
+		name, args string
+	}{
+		{1, "diffotter_list_agents", `{}`},
+		{2, "diffotter_revoke_agent_token", `{"agentId":"` + string(agentC.ID) + `","confirm":true}`},
+	} {
+		_, rpcErr := callTool(t, errSrv, call.id, call.name, call.args)
+		if rpcErr == nil || rpcErr.Code != codeToolError || rpcErr.Data.(errData).Reason != "store_error" {
+			t.Fatalf("%s membership error = %+v, want redacted store_error", call.name, rpcErr)
+		}
+	}
+}
+
+type failingMembershipStore struct {
+	*api.MemStore
+}
+
+func (f *failingMembershipStore) ListEffectiveMemberships(context.Context, store.ID) ([]*store.Membership, error) {
+	return nil, errors.New("membership read failed: secret-internal-path")
+}
+
+func TestProposalSetupWorkspaceCapabilityAndAudit(t *testing.T) {
+	ctx := context.Background()
+	demo := api.NewDemoStore()
+	if err := demo.CreateWorkspace(ctx, &store.Workspace{ID: "ws2", Name: "ws2"}); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy proposal tool is explicitly opt-in, workspace-scoped and authorized.
+	inScope, err := NewServer(Config{Store: demo, Workspace: "shadow", AllowWriteProposals: true, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, rpcErr := callTool(t, inScope, 1, "diffotter_propose_review_action", `{"action":"set_finding_disposition","targetId":"f_pr42_extra","value":"accepted","reason":"reviewed"}`)
+	if rpcErr != nil || !strings.Contains(string(result), `"proposal"`) || !strings.Contains(string(result), `"applied":false`) {
+		t.Fatalf("in-scope proposal = %s err=%+v", result, rpcErr)
+	}
+	outScope, err := NewServer(Config{Store: demo, Workspace: "ws2", AllowWriteProposals: true, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, rpcErr = callTool(t, outScope, 2, "diffotter_propose_review_action", `{"action":"set_finding_disposition","targetId":"f_pr42_extra","value":"accepted","reason":"reviewed"}`)
+	if rpcErr == nil || rpcErr.Code != codeNotFound || strings.Contains(string(result), `"proposal"`) {
+		t.Fatalf("out-of-scope proposal = %s err=%+v, want not_found without proposal data", result, rpcErr)
+	}
+
+	// Configured workspace and Authorize callback are enforced together.
+	var authCapability, authWorkspace, authRepo string
+	authorized, err := NewServer(Config{
+		Store: demo, Workspace: "shadow", AllowWriteProposals: true, Version: "test",
+		Authorize: func(_ context.Context, capability string, workspaceID, repoID store.ID) error {
+			authCapability, authWorkspace, authRepo = capability, string(workspaceID), string(repoID)
+			if capability != "read" {
+				return errors.New("denied " + capability)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := callTool(t, authorized, 3, "diffotter_propose_review_action", `{"action":"set_finding_disposition","targetId":"f_pr42_extra","value":"accepted","reason":"reviewed"}`); rpcErr != nil {
+		t.Fatalf("authorized proposal = %+v", rpcErr)
+	}
+	if authCapability != "read" || authWorkspace == "" || authRepo == "" {
+		t.Fatalf("authorize callback params = capability=%q workspace=%q repo=%q", authCapability, authWorkspace, authRepo)
+	}
+	denied, err := NewServer(Config{
+		Store: demo, Workspace: "shadow", AllowWriteProposals: true, Version: "test",
+		Authorize: func(context.Context, string, store.ID, store.ID) error { return errors.New("denied") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := callTool(t, denied, 4, "diffotter_propose_review_action", `{"action":"set_finding_disposition","targetId":"f_pr42_extra","value":"accepted","reason":"reviewed"}`); rpcErr == nil || rpcErr.Code != codeForbidden {
+		t.Fatalf("capability-denied proposal = %+v, want forbidden", rpcErr)
+	}
+	// Instance-only setup is denied on workspace-scoped servers and without operate capability.
+	setupScoped, err := NewServer(Config{Store: demo, Workspace: "shadow", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := callTool(t, setupScoped, 5, "diffotter_get_setup", `{}`); rpcErr == nil || rpcErr.Code != codeNotFound {
+		t.Fatalf("workspace-scoped setup = %+v, want not_found", rpcErr)
+	}
+	setupDenied, err := NewServer(Config{
+		Store: demo, Version: "test",
+		Authorize: func(context.Context, string, store.ID, store.ID) error { return errors.New("denied") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := callTool(t, setupDenied, 6, "diffotter_get_setup", `{}`); rpcErr == nil || rpcErr.Code != codeForbidden {
+		t.Fatalf("unauthorized setup = %+v, want forbidden", rpcErr)
+	}
+
+	// Write audit receives the resolved resource workspace, not a caller guess.
+	var auditedWorkspace store.ID
+	var auditedAction string
+	writeSrv, err := NewServer(Config{
+		Store: demo, Workspace: "shadow", AllowWrites: true, ActorName: "local-agent",
+		OnWrite: func(_ context.Context, workspaceID store.ID, action, _, _ string, _ map[string]string) {
+			auditedWorkspace, auditedAction = workspaceID, action
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := callTool(t, writeSrv, 7, "diffotter_triage_finding", `{"findingId":"f_pr42_extra","disposition":"accepted","note":"ok"}`); rpcErr != nil {
+		t.Fatalf("triage write: %+v", rpcErr)
+	}
+	if auditedWorkspace != "shadow" || auditedAction != "finding.triage" {
+		t.Fatalf("write audit = workspace=%q action=%q", auditedWorkspace, auditedAction)
 	}
 }

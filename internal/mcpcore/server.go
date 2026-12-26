@@ -45,15 +45,23 @@ const (
 	MaxIDLength = 128
 )
 
+// MCP protocol versions supported by the server.
+const (
+	ProtocolVersion2025_06_18 = "2025-06-18"
+	ProtocolVersion2025_03_26 = "2025-03-26"
+	ProtocolVersion2024_11_05 = "2024-11-05"
+)
+
 // Supported MCP protocol versions, newest first. The server negotiates the
 // highest mutually supported version.
 var supportedProtocolVersions = []string{
-	"2025-03-26",
-	"2024-11-05",
+	ProtocolVersion2025_06_18,
+	ProtocolVersion2025_03_26,
+	ProtocolVersion2024_11_05,
 }
 
 // LatestProtocolVersion is the newest protocol version this server speaks.
-const LatestProtocolVersion = "2025-03-26"
+const LatestProtocolVersion = ProtocolVersion2025_06_18
 
 // ServerName and ServerVersion identify this server in initialize.
 const (
@@ -157,10 +165,10 @@ type Config struct {
 	// HTTP wires the API route/workspace capability policy. Nil keeps local
 	// scope checks only.
 	Authorize func(ctx context.Context, capability string, workspaceID, repoID store.ID) error
-	// OnWrite records one audit entry for an agent write. HTTP wires the
-	// API audit log using the token identity. Nil falls back to the store
-	// AuditStore with the configured ActorName.
-	OnWrite func(ctx context.Context, action, targetType, targetID string, detail map[string]string)
+	// OnWrite records one audit entry for an agent write with the resolved
+	// resource workspace. HTTP wires the API audit log using the token
+	// identity. Nil falls back to the store AuditStore with ActorName.
+	OnWrite func(ctx context.Context, workspaceID store.ID, action, targetType, targetID string, detail map[string]string)
 	// RecordConnection records the last-connected timestamp and client name
 	// for an authenticated agent on initialize.
 	RecordConnection func(ctx context.Context, client string)
@@ -181,9 +189,10 @@ type Config struct {
 
 // Server is one MCP server instance (stdio or Streamable HTTP).
 type Server struct {
-	cfg         Config
-	tools       []toolDef
-	initialized bool
+	cfg                Config
+	tools              []toolDef
+	initialized        bool
+	negotiatedProtocol string
 }
 
 // NewServer builds a server over the given config. It validates the config
@@ -339,6 +348,7 @@ func (s *Server) handleInitialize(ctx context.Context, req jsonRPCRequest) *Resp
 		ProtocolVersion string         `json:"protocolVersion"`
 		Capabilities    map[string]any `json:"capabilities"`
 		ClientInfo      map[string]any `json:"clientInfo"`
+		Meta            map[string]any `json:"_meta"`
 	}
 	if len(req.Params) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(req.Params))
@@ -365,6 +375,7 @@ func (s *Server) handleInitialize(ctx context.Context, req jsonRPCRequest) *Resp
 		}
 	}
 
+	s.negotiatedProtocol = version
 	clientName := "mcp-client"
 	if name, ok := params.ClientInfo["name"].(string); ok && strings.TrimSpace(name) != "" {
 		clientName = sanitizeClientName(name)
@@ -431,6 +442,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req jsonRPCRequest) *Respo
 	var params struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
+		Meta      map[string]any  `json:"_meta"`
 	}
 	if len(req.Params) == 0 {
 		return errorResponse(req.ID, CodeInvalidParams, "params with name are required", "invalid_params")
@@ -451,9 +463,88 @@ func (s *Server) handleToolsCall(ctx context.Context, req jsonRPCRequest) *Respo
 
 	result, rpcErr := def.call(ctx, s, params.Arguments)
 	if rpcErr != nil {
-		return &Response{JSONRPC: "2.0", ID: req.ID, Error: rpcErr}
+		return s.callToolResult(req.ID, toolErrorPayload(rpcErr), true)
 	}
-	return &Response{JSONRPC: "2.0", ID: req.ID, Result: result}
+	return s.callToolResult(req.ID, result, false)
+}
+
+// CallTool invokes one registered tool and returns its raw structured payload
+// and tool error. REST adapters use it to preserve their original response
+// bodies; MCP transports wrap the payload in CallToolResult via handleToolsCall.
+func (s *Server) CallTool(ctx context.Context, name string, arguments json.RawMessage) (any, *Error) {
+	def := s.findTool(name)
+	if def == nil {
+		return nil, toolError(nil, CodeMethodNotFound, "unknown tool", "unknown_tool")
+	}
+	return def.call(ctx, s, arguments)
+}
+
+// callProtocolVersion returns the negotiated protocol or the MCP backwards
+// compatible default (2025-03-26) for transports without session state.
+func (s *Server) callProtocolVersion() string {
+	if s.negotiatedProtocol != "" {
+		return s.negotiatedProtocol
+	}
+	return ProtocolVersion2025_03_26
+}
+
+func (s *Server) supportsStructuredContent() bool {
+	return s.callProtocolVersion() == ProtocolVersion2025_06_18
+}
+
+// callToolResult encodes the MCP CallToolResult contract. Text content carries
+// the JSON payload for every supported version; structuredContent is added only
+// for versions that define it and when the complete bounded response fits.
+func (s *Server) callToolResult(id json.RawMessage, payload any, isError bool) *Response {
+	rawPayload, err := json.Marshal(payload)
+	if err != nil {
+		return errorResponse(id, CodeInternalError, "tool result encode failed", "encode_failed")
+	}
+	content := []map[string]any{{"type": "text", "text": string(rawPayload)}}
+	result := map[string]any{"content": content}
+	if isError {
+		result["isError"] = true
+	}
+	if s.supportsStructuredContent() {
+		dec := json.NewDecoder(bytes.NewReader(rawPayload))
+		dec.UseNumber()
+		var object map[string]any
+		if err := dec.Decode(&object); err == nil && object != nil {
+			candidate := map[string]any{"content": content, "structuredContent": object}
+			if isError {
+				candidate["isError"] = true
+			}
+			encoded, merr := json.Marshal(&Response{JSONRPC: "2.0", ID: id, Result: candidate})
+			if merr == nil && len(encoded) <= MaxResponseBytes {
+				result = candidate
+			}
+		}
+	}
+	return &Response{JSONRPC: "2.0", ID: id, Result: result}
+}
+
+// toolErrorPayload is the structured content returned inside an isError
+// CallToolResult for a tool execution failure.
+func toolErrorPayload(e *Error) map[string]any {
+	if e == nil {
+		e = toolError(nil, CodeToolError, "tool failed", "tool_error")
+	}
+	errorObj := map[string]any{"code": e.Code, "message": e.Message}
+	payload := map[string]any{"error": errorObj, "code": e.Code, "message": e.Message}
+	reason := ""
+	switch data := e.Data.(type) {
+	case ErrData:
+		reason = data.Reason
+	case *ErrData:
+		if data != nil {
+			reason = data.Reason
+		}
+	}
+	if reason != "" {
+		errorObj["reason"] = reason
+		payload["reason"] = reason
+	}
+	return payload
 }
 
 // findTool returns the tool definition by name, or nil.
@@ -516,10 +607,9 @@ func errorResponse(id json.RawMessage, code int, message, reason string) *Respon
 	}
 }
 
-// toolError builds a tool-level error (returned as a normal JSON-RPC result
-// with isError=true per MCP convention, or as an RPC error for protocol-level
-// failures). We use RPC errors with stable reason codes for everything so
-// clients can rely on error.code.
+// toolError builds a tool-level error. Tool failures are returned inside a
+// CallToolResult with isError=true and stable reason data; protocol-level
+// failures (bad envelope, unknown tool, unsupported protocol) use errorResponse.
 func toolError(id json.RawMessage, code int, message, reason string) *Error {
 	return &Error{
 		Code:    code,

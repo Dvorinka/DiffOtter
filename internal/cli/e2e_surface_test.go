@@ -143,12 +143,53 @@ func (c *e2eRPCClient) call(t *testing.T, method string, params any) map[string]
 	return result
 }
 
+// decodeE2EToolWire validates the MCP CallToolResult envelope independently of
+// the server implementation and returns the decoded text payload.
+func decodeE2EToolWire(t *testing.T, result map[string]any, version string) map[string]any {
+	t.Helper()
+	for key := range result {
+		switch key {
+		case "content", "isError", "structuredContent", "_meta":
+		default:
+			t.Fatalf("%s CallToolResult leaked top-level key %q: %+v", version, key, result)
+		}
+	}
+	content, ok := result["content"].([]any)
+	if !ok || len(content) == 0 {
+		t.Fatalf("%s CallToolResult content missing: %+v", version, result)
+	}
+	block, _ := content[0].(map[string]any)
+	if block["type"] != "text" {
+		t.Fatalf("%s CallToolResult first content type = %v", version, block["type"])
+	}
+	text, _ := block["text"].(string)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		t.Fatalf("%s CallToolResult text is not JSON: %v\n%s", version, err, text)
+	}
+	if isError, ok := result["isError"].(bool); ok && isError {
+		t.Fatalf("%s unexpected tool error: %s", version, text)
+	}
+	structured, hasStructured := result["structuredContent"].(map[string]any)
+	if version == "2025-06-18" {
+		if !hasStructured || structured == nil {
+			t.Fatalf("%s expected structuredContent: %+v", version, result)
+		}
+		a, _ := json.Marshal(payload)
+		b, _ := json.Marshal(structured)
+		if string(a) != string(b) {
+			t.Fatalf("%s text payload differs from structuredContent:\ntext=%s\nstructured=%s", version, a, b)
+		}
+	} else if _, exists := result["structuredContent"]; exists {
+		t.Fatalf("%s must not include structuredContent: %+v", version, result)
+	}
+	return payload
+}
+
 func (c *e2eRPCClient) tool(t *testing.T, name string, args map[string]any) map[string]any {
 	t.Helper()
 	res := c.call(t, "tools/call", map[string]any{"name": name, "arguments": args})
-	// mcpcore returns structuredContent-like result directly for tools/call:
-	// our handler returns upfront result (or {proxied...}?); it returns map.
-	return res
+	return decodeE2EToolWire(t, res, "2025-03-26")
 }
 
 func (c *e2eRPCClient) notify(t *testing.T, method string) {
@@ -253,7 +294,8 @@ func (c *stdioRPC) call(t *testing.T, method string, params any) map[string]any 
 
 func (c *stdioRPC) tool(t *testing.T, name string, args map[string]any) map[string]any {
 	t.Helper()
-	return c.call(t, "tools/call", map[string]any{"name": name, "arguments": args})
+	res := c.call(t, "tools/call", map[string]any{"name": name, "arguments": args})
+	return decodeE2EToolWire(t, res, "2025-03-26")
 }
 
 func TestE2EReviewTriageExportSurfaces(t *testing.T) {
@@ -384,6 +426,57 @@ func TestE2EReviewTriageExportSurfaces(t *testing.T) {
 	}
 	if !strings.Contains(fmt.Sprint(exportRes["untrustedData"]), "true") {
 		t.Fatalf("HTTP MCP export missing untrusted marker: %+v", exportRes)
+	}
+	// Independently validate the 2025-06-18 wire envelope through HTTP using
+	// the negotiated protocol header.
+	structuredReq, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 77, "method": "tools/call",
+		"params": map[string]any{"name": "diffotter_search_reviews", "arguments": map[string]any{"limit": 1}, "_meta": map[string]any{"progressToken": "e2e-77"}},
+	})
+	req, _ = http.NewRequest(http.MethodPost, srv.baseURL+"/v1/mcp", bytes.NewReader(structuredReq))
+	req.Header.Set("Authorization", "Bearer "+created.Token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2025-06-18")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("HTTP MCP 2025-06-18 request: %v", err)
+	}
+	structuredRaw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP MCP 2025-06-18 status %d: %s", resp.StatusCode, structuredRaw)
+	}
+	var structuredResp struct {
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(structuredRaw, &structuredResp); err != nil {
+		t.Fatalf("decode 2025-06-18 MCP response: %v\n%s", err, structuredRaw)
+	}
+	structuredPayload := decodeE2EToolWire(t, structuredResp.Result, "2025-06-18")
+	if structuredPayload["reviews"] == nil {
+		t.Fatalf("2025-06-18 structured payload missing reviews: %+v", structuredPayload)
+	}
+	// REST POST /v1/reviews keeps its original body (no MCP wrapper).
+	restBody, _ := json.Marshal(map[string]any{"patch": patchText, "repository": "local/rest-e2e", "workspace": "cliws"})
+	req, _ = http.NewRequest(http.MethodPost, srv.baseURL+"/v1/reviews", bytes.NewReader(restBody))
+	req.Header.Set("Authorization", "Bearer "+srv.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("REST POST /v1/reviews: %v", err)
+	}
+	restRaw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("REST POST /v1/reviews status %d: %s", resp.StatusCode, restRaw)
+	}
+	var restPayload map[string]any
+	if err := json.Unmarshal(restRaw, &restPayload); err != nil {
+		t.Fatalf("decode REST review: %v\n%s", err, restRaw)
+	}
+	if restPayload["runId"] == nil || restPayload["snapshotId"] == nil || restPayload["content"] != nil || restPayload["structuredContent"] != nil || restPayload["isError"] != nil {
+		t.Fatalf("REST POST /v1/reviews wire body = %s", restRaw)
 	}
 	httpRun, err := pgStore.GetRun(ctx, store.ID(httpRunID))
 	if err != nil || httpRun.State != "completed" {

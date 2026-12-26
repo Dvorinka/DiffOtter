@@ -54,21 +54,13 @@ func TestMcpServeLocalSubprocess(t *testing.T) {
 		t.Fatalf("expected 2 responses, got %d: %q", len(lines), outBuf.String())
 	}
 	var callResp struct {
-		Result struct {
-			Reviews []map[string]any `json:"reviews"`
-			Count   int              `json:"count"`
-		} `json:"result"`
-		Error *struct {
-			Code int `json:"code"`
-		} `json:"error"`
+		Reviews []map[string]any `json:"reviews"`
+		Count   int              `json:"count"`
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &callResp); err != nil {
-		t.Fatalf("decode: %v", err)
+	if err := json.Unmarshal(decodeCLIToolResult(t, lines[1], "2025-03-26"), &callResp); err != nil {
+		t.Fatalf("decode payload: %v", err)
 	}
-	if callResp.Error != nil {
-		t.Fatalf("list_reviews error: %+v", callResp.Error)
-	}
-	if callResp.Result.Count == 0 {
+	if callResp.Count == 0 {
 		t.Fatal("expected local review data from checkout")
 	}
 	if _, err := os.Stat(statePath); !os.IsNotExist(err) {

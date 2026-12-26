@@ -76,6 +76,37 @@ func (c *caller) allowsWorkspace(need capability, workspaceID store.ID) bool {
 	return false
 }
 
+// defaultScopedWorkspace resolves a unique workspace for a scoped token only
+// when its effective memberships cover exactly one workspace and include a
+// workspace-wide grant. Multi-workspace and repository-only grants stay
+// ambiguous and require explicit workspace selection.
+func defaultScopedWorkspace(c *caller) string {
+	if c == nil || c.Operator {
+		return ""
+	}
+	seen := map[string]struct{}{}
+	workspaceWide := map[string]bool{}
+	for _, m := range c.Memberships {
+		ws := string(m.WorkspaceID)
+		if ws == "" {
+			continue
+		}
+		seen[ws] = struct{}{}
+		if m.RepositoryID == "" {
+			workspaceWide[ws] = true
+		}
+	}
+	if len(seen) != 1 {
+		return ""
+	}
+	for ws := range seen {
+		if workspaceWide[ws] {
+			return ws
+		}
+	}
+	return ""
+}
+
 func (c *caller) hasAnyCapability(need capability) bool {
 	if c == nil {
 		return false
@@ -89,6 +120,17 @@ func (c *caller) hasAnyCapability(need capability) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) resolveCallerWorkspace(r *http.Request, c *caller) string {
+	raw := strings.TrimSpace(r.URL.Query().Get("workspace"))
+	if raw != "" {
+		return s.resolveWorkspace(r.Context(), raw)
+	}
+	if c != nil && !c.Operator {
+		return defaultScopedWorkspace(c)
+	}
+	return ""
 }
 
 // authenticateTeam resolves the operator token or a named principal bearer
@@ -111,12 +153,7 @@ func (s *Server) authenticateTeam(r *http.Request) (*caller, string, *Problem) {
 	if prob != nil {
 		return nil, "", prob
 	}
-	rawWorkspace := strings.TrimSpace(r.URL.Query().Get("workspace"))
-	workspace := ""
-	if rawWorkspace != "" {
-		workspace = s.resolveWorkspace(r.Context(), rawWorkspace)
-	}
-	return c, workspace, nil
+	return c, s.resolveCallerWorkspace(r, c), nil
 }
 
 // lookupPrincipalToken resolves a scoped principal bearer token into a caller

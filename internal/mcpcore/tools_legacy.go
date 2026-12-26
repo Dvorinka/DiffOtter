@@ -1047,6 +1047,7 @@ func callProposeReviewAction(ctx context.Context, s *Server, args json.RawMessag
 	}
 
 	var currentValue, head, runID, snapshotID string
+	var snap *store.Snapshot
 	switch in.Action {
 	case "set_finding_disposition":
 		if !store.ValidDisposition(in.Value) {
@@ -1060,12 +1061,9 @@ func callProposeReviewAction(ctx context.Context, s *Server, args json.RawMessag
 		if err != nil {
 			return nil, storeErr(err)
 		}
-		snap, err := s.cfg.Store.GetSnapshot(ctx, run.SnapshotID)
+		snap, err = s.cfg.Store.GetSnapshot(ctx, run.SnapshotID)
 		if err != nil {
 			return nil, storeErr(err)
-		}
-		if in.ExpectedHead != "" && in.ExpectedHead != snap.Head {
-			return nil, staleHead()
 		}
 		currentValue = f.Disposition
 		if currentValue == "" {
@@ -1082,12 +1080,9 @@ func callProposeReviewAction(ctx context.Context, s *Server, args json.RawMessag
 		if err != nil {
 			return nil, storeErr(err)
 		}
-		snap, err := s.cfg.Store.GetSnapshot(ctx, run.SnapshotID)
+		snap, err = s.cfg.Store.GetSnapshot(ctx, run.SnapshotID)
 		if err != nil {
 			return nil, storeErr(err)
-		}
-		if in.ExpectedHead != "" && in.ExpectedHead != snap.Head {
-			return nil, staleHead()
 		}
 		// Verify the check exists on the run.
 		found := false
@@ -1107,6 +1102,16 @@ func callProposeReviewAction(ctx context.Context, s *Server, args json.RawMessag
 		snapshotID = string(snap.ID)
 	default:
 		return nil, invalidParams("action must be set_finding_disposition or ignore_check")
+	}
+	repo, err := s.cfg.Store.GetRepository(ctx, snap.RepositoryID)
+	if err != nil {
+		return nil, storeErr(err)
+	}
+	if rpcErr := s.authorize(ctx, "read", repo.WorkspaceID, repo.ID); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if in.ExpectedHead != "" && in.ExpectedHead != snap.Head {
+		return nil, staleHead()
 	}
 
 	// Proposal only. Zero mutation: no store write, no audit, no file, no

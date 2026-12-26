@@ -115,7 +115,8 @@ func (s *Server) handleResourceTemplatesList(req jsonRPCRequest) *Response {
 
 func (s *Server) handleResourcesRead(ctx context.Context, req jsonRPCRequest) *Response {
 	var params struct {
-		URI string `json:"uri"`
+		URI  string         `json:"uri"`
+		Meta map[string]any `json:"_meta"`
 	}
 	if err := strictDecode(req.Params, &params); err != nil || strings.TrimSpace(params.URI) == "" {
 		return errorResponse(req.ID, CodeInvalidParams, "uri is required", "invalid_params")
@@ -245,6 +246,7 @@ func (s *Server) handlePromptsGet(ctx context.Context, req jsonRPCRequest) *Resp
 	var params struct {
 		Name      string            `json:"name"`
 		Arguments map[string]string `json:"arguments"`
+		Meta      map[string]any    `json:"_meta"`
 	}
 	if err := strictDecode(req.Params, &params); err != nil {
 		return errorResponse(req.ID, CodeInvalidParams, "invalid prompts/get params", "invalid_params")

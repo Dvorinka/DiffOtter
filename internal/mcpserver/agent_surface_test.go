@@ -31,7 +31,20 @@ func runAgentRPC(t *testing.T, srv *Server, input string) (json.RawMessage, *rpc
 		t.Fatalf("decode: %v\n%s", err, sc.Text())
 	}
 	res, _ := json.Marshal(resp.Result)
-	return res, resp.Error
+	if resp.Error != nil {
+		return res, resp.Error
+	}
+	if strings.Contains(input, `"method":"tools/call"`) {
+		payload, env, err := decodeCallToolResultRaw(t, res)
+		if err != nil {
+			t.Fatalf("tools/call CallToolResult invalid: %v\n%s", err, res)
+		}
+		if env.IsError {
+			return payload, toolErrorFromPayload(t, payload)
+		}
+		return payload, nil
+	}
+	return res, nil
 }
 
 func TestStdioDefaultReadOnlyWriteDisabledAndAuthorizedWriteAudited(t *testing.T) {

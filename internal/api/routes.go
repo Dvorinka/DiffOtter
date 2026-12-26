@@ -217,7 +217,7 @@ func (s *Server) wrapRoute(route apiRoute) http.HandlerFunc {
 				// Fall back to session cookie authentication.
 				if c := s.authenticateSession(r); c != nil {
 					caller = c
-					workspace = s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace"))
+					workspace = s.resolveCallerWorkspace(r, c)
 					prob = nil
 					authViaSession = true
 				}
@@ -298,7 +298,7 @@ func (s *Server) wrapRoute(route apiRoute) http.HandlerFunc {
 				writeProblem(w, Forbidden(routeOf(r), "caller lacks required capability"))
 				return
 			}
-			workspace := s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace"))
+			workspace := s.resolveCallerWorkspace(r, c)
 			ctx := context.WithValue(r.Context(), routeCapabilityKey{}, route.capability)
 			ctx = context.WithValue(ctx, callerContextKey{}, c)
 			ctx = context.WithValue(ctx, workspaceContextKey{}, workspace)
@@ -331,7 +331,7 @@ func (s *Server) wrapRoute(route apiRoute) http.HandlerFunc {
 					writeProblem(w, Forbidden(routeOf(r), "caller lacks required capability"))
 					return
 				}
-				workspace := s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace"))
+				workspace := s.resolveCallerWorkspace(r, c)
 				ctx := context.WithValue(r.Context(), routeCapabilityKey{}, route.capability)
 				ctx = context.WithValue(ctx, callerContextKey{}, c)
 				ctx = context.WithValue(ctx, workspaceContextKey{}, workspace)

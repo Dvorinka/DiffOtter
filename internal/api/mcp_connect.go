@@ -183,10 +183,15 @@ func deskLinkAPI(base, snapshotID string) string {
 	return base + path
 }
 
-func (s *Server) mcpOnWrite(r *http.Request) func(ctx context.Context, action, targetType, targetID string, detail map[string]string) {
-	return func(ctx context.Context, action, targetType, targetID string, detail map[string]string) {
+func (s *Server) mcpOnWrite(r *http.Request) func(ctx context.Context, workspaceID store.ID, action, targetType, targetID string, detail map[string]string) {
+	return func(ctx context.Context, workspaceID store.ID, action, targetType, targetID string, detail map[string]string) {
 		req := r.WithContext(ctx)
 		event := s.newAuditEvent(req, action, targetType, targetID, store.AuditOutcomeSuccess)
+		if workspaceID != "" {
+			// Trust the resolved resource workspace over any client-supplied query
+			// or body workspace so writes cannot be misattributed.
+			event.WorkspaceID = workspaceID
+		}
 		for k, v := range detail {
 			event.Detail[k] = v
 		}
@@ -248,22 +253,11 @@ func (s *Server) handleCreateReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args, _ := json.Marshal(in)
-	call, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "diffotter_review_patch", "arguments": json.RawMessage(args)},
-	})
-	resp := srv.RawRequest(r.Context(), call)
-	if resp == nil {
-		writeProblem(w, internalServerError(routeOf(r), "review produced no response"))
+	out, rpcErr := srv.CallTool(r.Context(), "diffotter_review_patch", args)
+	if rpcErr != nil {
+		writeMCPErrorAsProblem(w, r, rpcErr)
 		return
 	}
-	if resp.Error != nil {
-		writeMCPErrorAsProblem(w, r, resp.Error)
-		return
-	}
-	resultBytes, _ := json.Marshal(resp.Result)
-	var out map[string]any
-	_ = json.Unmarshal(resultBytes, &out)
 	writeJSON(w, http.StatusCreated, out)
 }
 
@@ -274,11 +268,14 @@ func writeMCPErrorAsProblem(w http.ResponseWriter, r *http.Request, e *mcpcore.E
 	case mcpcore.CodeInvalidParams:
 		status = http.StatusBadRequest
 		detail = e.Message
-	case mcpcore.CodeNotFound:
+	case mcpcore.CodeMethodNotFound:
 		status = http.StatusNotFound
 		detail = e.Message
 	case mcpcore.CodeForbidden:
 		status = http.StatusForbidden
+		detail = e.Message
+	case mcpcore.CodeNotFound:
+		status = http.StatusNotFound
 		detail = e.Message
 	case mcpcore.CodeConflict:
 		status = http.StatusConflict
@@ -315,17 +312,14 @@ type connectAgentListResponse struct {
 	ReadOnly bool                   `json:"readOnly"`
 }
 
-func connectMemberships(ctx context.Context, st connectPrincipalStore, id store.ID) []*store.Membership {
+func connectMemberships(ctx context.Context, st connectPrincipalStore, id store.ID) ([]*store.Membership, error) {
 	if em, ok := st.(connectEffectiveMemberships); ok {
-		if ms, err := em.ListEffectiveMemberships(ctx, id); err == nil {
-			return ms
-		}
+		return em.ListEffectiveMemberships(ctx, id)
 	}
-	ms, _ := st.ListMemberships(ctx, id)
-	return ms
+	return st.ListMemberships(ctx, id)
 }
 
-func buildConnectAgent(ctx context.Context, st connectPrincipalStore, p *store.Principal) connectAgentResponse {
+func buildConnectAgent(ctx context.Context, st connectPrincipalStore, p *store.Principal) (connectAgentResponse, error) {
 	out := connectAgentResponse{
 		ID: string(p.ID), Name: p.Name, Description: p.Description,
 		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339),
@@ -337,7 +331,10 @@ func buildConnectAgent(ctx context.Context, st connectPrincipalStore, p *store.P
 	if p.LastConnectedAt != nil {
 		out.LastConnectedAt = p.LastConnectedAt.UTC().Format(time.RFC3339)
 	}
-	ms := connectMemberships(ctx, st, p.ID)
+	ms, err := connectMemberships(ctx, st, p.ID)
+	if err != nil {
+		return connectAgentResponse{}, err
+	}
 	out.Workspaces = []string{}
 	out.Capabilities = []string{}
 	seenWS := map[string]bool{}
@@ -352,7 +349,7 @@ func buildConnectAgent(ctx context.Context, st connectPrincipalStore, p *store.P
 			out.Capabilities = append(out.Capabilities, m.Capability)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (s *Server) handleListConnectAgents(w http.ResponseWriter, r *http.Request) {
@@ -372,7 +369,15 @@ func (s *Server) handleListConnectAgents(w http.ResponseWriter, r *http.Request)
 	}
 	agents := make([]connectAgentResponse, 0, len(principals))
 	for _, p := range principals {
-		agents = append(agents, buildConnectAgent(r.Context(), st, p))
+		if !store.IsAgentTokenPrincipal(p) {
+			continue
+		}
+		agent, aerr := buildConnectAgent(r.Context(), st, p)
+		if aerr != nil {
+			writeProblem(w, internalServerError(routeOf(r), "load agent token details failed"))
+			return
+		}
+		agents = append(agents, agent)
 	}
 	writeJSON(w, http.StatusOK, connectAgentListResponse{
 		Agents: agents, Count: len(agents), McpPath: "/v1/mcp", ReadOnly: false,
@@ -516,7 +521,11 @@ func (s *Server) handleCreateConnectAgent(w http.ResponseWriter, r *http.Request
 	_ = membership
 	event.Outcome = store.AuditOutcomeSuccess
 	event.TargetID = string(principal.ID)
-	agent := buildConnectAgent(r.Context(), st, principal)
+	agent, berr := buildConnectAgent(r.Context(), st, principal)
+	if berr != nil {
+		writeProblem(w, internalServerError(routeOf(r), "load created agent token failed"))
+		return
+	}
 	agent.Token = token
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"agent": agent, "token": token, "shownOnce": true,
@@ -547,8 +556,16 @@ func (s *Server) handleRevokeConnectAgent(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	if !store.IsAgentTokenPrincipal(target) {
+		writeProblem(w, NotFound(routeOf(r), fmt.Sprintf("agent token %q not found", ref)))
+		return
+	}
 	confirm := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("confirm")), "true")
-	agent := buildConnectAgent(r.Context(), st, target)
+	agent, aerr := buildConnectAgent(r.Context(), st, target)
+	if aerr != nil {
+		writeProblem(w, internalServerError(routeOf(r), "load agent token details failed"))
+		return
+	}
 	if !confirm {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"confirmationRequired": true, "revoked": false, "agent": agent,
@@ -562,12 +579,21 @@ func (s *Server) handleRevokeConnectAgent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	event := s.newAuditEvent(r, "connect.agent.revoke", "principal", string(revoked.ID), store.AuditOutcomeSuccess)
-	ms := connectMemberships(r.Context(), st, revoked.ID)
+	ms, merr := connectMemberships(r.Context(), st, revoked.ID)
+	if merr != nil {
+		writeProblem(w, internalServerError(routeOf(r), "load agent token details failed"))
+		return
+	}
 	if len(ms) > 0 {
 		event.WorkspaceID = ms[0].WorkspaceID
 	}
 	event.Detail["state"] = "revoked"
 	event.Detail["interface"] = "http"
 	s.recordAudit(r, event)
-	writeJSON(w, http.StatusOK, map[string]any{"revoked": true, "confirmationRequired": false, "agent": buildConnectAgent(r.Context(), st, revoked)})
+	revokedAgent, berr := buildConnectAgent(r.Context(), st, revoked)
+	if berr != nil {
+		writeProblem(w, internalServerError(routeOf(r), "load revoked agent token failed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"revoked": true, "confirmationRequired": false, "agent": revokedAgent})
 }
