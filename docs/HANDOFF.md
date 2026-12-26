@@ -1,5 +1,7 @@
 # DiffOtter implementation handoff
 
+**Next: DiffOtter 3 (2026-12-27).** Start with the [plan](V3_PLAN.md) and take the first Ready R50 row in the [roadmap](ROADMAP.md). The examination changed documentation only. No R50 row has been built.
+
 This is the checkout's continuation checkpoint. The [roadmap](ROADMAP.md) owns milestone state and work order. The [project map](PROJECT_MAP.md) owns code navigation. Read [AGENTS.md](../AGENTS.md) before resuming.
 
 ### R41-15 review ingestion and completion reliability (2026-12-26, `fix/review-completion`, stacked on `feat/diffotter-post-rollout`)

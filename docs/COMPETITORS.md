@@ -4,6 +4,8 @@ Public-source snapshot, December 20, 2026. Features reflect documented availabil
 
 Use this research as the planning snapshot. Verify vendor behavior, license and pricing at the pinned revision or evaluation date before relying on them for a release comparison. Matched workloads and recorded evidence are defined in [Evaluation](EVALUATION.md).
 
+**Update 2026-12-27:** Kodus was also run locally, and Mira, Robin and CodeRabbit were read again. The comparison that drives the active queue is in the [DiffOtter 3 plan](V3_PLAN.md#against-the-others).
+
 ## Six products
 
 | Product | Review experience and workflow | Integrations and terminal | Ownership and cost | What DiffOtter should learn |
