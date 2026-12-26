@@ -601,3 +601,69 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 ## Definition of finished
 
 The agent's work is finished when every row marked Ready or Queued in the [roadmap](ROADMAP.md#remaining-execution-order) is Done with evidence, `just check`, `just test-db`, `just web-check`, `just qa-browser`, `just qa-local` and `just backup-drill` pass on one checkout with no skips, and the only open rows are External with their missing operator action listed. Report that state plainly. Do not call the product fully promoted while an external gate is open.
+
+## Phase 2 agent surface track
+
+### R42-01 Generated API coverage map and CI check
+
+**Problem.** The HTTP API, CLI and MCP surfaces drifted; a new operation could be added with no human or agent path.
+
+**Work.**
+1. Keep one checked-in decision registry mapping every route-table operation to a CLI command, an MCP tool or an explicit design exclusion with reason.
+2. Generate `docs/API_COVERAGE.md` from the registry and fail `go test` (and therefore CI) when a route has no decision, an openapi operation is missing, or the generated table is stale.
+
+**Closes:** `go test ./internal/api ./internal/coverage -run TestAPICoverageMap`, generated table matches checkout, unmapped-route negative test.
+
+### R42-02 Human-grade CLI parity, login, profiles, streaming and JSON
+
+**Problem.** CLI commands were ad hoc, without server profiles, token-from-stdin login, consistent JSON flags, streaming waits or full parity with non-excluded API operations.
+
+**Work.**
+1. Add `login`/`logout`/`whoami` and multi-server profiles with token read from environment or stdin (never a CLI argument), profile resolution for remote commands, and shell completion updates.
+2. Add noun/verb remote commands covering every non-excluded API operation with stable JSON shape (`--json` everywhere), meaningful exit codes, actionable errors and non-interactive defaults.
+3. Add destructive `--yes` guards, meaningful `--dry-run` previews, streaming `events watch` and `runs watch`, and `doctor` checks for profiles, completion and MCP client installs.
+
+**Closes:** CLI parity tests for coverage map, login/profile/redaction/stdin tests, `--json` contract tests, `--yes`/`--dry-run` tests, completion and doctor tests.
+
+### R42-03 Task-shaped MCP stdio and Streamable HTTP
+
+**Problem.** The MCP server exposed six ad hoc read tools over stdio only and could not be reached over the authenticated HTTP server.
+
+**Work.**
+1. Organize a task-shaped catalog (20-35 tools) across reviews, findings/triage, policy, workspace/queue, setup/connect and exports with read-only/destructive annotations, strict schemas with enums and examples, bounded pagination/continuation and UI links; keep all six legacy `diffotter_*` names as aliases.
+2. Serve the same catalog over stdio (`diffotter mcp serve`) and authenticated Streamable HTTP `POST /v1/mcp` using the API auth/workspace path; add resources for diffs/walkthroughs/handoffs/docs and workflow prompts.
+3. Mark untrusted input text clearly and never return secrets.
+
+**Closes:** catalog tests, stdio and HTTP protocol tests, legacy alias tests, resource/prompt tests, pagination/truncation tests, tool-list size baseline vs after.
+
+### R42-04 Scoped agent tokens, workspace isolation, audit and Connect API
+
+**Problem.** Agent access had no scoped token lifecycle, last-connected tracking, audit identity or Connect UI.
+
+**Work.**
+1. Add migration `0032` agent-token metadata (`description`, `last_connected_at`, `last_client`) and Connect API routes to list/create/revoke scoped principals defaulting to read with opt-in `review`/`operate`, plus last-connected recording on `/v1/mcp`.
+2. Enforce token capabilities and workspace isolation on the API, both MCP transports and CLI; record every agent write in the audit log with token identity; risky actions return preview and require explicit confirm.
+3. Add Connect UI token creation, one-time token display, client config snippets and agent connection table.
+
+**Closes:** Go/Postgres/MemStore tests proving read token cannot write and cross-workspace access fails via CLI and both MCP transports; audit identity tests; OpenAPI/TS; Connect UI browser tests.
+
+### R42-05 MCP install clients and generated CLI/MCP docs
+
+**Problem.** Connecting clients required hand-editing configs and docs were manual.
+
+**Work.**
+1. Add `diffotter mcp install <claude|codex|cursor|opencode|vscode>` that previews the diff, merges into existing config without losing other servers, writes atomically and supports `--dry-run` and HTTP transport.
+2. Generate `docs/cli.md`, `docs/mcp.md` and `llms.txt` from command/tool metadata with a freshness test; update README quick start and roadmap.
+
+**Closes:** install tests for all five clients incl. merge/invalid/idempotent/redaction, docs freshness test, docsync and README commands verified.
+
+### R42-06 Visual QA, dist parity and real E2E surface tests
+
+**Problem.** Setup route editor and Connect UI lacked 1440/390 light/dark visual evidence, and the full review-triage-export job was not proven through real clients.
+
+**Work.**
+1. Run headless browser visual/axe QA at 1440px and 390px in light and dark for Setup route-tree editor and Connect UI; fix overflow/contrast/focus issues and inspect screenshots.
+2. Rebuild embedded assets and prove `diff -qr web/dist internal/webui/dist` clean.
+3. Keep automated tests driving a real local API server with scratch Postgres and a local git fixture through review, triage and export using ONLY stdio MCP, ONLY Streamable HTTP MCP and ONLY the CLI.
+
+**Closes:** browser QA artifacts/assertions, dist parity, E2E tests passing with `DIFFOTTER_TEST_DSN` (0 skips) and measured after metrics.
