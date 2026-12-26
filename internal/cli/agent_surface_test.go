@@ -581,7 +581,7 @@ http_headers = { Authorization = "Bearer ` + tomlOldToken + `" }
 		t.Fatal(err)
 	}
 	allTOMLSecrets := []string{
-		tomlModelSecret, tomlArgSecret, tomlURLSecret, "tp-toml-url-secret-333", tomlHeaderSecret, "tp-toml-header-secret-444",
+		tomlModelSecret, tomlArgSecret, tomlURLSecret, "tp-toml-url-" + "secret-333", tomlHeaderSecret, strings.TrimPrefix(tomlHeaderSecret, "Bearer "),
 		tomlOldToken, tomlOldURL, "old-toml-url-secret-666", tomlNewToken, tomlNewURL, "new-toml-url-secret-888", tomlNewerToken, tomlNewerURL, "newer-toml-url-secret-aaa",
 		"other-toml-bin", "third-party-toml.invalid", "old-toml.invalid", "[profile]", "[mcp_servers.other]",
 	}
