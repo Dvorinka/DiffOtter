@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/prereview"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -19,6 +20,9 @@ const (
 	chartCells     = 12 // widest "current" ribbon, in cells
 	chartCellWidth = 25
 	coverageStones = 10
+	maxScoreDial   = 31 // highest score a complete run can reach
+	maxCountCoin   = 10
+	scoreImageSize = 64
 )
 
 // chartSet renders charts from one asset directory. The zero value is off and
@@ -206,4 +210,91 @@ func worstLinks(layers []review.ChangeLayer, active []rankedFinding, repo *store
 		}
 	}
 	return links
+}
+
+// scoreFacts are the stored numbers behind the scorecard.
+type scoreFacts struct {
+	risk         *review.MergeRisk
+	cov          *review.Coverage
+	coverageFull bool
+	open         severityCounts
+	checks       []review.PreMergeCheckResult
+	fixes        int // open findings with an exact line fix
+}
+
+// scorecard is a table of round number charts. The header names each number
+// and the last row spells it out, so the images add no fact of their own.
+func (c chartSet) scorecard(s scoreFacts) string {
+	if !c.on() {
+		return ""
+	}
+	var names, images, facts []string
+	add := func(name, image, fact string) {
+		names, images, facts = append(names, name), append(images, image), append(facts, fact)
+	}
+	image := func(file, alt string) string {
+		return fmt.Sprintf(`<img src="%s%s.svg" alt="%s" width="%d">`, c.base, file, alt, scoreImageSize)
+	}
+	ring := func(n int) string {
+		return image("ring-"+strconv.Itoa(n), strconv.Itoa(n)+"%")
+	}
+
+	openTotal := s.open[0] + s.open[1] + s.open[2]
+	coins, words := []string{}, s.open.words()
+	for rank, n := range s.open {
+		if n == 0 {
+			continue
+		}
+		file := "count-" + chartKind(rank) + "-" + strconv.Itoa(n)
+		if n > maxCountCoin {
+			file = "count-" + chartKind(rank) + "-more"
+		}
+		coins = append(coins, image(file, strconv.Itoa(n)))
+	}
+	if len(coins) == 0 {
+		coins, words = []string{image("count-none", "0")}, "none open"
+		if !s.coverageFull {
+			words = "none in analyzed files"
+		}
+	}
+	add("Open findings", strings.Join(coins, " "), words)
+	if s.risk != nil {
+		score := strconv.Itoa(s.risk.Score)
+		dial := "**" + score + "**"
+		// The dial lights the level that belongs to the score. A stored pair
+		// that disagrees is shown as plain text instead of a wrong dial.
+		if s.risk.Score >= 0 && s.risk.Score <= maxScoreDial && prereview.LevelForScore(s.risk.Score) == s.risk.Level {
+			dial = image("score-"+score, score)
+		}
+		add("Risk score", dial, fmt.Sprintf("%s, level %d of 5", escapeMarkdownText(s.risk.LevelName), s.risk.Level))
+	}
+	if s.cov != nil && s.cov.FilesSeen > 0 {
+		n := percent(s.cov.FilesAnalyzed, s.cov.FilesSeen)
+		if !s.coverageFull {
+			n = min(n, 99) // for example a skipped file that was also counted
+		}
+		add("Coverage", ring(n), fmt.Sprintf("%d of %s", s.cov.FilesAnalyzed, countWord(s.cov.FilesSeen, "file")))
+	}
+	if len(s.checks) > 0 {
+		passed := 0
+		for _, check := range s.checks {
+			if check.Status == review.PreMergeCheckStatusPass {
+				passed++
+			}
+		}
+		add("Checks passed", ring(percent(passed, len(s.checks))), fmt.Sprintf("%d of %d", passed, len(s.checks)))
+	}
+	if s.fixes > 0 {
+		add("Exact fixes ready", ring(percent(s.fixes, openTotal)), fmt.Sprintf("%d of %s", s.fixes, countWord(openTotal, "finding")))
+	}
+	row := func(cells []string) string { return "| " + strings.Join(cells, " | ") + " |" }
+	return row(names) + "\n|" + strings.Repeat(" :-: |", len(names)) + "\n" + row(images) + "\n" + row(facts)
+}
+
+// percent rounds down, so only a complete whole reads 100.
+func percent(part, whole int) int {
+	if whole <= 0 {
+		return 0
+	}
+	return min(max(part, 0), whole) * 100 / whole
 }

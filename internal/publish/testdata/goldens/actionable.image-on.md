@@ -12,6 +12,11 @@
 <img src="https://static.diffotter.example/review/charts/coverage-6-light.svg" alt="3 of 5 files analyzed" width="320">
 </picture>
 
+| Open findings | Coverage |
+| :-: | :-: |
+| <img src="https://static.diffotter.example/review/charts/count-error-1.svg" alt="1" width="64"> <img src="https://static.diffotter.example/review/charts/count-warning-1.svg" alt="1" width="64"> | <img src="https://static.diffotter.example/review/charts/ring-60.svg" alt="60%" width="64"> |
+| 1 error, 1 warning | 3 of 5 files |
+
 > [!CAUTION]
 > **Risk: High, score 11.** 2 sensitive paths touched; 1 database/SQL file; 1 binary file skipped.
 >

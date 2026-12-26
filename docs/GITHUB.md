@@ -128,16 +128,18 @@ There is no per-PR path, token, query string, external badge, tracking pixel, or
 
 ### Optional charts
 
-With a hero base URL set, the default layout also draws charts from the 101 small SVG files in [assets/review/charts](../assets/review/charts/). They replace the text bars; every number stays in the text beside them.
+With a hero base URL set, the default layout also draws charts from the 268 small SVG files in [assets/review/charts](../assets/review/charts/). They replace the text bars and the full-coverage line; every number is also written in text.
 
 | Chart | Reads as | Where |
 | --- | --- | --- |
 | Water gauge | Merge risk level 1 to 5: the river, the otter and the marker rise together. The marker turns amber from level 3. Hatched when not assessed | Under the conclusion |
 | River stones | Coverage in tenths. Solid was analyzed, hatched was not, empty outlines mean no coverage record. All ten are solid only for full coverage | Under the conclusion |
+| Scorecard | Round number charts in a table: open findings by severity, risk score, coverage percent, checks passed, and exact fixes ready. The row below each chart states the exact counts | Under the panels |
 | The current | One segment per area, sized by lines changed (an area never shrinks below one cell). Amber with a shape marks the worst open finding, hatching marks files that were not analyzed. Hover for the numbers; click to open that finding | Above the change table |
 | Marks | Severity and check status, in the same amber patches | Finding headings, change table, pre-merge checks |
 
-- **Data in URLs.** The renderer picks a file by one small number, such as the risk level. A file name never holds a repository, pull request, path or commit. Whoever runs the image host can see which pieces GitHub's image proxy asks for, so they could learn that some review had, for example, risk level 4.
+- **Scorecard rules.** Every number is one DiffOtter stores; there is no invented quality score. Percentages round down, and coverage reads 100 only when it is full. The risk dial lights one arc per risk level and turns amber from level 3; a score that does not fit its stored level, or is above 31, is plain text. Counts above 10 show "10+" with the exact number below. A column appears only when it has data, and an incomplete run has no scorecard.
+- **Data in URLs.** The renderer picks a file by one small number, such as the risk level or the coverage percent. A file name never holds a repository, pull request, path or commit. Whoever runs the image host can see which pieces GitHub's image proxy asks for, so they could learn that some review had, for example, risk level 4.
 - **Fallback.** Alternative text carries the value, for example "3 of 5 files analyzed". Many mail clients do not show SVG, so notification emails show that text.
 - **Incomplete runs** draw no findings and no solid segments.
 - **Options.** `output.appearance.charts: false` keeps the hero and brings the text bars back. Custom layouts do not include charts.
@@ -148,7 +150,7 @@ With a hero base URL set, the default layout also draws charts from the 101 smal
 A shared web preview author should preserve these invariants:
 
 1. Render the exact `summaryBody` bytes returned by the API for the selected run and output policy; do not trim, reorder, re-escape, or regenerate Markdown in the client. The preview record is already byte-for-byte identical to the live publication body for the same facts.
-2. Support the native GFM subset the renderer emits: `##`/`###` headings, tables, `[!NOTE]`/`[!WARNING]`/`[!CAUTION]` alerts, blockquotes, unordered lists, bold/code/links (including code inside a link), fenced code with variable-length fences, `suggestion` fences in inline comments, and the bounded raw HTML subset `<details>`, `<summary>`, (including the agent view, a `json` fence inside `<details>`), and one leading `<picture>` with a dark `<source>` and an `<img>` (`src`, empty `alt`, `width="360"`). With charts on, also support two `<picture>` elements in one block and inline `<img>` (`src`, `alt`, `title`, `width`), optionally inside `<a href>`. If a preview sanitizer strips raw HTML, keep the text conclusion, callout, findings, change map and marker visible rather than silently changing the body.
+2. Support the native GFM subset the renderer emits: `##`/`###` headings, tables, `[!NOTE]`/`[!WARNING]`/`[!CAUTION]` alerts, blockquotes, unordered lists, bold/code/links (including code inside a link), fenced code with variable-length fences, `suggestion` fences in inline comments, and the bounded raw HTML subset `<details>`, `<summary>`, (including the agent view, a `json` fence inside `<details>`), and one leading `<picture>` with a dark `<source>` and an `<img>` (`src`, empty `alt`, `width="360"`). With charts on, also support two `<picture>` elements in one block and inline `<img>` (`src`, `alt`, `title`, `width`) in headings, lists and centered table cells, optionally inside `<a href>`. If a preview sanitizer strips raw HTML, keep the text conclusion, callout, findings, change map and marker visible rather than silently changing the body.
 3. Show the reviewed short SHA and exact single marker prominently enough to prove preview parity, and surface inline comment bodies from the same run/preview where applicable. Preview must not fetch or proxy the operator hero URL server-side; the client may display it from the configured public base, or show the text-only body with images disabled. Do not add remote fonts, scripts, or analytics.
 4. Keep presence/absence rules: the dashboard line appears only when the operator configured `apiBaseUrl`, appearance only when `output.appearance.heroImageBaseUrl` is set, and incomplete runs cannot request a publish preview (the API returns conflict); a preview must never look like an approval or a clean result for partial coverage.
 

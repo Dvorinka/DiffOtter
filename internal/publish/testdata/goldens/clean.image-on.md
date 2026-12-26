@@ -16,9 +16,12 @@
 <img src="https://static.diffotter.example/review/charts/coverage-10-light.svg" alt="2 of 2 files analyzed" width="320">
 </picture>
 
-**Risk: Minimal (Level 1, score 0).** Small focused change.
+| Open findings | Risk score | Coverage |
+| :-: | :-: | :-: |
+| <img src="https://static.diffotter.example/review/charts/count-none.svg" alt="0" width="64"> | <img src="https://static.diffotter.example/review/charts/score-0.svg" alt="0" width="64"> | <img src="https://static.diffotter.example/review/charts/ring-100.svg" alt="100%" width="64"> |
+| none open | Minimal, level 1 of 5 | 2 of 2 files |
 
-**Coverage:** 2 of 2 files analyzed; 1 test file updated.
+**Risk: Minimal (Level 1, score 0).** Small focused change.
 
 ## What changed
 

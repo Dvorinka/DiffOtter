@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### GitHub review presentation
 
-- Added functional charts to reviews with operator-hosted artwork: a river gauge for merge risk, stones for coverage, a clickable ribbon of areas sized by lines changed, and severity marks. They are fixed SVG files under `assets/review/charts/`, so no repository or pull request data reaches the image host. Publish that folder next to the hero files, or set `output.appearance.charts: false`.
+- Added functional charts to reviews with operator-hosted artwork: a river gauge for merge risk, stones for coverage, a scorecard of round number charts (open findings, risk score, coverage percent, checks passed, exact fixes ready), a clickable ribbon of areas sized by lines changed, and severity marks. They are fixed SVG files under `assets/review/charts/`, so no repository or pull request data reaches the image host. Publish that folder next to the hero files, or set `output.appearance.charts: false`.
 - Fixed incomplete reviews listing finding counts in the change table and file list, although those findings were not assessed.
 - Added a collapsed JSON agent view to each review: conclusion, risk, coverage, checks, findings and exact line fixes in one bounded document. It defaults on; turn it off with `output.appearance.agentView: false`.
 - Added text bars for merge risk, coverage and lines changed per area, severity shapes with words, and open findings by severity in the change table. The heading counts errors and warnings, repeated risk reasons are gone, and the five worst findings render in full instead of eight.

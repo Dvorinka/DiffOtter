@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Dvorinka/DiffOtter/internal/policy"
+	"github.com/Dvorinka/DiffOtter/internal/prereview"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -57,7 +59,78 @@ func chartAssets(t *testing.T) map[string]string {
 	for _, kind := range []string{"error", "warning", "info", "pass", "gap"} {
 		files["mark-"+kind+".svg"] = svgFile(40, 40, "Mark, "+kind, patchBox(kind, 2, 2, 36, 36, 9)+shapeAt(kind, 20, 20, 9))
 	}
+	for n := 0; n <= 100; n++ {
+		files[fmt.Sprintf("ring-%d.svg", n)] = percentRing(n)
+	}
+	for score := 0; score <= maxScoreDial; score++ {
+		files[fmt.Sprintf("score-%d.svg", score)] = scoreDial(score)
+	}
+	files["count-none.svg"] = svgFile(128, 128, "0", coin(chartInk, chartEdge)+coinText(chartIvory, 80, 50, "0"))
+	for rank := range 3 {
+		kind := chartKind(rank)
+		fill, edge, ink := chartAmber, "#8a5a12", chartInk
+		if kind == "info" {
+			fill, edge, ink = chartStone, chartStone, "#ffffff"
+		}
+		for n := 1; n <= maxCountCoin+1; n++ {
+			name, label := strconv.Itoa(n), strconv.Itoa(n)
+			if n > maxCountCoin {
+				name, label = "more", fmt.Sprintf("%d+", maxCountCoin)
+			}
+			files["count-"+kind+"-"+name+".svg"] = svgFile(128, 128, label+" "+kind, coin(fill, edge)+coinText(ink, 72, 46, label)+shapeAt(kind, 64, 95, 10))
+		}
+	}
 	return files
+}
+
+const (
+	chartIvory = "#fcfaf1"
+	chartEdge  = "#4a4f42"
+)
+
+// Round charts bring their own disc, so one file reads on both themes.
+func coin(fill, edge string) string {
+	return fmt.Sprintf("<circle cx=\"64\" cy=\"64\" r=\"62\" fill=\"%s\" stroke=\"%s\" stroke-width=\"2\"/>\n", fill, edge)
+}
+
+func coinText(fill string, y, size int, text string) string {
+	return fmt.Sprintf("<text x=\"64\" y=\"%d\" %s font-size=\"%d\" font-weight=\"700\" text-anchor=\"middle\" fill=\"%s\">%s</text>\n", y, chartFont, size, fill, text)
+}
+
+// percentRing fills with river water as the ring closes.
+func percentRing(n int) string {
+	var b strings.Builder
+	b.WriteString("<defs><clipPath id=\"c\"><circle cx=\"64\" cy=\"64\" r=\"44\"/></clipPath></defs>\n" + coin(chartInk, chartEdge))
+	if n > 0 {
+		y := 108 - 88*n/100
+		fmt.Fprintf(&b, "<path clip-path=\"url(#c)\" d=\"M16 %d q12 -7 24 0 t24 0 t24 0 t24 0 V112 H16 Z\" fill=\"%s\"/>\n", y, chartEdge)
+	}
+	fmt.Fprintf(&b, "<circle cx=\"64\" cy=\"64\" r=\"52\" fill=\"none\" stroke=\"%s\" stroke-width=\"9\"/>\n", "#2c3027")
+	if n > 0 {
+		fmt.Fprintf(&b, "<circle cx=\"64\" cy=\"64\" r=\"52\" fill=\"none\" stroke=\"%s\" stroke-width=\"9\" pathLength=\"100\" stroke-dasharray=\"%d 100\" transform=\"rotate(-90 64 64)\"/>\n", chartIvory, n)
+	}
+	fmt.Fprintf(&b, "<text x=\"64\" y=\"75\" %s font-size=\"32\" font-weight=\"700\" text-anchor=\"middle\" fill=\"%s\">%d<tspan font-size=\"18\">%%</tspan></text>\n", chartFont, chartIvory, n)
+	return svgFile(128, 128, strconv.Itoa(n)+"%", b.String())
+}
+
+// scoreDial lights one of five arcs per merge-risk level around the score.
+func scoreDial(score int) string {
+	level := prereview.LevelForScore(score)
+	lit := chartIvory
+	if level >= review.MergeRiskLevelModerate {
+		lit = chartAmber
+	}
+	var b strings.Builder
+	b.WriteString(coin(chartInk, chartEdge))
+	for i := range review.MergeRiskLevelCritical {
+		color := "#2c3027"
+		if i < level {
+			color = lit
+		}
+		fmt.Fprintf(&b, "<circle cx=\"64\" cy=\"64\" r=\"52\" fill=\"none\" stroke=\"%s\" stroke-width=\"9\" pathLength=\"100\" stroke-dasharray=\"17 83\" transform=\"rotate(%d 64 64)\"/>\n", color, -85+i*72)
+	}
+	b.WriteString(coinText(chartIvory, 78, 42, strconv.Itoa(score)))
+	return svgFile(128, 128, fmt.Sprintf("Risk score %d", score), b.String())
 }
 
 func svgFile(w, h int, title, body string) string {
@@ -297,12 +370,50 @@ func TestChartsMatchReviewState(t *testing.T) {
 	}
 }
 
+func TestScorecardStatesStoredNumbers(t *testing.T) {
+	charts := chartSet{base: "https://x/"}
+	card := func(s scoreFacts) string { return charts.scorecard(s) }
+	for name, tc := range map[string]struct {
+		facts scoreFacts
+		want  []string
+		bad   []string
+	}{
+		"empty":               {scoreFacts{}, []string{"| Open findings |\n| :-: |", "count-none.svg", "none in analyzed files"}, []string{"Coverage", "Risk", "Checks", "fixes"}},
+		"counts":              {scoreFacts{open: severityCounts{10, 11, 1}, fixes: 2}, []string{"count-error-10.svg", `count-warning-more.svg" alt="11"`, "count-info-1.svg", "10 errors, 11 warnings, 1 info finding", "ring-9.svg", "2 of 22 findings"}, nil},
+		"almost covered":      {scoreFacts{cov: &review.Coverage{FilesSeen: 1000, FilesAnalyzed: 999}}, []string{`ring-99.svg" alt="99%"`, "999 of 1000 files"}, []string{"ring-100"}},
+		"skipped but counted": {scoreFacts{cov: &review.Coverage{FilesSeen: 2, FilesAnalyzed: 2}}, []string{"ring-99.svg", "2 of 2 files"}, []string{"ring-100"}},
+		"covered":             {scoreFacts{cov: &review.Coverage{FilesSeen: 1, FilesAnalyzed: 1}, coverageFull: true}, []string{"ring-100.svg", "1 of 1 file |", "none open"}, nil},
+		"risk":                {scoreFacts{risk: &review.MergeRisk{Level: 4, LevelName: "High", Score: 8}}, []string{`score-8.svg" alt="8"`, "High, level 4 of 5"}, nil},
+		"risk that disagrees": {scoreFacts{risk: &review.MergeRisk{Level: 1, LevelName: "Minimal", Score: 12}}, []string{"**12**"}, []string{"score-12.svg"}},
+		"risk off the dial":   {scoreFacts{risk: &review.MergeRisk{Level: 5, LevelName: "Critical", Score: 32}}, []string{"**32**"}, []string{"score-32.svg"}},
+		"checks":              {scoreFacts{checks: []review.PreMergeCheckResult{{Status: "pass"}, {Status: "error"}, {Status: "skipped"}}}, []string{"ring-33.svg", "1 of 3"}, nil},
+	} {
+		got := card(tc.facts)
+		for _, want := range tc.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: missing %q\n%s", name, want, got)
+			}
+		}
+		for _, bad := range tc.bad {
+			if strings.Contains(got, bad) {
+				t.Errorf("%s: must not contain %q\n%s", name, bad, got)
+			}
+		}
+		lines := strings.Split(got, "\n")
+		for _, line := range lines {
+			if len(lines) != 4 || strings.Count(line, "|") != strings.Count(lines[0], "|") {
+				t.Errorf("%s: uneven table\n%s", name, got)
+			}
+		}
+	}
+}
+
 func TestIncompleteRunShowsNoFindingCounts(t *testing.T) {
 	in := testInput(t)
 	in.Run.State = review.StateIncomplete
 	for _, in := range []ReviewBodyInput{in, chartInput(in)} {
 		body, _ := BuildReviewBody(in)
-		for _, bad := range []string{"Open findings", "2 findings", "1 error", "mark-", "current-error", "current-done", "◆"} {
+		for _, bad := range []string{"Open findings", "2 findings", "1 error", "mark-", "count-", "ring-", "score-", "current-error", "current-done", "◆"} {
 			if strings.Contains(body, bad) {
 				t.Errorf("incomplete run shows %q\n%s", bad, body)
 			}

@@ -16,6 +16,11 @@
 <img src="https://static.diffotter.example/review/charts/coverage-5-light.svg" alt="2 of 4 files analyzed" width="320">
 </picture>
 
+| Open findings | Risk score | Coverage |
+| :-: | :-: | :-: |
+| <img src="https://static.diffotter.example/review/charts/count-none.svg" alt="0" width="64"> | <img src="https://static.diffotter.example/review/charts/score-2.svg" alt="2" width="64"> | <img src="https://static.diffotter.example/review/charts/ring-50.svg" alt="50%" width="64"> |
+| none in analyzed files | Low, level 2 of 5 | 2 of 4 files |
+
 > [!WARNING]
 > **Risk: Low (Level 2, score 2).**
 >

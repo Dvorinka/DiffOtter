@@ -182,6 +182,15 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	}
 	blocks.add(fmt.Sprintf("## %s\n\n%s", heading, lead))
 	blocks.add(charts.panels(complete, run.MergeRisk, run.Coverage, coverageFull))
+	if complete && charts.on() {
+		facts := scoreFacts{risk: run.MergeRisk, cov: run.Coverage, coverageFull: coverageFull, open: openCounts, checks: run.PreMergeChecks}
+		for _, a := range active {
+			if _, ok := exactLineFix(in, parsed, a.f); ok {
+				facts.fixes++
+			}
+		}
+		blocks.add(charts.scorecard(facts))
+	}
 
 	var skippedSorted []review.SkippedFile
 	if run.Coverage != nil {
@@ -257,6 +266,11 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 		coverageLine += "."
 	}
 
+	fullCoverage := coverageLine != ""
+	if charts.on() {
+		coverageLine = "" // the scorecard states it
+	}
+
 	// Everything a person must weigh sits in one callout, so its color is the
 	// state of the review. A clean, fully covered review has no callout.
 	if !complete || openActive > 0 || !coverageFull {
@@ -264,7 +278,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 		if !complete {
 			notes = append(notes, incompleteNote(snap, run, len(active)))
 		}
-		if coverageLine == "" {
+		if !fullCoverage {
 			notes = append(notes, coverageGapNote(run.Coverage, skippedSorted, charts))
 		}
 		notes = append(notes, testGap)

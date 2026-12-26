@@ -16,10 +16,13 @@
 <img src="https://static.diffotter.example/review/charts/coverage-10-light.svg" alt="24 of 24 files analyzed" width="320">
 </picture>
 
+| Open findings | Risk score | Coverage | Checks passed |
+| :-: | :-: | :-: | :-: |
+| <img src="https://static.diffotter.example/review/charts/count-error-6.svg" alt="6" width="64"> <img src="https://static.diffotter.example/review/charts/count-warning-6.svg" alt="6" width="64"> | <img src="https://static.diffotter.example/review/charts/score-14.svg" alt="14" width="64"> | <img src="https://static.diffotter.example/review/charts/ring-100.svg" alt="100%" width="64"> | <img src="https://static.diffotter.example/review/charts/ring-33.svg" alt="33%" width="64"> |
+| 6 errors, 6 warnings | Critical, level 5 of 5 | 24 of 24 files | 1 of 3 |
+
 > [!CAUTION]
 > **Risk: Critical (Level 5, score 14).** 5 security-sensitive paths touched (auth, webhook, security, secret or publish handling); 1 database migration or SQL file changed; verify forward compatibility and rollback safety.
-
-**Coverage:** 24 of 24 files analyzed; 2 test files updated.
 
 ## Findings
 

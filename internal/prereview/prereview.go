@@ -140,6 +140,23 @@ func FactsFromParsed(parsed []patch.File, complete bool, snapshotReasons []strin
 	return f
 }
 
+// LevelForScore maps a merge-risk score to its level. An incomplete run is
+// raised further by EvaluateRisk.
+func LevelForScore(score int) int {
+	switch {
+	case score >= level5MinScore:
+		return review.MergeRiskLevelCritical
+	case score >= level4MinScore:
+		return review.MergeRiskLevelHigh
+	case score >= level3MinScore:
+		return review.MergeRiskLevelModerate
+	case score >= level2MinScore:
+		return review.MergeRiskLevelLow
+	default:
+		return review.MergeRiskLevelMinimal
+	}
+}
+
 // EvaluateRisk computes the deterministic merge-risk rating. Incomplete
 // input is forced to at least Level 4 High with an explicit reason; it can
 // never report Minimal or Low.
@@ -200,17 +217,7 @@ func EvaluateRisk(f Facts) review.MergeRisk {
 		add(1, "Coverage gap: %d of %d seen file(s) were not analyzed", f.FilesSeen-f.FilesAnalyzed, f.FilesSeen)
 	}
 
-	level := review.MergeRiskLevelMinimal
-	switch {
-	case score >= level5MinScore:
-		level = review.MergeRiskLevelCritical
-	case score >= level4MinScore:
-		level = review.MergeRiskLevelHigh
-	case score >= level3MinScore:
-		level = review.MergeRiskLevelModerate
-	case score >= level2MinScore:
-		level = review.MergeRiskLevelLow
-	}
+	level := LevelForScore(score)
 	if !f.Complete && level < review.MergeRiskLevelHigh {
 		level = review.MergeRiskLevelHigh
 	}

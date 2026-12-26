@@ -16,10 +16,13 @@
 <img src="https://static.diffotter.example/review/charts/coverage-10-light.svg" alt="3 of 3 files analyzed" width="320">
 </picture>
 
+| Open findings | Risk score | Coverage | Exact fixes ready |
+| :-: | :-: | :-: | :-: |
+| <img src="https://static.diffotter.example/review/charts/count-error-1.svg" alt="1" width="64"> <img src="https://static.diffotter.example/review/charts/count-warning-2.svg" alt="2" width="64"> | <img src="https://static.diffotter.example/review/charts/score-11.svg" alt="11" width="64"> | <img src="https://static.diffotter.example/review/charts/ring-100.svg" alt="100%" width="64"> | <img src="https://static.diffotter.example/review/charts/ring-100.svg" alt="100%" width="64"> |
+| 1 error, 2 warnings | Critical, level 5 of 5 | 3 of 3 files | 3 of 3 findings |
+
 > [!CAUTION]
 > **Risk: Critical (Level 5, score 11).** 2 security-sensitive paths touched (auth, webhook, security, secret or publish handling).
-
-**Coverage:** 3 of 3 files analyzed; 1 test file updated.
 
 ## Findings
 

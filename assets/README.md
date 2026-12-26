@@ -49,7 +49,7 @@ The PNGs are palette-optimized, under 24 KiB each, and named exactly as the rend
 
 ### Review charts
 
-[review/charts](review/charts/) holds the pieces for the functional charts: a water gauge for merge risk, river stones for coverage, ribbon segments for "the current", and severity marks. They reuse the approved mark, River Ink, Ivory and Patch Amber. Panels come in light and dark; segments and marks use one version that reads on both. See [Optional charts](../docs/GITHUB.md#optional-charts) for what each one means.
+[review/charts](review/charts/) holds the pieces for the functional charts: a water gauge for merge risk, river stones for coverage, round number charts for the scorecard, ribbon segments for "the current", and severity marks. They reuse the approved mark, River Ink, Ivory and Patch Amber. Panels come in light and dark; round charts, segments and marks use one version that reads on both. See [Optional charts](../docs/GITHUB.md#optional-charts) for what each one means.
 
 ### Enable the hero on a self-hosted instance
 

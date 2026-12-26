@@ -157,13 +157,14 @@ function renderMarkdown(md) {
     }
     if (/^\|/.test(line) && i + 1 < lines.length && /^\|[\s:|-]+\|?\s*$/.test(lines[i + 1])) {
       const header = splitTableRow(line);
+      const align = /:-+:/.test(lines[i + 1]) ? " class=\"center\"" : "";
       i += 2;
       const rows = [];
       while (i < lines.length && /^\|/.test(lines[i])) {
         rows.push(splitTableRow(lines[i]));
         i++;
       }
-      let table = "<div class=\"table-wrap\"><table><thead><tr>";
+      let table = "<div class=\"table-wrap\"><table" + align + "><thead><tr>";
       for (const cell of header) table += `<th>${inlineMarkdown(cell)}</th>`;
       table += "</tr></thead><tbody>";
       for (const row of rows) {
@@ -359,6 +360,7 @@ section{display:grid;gap:24px;align-items:start;grid-template-columns:minmax(0,1
 .md table{display:block;width:max-content;max-width:100%;overflow:auto;border-spacing:0;border-collapse:collapse}
 .md th,.md td{padding:6px 13px;border:1px solid var(--line);text-align:left}
 .md tr:nth-child(2n){background:var(--soft)}
+.md .center :is(th,td){text-align:center}
 .md summary{cursor:pointer}
 .md details[open]>summary{margin-bottom:12px}
 .md blockquote{margin:0 0 16px;padding:0 1em;color:var(--quiet);border-left:.25em solid var(--line)}
