@@ -598,7 +598,7 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 
 **Closes:** `just check`, `just test-db` (`-race`, 0 skips), `just backup-drill` (31 migrations), `just web-check`/`just web-lint`/`just web-build` with dist parity, `docsync check` 0 findings, and new fixed/negative/race tests passing.
 
-### R41-14 Review ingestion and completion reliability
+### R41-15 Review ingestion and completion reliability
 
 **Problem.** A 6-hour production sample on CT 920 (37 runs) had 16 provider input-limit failures (one 644,901-byte patch against the 131,072-byte cap), 11 missing GitHub patch cases where one unavailable file discarded every available file, 2 all-route provider failures, 2 dead deliveries whose complete run hit the context deadline and stayed pending, and 1 leftover pending run. Old clean PR reviews could also outlive a new incomplete head. Raising limits was not acceptable.
 
