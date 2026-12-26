@@ -65,14 +65,10 @@ export type BlockNode =
       width: number;
     };
 
-/** Legacy two-line theme-aware review hero emitted by the first design
- * renderer. Any valid operator static base maps to the same bundled clean
- * artwork; only the fixed filenames and theme fragments are accepted. */
+/** Bundled local artwork and width used by the legacy two-line theme-aware
+ * review hero emitted by the first design renderer. The operator-base URLs
+ * and test fixtures live in the test/fixture helpers, never in production. */
 export const REVIEW_HERO = {
-  lightLine:
-    '<img src="https://static.diffotter.example/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
-  darkLine:
-    '<img src="https://static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
   lightSrc: "/brand/review-hero-light.png",
   darkSrc: "/brand/review-hero-dark.png",
   width: 360,

@@ -84,10 +84,11 @@ function CodeBlock({ lang, value, prefix }: { lang: string; value: string; prefi
   const lines = value.split("\n");
   return (
     <div
-      className="my-3 overflow-hidden rounded-[8px] border border-line bg-code-bg font-mono text-[12.5px] leading-[1.55]"
+      className="my-3 max-w-full overflow-x-auto rounded-[8px] border border-line bg-code-bg font-mono text-[12.5px] leading-[1.55] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
       data-testid="preview-diff-block"
       role="group"
       aria-label="Diff block"
+      tabIndex={0}
     >
       {lines.map((line, index) => {
         const headerLine =
@@ -111,7 +112,7 @@ function CodeBlock({ lang, value, prefix }: { lang: string; value: string; prefi
           <div
             key={`${prefix}-line-${index}`}
             data-diff-line={added ? "add" : deleted ? "del" : hunk ? "hunk" : headerLine ? "file" : "context"}
-            className={cn("min-w-0 px-3 py-0.5 whitespace-pre-wrap", WRAP, tone)}
+            className={cn("min-w-max px-3 py-0.5 whitespace-pre", tone)}
           >
             {line || " "}
           </div>
@@ -166,6 +167,30 @@ function DetailsBlock({
 
 function alignClass(align: "left" | "center" | "right" | null): string {
   return align === "center" ? "text-center" : align === "right" ? "text-right" : "text-left";
+}
+
+function inlineText(nodes: InlineNode[]): string {
+  let out = "";
+  for (const node of nodes) {
+    if (node.type === "text" || node.type === "code") out += node.value;
+    else if (node.type === "image") out += node.alt;
+    else if (node.type === "break") out += " ";
+    else out += inlineText(node.children);
+  }
+  return out;
+}
+
+function hasScorecardImage(nodes: InlineNode[]): boolean {
+  for (const node of nodes) {
+    if (node.type === "image" && node.chart && node.width === 64) return true;
+    if (
+      (node.type === "strong" || node.type === "em" || node.type === "del" || node.type === "link") &&
+      hasScorecardImage(node.children)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function renderBlock(block: BlockNode, key: string): React.ReactNode {
@@ -234,7 +259,9 @@ function renderBlock(block: BlockNode, key: string): React.ReactNode {
         </List>
       );
     }
-    case "table":
+    case "table": {
+      const scorecard = block.rows.some((row) => row.some((cell) => hasScorecardImage(cell)));
+      const wide = !scorecard && block.rows.some((row) => row.some((cell) => inlineText(cell).length > 80));
       return (
         <div
           key={key}
@@ -242,9 +269,16 @@ function renderBlock(block: BlockNode, key: string): React.ReactNode {
           role="region"
           aria-label="Rendered table"
           data-testid="preview-table"
+          data-scorecard-table={scorecard ? "true" : undefined}
           className="my-3 max-w-full overflow-x-auto rounded-[8px] border border-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
         >
-          <table className="w-full border-collapse text-left text-[13px] leading-[1.5]">
+          <table
+            className={cn(
+              "w-full border-collapse text-left text-[13px] leading-[1.5]",
+              wide && "min-w-[32rem]",
+              scorecard && "preview-scorecard-table",
+            )}
+          >
             <thead className="bg-surface-inset">
               <tr>
                 {block.header.map((cell, cellIndex) => (
@@ -252,7 +286,8 @@ function renderBlock(block: BlockNode, key: string): React.ReactNode {
                     key={`${key}-th${cellIndex}`}
                     scope="col"
                     className={cn(
-                      "min-w-[4rem] border-b border-line px-2.5 py-2 font-semibold text-ink break-words",
+                      "min-w-[4rem] border-b border-line font-semibold text-ink break-words",
+                      scorecard ? "px-1 py-2 text-[11px] leading-[1.35] sm:px-2.5 sm:text-[13px]" : "px-2.5 py-2",
                       alignClass(block.align[cellIndex] ?? null),
                     )}
                   >
@@ -268,7 +303,8 @@ function renderBlock(block: BlockNode, key: string): React.ReactNode {
                     <td
                       key={`${key}-td${rowIndex}-${cellIndex}`}
                       className={cn(
-                        "min-w-[4rem] border-t border-line px-2.5 py-2 text-ink-muted [overflow-wrap:anywhere]",
+                        "min-w-[4rem] border-t border-line text-ink-muted [overflow-wrap:anywhere]",
+                        scorecard ? "px-1 py-1.5 text-[11.5px] leading-[1.4] sm:px-2.5 sm:py-2 sm:text-[13px]" : "px-2.5 py-2",
                         alignClass(block.align[cellIndex] ?? null),
                       )}
                     >
@@ -281,6 +317,7 @@ function renderBlock(block: BlockNode, key: string): React.ReactNode {
           </table>
         </div>
       );
+    }
     case "blockquote":
       return (
         <blockquote
@@ -298,10 +335,10 @@ function renderBlock(block: BlockNode, key: string): React.ReactNode {
           role="note"
           data-testid="preview-notice"
           data-notice-kind={block.kind}
-          className={cn("my-3 rounded-[8px] border px-3.5 py-2.5", ALERT_STYLES[block.kind])}
+          className={cn("my-3 rounded-[8px] border px-3 py-3 sm:px-3.5 sm:py-2.5", ALERT_STYLES[block.kind])}
         >
           <p className="m-0 text-[12.5px] font-semibold text-ink">{ALERT_TITLES[block.kind]}</p>
-          <div className="mt-1 text-[13.5px] text-ink-muted">{renderBlocks(block.children, key)}</div>
+          <div className="mt-1.5 text-[13.5px] leading-[1.62] text-ink-muted sm:leading-[1.58]">{renderBlocks(block.children, key)}</div>
         </div>
       );
     case "details":

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 108" width="360" height="108" role="img"><title>Merge risk: Critical</title>
-<defs><clipPath id="s"><rect x="12" y="12" width="132" height="84" rx="9"/></clipPath><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V7" stroke="#b9b7a8" stroke-width="3.4"/></pattern></defs>
+<defs><clipPath id="s"><rect x="12" y="12" width="132" height="84" rx="9"/></clipPath><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V7" stroke="#a9a69a" stroke-width="3.4"/></pattern></defs>
 <rect width="360" height="108" rx="12" fill="#f8f6ef"/>
 <g clip-path="url(#s)"><g transform="translate(38 8) scale(.36)"><path fill="#171914" fill-rule="evenodd" d="
  M18 45C18 40 22 37 28 35C34 33 38 27 47 25C55 23 62 24 68 27C72 23 77 23 80 26C83 29 83 34 80 37C86 43 88 49 90 55C104 64 109 78 104 91C111 91 116 87 121 83C124 80 127 83 125 87C117 101 104 109 87 110C68 111 53 106 46 94C42 88 40 81 41 73C31 71 25 65 25 58C20 56 17 51 18 45Z

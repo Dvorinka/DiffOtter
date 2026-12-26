@@ -1226,3 +1226,10 @@
     min-height: 40px;
   }
 }
+
+@media (width < 40rem) {
+  .preview-scorecard-table img {
+    width: 32px !important;
+    height: auto !important;
+  }
+}

@@ -258,4 +258,18 @@ assert_eval "golden clean dark renders clean dark hero and dark chart variants l
   "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_golden_clean\"]'); if (!r) return false; const hero = r.querySelector('[data-testid=\"preview-review-hero\"]'); const heroVisible = hero ? Array.from(hero.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src')) : []; const panels = Array.from(r.querySelectorAll('[data-testid=\"preview-review-chart\"]')); const visible = panels.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); return Boolean(hero && hero.getAttribute('data-hero-state') === 'clean' && heroVisible.length === 1 && heroVisible[0] === '/brand/review-hero-dark.png' && panels.length === 2 && visible.length === 2 && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/charts/risk-1-dark.svg' && visible[1][0] === '/brand/charts/coverage-10-dark.svg'); })()" \
   "true"
 
+$AB set viewport 390 844 >/dev/null
+$AB open "${BASE}/?fixture=golden-large&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "golden large 390 scorecard fits with inline count coins and tighter columns" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_golden_large\"]'); if (!r) return false; const score = r.querySelector('[data-scorecard-table=\"true\"]'); if (!score) return false; const coins = Array.from(score.querySelectorAll('img[src*=\"/charts/count-\"]')); const rects = coins.map((img) => img.getBoundingClientRect()); const sideBySide = rects.length === 2 && Math.abs(rects[0].top - rects[1].top) <= 1 && rects.every((rect) => Math.abs(rect.width - 32) <= 1); const wrap = score.parentElement; return Boolean(sideBySide && wrap && wrap.scrollWidth <= wrap.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth + 1); })()" \
+  "true"
+$AB open "${BASE}/?fixture=long&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+assert_eval "long 390 table and diff scroll inside focusable regions without page overflow" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_long\"]'); if (!r) return false; const table = r.querySelector('[data-testid=\"preview-table\"]'); const diff = r.querySelector('[data-testid=\"preview-diff-block\"]'); return Boolean(table && diff && table.getAttribute('tabindex') === '0' && diff.getAttribute('tabindex') === '0' && table.scrollWidth > table.clientWidth + 1 && diff.scrollWidth > diff.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth + 1 && r.scrollWidth <= r.clientWidth + 1); })()" \
+  "true"
+$AB set viewport 1440 900 >/dev/null
+
 echo "publish_preview_fixture: PASS"

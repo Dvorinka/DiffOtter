@@ -19,11 +19,11 @@ import (
 
 var chartDir = filepath.Join("..", "..", "assets", "review", "charts")
 
-type chartTheme struct{ name, bg, fg, water, line string }
+type chartTheme struct{ name, bg, fg, water, line, hatch string }
 
 var chartThemes = []chartTheme{
-	{"light", "#f8f6ef", "#171914", "#d9d7ca", "#b9b7a8"},
-	{"dark", "#171914", "#fcfaf1", "#2c3027", "#4a4f42"},
+	{"light", "#f8f6ef", "#171914", "#d9d7ca", "#b9b7a8", "#a9a69a"},
+	{"dark", "#171914", "#fcfaf1", "#2c3027", "#5c6254", "#8b9380"},
 }
 
 const (
@@ -158,7 +158,7 @@ func riskPanel(th chartTheme, otter string, level int) string {
 		headline, detail = "Not assessed", "Review incomplete"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "<defs><clipPath id=\"s\"><rect x=\"12\" y=\"12\" width=\"132\" height=\"84\" rx=\"9\"/></clipPath>%s</defs>\n", hatchDef(th.line))
+	fmt.Fprintf(&b, "<defs><clipPath id=\"s\"><rect x=\"12\" y=\"12\" width=\"132\" height=\"84\" rx=\"9\"/></clipPath>%s</defs>\n", hatchDef(th.hatch))
 	fmt.Fprintf(&b, "<rect width=\"360\" height=\"108\" rx=\"12\" fill=\"%s\"/>\n", th.bg)
 	b.WriteString("<g clip-path=\"url(#s)\">")
 	if level == 0 {
@@ -209,7 +209,7 @@ func coveragePanel(th chartTheme, step int) string {
 		"M2 20C0 12 6 5 14 5C23 4 29 11 29 19C28 25 22 26 15 26C8 26 3 25 2 20Z",
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "<defs>%s</defs>\n<rect width=\"360\" height=\"108\" rx=\"12\" fill=\"%s\"/>\n", hatchDef(th.line), th.bg)
+	fmt.Fprintf(&b, "<defs>%s</defs>\n<rect width=\"360\" height=\"108\" rx=\"12\" fill=\"%s\"/>\n", hatchDef(th.hatch), th.bg)
 	b.WriteString(panelText(th, 16, "Coverage", headline, ""))
 	fmt.Fprintf(&b, "<path d=\"M12 95 q14 -6 28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.6\" stroke-linecap=\"round\"/>\n", th.line)
 	for i := range coverageStones {
@@ -219,7 +219,7 @@ func coveragePanel(th chartTheme, step int) string {
 			if step < 0 { // unknown is not the same claim as "not analyzed"
 				fill = "none"
 			}
-			paint = fmt.Sprintf(`fill="%s" stroke="%s" stroke-width="1.4" stroke-dasharray="3 2.5"`, fill, th.fg)
+			paint = fmt.Sprintf(`fill="%s" stroke="%s" stroke-width="1.8" stroke-dasharray="4 2.5"`, fill, th.fg)
 		}
 		fmt.Fprintf(&b, "<path transform=\"translate(%d 65)\" d=\"%s\" %s/>\n", 16+i*33, stones[i%len(stones)], paint)
 	}

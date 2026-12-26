@@ -1,9 +1,14 @@
-import { REVIEW_HERO } from "../../../src/lib/publishMarkdown.ts";
 import goldenActionable from "../../../../internal/publish/testdata/goldens/actionable.image-on.md?raw";
 import goldenClean from "../../../../internal/publish/testdata/goldens/clean.image-on.md?raw";
 import goldenFixable from "../../../../internal/publish/testdata/goldens/fixable.image-on.md?raw";
 import goldenLarge from "../../../../internal/publish/testdata/goldens/large.image-on.md?raw";
 import goldenPartial from "../../../../internal/publish/testdata/goldens/partial.image-on.md?raw";
+
+const LEGACY_HERO_BASE = "https://static.diffotter.example/review";
+const LEGACY_HERO_LINES = {
+  lightLine: `<img src="${LEGACY_HERO_BASE}/review-hero-light.png#gh-light-mode-only" alt="" width="360">`,
+  darkLine: `<img src="${LEGACY_HERO_BASE}/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">`,
+};
 
 const HEAD = "11111111222233334444555566667777888899990000";
 const OLD_HEAD = "aaaaaaaa111111112222222233333333444444444";
@@ -228,15 +233,15 @@ const CHART_BODY = [
 const HERO_EDGE_BODY = [
   "Exact generated pair below",
   "",
-  REVIEW_HERO.lightLine,
-  REVIEW_HERO.darkLine,
+  LEGACY_HERO_LINES.lightLine,
+  LEGACY_HERO_LINES.darkLine,
   "",
   "Single line fallback:",
-  REVIEW_HERO.lightLine,
+  LEGACY_HERO_LINES.lightLine,
   "",
   "Reversed pair fallback:",
-  REVIEW_HERO.darkLine,
-  REVIEW_HERO.lightLine,
+  LEGACY_HERO_LINES.darkLine,
+  LEGACY_HERO_LINES.lightLine,
   "",
   "Unknown HTML fallback:",
   '<img src="https://example.invalid/static/review-hero-light.png#gh-light-mode-only" alt="untrusted" width="360">',

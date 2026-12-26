@@ -21,6 +21,12 @@ import {
   shortHead,
 } from "../src/lib/publishPreview.ts";
 
+const LEGACY_HERO_BASE = "https://static.diffotter.example/review";
+const LEGACY_HERO_LINES = {
+  lightLine: `<img src="${LEGACY_HERO_BASE}/review-hero-light.png#gh-light-mode-only" alt="" width="360">`,
+  darkLine: `<img src="${LEGACY_HERO_BASE}/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">`,
+};
+
 function flattenText(nodes) {
   let out = "";
   for (const node of nodes ?? []) {
@@ -474,7 +480,7 @@ test("malformed or mismatched review hero picture blocks stay inert text", () =>
 
 test("exact theme-aware review hero pair maps to one bundled image block", () => {
   for (const pair of [
-    [REVIEW_HERO.lightLine, REVIEW_HERO.darkLine],
+    [LEGACY_HERO_LINES.lightLine, LEGACY_HERO_LINES.darkLine],
     [
       '<img src="https://assets.example.org/diffotter/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
       '<img src="https://assets.example.org/diffotter/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
@@ -527,12 +533,12 @@ test("exact theme-aware review hero pair maps to one bundled image block", () =>
 
 test("single review hero lines and unknown HTML fall back to inert text", () => {
   for (const source of [
-    REVIEW_HERO.lightLine,
-    REVIEW_HERO.darkLine,
-    `${REVIEW_HERO.darkLine}\n${REVIEW_HERO.lightLine}`,
-    `${REVIEW_HERO.lightLine}\n\n${REVIEW_HERO.darkLine}`,
+    LEGACY_HERO_LINES.lightLine,
+    LEGACY_HERO_LINES.darkLine,
+    `${LEGACY_HERO_LINES.darkLine}\n${LEGACY_HERO_LINES.lightLine}`,
+    `${LEGACY_HERO_LINES.lightLine}\n\n${LEGACY_HERO_LINES.darkLine}`,
     '<img src="https://evil.test/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
-    `${REVIEW_HERO.lightLine} extra`,
+    `${LEGACY_HERO_LINES.lightLine} extra`,
     '<img src="https://example.invalid/static/review-hero-light.png#gh-light-mode-only" alt="x" width="360">\n<img src="https://example.invalid/static/review-hero-dark.png#gh-dark-mode-only" alt="x" width="360">',
   ]) {
     const blocks = parseMarkdown(source);
@@ -541,7 +547,7 @@ test("single review hero lines and unknown HTML fall back to inert text", () => 
     assert.equal(blocks.some((block) => block.type === "paragraph"), true);
     assert.ok(flattenText(blocks[0].children).includes("<img"));
   }
-  const fenced = parseMarkdown("```html\n" + REVIEW_HERO.lightLine + "\n" + REVIEW_HERO.darkLine + "\n```");
+  const fenced = parseMarkdown("```html\n" + LEGACY_HERO_LINES.lightLine + "\n" + LEGACY_HERO_LINES.darkLine + "\n```");
   assert.equal(fenced.length, 1);
   assert.equal(fenced[0].type, "code");
   assert.ok(fenced[0].value.includes("review-hero-light.png"));
