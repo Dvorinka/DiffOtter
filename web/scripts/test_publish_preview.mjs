@@ -262,10 +262,13 @@ test("approved review chart pieces are bundled locally and every file is a fixed
   assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/risk-5-light.svg"), "/brand/charts/risk-5-light.svg");
   assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/risk-9-light.svg"), null);
   assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/risk-5-light.svg?x=1"), null);
+  assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/risk-5-light.svg#frag"), null);
   assert.equal(resolveReviewChartUrl("https://user:pass@static.diffotter.example/review/charts/risk-5-light.svg"), null);
   assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/../charts/risk-5-light.svg"), null);
+  assert.equal(resolveReviewChartUrl("http://static.diffotter.example/review/charts/risk-5-light.svg"), null);
+  assert.equal(resolveReviewChartUrl("http://127.0.0.1:8787/review/charts/risk-5-light.svg"), "/brand/charts/risk-5-light.svg");
+  assert.equal(resolveReviewChartUrl("http://localhost:8787/charts/risk-5-light.svg"), "/brand/charts/risk-5-light.svg");
   assert.equal(resolveReviewChartUrl("https://evil.test/review-hero-light.png"), null);
-  assert.equal(resolveReviewChartUrl("/brand/charts/risk-5-light.svg"), null);
 });
 
 test("renderer chart picture pairs map to local theme-aware chart files", () => {
@@ -447,6 +450,9 @@ test("malformed or mismatched review hero picture blocks stay inert text", () =>
     `<picture>\n<img src="${base}/review-hero-light.png" alt="" width="360">\n</picture>`,
     `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/review-hero-dark.png?x=1">\n<img src="${base}/review-hero-light.png?x=1" alt="" width="360">\n</picture>`,
     `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-dark.png">\n<img src="https://static.diffotter.example/review/review-hero-light.png" alt="x" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/../review-hero-attention-dark.png">\n<img src="https://static.diffotter.example/review/../review-hero-attention-light.png" alt="" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="https://user:pass@static.diffotter.example/review/review-hero-attention-dark.png">\n<img src="https://user:pass@static.diffotter.example/review/review-hero-attention-light.png" alt="" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="http://static.diffotter.example/review/review-hero-attention-dark.png">\n<img src="http://static.diffotter.example/review/review-hero-attention-light.png" alt="" width="360">\n</picture>`,
   ];
   for (const source of malformed) {
     const blocks = parseMarkdown(source);
@@ -467,17 +473,56 @@ test("malformed or mismatched review hero picture blocks stay inert text", () =>
 });
 
 test("exact theme-aware review hero pair maps to one bundled image block", () => {
-  const source = `Intro\n\n${REVIEW_HERO.lightLine}\n${REVIEW_HERO.darkLine}\n\nOutro\n`;
-  const blocks = parseMarkdown(source);
-  assert.equal(blocks.length, 3);
-  assert.equal(blocks[1].type, "reviewHero");
-  assert.equal(blocks[1].lightSrc, "/brand/review-hero-light.png");
-  assert.equal(blocks[1].darkSrc, "/brand/review-hero-dark.png");
-  assert.equal(blocks[1].width, 360);
-  const serialized = JSON.stringify(blocks);
-  assert.equal(serialized.includes("example.invalid"), false);
-  assert.equal(serialized.includes("https://"), false);
-  assert.equal(serialized.includes("<img"), false);
+  for (const pair of [
+    [REVIEW_HERO.lightLine, REVIEW_HERO.darkLine],
+    [
+      '<img src="https://assets.example.org/diffotter/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+      '<img src="https://assets.example.org/diffotter/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    ],
+    [
+      '<img src="http://127.0.0.1:8787/charts/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+      '<img src="http://127.0.0.1:8787/charts/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    ],
+  ]) {
+    const blocks = parseMarkdown(`Intro\n\n${pair[0]}\n${pair[1]}\n\nOutro\n`);
+    assert.equal(blocks.length, 3);
+    assert.equal(blocks[1].type, "reviewHero");
+    assert.equal(blocks[1].state, "clean");
+    assert.equal(blocks[1].lightSrc, "/brand/review-hero-light.png");
+    assert.equal(blocks[1].darkSrc, "/brand/review-hero-dark.png");
+    assert.equal(blocks[1].width, 360);
+    const serialized = JSON.stringify(blocks);
+    assert.equal(serialized.includes("static.diffotter.example"), false);
+    assert.equal(serialized.includes("https://"), false);
+    assert.equal(serialized.includes("<img"), false);
+  }
+  for (const malformedPair of [
+    [
+      '<img src="https://static.diffotter.example/review/../review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+      '<img src="https://static.diffotter.example/review/../review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    ],
+    [
+      '<img src="https://user:pass@static.diffotter.example/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+      '<img src="https://user:pass@static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    ],
+    [
+      '<img src="http://static.diffotter.example/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+      '<img src="http://static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    ],
+    [
+      '<img src="https://static.diffotter.example/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+      '<img src="https://other.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    ],
+    [
+      '<img src="https://static.diffotter.example/review/review-hero-light.png?token=1#gh-light-mode-only" alt="" width="360">',
+      '<img src="https://static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    ],
+  ]) {
+    const blocks = parseMarkdown(`Intro\n\n${malformedPair[0]}\n${malformedPair[1]}\n\nOutro\n`);
+    assert.equal(blocks.some((block) => block.type === "reviewHero"), false);
+    assert.equal(JSON.stringify(blocks).includes("/brand/review-hero-"), false);
+    assert.ok(flattenText(blocks[1].children).includes("<img"));
+  }
 });
 
 test("single review hero lines and unknown HTML fall back to inert text", () => {
@@ -499,7 +544,7 @@ test("single review hero lines and unknown HTML fall back to inert text", () => 
   const fenced = parseMarkdown("```html\n" + REVIEW_HERO.lightLine + "\n" + REVIEW_HERO.darkLine + "\n```");
   assert.equal(fenced.length, 1);
   assert.equal(fenced[0].type, "code");
-  assert.ok(fenced[0].value.includes("example.invalid"));
+  assert.ok(fenced[0].value.includes("review-hero-light.png"));
   assert.equal(resolveTrustedImage("https://example.invalid/static/review-hero-light.png#gh-light-mode-only"), null);
   assert.equal(resolveTrustedImage("/brand/review-hero-light.png"), null);
   const unknown = parseMarkdown('<div onclick="alert(1)">hello</div>\n\n<script>alert(2)</script>');
@@ -704,6 +749,251 @@ function completeInput(base) {
     snapshotIncompleteReasons: [],
   };
 }
+
+test("exact renderer goldens parse into bundled local artwork without remote fetches", () => {
+  const dir = new URL("../../internal/publish/testdata/goldens/", import.meta.url);
+  const read = (name) => fs.readFileSync(new URL(name, dir), "utf8");
+  const cases = [
+    {
+      name: "clean",
+      state: "clean",
+      hero: ["/brand/review-hero-light.png", "/brand/review-hero-dark.png"],
+      charts: ["/brand/charts/risk-1-light.svg", "/brand/charts/risk-1-dark.svg", "/brand/charts/coverage-10-light.svg", "/brand/charts/coverage-10-dark.svg"],
+      inline: ["/brand/charts/count-none.svg", "/brand/charts/score-0.svg", "/brand/charts/ring-100.svg", "/brand/charts/current-done-6.svg"],
+    },
+    {
+      name: "actionable",
+      state: "attention",
+      scoreImage: false,
+      hero: ["/brand/review-hero-attention-light.png", "/brand/review-hero-attention-dark.png"],
+      charts: ["/brand/charts/coverage-6-light.svg", "/brand/charts/coverage-6-dark.svg"],
+      inline: [
+        "/brand/charts/count-error-1.svg",
+        "/brand/charts/count-warning-1.svg",
+        "/brand/charts/ring-60.svg",
+        "/brand/charts/mark-error.svg",
+        "/brand/charts/mark-warning.svg",
+        "/brand/charts/current-done-3.svg",
+        "/brand/charts/current-error-3.svg",
+        "/brand/charts/current-gap-3.svg",
+      ],
+    },
+    {
+      name: "fixable",
+      state: "attention",
+      hero: ["/brand/review-hero-attention-light.png", "/brand/review-hero-attention-dark.png"],
+      charts: [
+        "/brand/charts/risk-5-light.svg",
+        "/brand/charts/risk-5-dark.svg",
+        "/brand/charts/coverage-10-light.svg",
+        "/brand/charts/coverage-10-dark.svg",
+      ],
+      inline: [
+        "/brand/charts/count-error-1.svg",
+        "/brand/charts/count-warning-2.svg",
+        "/brand/charts/score-11.svg",
+        "/brand/charts/ring-100.svg",
+        "/brand/charts/mark-error.svg",
+        "/brand/charts/mark-warning.svg",
+        "/brand/charts/current-warning-3.svg",
+        "/brand/charts/current-error-6.svg",
+        "/brand/charts/current-done-3.svg",
+      ],
+    },
+    {
+      name: "partial",
+      state: "incomplete",
+      hero: ["/brand/review-hero-incomplete-light.png", "/brand/review-hero-incomplete-dark.png"],
+      charts: [
+        "/brand/charts/risk-2-light.svg",
+        "/brand/charts/risk-2-dark.svg",
+        "/brand/charts/coverage-5-light.svg",
+        "/brand/charts/coverage-5-dark.svg",
+      ],
+      inline: [
+        "/brand/charts/count-none.svg",
+        "/brand/charts/score-2.svg",
+        "/brand/charts/ring-50.svg",
+        "/brand/charts/current-done-4.svg",
+        "/brand/charts/current-gap-4.svg",
+      ],
+    },
+    {
+      name: "large",
+      state: "attention",
+      hero: ["/brand/review-hero-attention-light.png", "/brand/review-hero-attention-dark.png"],
+      charts: [
+        "/brand/charts/risk-5-light.svg",
+        "/brand/charts/risk-5-dark.svg",
+        "/brand/charts/coverage-10-light.svg",
+        "/brand/charts/coverage-10-dark.svg",
+      ],
+      inline: [
+        "/brand/charts/count-error-6.svg",
+        "/brand/charts/count-warning-6.svg",
+        "/brand/charts/score-14.svg",
+        "/brand/charts/ring-100.svg",
+        "/brand/charts/ring-33.svg",
+        "/brand/charts/mark-error.svg",
+        "/brand/charts/mark-warning.svg",
+        "/brand/charts/mark-gap.svg",
+        "/brand/charts/mark-pass.svg",
+        "/brand/charts/current-done-1.svg",
+        "/brand/charts/current-error-2.svg",
+        "/brand/charts/current-error-5.svg",
+        "/brand/charts/current-done-2.svg",
+      ],
+    },
+  ];
+
+  const collectImages = (blocks) => {
+    const images = [];
+    const walkBlocks = (list) => {
+      for (const block of list ?? []) {
+        if (block.type === "reviewHero") images.push({ src: block.lightSrc, kind: "hero" }, { src: block.darkSrc, kind: "hero" });
+        if (block.type === "reviewChart") images.push({ src: block.lightSrc, kind: "chart" }, { src: block.darkSrc, kind: "chart" });
+        walkInline(block.header ?? [], (node) => {
+          if (node.type === "image") images.push({ src: node.src, kind: node.chart ? "inline" : "brand", width: node.width });
+        });
+        for (const row of block.rows ?? []) {
+          for (const cell of row) {
+            walkInline(cell, (node) => {
+              if (node.type === "image") images.push({ src: node.src, kind: node.chart ? "inline" : "brand", width: node.width });
+            });
+          }
+        }
+        walkInline(block.children ?? [], (node) => {
+          if (node.type === "image") images.push({ src: node.src, kind: node.chart ? "inline" : "brand", width: node.width });
+        });
+        if (block.summary) walkInline(block.summary, (node) => {
+          if (node.type === "image") images.push({ src: node.src, kind: node.chart ? "inline" : "brand", width: node.width });
+        });
+        if (block.items) {
+          for (const item of block.items) walkBlocks(item.children);
+        }
+        if (block.type === "alert" || block.type === "blockquote" || block.type === "details") walkBlocks(block.children);
+      }
+    };
+    walkBlocks(blocks);
+    return images;
+  };
+
+  const renderedTextOutsideCode = (blocks) => {
+    let out = "";
+    for (const block of blocks) {
+      if (block.type === "code") continue;
+      if (block.type === "heading" || block.type === "paragraph") out += `${flattenText(block.children)}\n`;
+      if (block.header) out += block.header.map((cell) => flattenText(cell)).join(" ") + "\n";
+      if (block.rows) out += block.rows.map((row) => row.map((cell) => flattenText(cell)).join(" ")).join("\n") + "\n";
+      if (block.summary) out += flattenText(block.summary) + "\n";
+      if (block.type === "alert" || block.type === "blockquote" || block.type === "details") out += renderedTextOutsideCode(block.children);
+      if (block.type === "list") out += block.items.map((item) => renderedTextOutsideCode(item.children)).join("") + "\n";
+    }
+    return out;
+  };
+
+  const linkedChartImages = (blocks) => {
+    const found = [];
+    const walk = (list) => {
+      const visitInline = (nodes) => {
+        for (const node of nodes ?? []) {
+          if (node.type === "link") {
+            for (const child of node.children ?? []) {
+              if (child.type === "image" && child.chart) found.push({ href: node.href, src: child.src });
+            }
+          }
+          if (node.children) visitInline(node.children);
+        }
+      };
+      for (const block of list ?? []) {
+        visitInline(block.children ?? []);
+        for (const row of block.rows ?? []) for (const cell of row) visitInline(cell);
+        if (block.summary) visitInline(block.summary);
+        if (block.items) for (const item of block.items) walk(item.children);
+        if (block.type === "alert" || block.type === "blockquote" || block.type === "details") walk(block.children);
+      }
+    };
+    walk(blocks);
+    return found;
+  };
+
+  for (const item of cases) {
+    const source = read(`${item.name}.image-on.md`);
+    const blocks = parseMarkdown(source);
+    assert.equal(blocks[0].type, "reviewHero", `${item.name}: first block hero`);
+    assert.equal(blocks[0].state, item.state, `${item.name}: hero state`);
+    assert.equal(blocks[0].lightSrc, item.hero[0]);
+    assert.equal(blocks[0].darkSrc, item.hero[1]);
+
+    const chartBlocks = blocks.filter((block) => block.type === "reviewChart");
+    assert.equal(chartBlocks.length, item.charts.length / 2, `${item.name}: chart panel count`);
+    assert.deepEqual(
+      chartBlocks.flatMap((block) => [block.lightSrc, block.darkSrc]),
+      item.charts,
+      `${item.name}: chart panel assets`,
+    );
+
+    const images = collectImages(blocks);
+    assert.ok(images.every((image) => image.src.startsWith("/brand/")), `${item.name}: every image is local`);
+    for (const wanted of item.inline) {
+      assert.ok(images.some((image) => image.src === wanted), `${item.name}: missing local chart asset ${wanted}`);
+    }
+    const serialized = JSON.stringify(blocks);
+    assert.equal(serialized.includes("static.diffotter.example"), false, `${item.name}: operator URL did not leak`);
+    assert.equal(serialized.includes("https://static."), false, `${item.name}: remote asset URL did not leak`);
+    const text = renderedTextOutsideCode(blocks);
+    assert.equal(text.includes("<picture>"), false, `${item.name}: picture markup stayed inert-free`);
+    assert.equal(text.includes("<img "), false, `${item.name}: img markup stayed inert-free`);
+    assert.equal(text.includes(":-:"), false, `${item.name}: :-: separator row parsed as table alignment`);
+    assert.equal(text.includes("diffotter:run="), false, `${item.name}: reconciliation marker hidden in reading view`);
+
+    const scorecard = blocks.find(
+      (block) => block.type === "table" && block.header.length >= 2 && flattenText(block.header[0]).includes("Open findings"),
+    );
+    assert.ok(scorecard, `${item.name}: scorecard table`);
+    assert.ok(scorecard.align.length === scorecard.header.length && scorecard.align.every((align) => align === "center"), `${item.name}: :-: rows center columns`);
+    const tableImages = scorecard.rows.flatMap((row) =>
+      row.flatMap((cell) => {
+        const found = [];
+        walkInline(cell, (node) => {
+          if (node.type === "image") found.push(node.src);
+        });
+        return found;
+      }),
+    );
+    assert.ok(tableImages.length >= 3 && tableImages.every((src) => src.startsWith("/brand/charts/")), `${item.name}: scorecard images local`);
+    if (item.scoreImage !== false) {
+      assert.ok(tableImages.some((src) => src.includes("/score-")), `${item.name}: score image present`);
+    }
+    assert.ok(tableImages.some((src) => src.includes("/ring-")), `${item.name}: ring image present`);
+
+    const changeTable = blocks.find(
+      (block) => block.type === "table" && block.header.some((cell) => flattenText(cell).includes("Lines changed")),
+    );
+    assert.ok(changeTable, `${item.name}: change map table present`);
+
+    assert.equal(countPublishMarkers(source), 1, `${item.name}: source keeps exactly one marker`);
+    assert.ok(source.includes(`<!-- diffotter:run=run_1:head=`), `${item.name}: exact source unchanged`);
+    if (item.name === "actionable" || item.name === "large") {
+      const linked = linkedChartImages(blocks);
+      assert.ok(linked.some((entry) => entry.href.startsWith("https://github.com/") && entry.src.startsWith("/brand/charts/current-")), `${item.name}: linked ribbon segment stays a safe local chart link`);
+    }
+    if (item.name === "large") {
+      assert.ok(images.some((image) => image.src === "/brand/charts/mark-pass.svg"));
+      assert.ok(images.some((image) => image.src === "/brand/charts/mark-gap.svg"));
+      const checksHeading = blocks.findIndex((block) => block.type === "heading" && flattenText(block.children).includes("Pre-merge checks"));
+      assert.ok(checksHeading >= 0);
+      const checksText = renderedTextOutsideCode(blocks.slice(checksHeading));
+      assert.ok(checksText.includes("Pass:") && checksText.includes("Skipped:") && checksText.includes("Error:"));
+    }
+
+    const offSource = read(`${item.name}.md`);
+    const offBlocks = parseMarkdown(offSource);
+    assert.equal(offBlocks.some((block) => block.type === "reviewHero" || block.type === "reviewChart"), false, `${item.name}: image-off has no artwork`);
+    assert.equal(JSON.stringify(offBlocks).includes("static.diffotter.example"), false, `${item.name}: image-off has no remote URL`);
+    assert.equal(countPublishMarkers(offSource), 1, `${item.name}: image-off source keeps marker`);
+  }
+});
 
 test("intent state notices and body inspection state partial warnings plainly", () => {
   assert.match(describeIntentState("previewed").text, /never posts to GitHub/);

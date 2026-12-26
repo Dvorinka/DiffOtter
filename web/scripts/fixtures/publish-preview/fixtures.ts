@@ -1,4 +1,9 @@
 import { REVIEW_HERO } from "../../../src/lib/publishMarkdown.ts";
+import goldenActionable from "../../../../internal/publish/testdata/goldens/actionable.image-on.md?raw";
+import goldenClean from "../../../../internal/publish/testdata/goldens/clean.image-on.md?raw";
+import goldenFixable from "../../../../internal/publish/testdata/goldens/fixable.image-on.md?raw";
+import goldenLarge from "../../../../internal/publish/testdata/goldens/large.image-on.md?raw";
+import goldenPartial from "../../../../internal/publish/testdata/goldens/partial.image-on.md?raw";
 
 const HEAD = "11111111222233334444555566667777888899990000";
 const OLD_HEAD = "aaaaaaaa111111112222222233333333444444444";
@@ -343,7 +348,26 @@ const FIXTURES = {
   "hero-edge": baseProps({
     publishIntents: [intent("pi_hero_edge", HERO_EDGE_BODY)],
   }),
+  "golden-clean": goldenProps("clean", goldenClean, "a94f3c2d88b1e60722c3481a95d11e8f7b02c410"),
+  "golden-actionable": goldenProps("actionable", goldenActionable, "a94f3c2d88b1e60722c3481a95d11e8f7b02c410"),
+  "golden-fixable": goldenProps("fixable", goldenFixable, "a94f3c2d88b1e60722c3481a95d11e8f7b02c410"),
+  "golden-partial": goldenProps("partial", goldenPartial, "a94f3c2d88b1e60722c3481a95d11e8f7b02c410"),
+  "golden-large": goldenProps("large", goldenLarge, "9f5edfb0c9d34e1a2b3c4d5e6f708192a3b4c5d6"),
 };
+
+function goldenProps(name, body, head) {
+  return baseProps({
+    diffHead: head,
+    previousHead: undefined,
+    latestHead: head,
+    publishGloballyEnabled: true,
+    repoPublishEnabled: true,
+    canWriteChecks: true,
+    canWritePRs: true,
+    autoPublishMode: "off",
+    publishIntents: [intent(`pi_golden_${name}`, body, { headSha: head })],
+  });
+}
 
 export function fixtureFor(name) {
   return FIXTURES[name] ?? FIXTURES.clean;

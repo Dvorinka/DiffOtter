@@ -65,17 +65,21 @@ export type BlockNode =
       width: number;
     };
 
-/** Exact theme-aware image pair emitted by the shared review renderer. Only
- * this literal pair maps to the bundled artwork; anything else stays text. */
+/** Legacy two-line theme-aware review hero emitted by the first design
+ * renderer. Any valid operator static base maps to the same bundled clean
+ * artwork; only the fixed filenames and theme fragments are accepted. */
 export const REVIEW_HERO = {
   lightLine:
-    '<img src="https://example.invalid/static/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+    '<img src="https://static.diffotter.example/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
   darkLine:
-    '<img src="https://example.invalid/static/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+    '<img src="https://static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
   lightSrc: "/brand/review-hero-light.png",
   darkSrc: "/brand/review-hero-dark.png",
   width: 360,
 } as const;
+
+const LEGACY_HERO_LIGHT = /^<img src="([^"]+)#gh-light-mode-only" alt="" width="360">$/;
+const LEGACY_HERO_DARK = /^<img src="([^"]+)#gh-dark-mode-only" alt="" width="360">$/;
 
 const REVIEW_HERO_STATES: Record<
   string,
@@ -114,6 +118,45 @@ interface ReviewChartBlock {
   width: number;
 }
 
+function isLoopbackAssetHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
+
+function rawUrlPath(value: string): string | null {
+  const match = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec(value);
+  if (!match) return null;
+  return match[1] ?? "/";
+}
+
+function hasDotSegment(pathname: string): boolean {
+  return pathname.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+/** Validate one operator-hosted fixed asset URL and return its static base. */
+function safeHeroAssetBase(raw: string, file: string): string | null {
+  const value = raw.trim();
+  if (!value || value.length > 600 || hasControlChars(value)) return null;
+  if (/[<>"'\\%]/.test(value) || /[?#]/.test(value)) return null;
+  if (!/^https?:\/\//i.test(value)) return null;
+  const beforeParse = rawUrlPath(value);
+  if (!beforeParse || hasDotSegment(beforeParse)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  if (hasDotSegment(parsed.pathname)) return null;
+  if (parsed.protocol === "http:" && !isLoopbackAssetHost(parsed.hostname)) return null;
+  if (!parsed.pathname.endsWith(`/${file}`)) return null;
+  const prefixPath = parsed.pathname.slice(0, -file.length);
+  if (!prefixPath || prefixPath.includes("//")) return null;
+  return `${parsed.origin}${prefixPath}`;
+}
+
 function parseReviewPictureAt(
   lines: string[],
   i: number,
@@ -137,21 +180,21 @@ function parseReviewPictureAt(
         const darkFile = darkMatch[2] ?? "";
         const lightFile = lightMatch[2] ?? "";
         const stateInfo = REVIEW_HERO_STATES[lightFile];
-        if (
-          stateInfo &&
-          darkFile === stateInfo.darkSrc.split("/").pop() &&
-          darkMatch[1] === lightMatch[1]
-        ) {
-          return {
-            block: {
-              type: "reviewHero",
-              lightSrc: stateInfo.lightSrc,
-              darkSrc: stateInfo.darkSrc,
-              width: 360,
-              state: stateInfo.state,
-            },
-            consumed: 4,
-          };
+        if (stateInfo && darkFile === stateInfo.darkSrc.split("/").pop()) {
+          const darkBase = safeHeroAssetBase(darkUrl, darkFile);
+          const lightBase = safeHeroAssetBase(lightUrl, lightFile);
+          if (darkBase && lightBase && darkBase === lightBase) {
+            return {
+              block: {
+                type: "reviewHero",
+                lightSrc: stateInfo.lightSrc,
+                darkSrc: stateInfo.darkSrc,
+                width: 360,
+                state: stateInfo.state,
+              },
+              consumed: 4,
+            };
+          }
         }
       }
       return null;
@@ -174,17 +217,24 @@ function parseReviewPictureAt(
       consumed: 4,
     };
   }
-  if (first === REVIEW_HERO.lightLine && (lines[i + 1] ?? "").trim() === REVIEW_HERO.darkLine) {
-    return {
-      block: {
-        type: "reviewHero",
-        lightSrc: REVIEW_HERO.lightSrc,
-        darkSrc: REVIEW_HERO.darkSrc,
-        width: REVIEW_HERO.width,
-        state: "clean",
-      },
-      consumed: 2,
-    };
+  const second = (lines[i + 1] ?? "").trim();
+  const legacyLight = LEGACY_HERO_LIGHT.exec(first);
+  const legacyDark = LEGACY_HERO_DARK.exec(second);
+  if (legacyLight && legacyDark) {
+    const lightBase = safeHeroAssetBase(decodeEntities(legacyLight[1] ?? ""), "review-hero-light.png");
+    const darkBase = safeHeroAssetBase(decodeEntities(legacyDark[1] ?? ""), "review-hero-dark.png");
+    if (lightBase && darkBase && lightBase === darkBase) {
+      return {
+        block: {
+          type: "reviewHero",
+          lightSrc: REVIEW_HERO.lightSrc,
+          darkSrc: REVIEW_HERO.darkSrc,
+          width: REVIEW_HERO.width,
+          state: "clean",
+        },
+        consumed: 2,
+      };
+    }
   }
   return null;
 }

@@ -75,7 +75,7 @@ JS
   fi
 }
 
-FIXTURES=(clean actionable incomplete previous long hero-edge picture-edge charts)
+FIXTURES=(clean actionable incomplete previous long hero-edge picture-edge charts golden-clean golden-actionable golden-fixable golden-partial golden-large)
 for fixture in "${FIXTURES[@]}"; do
   for theme in light dark; do
     for size in "390 844" "1440 900"; do
@@ -175,7 +175,7 @@ assert_eval "hero fallback lines and unknown HTML stay inert text" \
   "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_hero_edge\"]'); const text = r ? r.textContent || '' : ''; const literalImgs = (text.match(/<img /g) || []).length; return Boolean(r && text.includes('Single line fallback:') && text.includes('https://example.invalid/static/review-hero-light.png#gh-light-mode-only') && text.includes('<script>alert(\"never\")</script>') && literalImgs === 4 && !Array.from(document.scripts).some((s) => (s.textContent || '').includes('never'))); })()" \
   "true"
 assert_eval "hero source keeps untouched exact pair and marker" \
-  "(() => { const pre = document.querySelector('[data-testid=\"publish-intent-body-pi_hero_edge\"]'); const t = pre ? pre.textContent || '' : ''; const pair = '<img src=\"https://example.invalid/static/review-hero-light.png#gh-light-mode-only\" alt=\"\" width=\"360\">\\n<img src=\"https://example.invalid/static/review-hero-dark.png#gh-dark-mode-only\" alt=\"\" width=\"360\">'; return t.includes(pair) && (t.match(/review-hero-light\\.png#gh-light-mode-only/g) || []).length === 4 && (t.match(/review-hero-dark\\.png#gh-dark-mode-only/g) || []).length === 2 && t.includes('<!-- diffotter:run=run_fixture_hero'); })()" \
+  "(() => { const pre = document.querySelector('[data-testid=\"publish-intent-body-pi_hero_edge\"]'); const t = pre ? pre.textContent || '' : ''; const pair = '<img src=\"https://static.diffotter.example/review/review-hero-light.png#gh-light-mode-only\" alt=\"\" width=\"360\">\\n<img src=\"https://static.diffotter.example/review/review-hero-dark.png#gh-dark-mode-only\" alt=\"\" width=\"360\">'; return t.includes(pair) && (t.match(/review-hero-light\\.png#gh-light-mode-only/g) || []).length === 4 && (t.match(/review-hero-dark\\.png#gh-dark-mode-only/g) || []).length === 2 && t.includes('<!-- diffotter:run=run_fixture_hero'); })()" \
   "true"
 $AB open "${BASE}/?fixture=hero-edge&theme=dark" >/dev/null
 $AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
@@ -217,6 +217,45 @@ assert_eval "charts render two panel charts as dark variants in dark theme" \
   "true"
 assert_eval "charts dark theme keeps local images visible without remote sources" \
   "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_charts\"]'); const imgs = r ? Array.from(r.querySelectorAll('img')) : []; return Boolean(r && imgs.length >= 19 && imgs.every((img) => !/^https?:/.test(img.getAttribute('src') || ''))); })()" \
+  "true"
+
+$AB open "${BASE}/?fixture=golden-large&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "golden large renders state hero, chart panels, centered scorecard, marks, checks and linked ribbon locally" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_golden_large\"]'); if (!r) return false; const hero = r.querySelector('[data-testid=\"preview-review-hero\"]'); const panels = Array.from(r.querySelectorAll('[data-testid=\"preview-review-chart\"]')); const visible = panels.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); const tables = Array.from(r.querySelectorAll('[data-testid=\"preview-table\"]')); const score = tables.find((t) => (t.textContent || '').includes('Open findings')); const centered = score ? Array.from(score.querySelectorAll('th,td')).every((c) => c.classList.contains('text-center')) : false; const srcs = Array.from(r.querySelectorAll('img')).map((img) => img.getAttribute('src') || ''); const ribbon = r.querySelector('a[href^=\"https://github.com/\"] img[src=\"/brand/charts/current-error-2.svg\"]'); const text = r.textContent || ''; return Boolean(hero && hero.getAttribute('data-hero-state') === 'attention' && panels.length === 2 && visible.length === 2 && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/charts/risk-5-light.svg' && visible[1][0] === '/brand/charts/coverage-10-light.svg' && score && centered && srcs.includes('/brand/charts/count-error-6.svg') && srcs.includes('/brand/charts/count-warning-6.svg') && srcs.includes('/brand/charts/score-14.svg') && srcs.includes('/brand/charts/ring-100.svg') && srcs.includes('/brand/charts/ring-33.svg') && srcs.includes('/brand/charts/mark-pass.svg') && srcs.includes('/brand/charts/mark-gap.svg') && srcs.includes('/brand/charts/mark-error.svg') && srcs.includes('/brand/charts/mark-warning.svg') && srcs.every((s) => s.startsWith('/brand/')) && ribbon && text.includes('Pre-merge checks') && text.includes('Pass:') && text.includes('Skipped:') && !text.includes(':-:') && !text.includes('<picture>')); })()" \
+  "true"
+$AB click '[data-testid="publish-intent-view-source-pi_golden_large"]' >/dev/null
+assert_eval "golden large exact source keeps raw picture/chart HTML and marker untouched" \
+  "(() => { const pre = document.querySelector('[data-testid=\"publish-intent-body-pi_golden_large\"]'); const t = pre ? pre.textContent || '' : ''; return Boolean(pre && pre.offsetParent !== null && t.includes('<picture>') && t.includes('https://static.diffotter.example/review/charts/risk-5-light.svg') && t.includes('| :-: | :-: | :-: | :-: |') && t.includes('<!-- diffotter:run=run_1:head=9f5edfb0c9d34e1a2b3c4d5e6f708192a3b4c5d6 -->')); })()" \
+  "true"
+
+$AB open "${BASE}/?fixture=golden-actionable&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "golden actionable renders attention hero, coverage chart, marks and linked ribbon" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_golden_actionable\"]'); if (!r) return false; const hero = r.querySelector('[data-testid=\"preview-review-hero\"]'); const panels = Array.from(r.querySelectorAll('[data-testid=\"preview-review-chart\"]')); const visible = panels.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); const srcs = Array.from(r.querySelectorAll('img')).map((img) => img.getAttribute('src') || ''); const ribbon = r.querySelector('a[href^=\"https://github.com/\"] img[src=\"/brand/charts/current-error-3.svg\"]'); const notice = r.querySelector('[data-notice-kind=\"caution\"]'); return Boolean(hero && hero.getAttribute('data-hero-state') === 'attention' && panels.length === 1 && visible.length === 1 && visible[0].length === 1 && visible[0][0] === '/brand/charts/coverage-6-light.svg' && srcs.includes('/brand/charts/count-error-1.svg') && srcs.includes('/brand/charts/count-warning-1.svg') && srcs.includes('/brand/charts/ring-60.svg') && srcs.includes('/brand/charts/mark-error.svg') && srcs.includes('/brand/charts/mark-warning.svg') && srcs.includes('/brand/charts/current-gap-3.svg') && srcs.every((s) => s.startsWith('/brand/')) && ribbon && notice && (notice.textContent || '').includes('Coverage incomplete')); })()" \
+  "true"
+
+$AB open "${BASE}/?fixture=golden-partial&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "golden partial renders incomplete hero, warning alert, charts and no unqualified clean claim" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_golden_partial\"]'); if (!r) return false; const hero = r.querySelector('[data-testid=\"preview-review-hero\"]'); const notice = r.querySelector('[data-notice-kind=\"warning\"]'); const text = r.textContent || ''; const srcs = Array.from(r.querySelectorAll('img')).map((img) => img.getAttribute('src') || ''); return Boolean(hero && hero.getAttribute('data-hero-state') === 'incomplete' && notice && text.includes('Coverage incomplete') && text.includes('Partial coverage is not a clean review or approval') && srcs.includes('/brand/charts/risk-2-light.svg') && srcs.includes('/brand/charts/coverage-5-light.svg') && srcs.includes('/brand/charts/ring-50.svg') && srcs.includes('/brand/charts/current-gap-4.svg') && srcs.every((s) => s.startsWith('/brand/'))); })()" \
+  "true"
+
+$AB open "${BASE}/?fixture=golden-fixable&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "golden fixable renders suggestion details, scorecard and marks locally" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_golden_fixable\"]'); if (!r) return false; const text = r.textContent || ''; const details = Array.from(r.querySelectorAll('[data-testid=\"preview-details\"]')).map((d) => d.textContent || ''); const srcs = Array.from(r.querySelectorAll('img')).map((img) => img.getAttribute('src') || ''); return Boolean(text.includes('Suggested fix: Re-enable TLS certificate verification') && details.some((d) => d.includes('InsecureSkipVerify: false')) && srcs.includes('/brand/charts/score-11.svg') && srcs.includes('/brand/charts/ring-100.svg') && srcs.includes('/brand/charts/current-error-6.svg') && srcs.includes('/brand/charts/mark-error.svg') && srcs.every((s) => s.startsWith('/brand/'))); })()" \
+  "true"
+
+$AB open "${BASE}/?fixture=golden-clean&theme=dark" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "golden clean dark renders clean dark hero and dark chart variants locally" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_golden_clean\"]'); if (!r) return false; const hero = r.querySelector('[data-testid=\"preview-review-hero\"]'); const heroVisible = hero ? Array.from(hero.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src')) : []; const panels = Array.from(r.querySelectorAll('[data-testid=\"preview-review-chart\"]')); const visible = panels.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); return Boolean(hero && hero.getAttribute('data-hero-state') === 'clean' && heroVisible.length === 1 && heroVisible[0] === '/brand/review-hero-dark.png' && panels.length === 2 && visible.length === 2 && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/charts/risk-1-dark.svg' && visible[1][0] === '/brand/charts/coverage-10-dark.svg'); })()" \
   "true"
 
 echo "publish_preview_fixture: PASS"

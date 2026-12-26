@@ -37,12 +37,21 @@ function hasUnsafeUrlChars(value: string): boolean {
     const code = value.charCodeAt(i);
     if (code <= 0x20 || code === 0x7f) return true;
   }
-  return /[<>"'\\%]/.test(value);
+  return /[<>"'\\%?#]/.test(value);
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
+
+function hasDotSegments(pathname: string): boolean {
+  return pathname.split("/").some((segment) => segment === "." || segment === "..");
 }
 
 /** Parse one operator-hosted chart URL ending in `/charts/<fixed-name>.svg`.
- * Only http(s) without credentials, query or fragment is accepted, and only
- * for the fixed files shipped by the renderer. */
+ * Only http(s) without credentials, query, fragment or dot segments is
+ * accepted, and only for the fixed files shipped by the renderer. */
 export function parseReviewChartSource(raw: string): ReviewChartSource | null {
   const value = raw.trim();
   if (!value || value.length > 600 || hasUnsafeUrlChars(value)) return null;
@@ -56,6 +65,8 @@ export function parseReviewChartSource(raw: string): ReviewChartSource | null {
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
   if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  if (hasDotSegments(parsed.pathname)) return null;
+  if (parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) return null;
   const marker = "/charts/";
   const index = parsed.pathname.lastIndexOf(marker);
   if (index < 0) return null;
