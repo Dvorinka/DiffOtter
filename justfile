@@ -36,6 +36,14 @@ check:
     TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go test ./...
     TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go build ./...
 
+coverage:
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go run ./cmd/coverage
+
+docs-gen:
+    mkdir -p "$HOME/.cache/gotmp"
+    TMPDIR="$HOME/.cache/gotmp" GOTMPDIR="$HOME/.cache/gotmp" go run ./cmd/docgen
+
 web-gen:
     pnpm --dir web run gen:api
 
@@ -94,4 +102,4 @@ k8s-test:
     bash scripts/k8s_kind_test.sh
 
 sbom:
-    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 2.0.0
+    python3 scripts/generate_sbom.py .cache/diffotter-sbom.cdx.json 2.1.0

@@ -110,9 +110,13 @@ func (s *Server) resolveQueueWorkspace(r *http.Request) (string, string, *Proble
 	}
 	displayWS := r.URL.Query().Get("workspace")
 	if displayWS == "" {
-		s.metaMu.RLock()
-		displayWS = s.meta.Workspace
-		s.metaMu.RUnlock()
+		if workspaceID != "" {
+			displayWS = workspaceID
+		} else {
+			s.metaMu.RLock()
+			displayWS = s.meta.Workspace
+			s.metaMu.RUnlock()
+		}
 	}
 	if workspaceID == "" {
 		workspaceID = s.resolveWorkspace(r.Context(), displayWS)

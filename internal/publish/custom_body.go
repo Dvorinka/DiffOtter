@@ -41,11 +41,16 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 		}
 		if f.Suppressed {
 			suppressed++
-			sumFindings = append(sumFindings, engine.SummaryFinding{Severity: f.Severity, Category: f.Category, Path: p, Suppressed: true})
+			if complete {
+				sumFindings = append(sumFindings, engine.SummaryFinding{Severity: f.Severity, Category: f.Category, Path: p, Suppressed: true})
+			}
 			continue
 		}
 		if f.Disposition == store.DispositionDismissed {
 			dismissed++
+			continue
+		}
+		if !complete {
 			continue
 		}
 		active = append(active, rankedFinding{f: f, path: p, line: line})
@@ -78,9 +83,10 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 	}
 	sum := engine.SummarizeSnapshot(string(snap.ID), complete, snap.IncompleteReasons, parsed, sumFindings)
 
-	// Inline comments follow findings order; disabled findings omit comments.
+	// Inline comments follow findings order; disabled findings omit comments,
+	// and incomplete runs never render inline comments as assessed findings.
 	var comments []forge.PullReviewComment
-	if flags.Findings {
+	if flags.Findings && complete {
 		for _, a := range active {
 			if len(comments) >= maxInlineComments {
 				break
@@ -94,7 +100,12 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 			if ev.Side == review.SideOld {
 				side = "LEFT"
 			}
-			commentBody := formatInlineComment(out.InlineCommentTemplate, f, ev, side)
+			var commentBody string
+			if strings.TrimSpace(out.InlineCommentTemplate) == "" {
+				commentBody = defaultInlineComment(repo, snap, f, inlineFix(in, parsed, f))
+			} else {
+				commentBody = formatInlineComment(out.InlineCommentTemplate, f, ev, side)
+			}
 			comments = append(comments, forge.PullReviewComment{
 				Path: ev.Path, Line: ev.StartLine, Side: side, Body: commentBody,
 			})
@@ -102,6 +113,16 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 	}
 
 	var b strings.Builder
+	openFindings := 0
+	for _, a := range active {
+		if isOpen(a.f) {
+			openFindings++
+		}
+	}
+	if hero := heroBlockFromOutput(out, heroStateFor(complete, coverageIsFull(run.Coverage, len(parsed)), openFindings)); hero != "" {
+		b.WriteString(hero)
+		b.WriteString("\n\n")
+	}
 	if strings.TrimSpace(out.PRMessageTemplate) != "" {
 		values := map[string]string{
 			"repo":            repo.FullName,
@@ -119,33 +140,34 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 		if !complete {
 			values["risk_level"] = "not assessed"
 			values["risk_score"] = "unavailable"
+			values["verdict"] = "not assessed"
 		}
 		b.WriteString(renderBoundedTemplate(out.PRMessageTemplate, policy.PRTemplatePlaceholderNames, values, 4000))
 		b.WriteString("\n\n")
 	} else {
-		fmt.Fprintf(&b, "DiffOtter review for %s PR #%d (head %s)\n", review.MDEscape(repo.FullName), snap.PullRequestNumber, shortSHA(snap.Head))
+		fmt.Fprintf(&b, "DiffOtter review for %s PR #%d (head %s)\n", escapeMarkdownText(repo.FullName), snap.PullRequestNumber, shortSHA(snap.Head))
 	}
 
 	if !complete {
 		b.WriteString("\n> **Incomplete run:** ")
 		fmt.Fprintf(&b, "snapshot complete=%t, run state=%s. This body is not a clean summary and publication is refused.\n", snap.Complete, run.State)
 		for _, reason := range snap.IncompleteReasons {
-			fmt.Fprintf(&b, "> - Snapshot incomplete reason: %s\n", review.MDEscape(reason))
+			fmt.Fprintf(&b, "> - Snapshot incomplete reason: %s\n", escapeMarkdownText(reason))
 		}
 		for _, reason := range run.IncompleteReasons {
-			fmt.Fprintf(&b, "> - Run incomplete reason: %s\n", review.MDEscape(reason))
+			fmt.Fprintf(&b, "> - Run incomplete reason: %s\n", escapeMarkdownText(reason))
 		}
 	}
 	if out.Tone != "" || out.Language != "" || out.FormattingNotes != "" {
 		b.WriteString("\n## Review guidance\n")
 		if out.Tone != "" {
-			fmt.Fprintf(&b, "- Tone: %s\n", review.MDEscape(out.Tone))
+			fmt.Fprintf(&b, "- Tone: %s\n", escapeMarkdownText(out.Tone))
 		}
 		if out.Language != "" {
-			fmt.Fprintf(&b, "- Language: %s\n", review.MDEscape(out.Language))
+			fmt.Fprintf(&b, "- Language: %s\n", escapeMarkdownText(out.Language))
 		}
 		if out.FormattingNotes != "" {
-			fmt.Fprintf(&b, "- Formatting notes: %s\n", review.MDEscape(out.FormattingNotes))
+			fmt.Fprintf(&b, "- Formatting notes: %s\n", escapeMarkdownText(out.FormattingNotes))
 		}
 	}
 	if link := dashboardLink(in.DashboardURL); link != "" {
@@ -154,21 +176,26 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.Summary {
 		b.WriteString("\n## Summary\n")
-		fmt.Fprintf(&b, "- State: %s | Verdict: %s | Policy: %s", review.MDEscape(string(run.State)), review.MDEscape(string(run.Verdict)), review.MDEscape(run.PolicyRevision))
+		verdict := escapeMarkdownText(string(run.Verdict))
+		if !complete {
+			verdict = "not assessed (run incomplete)"
+		}
+		fmt.Fprintf(&b, "- State: %s | Verdict: %s | Policy: %s", escapeMarkdownText(string(run.State)), verdict, escapeMarkdownText(run.PolicyRevision))
 		if strings.TrimSpace(run.PolicySource) != "" {
-			fmt.Fprintf(&b, " (%s)", review.MDEscape(run.PolicySource))
+			fmt.Fprintf(&b, " (%s)", escapeMarkdownText(run.PolicySource))
 		}
 		b.WriteString("\n")
 		fmt.Fprintf(&b, "- Base: %s | Head: %s\n", review.MDCode(snap.Base), review.MDCode(snap.Head))
-		fmt.Fprintf(&b, "- Changes: %d file(s) (+%d / -%d), %d code file(s), %d test file(s)\n",
-			len(parsed), sum.TotalAdded, sum.TotalDeleted, sum.CodeFilesChanged, sum.TestFilesChanged)
+		fmt.Fprintf(&b, "- Changes: %s (+%d / -%d), %s, %s\n",
+			countWord(len(parsed), "file"), sum.TotalAdded, sum.TotalDeleted,
+			countWord(sum.CodeFilesChanged, "code file"), countWord(sum.TestFilesChanged, "test file"))
 		if len(sum.Subsystems) > 0 {
 			parts := make([]string, 0, maxSubsystemRows)
 			for i, g := range sum.Subsystems {
 				if i >= maxSubsystemRows {
 					break
 				}
-				parts = append(parts, fmt.Sprintf("%s (%d file(s), %d finding(s))", review.MDEscape(g.Name), len(g.Files), g.FindingCount))
+				parts = append(parts, fmt.Sprintf("%s (%s, %s)", escapeMarkdownText(g.Name), countWord(len(g.Files), "file"), findingWord(g.FindingCount)))
 			}
 			fmt.Fprintf(&b, "- Subsystems: %s\n", strings.Join(parts, "; "))
 		}
@@ -230,10 +257,10 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 		}
 		for i, row := range rows {
 			if i >= maxWalkthroughRows {
-				fmt.Fprintf(&b, "- ... and %d more file(s) not listed (row bound %d).\n", len(rows)-maxWalkthroughRows, maxWalkthroughRows)
+				fmt.Fprintf(&b, "- ... and %s not listed (row bound %d).\n", countWord(len(rows)-maxWalkthroughRows, "more file"), maxWalkthroughRows)
 				break
 			}
-			fmt.Fprintf(&b, "- %s: %s, +%d/-%d, %d finding(s)", review.MDCode(neutralizeComments(row.path)), row.status, row.added, row.deleted, row.findings)
+			fmt.Fprintf(&b, "- %s: %s, +%d/-%d, %s", review.MDCode(neutralizeComments(row.path)), row.status, row.added, row.deleted, findingWord(row.findings))
 			if len(row.markers) > 0 {
 				fmt.Fprintf(&b, " [%s]", strings.Join(row.markers, ", "))
 			}
@@ -243,26 +270,26 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.MergeRisk {
 		b.WriteString("\n## Merge risk\n")
-		if run.MergeRisk != nil {
-			fmt.Fprintf(&b, "- Level: %d (%s) (score %d)\n", run.MergeRisk.Level, review.MDEscape(run.MergeRisk.LevelName), run.MergeRisk.Score)
+		if !complete {
+			b.WriteString("- Risk: not assessed (incomplete snapshot or run)\n")
+		} else if run.MergeRisk != nil {
+			fmt.Fprintf(&b, "- Level: %d (%s) (score %d)\n", run.MergeRisk.Level, escapeMarkdownText(run.MergeRisk.LevelName), run.MergeRisk.Score)
 			if len(run.MergeRisk.Reasons) > 0 {
 				reasons := make([]string, 0, len(run.MergeRisk.Reasons))
 				for _, reason := range run.MergeRisk.Reasons {
-					reasons = append(reasons, review.MDEscape(reason))
-				}
-				fmt.Fprintf(&b, "- Reasons: %s\n", strings.Join(reasons, "; "))
-			}
-		} else if complete {
-			fmt.Fprintf(&b, "- Level: %s (score %d)\n", review.MDEscape(sum.RiskLevel), sum.RiskScore)
-			if len(sum.RiskSignals) > 0 {
-				reasons := make([]string, 0, len(sum.RiskSignals))
-				for _, sig := range sum.RiskSignals {
-					reasons = append(reasons, review.MDEscape(sig.Title))
+					reasons = append(reasons, escapeMarkdownText(naturalizeCounts(reason)))
 				}
 				fmt.Fprintf(&b, "- Reasons: %s\n", strings.Join(reasons, "; "))
 			}
 		} else {
-			b.WriteString("- Risk: not assessed (incomplete snapshot or run)\n")
+			fmt.Fprintf(&b, "- Level: %s (score %d)\n", escapeMarkdownText(sum.RiskLevel), sum.RiskScore)
+			if len(sum.RiskSignals) > 0 {
+				reasons := make([]string, 0, len(sum.RiskSignals))
+				for _, sig := range sum.RiskSignals {
+					reasons = append(reasons, escapeMarkdownText(sig.Title))
+				}
+				fmt.Fprintf(&b, "- Reasons: %s\n", strings.Join(reasons, "; "))
+			}
 		}
 	}
 
@@ -275,14 +302,14 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 					break
 				}
 				listed++
-				fmt.Fprintf(&b, "- [%s] %s (mode %s): %s", review.MDEscape(c.Status), review.MDEscape(c.Title), review.MDEscape(c.Mode), review.MDEscape(c.Detail))
+				fmt.Fprintf(&b, "- [%s] %s (mode %s): %s", escapeMarkdownText(c.Status), escapeMarkdownText(c.Title), escapeMarkdownText(c.Mode), escapeMarkdownText(c.Detail))
 				if c.Ignored != nil {
-					fmt.Fprintf(&b, " (ignored by %s: %s)", review.MDEscape(c.Ignored.Actor), review.MDEscape(c.Ignored.Reason))
+					fmt.Fprintf(&b, " (ignored by %s: %s)", escapeMarkdownText(c.Ignored.Actor), escapeMarkdownText(c.Ignored.Reason))
 				}
 				b.WriteString("\n")
 			}
 			if len(run.PreMergeChecks) > listed {
-				fmt.Fprintf(&b, "- ... and %d more check(s) not listed (row bound %d).\n", len(run.PreMergeChecks)-listed, maxPreMergeRows)
+				fmt.Fprintf(&b, "- ... and %s not listed (row bound %d).\n", countWord(len(run.PreMergeChecks)-listed, "more check"), maxPreMergeRows)
 			}
 		} else {
 			b.WriteString("- No configured pre-merge checks for this run.\n")
@@ -294,9 +321,9 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 		if run.Coverage == nil {
 			b.WriteString("- Coverage unavailable: no coverage record stored for this run.\n")
 		} else {
-			fmt.Fprintf(&b, "- %d/%d file(s) analyzed, %d skipped\n", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen, len(run.Coverage.Skipped))
+			fmt.Fprintf(&b, "- %d of %d files analyzed, %d skipped\n", run.Coverage.FilesAnalyzed, run.Coverage.FilesSeen, len(run.Coverage.Skipped))
 			if sum.CodeFilesChanged > 0 && sum.TestFilesChanged == 0 {
-				fmt.Fprintf(&b, "- Test gap: %d code file(s) changed without test updates\n", sum.CodeFilesChanged)
+				fmt.Fprintf(&b, "- Test gap: %s changed without test updates\n", countWord(sum.CodeFilesChanged, "code file"))
 			}
 			skipped := append([]review.SkippedFile(nil), run.Coverage.Skipped...)
 			sort.Slice(skipped, func(i, j int) bool {
@@ -307,10 +334,10 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 			})
 			for i, sf := range skipped {
 				if i >= maxSkippedRows {
-					fmt.Fprintf(&b, "- ... and %d more skipped file(s) not listed\n", len(skipped)-maxSkippedRows)
+					fmt.Fprintf(&b, "- ... and %s not listed\n", countWord(len(skipped)-maxSkippedRows, "more skipped file"))
 					break
 				}
-				fmt.Fprintf(&b, "  - skipped %s: %s\n", review.MDCode(neutralizeComments(sf.Path)), review.MDEscape(sf.Reason))
+				fmt.Fprintf(&b, "  - skipped %s: %s\n", review.MDCode(neutralizeComments(sf.Path)), escapeMarkdownText(sf.Reason))
 			}
 		}
 	}
@@ -342,7 +369,7 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 			if len(shown) > 10 {
 				shown = shown[:10]
 			}
-			lines = append(lines, fmt.Sprintf("- %s: %s (matched %s)", review.MDCode(inst.Pattern), review.MDEscape(inst.Instruction), review.MDCode(strings.Join(shown, ", "))))
+			lines = append(lines, fmt.Sprintf("- %s: %s (matched %s)", review.MDCode(inst.Pattern), escapeMarkdownText(inst.Instruction), review.MDCode(strings.Join(shown, ", "))))
 		}
 		if len(lines) > 0 {
 			b.WriteString("\n## Path instructions\n")
@@ -354,12 +381,10 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 	if flags.Findings {
 		b.WriteString("\n## Findings\n")
-		if len(active) == 0 {
-			if complete {
-				b.WriteString("- No active findings.\n")
-			} else {
-				b.WriteString("- Findings not assessed: the run is incomplete.\n")
-			}
+		if !complete {
+			b.WriteString("- Findings not assessed: the run is incomplete.\n")
+		} else if len(active) == 0 {
+			b.WriteString("- No active findings.\n")
 		} else {
 			listed := 0
 			for _, a := range active {
@@ -370,39 +395,40 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 				f := a.f
 				if a.path != "" {
 					ev := f.Evidence[0]
-					fmt.Fprintf(&b, "- [%s] %s at %s (%s side): %s\n", f.Severity, review.MDEscape(f.Category), review.MDCode(fmt.Sprintf("%s:%d", a.path, ev.StartLine)), ev.Side, review.MDEscape(f.Message))
+					fmt.Fprintf(&b, "- [%s] %s at %s (%s side): %s\n", f.Severity, escapeMarkdownText(f.Category), review.MDCode(fmt.Sprintf("%s:%d", a.path, ev.StartLine)), ev.Side, escapeMarkdownText(f.Message))
 				} else {
-					fmt.Fprintf(&b, "- [%s] %s: %s\n", f.Severity, review.MDEscape(f.Category), review.MDEscape(f.Message))
+					fmt.Fprintf(&b, "- [%s] %s: %s\n", f.Severity, escapeMarkdownText(f.Category), escapeMarkdownText(f.Message))
 				}
 			}
 			if len(active) > listed {
-				fmt.Fprintf(&b, "- ... and %d more finding(s) not listed (row bound %d).\n", len(active)-listed, maxFindingRows)
+				fmt.Fprintf(&b, "- ... and %s not listed (row bound %d).\n", countWord(len(active)-listed, "more finding"), maxFindingRows)
 			}
 		}
-		if suppressed > 0 || dismissed > 0 {
-			fmt.Fprintf(&b, "- %d finding(s) suppressed by policy, %d dismissed by a reviewer.\n", suppressed, dismissed)
+		if complete && (suppressed > 0 || dismissed > 0) {
+			fmt.Fprintf(&b, "- %s suppressed by policy, %s dismissed by a reviewer.\n", countWord(suppressed, "finding"), countWord(dismissed, "finding"))
 		}
 	}
 
 	if flags.Suggestions {
 		b.WriteString("\n## Suggestions\n")
-		listed := 0
-		for _, a := range active {
-			for _, s := range a.f.Suggestions {
-				if listed >= 20 {
-					break
+		if !complete {
+			b.WriteString("- Suggestions not assessed: the run is incomplete.\n")
+		} else {
+			listed := 0
+			for _, a := range active {
+				for _, s := range a.f.Suggestions {
+					if listed >= 20 {
+						break
+					}
+					listed++
+					fmt.Fprintf(&b, "- **%s** at %s line %d: %s\n\n", clippingEscaped(s.Title, 160), safeCodeSpan(s.Path, maxFieldPathBytes), s.StartLine, clippingEscaped(s.Summary, maxFieldReasonBytes))
+					b.WriteString(fencedCodeBlock("diff", s.Diff, maxFieldDiffBytes))
+					b.WriteString("\n\n")
 				}
-				listed++
-				fmt.Fprintf(&b, "- **%s** at %s line %d: %s\n", review.MDEscape(s.Title), review.MDCode(neutralizeComments(s.Path)), s.StartLine, review.MDEscape(s.Summary))
-				b.WriteString("  ```diff\n")
-				for _, line := range strings.Split(strings.TrimRight(s.Diff, "\n"), "\n") {
-					fmt.Fprintf(&b, "  %s\n", line)
-				}
-				b.WriteString("  ```\n")
 			}
-		}
-		if listed == 0 {
-			b.WriteString("- No deterministic suggestions recorded for this run.\n")
+			if listed == 0 {
+				b.WriteString("- No deterministic suggestions recorded for this run.\n")
+			}
 		}
 	}
 
@@ -416,35 +442,29 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 					break
 				}
 				listed++
-				fmt.Fprintf(&b, "- **%s** [%s/%s]: %s\n", review.MDEscape(recipe.Title), review.MDEscape(recipe.Kind), review.MDEscape(recipe.Status), review.MDEscape(recipe.Summary))
+				fmt.Fprintf(&b, "- **%s** [%s/%s]: %s\n", escapeMarkdownText(recipe.Title), escapeMarkdownText(recipe.Kind), escapeMarkdownText(recipe.Status), escapeMarkdownText(recipe.Summary))
 				if recipe.Status == review.FinishingTouchStatusSkipped && recipe.SkipReason != "" {
-					fmt.Fprintf(&b, "  - Skipped: %s\n", review.MDEscape(recipe.SkipReason))
+					fmt.Fprintf(&b, "  - Skipped: %s\n", escapeMarkdownText(recipe.SkipReason))
 				}
 				if recipe.CustomInstructions != "" {
-					fmt.Fprintf(&b, "  - Custom instructions: %s\n", review.MDEscape(recipe.CustomInstructions))
+					fmt.Fprintf(&b, "  - Custom instructions: %s\n", escapeMarkdownText(recipe.CustomInstructions))
 				}
 				for _, h := range recipe.PatchHunks {
 					if listed > 10 {
 						break
 					}
-					fmt.Fprintf(&b, "  - Patch for %s line %d:\n", review.MDCode(neutralizeComments(h.Path)), h.StartLine)
-					b.WriteString("    ```diff\n")
-					for _, line := range strings.Split(strings.TrimRight(h.Diff, "\n"), "\n") {
-						fmt.Fprintf(&b, "    %s\n", line)
-					}
-					b.WriteString("    ```\n")
+					fmt.Fprintf(&b, "  - Patch for %s line %d:\n\n", safeCodeSpan(h.Path, maxFieldPathBytes), h.StartLine)
+					b.WriteString(fencedCodeBlock("diff", h.Diff, maxFieldDiffBytes))
+					b.WriteString("\n\n")
 				}
 				if recipe.PromptText != "" {
-					fmt.Fprintf(&b, "  - Supervised prompt:\n")
-					b.WriteString("    ```text\n")
-					for _, line := range strings.Split(strings.TrimRight(recipe.PromptText, "\n"), "\n") {
-						fmt.Fprintf(&b, "    %s\n", review.MDEscape(line))
-					}
-					b.WriteString("    ```\n")
+					fmt.Fprintf(&b, "  - Supervised prompt:\n\n")
+					b.WriteString(fencedCodeBlock("text", recipe.PromptText, maxFieldDiffBytes))
+					b.WriteString("\n\n")
 				}
 			}
 			if len(in.FinishingTouches) > listed {
-				fmt.Fprintf(&b, "- ... and %d more recipe(s) not listed.\n", len(in.FinishingTouches)-listed)
+				fmt.Fprintf(&b, "- ... and %s not listed.\n", countWord(len(in.FinishingTouches)-listed, "more recipe"))
 			}
 		} else {
 			b.WriteString("- No finishing-touch recipes configured for this run.\n")
@@ -452,10 +472,13 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 	}
 
 	marker := forge.PublishMarker(string(run.ID), snap.Head)
-	body := b.String()
-	if len(body)+len(marker)+2 > maxBodyBytes {
-		keep := maxBodyBytes - len(marker) - len(truncationNote) - 2
-		body = truncateUTF8(body, keep) + truncationNote
+	body := strings.TrimRight(b.String(), "\n")
+	if len(body)+len(marker)+3 > maxBodyBytes {
+		keep := maxBodyBytes - len(marker) - 3 - len(truncationNote)
+		if keep < 0 {
+			keep = 0
+		}
+		body = truncateMarkdownSafe(body, keep) + truncationNote
 	}
 	body = strings.TrimRight(body, "\n") + "\n\n" + marker + "\n"
 	return body, comments
@@ -463,16 +486,16 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 
 func formatInlineComment(template string, f *store.Finding, ev review.Evidence, side string) string {
 	if strings.TrimSpace(template) == "" {
-		return fmt.Sprintf("[%s] %s: %s", f.Severity, review.MDEscape(f.Category), review.MDEscape(f.Message))
+		return fmt.Sprintf("[%s] %s: %s", f.Severity, escapeMarkdownText(f.Category), escapeMarkdownText(f.Message))
 	}
 	values := map[string]string{
-		"severity":         string(f.Severity),
-		"category":         review.MDEscape(f.Category),
-		"message":          review.MDEscape(f.Message),
-		"path":             review.MDEscape(ev.Path),
+		"severity":         clippingEscaped(string(f.Severity), 40),
+		"category":         clippingEscaped(f.Category, maxFieldCategoryBytes),
+		"message":          clippingEscaped(f.Message, maxFieldMessageBytes),
+		"path":             clippingEscaped(ev.Path, maxFieldPathBytes),
 		"line":             strconv.Itoa(ev.StartLine),
-		"side":             side,
-		"finding_id":       review.MDEscape(string(f.ID)),
+		"side":             clippingEscaped(side, 20),
+		"finding_id":       clippingEscaped(string(f.ID), maxFieldIDBytes),
 		"suggestion_count": strconv.Itoa(len(f.Suggestions)),
 	}
 	return renderBoundedTemplate(template, policy.InlineTemplatePlaceholderNames, values, 8000)

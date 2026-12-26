@@ -3011,7 +3011,7 @@ export interface paths {
                              * @enum {string}
                              */
                             status?: "ok";
-                            /** @example 2.0.0 */
+                            /** @example 2.1.0 */
                             version?: string;
                         };
                     };
@@ -3754,6 +3754,224 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/connect/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List scoped agent tokens with workspaces, capabilities and last-connected timestamps (never token values or hashes) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Agent token list */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ConnectAgentListResponse"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        /** Create a scoped agent token; defaults to read-only capability, writes are opt-in */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ConnectAgentCreateRequest"];
+                };
+            };
+            responses: {
+                /** @description Created token shown once (only its SHA-256 digest is stored) */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ConnectAgentCreateResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/connect/agents/{agentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a scoped agent token; without confirm=true returns a preview and changes nothing */
+        delete: {
+            parameters: {
+                query?: {
+                    /** @description Explicit confirmation required to revoke the token immediately. */
+                    confirm?: boolean;
+                };
+                header?: never;
+                path: {
+                    agentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revocation preview or confirmed revocation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ConnectAgentRevokeResponse"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the offline deterministic review engine on a unified diff and store snapshot, run and findings */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StoredReviewRequest"];
+                };
+            };
+            responses: {
+                /** @description Stored review with bounded findings and Review Desk links */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StoredReviewResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** MCP Streamable HTTP endpoint exposing the task-shaped tool catalog with normal API auth and workspace scoping */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["McpJSONRPCRequest"];
+                };
+            };
+            responses: {
+                /** @description JSON-RPC response (or batch array) with MCP result or error */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpJSONRPCResponse"];
+                    };
+                };
+                /** @description Notification accepted (notifications/initialized) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid request or JSON */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Problem"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Only POST is supported; no server-initiated SSE stream is offered */
+                405: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5686,7 +5904,7 @@ export interface components {
         ReadyResponse: {
             /** @enum {string} */
             status: "ready" | "not_ready";
-            /** @example 2.0.0 */
+            /** @example 2.1.0 */
             version: string;
             reason?: string;
             appliedMigrations?: number;
@@ -5785,6 +6003,18 @@ export interface components {
             pattern: string;
             instruction: string;
         };
+        /** @description Presentation of the review. It never changes findings, verdicts or publication gates. */
+        StudioOutputAppearance: {
+            heroImageBaseUrl?: string;
+            /** @description Quote the reviewed diff under the worst open errors. Omitted means true. */
+            codeContext?: boolean;
+            /** @description Emit GitHub one-click suggestion blocks for exact single-line fixes. Omitted means true. */
+            applySuggestions?: boolean;
+            /** @description Add a collapsed JSON copy of the review for coding agents to the default layout. Omitted means true. */
+            agentView?: boolean;
+            /** @description Draw risk, coverage and change size from the static chart images under heroImageBaseUrl. Omitted means true; without a base URL the text bars stay. */
+            charts?: boolean;
+        };
         /** @description Whole-block output customization; the highest-precedence layer that sets it wins. */
         StudioOutputPolicy: {
             sections?: components["schemas"]["StudioOutputSections"];
@@ -5793,6 +6023,7 @@ export interface components {
             formattingNotes?: string;
             prMessageTemplate?: string;
             inlineCommentTemplate?: string;
+            appearance?: components["schemas"]["StudioOutputAppearance"];
             pathInstructions?: components["schemas"]["StudioPathInstruction"][];
         };
         StudioPreMergeCheckConfig: {
@@ -5944,6 +6175,116 @@ export interface components {
             policyRevision: string;
             effective: components["schemas"]["StudioEffectiveSettings"];
             layers: components["schemas"]["PolicyLayerSummary"][];
+        };
+        ConnectAgent: {
+            id: string;
+            name: string;
+            description?: string;
+            workspaces: string[];
+            capabilities: ("read" | "review" | "operate")[];
+            /** Format: date-time */
+            createdAt: string;
+            revoked: boolean;
+            /** Format: date-time */
+            revokedAt?: string;
+            /**
+             * Format: date-time
+             * @description Last authenticated connection by this agent token, recorded on the MCP endpoint.
+             */
+            lastConnectedAt?: string;
+            lastClient?: string;
+            /** @description One-time token value returned only by the create response. */
+            token?: string;
+        };
+        ConnectAgentListResponse: {
+            agents: components["schemas"]["ConnectAgent"][];
+            count: number;
+            mcpPath: string;
+            readOnly: boolean;
+        };
+        ConnectAgentCreateRequest: {
+            /** @example docs-agent */
+            name: string;
+            /** @example Docs triage agent */
+            description?: string;
+            /** @description Workspace ID or name; defaults to the server default workspace. */
+            workspace?: string;
+            /**
+             * @description Defaults to read-only. review/operate are explicit opt-ins for writes.
+             * @default read
+             * @enum {string}
+             */
+            capability: "read" | "review" | "operate";
+        };
+        ConnectAgentCreateResponse: {
+            agent: components["schemas"]["ConnectAgent"];
+            /** @description Opaque dot_ token shown once; only its SHA-256 digest is stored. */
+            token: string;
+            shownOnce: boolean;
+            notice: string;
+        };
+        ConnectAgentRevokeResponse: {
+            revoked: boolean;
+            confirmationRequired: boolean;
+            agent?: components["schemas"]["ConnectAgent"];
+            notice?: string;
+        };
+        StoredReviewRequest: {
+            /** @description Unified diff text; stored as untrusted review evidence. */
+            patch: string;
+            /** @default local/diff */
+            repository: string;
+            workspace?: string;
+            head?: string;
+            base?: string;
+            /** @enum {string} */
+            mode?: "working_tree" | "staged" | "base";
+            policyJson?: string;
+        };
+        StoredReviewResponse: {
+            runId: string;
+            snapshotId: string;
+            repository: string;
+            workspaceId: string;
+            head?: string;
+            base?: string;
+            state: string;
+            verdict: string;
+            findingCount: number;
+            findings?: {
+                [key: string]: unknown;
+            }[];
+            untrustedData?: boolean;
+            dataNotice?: string;
+            links?: {
+                [key: string]: string;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        McpJSONRPCRequest: {
+            /** @enum {string} */
+            jsonrpc: "2.0";
+            id?: string | number;
+            method: string;
+            params?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        McpJSONRPCResponse: {
+            /** @enum {string} */
+            jsonrpc: "2.0";
+            id?: string | number | null;
+            result?: {
+                [key: string]: unknown;
+            };
+            error?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
         };
     };
     responses: {

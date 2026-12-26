@@ -16,6 +16,20 @@ ignore:
   - KUBECTL
   # External model identifier (OpenRouter Jev model id), not a repository file path.
   - typesafe/jev-1.14
+  # Standard OS/user environment variables isolated by CLI tests, not runtime
+  # DiffOtter configuration.
+  - HOME
+  - DBUS_SESSION_BUS_ADDRESS
+  # Fixed review hero filenames appended to an operator-configured static base URL
+  # in docs examples and test fixtures; the real files live under assets/review/.
+  - review-hero-light.png
+  - review-hero-dark.png
+  - review-hero-attention-light.png
+  - review-hero-attention-dark.png
+  - review-hero-incomplete-light.png
+  - review-hero-incomplete-dark.png
+  # Test-only golden regeneration switch in internal/publish/goldens_test.go.
+  - UPDATE_GOLDEN
   # Dev-only showcase renderer overrides in scripts/render_showcase.sh and scripts/showcase/*.mjs.
   - AUTH_URL
   - CHROME_BIN
@@ -25,7 +39,9 @@ ignore:
   # Generated local files intentionally absent from the checkout.
   - .diffotter.config.json
   - .diffotter.json
-  # External MCP client config file paths referenced in docs/MCP.md as
+  # Gitignored Vite build output referenced only as a build parity check target.
+  - web/dist
+  # External MCP client config file paths referenced in docs/mcp.md as
   # examples; they live in the user's home directory, not this repo.
   - claude_desktop_config.json
   # Planned by docs/COMPLETION.md and docs/REPRODUCTIONS.md. Remove each entry

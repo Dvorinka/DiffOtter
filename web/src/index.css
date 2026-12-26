@@ -861,6 +861,7 @@
 
 .provider-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px 12px;
   margin-top: 12px;
   min-width: 0;
@@ -1223,5 +1224,12 @@
 
   .provider-switch-label {
     min-height: 40px;
+  }
+}
+
+@media (width < 40rem) {
+  .preview-scorecard-table img {
+    width: 32px !important;
+    height: auto !important;
   }
 }

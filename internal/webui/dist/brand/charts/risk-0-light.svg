@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 108" width="360" height="108" role="img"><title>Merge risk: Not assessed</title>
+<defs><clipPath id="s"><rect x="12" y="12" width="132" height="84" rx="9"/></clipPath><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V7" stroke="#a9a69a" stroke-width="3.4"/></pattern></defs>
+<rect width="360" height="108" rx="12" fill="#f8f6ef"/>
+<g clip-path="url(#s)"><rect x="12" y="12" width="132" height="84" fill="url(#h)"/></g>
+<rect x="12" y="12" width="132" height="84" rx="9" fill="none" stroke="#b9b7a8"/>
+<path d="M150 84 h9" stroke="#b9b7a8" stroke-width="2" stroke-linecap="round"/><path d="M150 74 h9" stroke="#b9b7a8" stroke-width="2" stroke-linecap="round"/><path d="M150 64 h9" stroke="#b9b7a8" stroke-width="2" stroke-linecap="round"/><path d="M150 54 h9" stroke="#b9b7a8" stroke-width="2" stroke-linecap="round"/><path d="M150 44 h9" stroke="#b9b7a8" stroke-width="2" stroke-linecap="round"/>
+<g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif" fill="#171914"><text x="186" y="30" font-size="13">Merge risk</text><text x="186" y="55" font-size="23" font-weight="600">Not assessed</text><text x="186" y="79" font-size="13">Review incomplete</text></g>
+</svg>

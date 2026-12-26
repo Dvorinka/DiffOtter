@@ -302,7 +302,7 @@ func setSCIMGroupMembers(ctx context.Context, db rowQuerier, groupID store.ID, p
 	return nil
 }
 
-const scimPrincipalColumns = `p.id, p.name, p.token_hash, p.oidc_issuer, p.oidc_subject, p.external_id, p.display_name, p.created_at, p.updated_at, p.revoked_at`
+const scimPrincipalColumns = `p.id, p.name, p.token_hash, p.oidc_issuer, p.oidc_subject, p.external_id, p.display_name, p.description, p.last_client, p.last_connected_at, p.created_at, p.updated_at, p.revoked_at`
 
 func (s *Store) ListSCIMGroupMembers(ctx context.Context, groupID store.ID) ([]*store.Principal, error) {
 	rows, err := s.db.QueryContext(ctx,

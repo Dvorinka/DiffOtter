@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -64,7 +62,7 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 	if pull.Draft {
 		return w.reviewSkipped(ctx, inst, repo, "command_"+event.Command, delivery.DeliveryID, " current=draft")
 	}
-	fetchedPatch, fetchErr := f.FetchPullPatch(ctx, event.InstallationID, owner, name, event.IssueNumber, pull.BaseSHA, pull.HeadSHA)
+	fetchedPatch, patchResult, fetchErr := fetchPullPatchBounded(ctx, f, event.InstallationID, owner, name, event.IssueNumber, pull.BaseSHA, pull.HeadSHA)
 	if errors.Is(fetchErr, forge.ErrPullChanged) {
 		return w.reviewSkipped(ctx, inst, repo, "command_"+event.Command, delivery.DeliveryID, " stale=true")
 	}
@@ -83,7 +81,22 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 			break
 		}
 	}
-	sum := sha256.Sum256(fetchedPatch)
+	completePatch := patchResultComplete(patchResult)
+	var missingReasons []string
+	if !completePatch {
+		missingReasons = missingPatchReasonsFromResult(patchResult)
+	}
+	keepComplete := false
+	if snap != nil && snap.Complete && !completePatch {
+		// Same exact head/base already has a complete stored patch. Never
+		// downgrade it because a command refetch saw a partial response.
+		full, getErr := w.store.GetSnapshot(ctx, snap.ID)
+		if getErr != nil {
+			return reviewOutcome{}, fmt.Errorf("load existing command snapshot: %w", getErr)
+		}
+		snap = full
+		keepComplete = true
+	}
 	if snap == nil {
 		snap = &store.Snapshot{
 			RepositoryID:      repo.ID,
@@ -99,8 +112,9 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 			Base:              pull.BaseSHA,
 			Head:              pull.HeadSHA,
 			Patch:             fetchedPatch,
-			PatchDigest:       "sha256:" + hex.EncodeToString(sum[:]),
-			Complete:          true,
+			PatchDigest:       patchSnapshotDigest(fetchedPatch),
+			Complete:          completePatch,
+			IncompleteReasons: missingReasons,
 		}
 		if err := w.store.CreateSnapshot(ctx, snap); err != nil {
 			return reviewOutcome{}, fmt.Errorf("create command snapshot: %w", err)
@@ -124,10 +138,12 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 		if len(issueCtx) > 0 {
 			snap.IssueContext = issueCtx
 		}
-		snap.Patch = fetchedPatch
-		snap.PatchDigest = "sha256:" + hex.EncodeToString(sum[:])
-		snap.Complete = true
-		snap.IncompleteReasons = nil
+		if !keepComplete {
+			snap.Patch = fetchedPatch
+			snap.PatchDigest = patchSnapshotDigest(fetchedPatch)
+			snap.Complete = completePatch
+			snap.IncompleteReasons = missingReasons
+		}
 		if err := w.store.UpdateSnapshot(ctx, snap); err != nil {
 			return reviewOutcome{}, fmt.Errorf("update command snapshot: %w", err)
 		}

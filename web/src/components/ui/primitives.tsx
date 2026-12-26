@@ -7,7 +7,7 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
     <input
       ref={ref}
       className={cn(
-        "flex h-9 w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-sm max-sm:h-11 max-sm:text-base text-ink placeholder:text-ink-subtle transition-colors",
+        "flex h-9 w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-sm max-sm:h-11 max-sm:text-base text-ink placeholder:text-ink-subtle transition-colors",
         "focus-visible:outline-offset-0 focus-visible:border-ink disabled:opacity-50",
         className,
       )}
@@ -53,7 +53,7 @@ export const SelectField = React.forwardRef<HTMLSelectElement, SelectFieldProps>
       <select
         ref={ref}
         className={cn(
-          "h-8 w-full max-sm:h-10 appearance-none rounded-lg border border-line-strong bg-surface pr-7 text-[13px] text-ink transition-[border-color,background-color] duration-150 cursor-pointer",
+          "h-8 w-full min-w-0 max-sm:h-10 appearance-none rounded-lg border border-line-strong bg-surface pr-7 text-[13px] text-ink transition-[border-color,background-color] duration-150 cursor-pointer",
           "hover:bg-surface-hover focus-visible:outline-offset-0 focus-visible:border-ink disabled:opacity-50",
           icon ? "pl-8" : "pl-2.5",
           className,

@@ -83,7 +83,7 @@ A forge adapter is not active until all of these are done in the same pull reque
 4. Worker registration in [internal/cli/worker.go](../internal/cli/worker.go): client construction from config, the `forges` map entry keyed by the forge identifier, the `planDelivery` fallback, auto-registration of repositories and installations from verified webhooks, and scope or permission acceptance in `missingRequiredPermission` and `fetchLinkedIssues`.
 5. File store acceptance of the forge's event keys in [internal/github/store.go](../internal/github/store.go) if file-mode deliveries use them.
 6. Store queries are forge-scoped through `store.WithForge`; the `forge` column and its composite uniqueness rules already exist (migration [0015_forge_columns.sql](../internal/store/migrations/0015_forge_columns.sql)), so a new adapter normally needs no migration. If one is unavoidable, follow the migration conventions in [internal/store/migrations](../internal/store/migrations/embed.go).
-7. Documentation: [PROJECT_MAP.md](PROJECT_MAP.md), [ARCHITECTURE.md](ARCHITECTURE.md), [OPERATIONS.md](OPERATIONS.md), [CLI.md](CLI.md) where flags change, [CHANGELOG.md](../CHANGELOG.md), [ROADMAP.md](ROADMAP.md) and [HANDOFF.md](HANDOFF.md).
+7. Documentation: [PROJECT_MAP.md](PROJECT_MAP.md), [ARCHITECTURE.md](ARCHITECTURE.md), [OPERATIONS.md](OPERATIONS.md), [cli.md](cli.md) where flags change, [CHANGELOG.md](../CHANGELOG.md), [ROADMAP.md](ROADMAP.md) and [HANDOFF.md](HANDOFF.md).
 
 The example package [internal/exampleadapter](../internal/exampleadapter/exampleadapter.go) deliberately skips all wiring: it is not in the worker `forges` map, has no route and no configuration keys.
 

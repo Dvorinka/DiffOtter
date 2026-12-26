@@ -41,7 +41,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: ghcr.io/dvorinka/diffotter:v2.0.0
+          image: ghcr.io/dvorinka/diffotter:v2.1.0
           imagePullPolicy: IfNotPresent
           command: ["diffotter", "api", "serve"]
           args:

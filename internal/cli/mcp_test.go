@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,11 +20,93 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	scratch, err := isolateCLITestEnvironment()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "isolate CLI test environment: %v\n", err)
+		os.Exit(1)
+	}
+	cwd, _ := os.Getwd()
 	code := m.Run()
+	if cwd != "" {
+		_ = os.Chdir(cwd)
+	}
 	if mcpBinDir != "" {
 		_ = os.RemoveAll(mcpBinDir)
 	}
+	_ = os.RemoveAll(scratch)
 	os.Exit(code)
+}
+
+// isolateCLITestEnvironment keeps HOME, XDG directories, keyrings and
+// credentials under a private scratch directory below ~/.cache before any CLI
+// test runs. Tests never read or write the operator's real client configs.
+func isolateCLITestEnvironment() (string, error) {
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(realHome) == "" {
+		return "", fmt.Errorf("home directory is empty")
+	}
+	base := filepath.Join(realHome, ".cache", "diffotter-phase2-work")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(base, 0o700); err != nil {
+		return "", err
+	}
+	scratch, err := os.MkdirTemp(base, "cli-test-")
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chmod(scratch, 0o700); err != nil {
+		_ = os.RemoveAll(scratch)
+		return "", err
+	}
+	for _, dir := range []string{"tmp", "gnupg", "runtime", "home", "xdg-config", "xdg-cache", "xdg-data", "xdg-state"} {
+		if err := os.MkdirAll(filepath.Join(scratch, dir), 0o700); err != nil {
+			_ = os.RemoveAll(scratch)
+			return "", err
+		}
+	}
+	isolation := map[string]string{
+		"HOME":                     filepath.Join(scratch, "home"),
+		"XDG_CONFIG_HOME":          filepath.Join(scratch, "xdg-config"),
+		"XDG_CACHE_HOME":           filepath.Join(scratch, "xdg-cache"),
+		"XDG_DATA_HOME":            filepath.Join(scratch, "xdg-data"),
+		"XDG_STATE_HOME":           filepath.Join(scratch, "xdg-state"),
+		"XDG_RUNTIME_DIR":          filepath.Join(scratch, "runtime"),
+		"TMPDIR":                   filepath.Join(scratch, "tmp"),
+		"TMP":                      filepath.Join(scratch, "tmp"),
+		"TEMP":                     filepath.Join(scratch, "tmp"),
+		"GNUPGHOME":                filepath.Join(scratch, "gnupg"),
+		"SSH_AUTH_SOCK":            filepath.Join(scratch, "ssh-agent.sock"),
+		"DBUS_SESSION_BUS_ADDRESS": "",
+		"DIFFOTTER_HOME":           filepath.Join(scratch, "home"),
+	}
+	for _, key := range []string{
+		"DIFFOTTER_CONFIG", "DIFFOTTER_PROFILES_FILE",
+		"DIFFOTTER_API_TOKEN", "DIFFOTTER_API_URL", "DIFFOTTER_PROFILE", "DIFFOTTER_WORKSPACE",
+		"DIFFOTTER_LOCAL_STATE_FILE", "DIFFOTTER_PROVIDER_URL", "DIFFOTTER_PROVIDER_API_KEY",
+		"DIFFOTTER_SUPPORT_API_KEY", "DIFFOTTER_GITHUB_TOKEN", "DIFFOTTER_GITLAB_TOKEN",
+		"DIFFOTTER_FORGEJO_TOKEN", "DIFFOTTER_BITBUCKET_TOKEN", "DIFFOTTER_AZUREDEVOPS_TOKEN",
+		"GITHUB_TOKEN", "GH_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY",
+		"GITLAB_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+		"GOOGLE_APPLICATION_CREDENTIALS",
+	} {
+		isolation[key] = ""
+	}
+	for key, value := range isolation {
+		if err := os.Setenv(key, value); err != nil {
+			_ = os.RemoveAll(scratch)
+			return "", err
+		}
+	}
+	if got := os.Getenv("HOME"); got != isolation["HOME"] {
+		_ = os.RemoveAll(scratch)
+		return "", fmt.Errorf("HOME isolation failed: got %q", got)
+	}
+	return scratch, nil
 }
 
 // buildDiffOtter builds the diffotter binary once per test package and
@@ -82,6 +165,43 @@ func runMcpStdio(t *testing.T, binPath string, extraArgs []string, stdin string)
 		}
 	}
 	return outBuf.String(), errBuf.String(), exitCode
+}
+
+func decodeCLIToolResult(t *testing.T, line, version string) json.RawMessage {
+	t.Helper()
+	var resp struct {
+		Result struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			StructuredContent map[string]any `json:"structuredContent"`
+			IsError           bool           `json:"isError"`
+		} `json:"result"`
+		Error *struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(line), &resp); err != nil {
+		t.Fatalf("decode tools/call response: %v\n%s", err, line)
+	}
+	if resp.Error != nil {
+		t.Fatalf("tools/call protocol error = %+v", resp.Error)
+	}
+	if len(resp.Result.Content) != 1 || resp.Result.Content[0].Type != "text" {
+		t.Fatalf("CallToolResult content invalid: %s", line)
+	}
+	if resp.Result.IsError {
+		t.Fatalf("unexpected tool error: %s", line)
+	}
+	if version == "2025-06-18" {
+		if resp.Result.StructuredContent == nil {
+			t.Fatalf("2025-06-18 missing structuredContent: %s", line)
+		}
+	} else if strings.Contains(line, `"structuredContent"`) {
+		t.Fatalf("%s must not include structuredContent: %s", version, line)
+	}
+	return json.RawMessage(resp.Result.Content[0].Text)
 }
 
 func TestMcpServeSubprocessInitialize(t *testing.T) {
@@ -156,47 +276,31 @@ func TestMcpServeSubprocessToolsCall(t *testing.T) {
 		t.Fatalf("expected 3 responses, got %d: %q", len(lines), stdout)
 	}
 
-	// tools/call list_reviews result.
+	// tools/call list_reviews result: CallToolResult text content, no raw payload at top level.
 	var callResp struct {
-		Result struct {
-			Reviews  []map[string]any `json:"reviews"`
-			Count    int              `json:"count"`
-			ReadOnly bool             `json:"readOnly"`
-		} `json:"result"`
-		Error *struct {
-			Code int `json:"code"`
-		} `json:"error"`
+		Reviews  []map[string]any `json:"reviews"`
+		Count    int              `json:"count"`
+		ReadOnly bool             `json:"readOnly"`
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &callResp); err != nil {
-		t.Fatalf("decode list_reviews response: %v", err)
+	if err := json.Unmarshal(decodeCLIToolResult(t, lines[1], "2025-03-26"), &callResp); err != nil {
+		t.Fatalf("decode list_reviews payload: %v", err)
 	}
-	if callResp.Error != nil {
-		t.Fatalf("list_reviews error: %+v", callResp.Error)
-	}
-	if callResp.Result.Count == 0 {
+	if callResp.Count == 0 {
 		t.Error("expected reviews from demo data")
 	}
-	if !callResp.Result.ReadOnly {
+	if !callResp.ReadOnly {
 		t.Error("readOnly must be true")
 	}
 
 	// tools/call list_findings result.
 	var findResp struct {
-		Result struct {
-			Findings []map[string]any `json:"findings"`
-			Count    int              `json:"count"`
-		} `json:"result"`
-		Error *struct {
-			Code int `json:"code"`
-		} `json:"error"`
+		Findings []map[string]any `json:"findings"`
+		Count    int              `json:"count"`
 	}
-	if err := json.Unmarshal([]byte(lines[2]), &findResp); err != nil {
-		t.Fatalf("decode list_findings response: %v", err)
+	if err := json.Unmarshal(decodeCLIToolResult(t, lines[2], "2025-03-26"), &findResp); err != nil {
+		t.Fatalf("decode list_findings payload: %v", err)
 	}
-	if findResp.Error != nil {
-		t.Fatalf("list_findings error: %+v", findResp.Error)
-	}
-	if findResp.Result.Count == 0 {
+	if findResp.Count == 0 {
 		t.Error("expected findings from demo data")
 	}
 }

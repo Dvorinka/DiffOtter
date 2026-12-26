@@ -546,13 +546,21 @@ func Validate(s review.Suggestion, finding review.Finding, file patch.File) erro
 	}
 	// No secrets in any suggestion field.
 	for _, field := range []string{s.Title, s.Summary, s.Diff} {
-		for _, re := range secretPatterns {
-			if re.MatchString(field) {
-				return fmt.Errorf("suggestion contains credential material")
-			}
+		if ContainsCredential(field) {
+			return fmt.Errorf("suggestion contains credential material")
 		}
 	}
 	return nil
+}
+
+// ContainsCredential reports whether text holds a recognizable credential.
+func ContainsCredential(text string) bool {
+	for _, re := range secretPatterns {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 // validateDiff checks that diff is exactly one unified diff hunk with ---/+++

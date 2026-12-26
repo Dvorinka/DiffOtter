@@ -95,6 +95,9 @@ func (s *Server) routeTable() []apiRoute {
 		{"GET /v1/installations/{installationId}/repositories", capabilityOperate, true, s.handleListInstallationRepositories},
 		{"GET /v1/deliveries", capabilityOperate, true, s.handleListDeliveries},
 		{"POST /v1/admin/retention/prune", capabilityOperate, true, s.handlePruneRetention},
+		{"GET /v1/connect/agents", capabilityOperate, true, s.handleListConnectAgents},
+		{"POST /v1/connect/agents", capabilityOperate, true, s.handleCreateConnectAgent},
+		{"DELETE /v1/connect/agents/{agentId}", capabilityOperate, true, s.handleRevokeConnectAgent},
 		{"GET /v1/audit-events", capabilityOperate, true, s.handleListAuditEvents},
 		{"GET /v1/audit-events/export", capabilityOperate, true, s.handleExportAuditEvents},
 		{"GET /v1/setup", capabilityOperate, true, s.handleGetSetup},
@@ -151,6 +154,8 @@ func (s *Server) routeTable() []apiRoute {
 		{"POST /v1/policy/learnings", capabilityReview, false, s.handleCreateLearnedRule},
 		{"POST /v1/runs/{runId}/publish-preview", capabilityReview, false, s.handleCreatePublishPreview},
 		{"POST /v1/review/patch", capabilityReview, false, s.handleReviewPatch},
+		{"POST /v1/reviews", capabilityReview, false, s.handleCreateReview},
+		{"POST /v1/mcp", capabilityRead, false, s.handleMCP},
 
 		// Operate routes scoped to a repository or workspace.
 		{"PATCH /v1/repos/{owner}/{repo}", capabilityOperate, false, s.handleUpdateRepository},
@@ -212,7 +217,7 @@ func (s *Server) wrapRoute(route apiRoute) http.HandlerFunc {
 				// Fall back to session cookie authentication.
 				if c := s.authenticateSession(r); c != nil {
 					caller = c
-					workspace = s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace"))
+					workspace = s.resolveCallerWorkspace(r, c)
 					prob = nil
 					authViaSession = true
 				}
@@ -256,14 +261,89 @@ func (s *Server) wrapRoute(route apiRoute) http.HandlerFunc {
 			route.handler(w, r.WithContext(ctx))
 			return
 		}
-		if s.token != "" {
-			auth := r.Header.Get("Authorization")
-			const bearer = "Bearer "
-			if !strings.HasPrefix(auth, bearer) ||
-				subtle.ConstantTimeCompare([]byte(strings.TrimSpace(auth[len(bearer):])), []byte(s.token)) != 1 {
+		bearerToken := ""
+		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+			bearerToken = strings.TrimSpace(auth[len("Bearer "):])
+		}
+		operatorOK := s.token != "" && bearerToken != "" && subtle.ConstantTimeCompare([]byte(bearerToken), []byte(s.token)) == 1
+		if s.token != "" && !operatorOK && bearerToken == "" {
+			writeProblem(w, Unauthorized(routeOf(r), "missing or invalid bearer token"))
+			return
+		}
+		if !operatorOK && bearerToken != "" {
+			// Scoped agent/principal tokens are honored even without team mode:
+			// capabilities and workspace memberships still apply.
+			c, prob := s.lookupPrincipalToken(r.Context(), bearerToken)
+			if prob != nil {
+				if s.token != "" {
+					writeProblem(w, Unauthorized(routeOf(r), "missing or invalid bearer token"))
+					return
+				}
 				writeProblem(w, Unauthorized(routeOf(r), "missing or invalid bearer token"))
 				return
 			}
+			if route.instanceOnly && !c.Operator {
+				event := s.newAuditEventForCaller(r, c, "access.denied", "route", r.URL.Path, store.AuditOutcomeDeny)
+				event.Detail["reason"] = "instance_operator_required"
+				event.Detail["capability"] = string(route.capability)
+				s.recordAudit(r, event)
+				writeProblem(w, Forbidden(routeOf(r), "instance operator token required"))
+				return
+			}
+			if !c.Operator && !c.hasAnyCapability(route.capability) {
+				event := s.newAuditEventForCaller(r, c, "access.denied", "route", r.URL.Path, store.AuditOutcomeDeny)
+				event.Detail["reason"] = "capability_required"
+				event.Detail["capability"] = string(route.capability)
+				s.recordAudit(r, event)
+				writeProblem(w, Forbidden(routeOf(r), "caller lacks required capability"))
+				return
+			}
+			workspace := s.resolveCallerWorkspace(r, c)
+			ctx := context.WithValue(r.Context(), routeCapabilityKey{}, route.capability)
+			ctx = context.WithValue(ctx, callerContextKey{}, c)
+			ctx = context.WithValue(ctx, workspaceContextKey{}, workspace)
+			ctx = store.WithActorID(ctx, store.ID(c.ID))
+			// Record last connection for agent tokens when hitting the MCP endpoint.
+			if r.URL.Path == "/v1/mcp" && strings.TrimSpace(r.Header.Get("X-DiffOtter-Client")) != "" {
+				s.recordAgentConnection(r.Context(), c, r.Header.Get("X-DiffOtter-Client"))
+			}
+			route.handler(w, r.WithContext(ctx))
+			return
+		}
+		if s.token == "" && bearerToken != "" {
+			// In dev mode an explicit Authorization header still has to resolve to a
+			// scoped principal; capabilities and instance-only routes still apply.
+			c, perr := s.lookupPrincipalToken(r.Context(), bearerToken)
+			if c != nil && perr == nil {
+				if route.instanceOnly && !c.Operator {
+					event := s.newAuditEventForCaller(r, c, "access.denied", "route", r.URL.Path, store.AuditOutcomeDeny)
+					event.Detail["reason"] = "instance_operator_required"
+					event.Detail["capability"] = string(route.capability)
+					s.recordAudit(r, event)
+					writeProblem(w, Forbidden(routeOf(r), "instance operator token required"))
+					return
+				}
+				if !c.Operator && !c.hasAnyCapability(route.capability) {
+					event := s.newAuditEventForCaller(r, c, "access.denied", "route", r.URL.Path, store.AuditOutcomeDeny)
+					event.Detail["reason"] = "capability_required"
+					event.Detail["capability"] = string(route.capability)
+					s.recordAudit(r, event)
+					writeProblem(w, Forbidden(routeOf(r), "caller lacks required capability"))
+					return
+				}
+				workspace := s.resolveCallerWorkspace(r, c)
+				ctx := context.WithValue(r.Context(), routeCapabilityKey{}, route.capability)
+				ctx = context.WithValue(ctx, callerContextKey{}, c)
+				ctx = context.WithValue(ctx, workspaceContextKey{}, workspace)
+				ctx = store.WithActorID(ctx, store.ID(c.ID))
+				if r.URL.Path == "/v1/mcp" && strings.TrimSpace(r.Header.Get("X-DiffOtter-Client")) != "" {
+					s.recordAgentConnection(r.Context(), c, r.Header.Get("X-DiffOtter-Client"))
+				}
+				route.handler(w, r.WithContext(ctx))
+				return
+			}
+			// An invalid bearer in dev mode stays unauthenticated; handlers that
+			// require a caller (team mode) reject it, dev reads remain loopback-only.
 		}
 		ctx := context.WithValue(r.Context(), routeCapabilityKey{}, route.capability)
 		route.handler(w, r.WithContext(ctx))

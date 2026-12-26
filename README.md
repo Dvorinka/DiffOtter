@@ -29,9 +29,9 @@
 - **100% open source, permanently free:** Apache-2.0 licensed, self-hosted, and local-first. Zero paid tiers, zero per-seat SaaS lock-in, and zero required cloud APIs. Optional primary model review works with any operator-configured OpenAI-compatible endpoint, including local or self-hosted open-weight servers (Ollama, vLLM, llama.cpp), a self-hosted proxy, or OpenRouter with your own credentials. An optional advisory-only supporting decision model can use OpenRouter Jev/TypeSafe (`typesafe/jev-1.14`) or any Decisions-compatible endpoint; its assessments never suppress findings, change severity, or change verdicts. Automated tests and CI stay 100% offline/loopback with synthetic fixtures.
 - **Zero outbound egress by default:** Local capture, review, Patch Workbench, and `ui --local`/`--demo` make zero external requests. Every outbound integration (forge APIs, model endpoints, the supporting decision model, OIDC, publishing) is opt-in, unset by default, and audited by `diffotter doctor --offline` and `GET /v1/system/sovereignty` (`SovereigntyPanel` in Setup and Settings Studio).
 - **Evidence-linked, fail-closed reviews:** Every finding is anchored to exact visible lines on the captured base/head commit pair. Truncated, collapsed, oversized, or stale captures never render as clean approval.
-- **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication.
+- **Shadow-mode safe:** Publishing is disabled globally and per repository by default (`repositories.publish_enabled = false`). Previewing renders through the exact same deterministic body builder (`publish.BuildReviewBody`) as live publication: conclusion-first and worst-first with one callout for risk and coverage gaps, code excerpts and exact-commit links on findings, one-click fixes a person commits, native change-map drilldown, and an optional operator-hosted hero illustration that falls back to complete text-only output when images are off.
 
-**Project status:** [v2.0.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v2.0.0) is the published, signed stable release (Release workflow run `51737831333`; Linux/macOS amd64+arm64 and Windows amd64 archives, checksums, CycloneDX SBOM, provenance, and multi-arch GHCR images). Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), `R30-01`..`R30-21` and `R40-01`..`R40-08` on fixtures, disposable Postgres and automated browser QA. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
+**Project status:** [v2.1.0](https://github.com/Dvorinka/DiffOtter/releases/tag/v2.1.0) is the current stable release line (see GitHub Releases for Linux/macOS amd64+arm64 and Windows amd64 archives, checksums, CycloneDX SBOM, provenance, and multi-arch GHCR images). Current source completes R10-04, R02-04c, R02-04d, R04-02a, R05-06, R04-01a, 1.x (`R11-01`..`R11-10`), 2.x (`R20-01`..`R20-06`), `R30-01`..`R30-21`, `R40-01`..`R40-08`, `R41-01`..`R41-16` and `R42-01`..`R42-08` on fixtures, disposable Postgres and automated browser QA. Live forge-account runs, independent accessibility cohort review, and shadow soak remain explicit external gates in the [roadmap](docs/ROADMAP.md#external-gates).
 
 ## Open-source CodeRabbit alternative
 
@@ -41,10 +41,10 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | --- | --- |
 | Line-anchored inline findings | **Shipped:** exact visible old/new lines on the captured base/head pair; incomplete captures never read clean |
 | Deterministic fix suggestions | **Shipped (R30-01/R40-03/R41-13):** opt-in (`suggestions.enabled`) validated unified diff hunks for 14 deterministic rules across debug leftovers, TLS bypass, Python exceptions/safety, world-writable permissions, Kubernetes settings, GitHub Actions permissions/target checkout, unsafe YAML/postMessage/weak hashes, weak TLS versions, SQL DROP IF EXISTS, and requests timeouts; human-applied only or applied atomically by opt-in automatic fix PRs; persisted in migration 0020 |
-| PR summary and walkthrough | **Shipped (R30-02):** shared `publish.BuildReviewBody` renders byte-identical preview and live review bodies with identity, risk summary, per-file walkthrough, coverage, test gaps, findings, and one marker |
+| PR summary and walkthrough | **Shipped (R30-02/R41-14):** shared `publish.BuildReviewBody` renders byte-identical preview and live review bodies and inline comments: human conclusion and reviewed short SHA, one state-colored callout for risk, coverage and test gaps, worst-first findings with IDs, safe pinned source links and code excerpts, exact-match one-click suggestion blocks, change map with native details drilldown, escaped bounded balanced markup, one final marker, and optional state-aware hero artwork, brand charts and scorecard, plus a collapsed JSON agent view, via operator-hosted `output.appearance.heroImageBaseUrl` |
 | PR comment commands | **Shipped (R30-03):** authorized `/diffotter` and `@diffotter` commands (`review`, `rerun`, `explain`, `summarize`, `why`) answering deterministically from stored evidence for the exact current head; fuzz-tested bounded parser and migration 0021 reply tracking |
 | Review profiles | **Shipped (R30-05):** opt-in `quiet`/`chill`/`assertive` profiles with `failOn`/`minSeverity` thresholds, explicit overrides, per-setting sources in `config validate` and `/v1/policy/explain`, Policy UI, and `init --profile`; no profile leaves existing policy precedence unchanged |
-| Output customization | **Shipped (R30-09):** opt-in policy `output` section toggles, tone/language/formatting guidance, validated PR/inline placeholder templates and path-glob instructions; exact custom preview API/UI, default output unchanged when unconfigured |
+| Output customization | **Shipped (R30-09/R41-14):** opt-in policy `output` section toggles, tone/language/formatting guidance, validated PR/inline placeholder templates, path-glob instructions and `appearance` options for hero artwork, code excerpts, one-click suggestions, charts and the JSON agent view; exact custom preview API/UI, default output unchanged when unconfigured |
 | External SARIF ingestion | **Shipped (R30-04):** opt-in `--sarif-in` on `review` and `worker`, bounded SARIF 2.1.0 parser, deterministic dedup and line anchoring, explicit unanchored reasons persisted in migration 0022; DiffOtter never executes tools named in SARIF |
 | Digest trends | **Shipped (R30-06):** bounded `from`/`to` workspace digest range filter, daily run/finding/disposition/coverage/skipped trends shared by Postgres and fallback, accessible Digest UI chart/table, empty states, no per-person rankings |
 | Docstring suggestions | **Shipped (R30-07):** opt-in Go AST deterministic docstring templates as validated insertion diff hunks in JSON/text/Markdown/prompt/export output, persisted in migration 0023; human approval only, no file edits/commits |
@@ -64,7 +64,7 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | Parcelot bridge and signed outbox | **Shipped (R30-17):** opt-in bounded Parcelot SARIF/dependency import (pinned HTTPS or file) and HMAC-signed outbound webhook outbox in migration 0026 with backoff/dead-letter; unset means zero egress |
 | Review Settings Studio | **Shipped (R30-18):** per-setting effective values/sources, scoped policy overrides in migration 0027, retention, redacted connected tools, exact shared-renderer preview, validation and audit; existing Policy/Setup pages remain |
 | Triage and risk queue | **Shipped (R30-19):** bounded deterministic read-only queue ranked by merge risk, checks, coverage, stale head and age with weighted why-rank reasons, filters and saved views in migration 0028; no per-person ranking or auto-merge |
-| Local MCP review server | **Shipped (R30-20/R40-02):** opt-in `diffotter mcp serve` stdio MCP server with bounded read-only tools (`diffotter_list_reviews`, `diffotter_list_findings`, `diffotter_get_finding`, `diffotter_get_policy`, `diffotter_get_review_summary`, `diffotter_get_handoff`) for T3 Code/Claude/Codex clients; `--local` read-only checkout capture plus `--state-file`, `--state-file-quarantine`, `--staged`, `--base`, and `--policy`; exact-SHA stale-head guards, redacted errors, no network, no store writes; optional `--allow-write-proposals` returns a proposal payload for human application only. See [docs/MCP.md](docs/MCP.md) |
+| Task-shaped CLI, MCP and Connect surface (R42) | **Shipped:** `diffotter login`/profiles with token from env or stdin only, `--json` noun/verb commands covering 77 non-excluded API operations (95 route operations total with 18 documented exclusions enforced in CI by [API_COVERAGE.md](docs/API_COVERAGE.md)), `events watch`/`runs watch` streaming, `--yes`/`--dry-run` guards, `mcp install <claude\|codex\|cursor\|opencode\|vscode>` sanitized entry-only preview-and-merge (old config/secrets never printed), and a task-shaped 28-tool MCP server over stdio and authenticated Streamable HTTP `POST /v1/mcp` (legacy six tool names kept as aliases, annotations, resources, prompts, pagination/continuation, untrusted-data markers). Scoped agent tokens default read-only with opt-in `review`/`operate`, workspace isolation, audit identity on writes, and a Connect page for token creation, config snippets and last-connected timestamps. MCP `tools/call` returns the negotiated `CallToolResult` contract (text JSON plus `structuredContent` on `2025-06-18`), protocol and tool errors are distinguished, and single-workspace workspace-wide tokens default to that workspace while multi-workspace or repository-only tokens require explicit selection. Generated [cli.md](docs/cli.md), [mcp.md](docs/mcp.md) and [llms.txt](llms.txt). See [docs/mcp.md](docs/mcp.md) |
 | Local-first workflows and streaming (R40) | **Shipped:** marker-delimited idempotent `diffotter hook install\|uninstall\|status` offline pre-commit/pre-push hooks (foreign hooks refused unless `--force`); corrupt local state `.bak` quarantine and redacted persistence errors; stdlib workspace-scoped SSE `GET /v1/events/stream` with exponential-backoff fallback and opt-in local checkout auto-refresh (Postgres LISTEN/NOTIFY bridges worker events); atomic single-query Postgres delivery claim CTE + partial claim indexes + PR-scoped snapshot metadata index (migration 0029) |
 | Deeper offline review (R40) | **Shipped:** 44 native analyzers, 14 deterministic fix-suggestion rules verified with `git apply --check`, 32-case synthetic quality corpus, Riverbed batch triage with audit, policy-diff Workbench comparison, clean-tree Staged/Base switcher, hunk keyboard navigation and clustered RiverBank marks |
 | Review continuity and hardening (R41) | **Shipped:** bounded snapshot-to-snapshot "since last look" comparison API and Review Desk panel (file/line deltas plus new and gone findings, explicit unavailable states); keyboard `w` "Why this finding" evidence card; redirect-refusing forge/App/setup/API clients; prompt-marker defusal for hostile diffs; concurrent migration 0029 indexes; large-file line-bounded Review Desk previews (400-line preview, 5k-line first file 1,676 -> 525 ms); buffered worker notifications (11 -> 7 SQL statements per delivery); resource-split API types/handlers; complete external dependency inventory with no-Postgres local zero-egress proof |
@@ -130,7 +130,7 @@ When bearer auth or OIDC SSO is enabled, the entry screen presents an interactiv
 
 ### System architecture and trust boundaries
 
-Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0029`), with publishing gated off by default and no runtime plugin loading.
+Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0032`), with publishing gated off by default and no runtime plugin loading.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-architecture-dark.png">
@@ -188,7 +188,7 @@ bin/diffotter ui --demo --listen 127.0.0.1:8080                                 
 Self-hosted Postgres, multi-forge worker, team mode, and operations commands:
 
 ```sh
-bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0031)
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0032)
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN"                        # API + embedded Review Desk (--auto-migrate optional)
 bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket, Azure DevOps
 bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
@@ -198,8 +198,9 @@ bin/diffotter usage --dsn "$DIFFOTTER_DSN" --format csv               # usage/co
 bin/diffotter config suggest --format json                           # read-only auto-config suggestions (preview; --apply --confirm writes)
 bin/diffotter verify suggest --format json                           # opt-in verification scenario scaffolds (never executes)
 bin/diffotter quality report --gate                                 # offline synthetic corpus calibration gates
-bin/diffotter mcp serve --demo                                       # opt-in local read-only stdio MCP server
+bin/diffotter mcp serve --demo                                       # task-shaped stdio MCP server (read-only unless --allow-write)
 bin/diffotter mcp serve --local --state-file ~/.local/state/diffotter/state.json
+bin/diffotter mcp install claude --dry-run                          # preview only the redacted DiffOtter entry; drop --dry-run to write safely
 bin/diffotter hook install                                           # marker-delimited offline pre-commit/pre-push hooks
 bin/diffotter handoff export --run <run-id> --dsn "$DIFFOTTER_DSN"    # tamper-evident bundle of accepted findings
 bin/diffotter handoff verify bundle.json --repo .                     # fail closed if head moved or bundle tampered
@@ -225,7 +226,7 @@ bin/diffotter review --support-model jev
 bin/diffotter review --support-model typesafe/jev-1.14 --support-url https://openrouter.ai/api/v1/decisions
 ```
 
-Supporting assessments are advisory only: they never suppress findings, change severity, or change the verdict. OpenRouter requests default to strict ZDR routing, respect `DIFFOTTER_SUPPORT_PROVIDER_ONLY`, refuse redirects, send only bounded finding excerpts with prompt markers defused, and record exact provider-reported USD cost (`usage.cost`) when present. See [CLI](docs/CLI.md#review-provider-and-output) and [Operations](docs/OPERATIONS.md#egress-inventory) for the full contract.
+Supporting assessments are advisory only: they never suppress findings, change severity, or change the verdict. OpenRouter requests default to strict ZDR routing, respect `DIFFOTTER_SUPPORT_PROVIDER_ONLY`, refuse redirects, send only bounded finding excerpts with prompt markers defused, and record exact provider-reported USD cost (`usage.cost`) when present. See [CLI](docs/cli.md#review-provider-and-output) and [Operations](docs/OPERATIONS.md#egress-inventory) for the full contract.
 
 ## Native offline analyzers (44 checks)
 
@@ -275,7 +276,7 @@ All 44 built-in checks execute locally inside the Go binary with zero network eg
 - **Air-gap and offline install:** verify zero configured egress with `bin/diffotter doctor --offline`, verify runtime isolation with `just test-airgap`, and install prebuilt archives without network using checksum validation:
 
 ```sh
-bash scripts/offline_install.sh --archive diffotter_2.0.0_linux_amd64.tar.gz --checksums SHA256SUMS --prefix /usr/local
+bash scripts/offline_install.sh --archive diffotter_2.1.0_linux_amd64.tar.gz --checksums SHA256SUMS --prefix /usr/local
 ```
 
 **Residency:** the operator chooses the host. DiffOtter makes no compliance or certification claim (SOC 2, ISO 27001, HIPAA, FedRAMP). See [Operations](docs/OPERATIONS.md#air-gap-operation-egress-audit-and-residency) for the complete outbound-connection inventory and per-connection opt-in switches.
@@ -294,10 +295,12 @@ bash scripts/render_showcase.sh
 | Document | Purpose |
 | --- | --- |
 | [Project map](docs/PROJECT_MAP.md) | Package layout, data flows, and test ownership |
-| [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
+| [CLI reference](docs/cli.md) | Generated command surface, profiles/login, remote noun/verb commands, policy v1 contract, and exit codes |
+| [API coverage map](docs/API_COVERAGE.md) | Generated decision table for every HTTP operation (CLI, MCP or explicit exclusion) enforced by CI |
+| [llms.txt](llms.txt) | Concise machine-readable project summary for agents |
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
-| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0029`), OIDC/SCIM/audit, air-gap, and Kubernetes |
-| [MCP server](docs/MCP.md) | Local read-only stdio MCP server tools, bounds, and client configuration for T3 Code/Claude/Codex |
+| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0032`), OIDC/SCIM/audit, air-gap, and Kubernetes |
+| [MCP server](docs/mcp.md) | Task-shaped stdio and Streamable HTTP MCP catalog, resources, prompts, scoped tokens, bounds and client setup |
 | [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
 | [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or provider adapter (`internal/exampleadapter`) |
 | [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md), [Completion](docs/COMPLETION.md) | Ordered execution queue, current status, and acceptance briefs |

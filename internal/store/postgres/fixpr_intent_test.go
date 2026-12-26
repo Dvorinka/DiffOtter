@@ -38,8 +38,8 @@ func TestMigration0031AllowsFixPRModeAndDownRemovesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate 0031: %v", err)
 	}
-	if len(applied) != 1 || applied[0] != "0031_fix_pr_intents.sql" {
-		t.Fatalf("applied = %v, want [0031_fix_pr_intents.sql]", applied)
+	if len(applied) != 2 || applied[0] != "0031_fix_pr_intents.sql" || applied[1] != "0032_agent_tokens.sql" {
+		t.Fatalf("applied = %v, want [0031_fix_pr_intents.sql 0032_agent_tokens.sql]", applied)
 	}
 	db = openRawDB(t, dsn)
 	defer func() { _ = db.Close() }()

@@ -1,0 +1,74 @@
+[
+  {
+    "path": "internal/api/service01.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**◆ Error in correctness:** Synthetic finding 2: verify error handling before merging.\n\nRun `/diffotter explain f_large_2` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/api/service05.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**◆ Error in reliability:** Synthetic finding 6: verify error handling before merging.\n\nRun `/diffotter explain f_large_6` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/auth/service02.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**◆ Error in reliability:** Synthetic finding 3: verify error handling before merging.\n\nRun `/diffotter explain f_large_3` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/runtime/service00.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**◆ Error in security:** Synthetic finding 1: verify error handling before merging.\n\nA suggested fix is stored in the Review Desk. Apply it by hand only if it fits.\n\nRun `/diffotter explain f_large_1` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/runtime/service04.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**◆ Error in correctness:** Synthetic finding 5: verify error handling before merging.\n\nRun `/diffotter explain f_large_5` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/store/service03.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**◆ Error in security:** Synthetic finding 4: verify error handling before merging.\n\nRun `/diffotter explain f_large_4` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/api/service09.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**▲ Warning in security:** Synthetic finding 10: verify error handling before merging.\n\nRun `/diffotter explain f_large_10` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/auth/service06.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**▲ Warning in security:** Synthetic finding 7: verify error handling before merging.\n\nRun `/diffotter explain f_large_7` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/auth/service10.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**▲ Warning in correctness:** Synthetic finding 11: verify error handling before merging.\n\nRun `/diffotter explain f_large_11` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/runtime/service08.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**▲ Warning in reliability:** Synthetic finding 9: verify error handling before merging.\n\nRun `/diffotter explain f_large_9` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/store/service07.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**▲ Warning in correctness:** Synthetic finding 8: verify error handling before merging.\n\nRun `/diffotter explain f_large_8` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/store/service11.go",
+    "line": 11,
+    "side": "RIGHT",
+    "body": "**▲ Warning in reliability:** Synthetic finding 12: verify error handling before merging.\n\nRun `/diffotter explain f_large_12` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  }
+]

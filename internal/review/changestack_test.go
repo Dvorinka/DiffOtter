@@ -26,7 +26,7 @@ func testChangeStack() *ChangeStack {
 				ID: "docs", Title: "Docs, config and assets", Order: 2,
 				Summary: "1 file(s) (+1/-1)",
 				Files: []ChangeLayerFile{
-					{Path: "docs/CLI.md", Status: "modified", Added: 1, Deleted: 1},
+					{Path: "docs/cli.md", Status: "modified", Added: 1, Deleted: 1},
 				},
 				FileCount: 1, Added: 1, Deleted: 1,
 			},

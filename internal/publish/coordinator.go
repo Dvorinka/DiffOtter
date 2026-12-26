@@ -227,6 +227,172 @@ func (c *Coordinator) Publish(ctx context.Context, req Request) (result *store.P
 	return finished, nil
 }
 
+func (c *Coordinator) PublishStatus(ctx context.Context, req Request) (result *store.PublishIntent, retErr error) {
+	event := &store.AuditEvent{
+		PrincipalID:   store.ActorIDFromContext(ctx),
+		PrincipalName: "operator",
+		Action:        "publish.intent",
+		TargetType:    "run",
+		TargetID:      string(req.RunID),
+		Outcome:       store.AuditOutcomeFailure,
+		Detail:        map[string]string{"mode": "advisory_check", "interface": "status"},
+	}
+	if event.PrincipalID != "" {
+		event.PrincipalName = strings.TrimSpace(req.Actor)
+	} else if req.Actor == "worker" {
+		event.PrincipalID = "worker"
+		event.PrincipalName = "worker"
+	}
+	var workspaceID store.ID
+	defer func() {
+		event.WorkspaceID = workspaceID
+		if result != nil && result.State != "" {
+			event.Detail["state"] = result.State
+		}
+		switch {
+		case retErr == nil && result != nil && result.State == store.PublishStatePublished:
+			event.Outcome = store.AuditOutcomeSuccess
+		case retErr == nil && result != nil && result.State == store.PublishStatePending:
+			event.Outcome = store.AuditOutcomeAllow
+		case errors.Is(retErr, forge.ErrHeadSuperseded), errors.Is(retErr, ErrHeadMismatch),
+			errors.Is(retErr, forge.ErrPublishDisabled), errors.Is(retErr, forge.ErrMissingWritePermission):
+			event.Outcome = store.AuditOutcomeDeny
+			event.Detail["reason"] = publishAuditReason(retErr)
+		case retErr != nil:
+			event.Detail["reason"] = publishAuditReason(retErr)
+		}
+		if audit, ok := c.store.(store.AuditStore); ok {
+			bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			_ = audit.AppendAuditEvent(bounded, event)
+		}
+	}()
+	run, err := c.store.GetRun(ctx, req.RunID)
+	if err != nil {
+		return nil, fmt.Errorf("get run: %w", err)
+	}
+	snap, err := c.store.GetSnapshot(ctx, run.SnapshotID)
+	if err != nil {
+		return nil, fmt.Errorf("get snapshot: %w", err)
+	}
+	repo, err := c.store.GetRepository(ctx, snap.RepositoryID)
+	if err != nil {
+		return nil, fmt.Errorf("get repository: %w", err)
+	}
+	workspaceID = repo.WorkspaceID
+	inst, err := c.store.GetInstallation(ctx, repo.InstallationID)
+	if err != nil {
+		return nil, fmt.Errorf("get installation: %w", err)
+	}
+	if !req.GlobalEnabled || !repo.PublishEnabled {
+		return nil, fmt.Errorf("%w: requires global opt-in and repository opt-in", forge.ErrPublishDisabled)
+	}
+	if c.client == nil {
+		return nil, ErrPublisherUnavailable
+	}
+	if run.State != review.StateIncomplete && run.State != review.StateFailed {
+		return nil, fmt.Errorf("%w: status check requires incomplete or failed run (got %s)", ErrNotPublishable, run.State)
+	}
+	if strings.TrimSpace(req.ConfirmHeadSHA) != "" && strings.TrimSpace(req.ConfirmHeadSHA) != snap.Head {
+		return nil, fmt.Errorf("%w: %s", ErrHeadMismatch, snap.Head)
+	}
+	if strings.TrimSpace(snap.Head) == "" || snap.PullRequestNumber <= 0 {
+		return nil, fmt.Errorf("%w: snapshot has no exact head SHA or pull request number", ErrNotPublishable)
+	}
+	body := BuildIncompleteStatusBody(run, snap)
+	candidate := &store.PublishIntent{
+		RunID:          run.ID,
+		SnapshotID:     snap.ID,
+		HeadSHA:        snap.Head,
+		Mode:           "advisory_check",
+		State:          store.PublishStatePending,
+		SummaryBody:    body,
+		InlineCount:    0,
+		Actor:          strings.TrimSpace(req.Actor),
+		IdempotencyKey: IdempotencyKey(run.ID, snap.Head, "advisory_check"),
+	}
+	intent, claimed, err := c.store.ClaimPublishIntent(ctx, candidate, DefaultClaimExpiry)
+	if err != nil {
+		return nil, fmt.Errorf("claim publish intent: %w", err)
+	}
+	if !claimed {
+		if intent.State == store.PublishStateSuperseded {
+			return intent, fmt.Errorf("%w: publication was superseded", forge.ErrHeadSuperseded)
+		}
+		return intent, nil
+	}
+	gate := forge.PublishGate{
+		GlobalEnabled: req.GlobalEnabled,
+		RepoEnabled:   repo.PublishEnabled,
+		Permissions:   inst.Permissions,
+	}
+	headLabel := snap.Head
+	if len(headLabel) > 12 {
+		headLabel = headLabel[:12]
+	}
+	title := fmt.Sprintf("DiffOtter: review %s for head %s", run.State, headLabel)
+	outcome, err := c.client.ReconcileCheckRun(
+		ctx, gate, repo.InstallationID, repo.Owner, repo.Name, int(snap.PullRequestNumber),
+		string(run.ID), snap.Head, "DiffOtter", title, body, "neutral",
+	)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
+	if err != nil {
+		state, lastError := classifyError(err)
+		finished, finishErr := c.store.FinishPublishIntent(finishCtx, intent.ID, intent.Attempts, state, "", "", lastError, false)
+		if finishErr != nil {
+			return intent, errors.Join(err, fmt.Errorf("finish publish intent: %w", finishErr))
+		}
+		return finished, err
+	}
+	finished, finishErr := c.store.FinishPublishIntent(finishCtx, intent.ID, intent.Attempts, store.PublishStatePublished, outcome.ExternalID, outcome.URL, "", outcome.Reconciled)
+	if finishErr != nil {
+		return intent, fmt.Errorf("record published intent: %w", finishErr)
+	}
+	return finished, nil
+}
+
+// BuildIncompleteStatusBody renders the bounded head-specific informational
+// status for an incomplete or failed run. It never claims a clean result,
+// approval or fix, and only includes stored reasons without diff content.
+func BuildIncompleteStatusBody(run *store.Run, snap *store.Snapshot) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "DiffOtter review status for head %s\n\n", strings.TrimSpace(snap.Head))
+	fmt.Fprintf(&b, "State: %s / unknown\n", run.State)
+	b.WriteString("This is an informational status, not a review verdict. It does not approve, merge, auto-fix or claim a clean result for this head. Earlier-head reviews do not cover this head.\n\n")
+	reasons := make([]string, 0, 8)
+	appendReason := func(raw string) {
+		value := strings.Join(strings.Fields(raw), " ")
+		if value == "" {
+			return
+		}
+		value = clippingEscaped(value, 200)
+		for _, existing := range reasons {
+			if existing == value {
+				return
+			}
+		}
+		if len(reasons) < 8 {
+			reasons = append(reasons, value)
+		}
+	}
+	for _, reason := range snap.IncompleteReasons {
+		appendReason(reason)
+	}
+	for _, reason := range run.IncompleteReasons {
+		appendReason(reason)
+	}
+	if len(reasons) == 0 {
+		reasons = append(reasons, "review did not complete for this head")
+	}
+	b.WriteString("Reasons:\n")
+	for _, reason := range reasons {
+		fmt.Fprintf(&b, "- %s\n", reason)
+	}
+	b.WriteString("\nNext step: resolve the listed reasons and rerun the review for this head.\n")
+	return b.String()
+}
+
 func publishAuditReason(err error) string {
 	switch {
 	case err == nil:

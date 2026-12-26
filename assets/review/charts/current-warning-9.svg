@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 22" width="225" height="22" role="img"><title>Change segment, warning</title>
+<rect x="1" y="1" width="221" height="20" rx="6" fill="#ffb24e" stroke="#8a5a12"/>
+<path d="M111 6L117 15L105 15Z" fill="none" stroke="#171914" stroke-width="2" stroke-linejoin="round"/>
+</svg>

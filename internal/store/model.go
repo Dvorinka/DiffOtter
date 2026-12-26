@@ -464,16 +464,36 @@ type LearnedRule struct {
 // the principal to an external identity provider subject; the pair is unique
 // and is never derived from an email address.
 type Principal struct {
-	ID          ID         `json:"id"`
-	Name        string     `json:"name"`
-	TokenHash   string     `json:"-"`
-	OIDCIssuer  string     `json:"oidcIssuer,omitempty"`
-	OIDCSubject string     `json:"oidcSubject,omitempty"`
-	ExternalID  string     `json:"externalId,omitempty"`
-	DisplayName string     `json:"displayName,omitempty"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	UpdatedAt   time.Time  `json:"updatedAt"`
-	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
+	ID              ID         `json:"id"`
+	Name            string     `json:"name"`
+	TokenHash       string     `json:"-"`
+	OIDCIssuer      string     `json:"oidcIssuer,omitempty"`
+	OIDCSubject     string     `json:"oidcSubject,omitempty"`
+	ExternalID      string     `json:"externalId,omitempty"`
+	DisplayName     string     `json:"displayName,omitempty"`
+	Description     string     `json:"description,omitempty"`
+	LastClient      string     `json:"lastClient,omitempty"`
+	LastConnectedAt *time.Time `json:"lastConnectedAt,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+	RevokedAt       *time.Time `json:"revokedAt,omitempty"`
+}
+
+// IsAgentTokenPrincipal reports whether p is a scoped Connect agent token
+// rather than a human OIDC/SCIM principal. Agent tokens are identified by the
+// absence of authoritative human identity metadata, so tokens created before
+// the description/last-client columns existed are still recognized.
+func IsAgentTokenPrincipal(p *Principal) bool {
+	if p == nil || strings.TrimSpace(p.TokenHash) == "" {
+		return false
+	}
+	if strings.TrimSpace(p.OIDCIssuer) != "" || strings.TrimSpace(p.OIDCSubject) != "" {
+		return false
+	}
+	if strings.TrimSpace(p.ExternalID) != "" || strings.TrimSpace(p.DisplayName) != "" {
+		return false
+	}
+	return true
 }
 
 // Membership grants one capability on a workspace, or on one repository in it
@@ -617,6 +637,20 @@ func (i *PreMergeCheckIgnore) Validate() error {
 	return nil
 }
 
+// StaleRunFinalization records one pending run finalized after its bound.
+type StaleRunFinalization struct {
+	RunID        ID
+	SnapshotID   ID
+	RepositoryID ID
+	WorkspaceID  ID
+}
+
+// PendingRunCleanupStore is the additive persistence surface for bounded
+// finalization of expired pending runs left behind by interrupted workers.
+type PendingRunCleanupStore interface {
+	FinalizeStalePendingRuns(ctx Context, olderThan time.Time, reasons []string) ([]StaleRunFinalization, error)
+}
+
 // Store is the persistence interface for the 0.2 GitHub shadow service. A
 // Postgres implementation satisfies this interface using pgx; no Postgres
 // dependency is imported here so the package compiles offline.
@@ -751,6 +785,9 @@ type Store interface {
 	// SetPrincipalOIDC links or clears the OIDC identity on a principal. Both
 	// issuer and subject must be non-empty to link; both empty clears the link.
 	SetPrincipalOIDC(ctx Context, id ID, issuer, subject string) (*Principal, error)
+	// RecordPrincipalConnection updates the last-connected timestamp and client
+	// name for an authenticated scoped agent token.
+	RecordPrincipalConnection(ctx Context, id ID, client string) (*Principal, error)
 	ListPrincipals(ctx Context) ([]*Principal, error)
 	RevokePrincipal(ctx Context, id ID) (*Principal, error)
 	CreateMembership(ctx Context, membership *Membership) (*Membership, error)

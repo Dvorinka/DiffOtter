@@ -120,6 +120,10 @@ Every view covers: loading, empty, failed or denied, and its real content. The d
 
 Before calling a UI change done, run `web/scripts/qa_browser.sh` and `web/scripts/qa_local_mode.sh`, and look at 1440 and 390 px in both themes.
 
+## GitHub review output
+
+Published GitHub review bodies and inline comments follow the same rules without custom CSS or images: a plain conclusion and reviewed short SHA first, one native callout whose color is the review state, findings next, then a change map grouped by area with native GFM tables and collapsible `details` for drilldown. Merge risk, coverage and lines changed are short text bars that always sit beside their numbers; solid is analyzed and hatched is not. Severity keeps its shape and word (`◆` error, `▲` warning, `●` info). With operator-hosted artwork, [charts](GITHUB.md#optional-charts) replace the bars: the river rises with merge risk, stones show coverage, a scorecard of round charts gives the exact numbers, and the current runs above the change table with amber patches at open findings. A collapsed JSON [agent view](GITHUB.md#agent-view) repeats the review for coding agents. Findings carry safe pinned source links, a short code excerpt for the worst errors, exact one-click fixes that a person commits, and only supported commands; they never imply approval, merge, automatic fixes, test results or model claims. With images disabled the body stays complete and intentional. Optional hero artwork uses the approved otter mark and amber diff patch at 360px width, with one scene each for clean, open findings and incomplete coverage, from an operator-controlled public static URL only. The exact presentation and preview integration contract are in [GitHub review presentation](GITHUB.md#review-presentation-and-preview-contract), and asset setup is in [assets/README.md](../assets/README.md#review-hero-artwork).
+
 ## Anti-patterns that read as generic
 
 - Identical rounded cards with the same soft shadow.

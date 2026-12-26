@@ -173,7 +173,7 @@ func New(st ReadStore, opts ...ServerOption) *Server {
 			Mode:       "postgres",
 			SampleData: false,
 			ShadowOnly: true,
-			Version:    "2.0.0",
+			Version:    "2.1.0",
 			Workspace:  "shadow",
 		},
 	}
@@ -334,6 +334,9 @@ func (s *Server) authRequired(r *http.Request) (workspace string, err *Problem) 
 		if callerFromContext(r.Context()) == nil {
 			return "", Unauthorized(r.URL.Path, "missing or invalid bearer token")
 		}
+		return workspaceFromContext(r.Context()), nil
+	}
+	if c := callerFromContext(r.Context()); c != nil && !c.Operator {
 		return workspaceFromContext(r.Context()), nil
 	}
 	return s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace")), nil

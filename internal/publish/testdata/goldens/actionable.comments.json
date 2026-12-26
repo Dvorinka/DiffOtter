@@ -1,0 +1,14 @@
+[
+  {
+    "path": "internal/auth/token.go",
+    "line": 1,
+    "side": "LEFT",
+    "body": "**◆ Error in security:** token compared with ==\n\nRun `/diffotter explain f_1` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  },
+  {
+    "path": "internal/auth/token.go",
+    "line": 2,
+    "side": "RIGHT",
+    "body": "**▲ Warning in correctness:** handle expiry\n\nRun `/diffotter explain f_2` for the stored evidence. Advisory only. DiffOtter does not approve or merge."
+  }
+]

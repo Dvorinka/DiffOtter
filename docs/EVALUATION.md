@@ -4,7 +4,7 @@
 
 Prefer an authorized independent baseline ledger when available. The current operator deferral of live AI, Proxmox and CLIProxy leaves paired live evaluation open. Use public documentation for competitor workflow comparison; run only free, local, or self-hosted open-source experiments (never paid APIs or commercial hosted services). Do not infer comparative model quality from fixtures or product documentation.
 
-The local CLI can run an offline evaluation manifest of pinned Git cases: each case captures a real snapshot and reports matched, missed, unexpected and errored outcomes. The harness can also record optional provider runs and compare ledgers. It does not produce human ground truth or turn incomparable inputs into a quality score. See [CLI specification](CLI.md#offline-evaluation).
+The local CLI can run an offline evaluation manifest of pinned Git cases: each case captures a real snapshot and reports matched, missed, unexpected and errored outcomes. The harness can also record optional provider runs and compare ledgers. It does not produce human ground truth or turn incomparable inputs into a quality score. See [CLI specification](cli.md#offline-evaluation).
 
 Build a test manifest with repo and exact base/head IDs, language, diff size, review category, change intent, licensed fixture reference, task, expected evidence and issue adjudication. Every seeded defect or expected finding has a human explanation tied to the snapshot. Include clean PRs, changes with only nits, ambiguous changes, changes with intentionally missing context, provider rate limiting, stale runs and partial patches.
 

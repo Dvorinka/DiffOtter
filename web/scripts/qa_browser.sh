@@ -45,7 +45,7 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_URL}/v1/health" | grep '"version":"2.0.0"' >/dev/null
+curl -sf "${BASE_URL}/v1/health" | grep '"version":"2.1.0"' >/dev/null
 curl -sf "${BASE_URL}/v1/readyz" | grep '"status":"ready"' >/dev/null
 curl -sf "${BASE_URL}/v1/metrics" | grep 'diffotter_info' >/dev/null
 curl -sf "${BASE_URL}/theme-init.js" >/dev/null
@@ -922,10 +922,38 @@ fi
 $AB click '[data-testid="generate-preview-btn"]' >/dev/null
 $AB wait '[data-testid^="publish-intent-"]' >/dev/null
 $AB wait 250 >/dev/null
-PREVIEW_BODY_OK="$($AB eval "(() => { const pre = document.querySelector('[data-testid^=\"publish-intent-body-\"]'); const label = document.querySelector('[data-testid^=\"publish-intent-exact-label-\"]'); if (!pre || !label) return false; const t = pre.textContent || ''; const sections = ['## Summary', '## Walkthrough', '## Test gaps', '## Findings'].every((s) => t.includes(s)); const markers = (t.match(/<!-- diffotter:run=/g) || []).length; return sections && markers === 1; })()")"
+PREVIEW_BODY_OK="$($AB eval "(() => { const pre = document.querySelector('[data-testid^=\"publish-intent-body-\"]'); const label = document.querySelector('[data-testid^=\"publish-intent-exact-label-\"]'); if (!pre || !label) return false; const t = pre.textContent || ''; const required = ['octo/payments-api PR #42', '## Findings', 'Findings are advisory', '## What changed'].every((s) => t.includes(s)); const markers = (t.match(/<!-- diffotter:run=/g) || []).length; return required && markers === 1; })()")"
 echo "publish_preview_exact_body: $PREVIEW_BODY_OK"
 if [[ "$PREVIEW_BODY_OK" != "true" ]]; then
-  echo "FAIL: preview sheet does not show the exact review body (summary/walkthrough/test gaps/findings, one marker)" >&2
+  echo "FAIL: preview sheet does not show the exact current review body (identity, findings, what changed, one marker)" >&2
+  exit 1
+fi
+PREVIEW_META_OK="$($AB eval "Boolean(document.querySelector('[data-testid=\"publish-preview-commit\"]') && document.querySelector('[data-testid=\"publish-preview-previous-head\"]') && document.querySelector('[data-testid=\"publish-preview-current-head\"]') && document.querySelector('[data-testid=\"publish-gates\"]') && document.querySelector('[data-testid=\"publish-preview-freshness\"]'))")"
+echo "publish_preview_commit_gates: $PREVIEW_META_OK"
+if [[ "$PREVIEW_META_OK" != "true" ]]; then
+  echo "FAIL: preview sheet is missing commit freshness or publishing gates" >&2
+  exit 1
+fi
+PREVIEW_READER_OK="$($AB eval "(() => { const article = document.querySelector('[data-testid^=\"publish-intent-\"]'); const rendered = article?.querySelector('[data-testid^=\"publish-intent-rendered-\"]'); const pre = article?.querySelector('[data-testid^=\"publish-intent-body-\"]'); const readBtn = article?.querySelector('[data-testid^=\"publish-intent-view-read-\"]'); if (!rendered || !pre || !readBtn || readBtn.getAttribute('aria-pressed') !== 'true') return false; return Boolean(rendered.offsetParent !== null && pre.offsetParent === null && rendered.querySelector('h2') && rendered.querySelector('ul')); })()")"
+echo "publish_preview_rendered_reader: $PREVIEW_READER_OK"
+if [[ "$PREVIEW_READER_OK" != "true" ]]; then
+  echo "FAIL: preview sheet did not show the safe rendered reading view by default" >&2
+  exit 1
+fi
+$AB click '[data-testid^="publish-intent-view-source-"]' >/dev/null
+$AB wait 180 >/dev/null
+PREVIEW_SOURCE_OK="$($AB eval "(() => { const article = document.querySelector('[data-testid^=\"publish-intent-\"]'); const rendered = article?.querySelector('[data-testid^=\"publish-intent-rendered-\"]'); const pre = article?.querySelector('[data-testid^=\"publish-intent-body-\"]'); const sourceBtn = article?.querySelector('[data-testid^=\"publish-intent-view-source-\"]'); return Boolean(rendered && rendered.offsetParent === null && pre && pre.offsetParent !== null && sourceBtn && sourceBtn.getAttribute('aria-pressed') === 'true' && (pre.textContent || '').includes('## Findings') && (pre.textContent || '').includes('<!-- diffotter:run=')); })()")"
+echo "publish_preview_exact_source_toggle: $PREVIEW_SOURCE_OK"
+if [[ "$PREVIEW_SOURCE_OK" != "true" ]]; then
+  echo "FAIL: exact source toggle did not show the untouched pre" >&2
+  exit 1
+fi
+$AB click '[data-testid^="publish-intent-view-read-"]' >/dev/null
+$AB wait 180 >/dev/null
+PREVIEW_READ_RESTORED="$($AB eval "(() => { const rendered = document.querySelector('[data-testid^=\"publish-intent-\"] [data-testid^=\"publish-intent-rendered-\"]'); return Boolean(rendered && rendered.offsetParent !== null); })()")"
+echo "publish_preview_reading_restored: $PREVIEW_READ_RESTORED"
+if [[ "$PREVIEW_READ_RESTORED" != "true" ]]; then
+  echo "FAIL: reading view did not restore after toggling source" >&2
   exit 1
 fi
 $AB fill '[data-testid="preview-policy-json"]' '{"schemaVersion":1,"output":{"tone":"concise","sections":{"walkthrough":false,"finishingTouches":false}}}' >/dev/null
