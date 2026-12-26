@@ -843,7 +843,7 @@ func TestWorkerPostgresExpiredClaimRecoversAfterRestart(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(ctx, `UPDATE deliveries SET claimed_at = now() - interval '10 minutes' WHERE id=$1`, claimed[0].ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE deliveries SET claimed_at = now() - interval '20 minutes' WHERE id=$1`, claimed[0].ID); err != nil {
 		t.Fatalf("backdate claim: %v", err)
 	}
 
@@ -982,7 +982,7 @@ func TestWorkerPostgresClaimLostWritesNothingButFailure(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(ctx, `UPDATE deliveries SET claimed_at = now() - interval '10 minutes' WHERE id=$1`, first[0].ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE deliveries SET claimed_at = now() - interval '20 minutes' WHERE id=$1`, first[0].ID); err != nil {
 		t.Fatalf("backdate claim: %v", err)
 	}
 	second, err := pgStore.ClaimDeliveries(ctx, 1, 3, time.Minute)
