@@ -41,6 +41,8 @@ type postgresWorker struct {
 	outboxDests            []configstore.OutboxDestination
 	publishGloballyEnabled bool
 	autoPublishMode        string
+	autoFixPR              bool
+	dashboardURL           string
 }
 
 // forgeFor returns the forge client for the named forge, falling back to the

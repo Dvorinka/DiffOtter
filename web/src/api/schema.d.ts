@@ -5472,11 +5472,28 @@ export interface components {
             apiToken?: boolean;
             dsn?: boolean;
         };
+        ProviderRoute: {
+            /** @description Unique route node id; "primary" is reserved for the implicit providerModel/providerUrl root. */
+            id: string;
+            /** @description Parent route id or "primary" for the root's children. */
+            parentId: string;
+            model: string;
+            /** @description Optional chat completions endpoint; blank inherits the parent endpoint. */
+            endpoint?: string;
+            /**
+             * @description Optional credential selection; blank inherits the parent credential only on the same origin.
+             * @enum {string}
+             */
+            credential?: "primary" | "fallback" | "none";
+        };
         SetupConfigResponse: {
             providerUrl: string;
             providerModel: string;
             providerApiKey?: string;
             providerAllowPrivateHttp: boolean;
+            /** @description Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request; data collection follows OpenRouter account privacy settings; disables paid support and unsafe overrides. */
+            providerFreeOnly: boolean;
+            providerRoutes: components["schemas"]["ProviderRoute"][];
             fallbackModels: string[];
             fallbackProviderUrl: string;
             fallbackProviderApiKey?: string;
@@ -5498,6 +5515,8 @@ export interface components {
             apiBaseUrl: string;
             publishEnabled: boolean;
             autoPublishMode: string;
+            /** @description Open a deterministic fix pull request when publishing is enabled; defaults to true when unset. */
+            autoFixPr: boolean;
             providerApiKeySet: boolean;
             fallbackProviderApiKeySet: boolean;
             supportApiKeySet: boolean;
@@ -5512,6 +5531,9 @@ export interface components {
             providerModel: string;
             providerApiKey?: string;
             providerAllowPrivateHttp: boolean;
+            /** @description Enforce the exact OpenRouter chat completions endpoint, :free models, zero max_price prompt/completion/request; data collection follows OpenRouter account privacy settings; disables paid support and unsafe overrides. */
+            providerFreeOnly: boolean;
+            providerRoutes: components["schemas"]["ProviderRoute"][];
             fallbackModels: string[];
             fallbackProviderUrl: string;
             fallbackProviderApiKey?: string;
@@ -5533,6 +5555,8 @@ export interface components {
             apiBaseUrl: string;
             publishEnabled: boolean;
             autoPublishMode: string;
+            /** @description Open a deterministic fix pull request when publishing is enabled; defaults to true when unset. */
+            autoFixPr?: boolean;
             clearSecrets?: components["schemas"]["ClearSecrets"];
         };
         SetupCheck: {

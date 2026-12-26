@@ -36,6 +36,17 @@ func supportHostKey(raw string) string {
 	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }
 
+// supportSettingsConfigured reports whether any active supporting decision
+// model setting is present (provider flags alone do not enable egress).
+func supportSettingsConfigured(cfg configstore.Config) bool {
+	return strings.TrimSpace(cfg.SupportProvider) != "" ||
+		strings.TrimSpace(cfg.SupportURL) != "" ||
+		strings.TrimSpace(cfg.SupportModel) != "" ||
+		strings.TrimSpace(cfg.SupportAPIKey) != "" ||
+		cfg.SupportAllowPrivate ||
+		len(cfg.SupportProviderOnly) > 0
+}
+
 // buildSupportVerifier constructs the optional advisory supporting decision
 // client. Unconfigured support settings return (nil, nil) so default review
 // behavior has zero egress. The shorthand provider "jev" expands to the

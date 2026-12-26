@@ -37,6 +37,21 @@ type OpenAIConfig struct {
 	// example a LAN-hosted model proxy). Link-local, unspecified, and
 	// multicast hosts stay rejected, and hostnames never qualify.
 	AllowPrivateHTTP bool
+	// FreeOnly enforces the exact OpenRouter chat completions endpoint, a
+	// :free model id, and zero-price provider routing. Data collection follows
+	FreeOnly bool
+}
+
+func validFreeOnlyModelID(model string) bool {
+	if len(model) <= len(configstore.FreeOnlyModelSuffix) || !strings.HasSuffix(model, configstore.FreeOnlyModelSuffix) {
+		return false
+	}
+	for _, r := range model {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // OpenAIProvider calls a compatible chat completions endpoint with a bounded patch.
@@ -46,6 +61,7 @@ type OpenAIProvider struct {
 	apiKey   string
 	client   *http.Client
 	id       string
+	freeOnly bool
 }
 
 // NewOpenAICompatible validates explicit provider configuration. Plain HTTP is
@@ -59,6 +75,14 @@ func NewOpenAICompatible(cfg OpenAIConfig) (*OpenAIProvider, error) {
 	}
 	if model == "" {
 		return nil, errors.New("provider model is required")
+	}
+	if cfg.FreeOnly {
+		if endpoint != configstore.FreeOnlyProviderEndpoint {
+			return nil, fmt.Errorf("free-only provider endpoint must be %s", configstore.FreeOnlyProviderEndpoint)
+		}
+		if !validFreeOnlyModelID(model) {
+			return nil, fmt.Errorf("free-only provider model must end in %s", configstore.FreeOnlyModelSuffix)
+		}
 	}
 	parsed, err := url.Parse(endpoint)
 	if err != nil {
@@ -114,7 +138,8 @@ func NewOpenAICompatible(cfg OpenAIConfig) (*OpenAIProvider, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		id: "openai-compatible:" + model + ":" + hex.EncodeToString(sum[:4]),
+		id:       "openai-compatible:" + model + ":" + hex.EncodeToString(sum[:4]),
+		freeOnly: cfg.FreeOnly,
 	}, nil
 }
 
@@ -127,10 +152,25 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Temperature float64       `json:"temperature"`
-	Stream      bool          `json:"stream"`
-	Messages    []chatMessage `json:"messages"`
+	Model       string               `json:"model"`
+	Temperature float64              `json:"temperature"`
+	Stream      bool                 `json:"stream"`
+	Messages    []chatMessage        `json:"messages"`
+	Provider    *chatProviderRouting `json:"provider,omitempty"`
+}
+
+// chatProviderRouting pins OpenRouter-compatible provider selection to free,
+// zero-price routes. Data collection is governed by the operator's OpenRouter
+// account privacy settings (omitted here so training-enabled free endpoints
+// the operator allowed are reachable). It is only emitted in free-only mode.
+type chatProviderRouting struct {
+	MaxPrice *chatProviderMaxPrice `json:"max_price,omitempty"`
+}
+
+type chatProviderMaxPrice struct {
+	Prompt     float64 `json:"prompt"`
+	Completion float64 `json:"completion"`
+	Request    float64 `json:"request"`
 }
 
 type chatResponse struct {
@@ -164,7 +204,7 @@ If there are no actionable findings, return {"findings":[]}.`
 // Review sends the bounded snapshot patch to the configured endpoint with
 // bounded retry on transient 429/502/503/504 responses.
 func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, error) {
-	payload, err := json.Marshal(chatRequest{
+	chatReq := chatRequest{
 		Model:       p.model,
 		Temperature: 0,
 		Stream:      false,
@@ -172,7 +212,13 @@ func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, err
 			{Role: "system", Content: providerSystemPrompt},
 			{Role: "user", Content: buildProviderPrompt(req)},
 		},
-	})
+	}
+	if p.freeOnly {
+		chatReq.Provider = &chatProviderRouting{
+			MaxPrice: &chatProviderMaxPrice{Prompt: 0, Completion: 0, Request: 0},
+		}
+	}
+	payload, err := json.Marshal(chatReq)
 	if err != nil {
 		return Response{}, fmt.Errorf("encode provider request: %w", err)
 	}
@@ -375,6 +421,9 @@ func NewFallbackProvider(providers ...Provider) (Provider, error) {
 	if len(providers) == 0 {
 		return nil, errors.New("fallback chain requires at least one provider")
 	}
+	if len(providers) > 1+configstore.MaxProviderRoutes {
+		return nil, fmt.Errorf("fallback chain has %d providers (limit %d)", len(providers), 1+configstore.MaxProviderRoutes)
+	}
 	chain := make([]Provider, 0, len(providers))
 	ids := make([]string, 0, len(providers))
 	for i, p := range providers {
@@ -421,6 +470,8 @@ type ProviderChainConfig struct {
 	APIKey           string
 	Timeout          time.Duration
 	AllowPrivateHTTP bool
+	FreeOnly         bool
+	Routes           []configstore.ProviderRoute
 	FallbackModels   []string
 	FallbackEndpoint string
 	FallbackAPIKey   string
@@ -429,12 +480,30 @@ type ProviderChainConfig struct {
 // BuildProviderChain validates and constructs a primary provider wrapped in a
 // FallbackProvider when FallbackModels are configured.
 func BuildProviderChain(cfg ProviderChainConfig) (Provider, error) {
+	opCfg := configstore.Config{
+		ProviderURL:          strings.TrimSpace(cfg.Endpoint),
+		ProviderModel:        strings.TrimSpace(cfg.Model),
+		ProviderAPIKey:       cfg.APIKey,
+		ProviderAllowPrivate: cfg.AllowPrivateHTTP,
+		ProviderFreeOnly:     cfg.FreeOnly,
+		ProviderRoutes:       cfg.Routes,
+		FallbackModels:       cfg.FallbackModels,
+		FallbackURL:          strings.TrimSpace(cfg.FallbackEndpoint),
+		FallbackAPIKey:       strings.TrimSpace(cfg.FallbackAPIKey),
+	}
+	if err := configstore.ValidateProviderConfig(opCfg); err != nil {
+		return nil, err
+	}
+	if len(cfg.Routes) > 0 {
+		return buildProviderTree(cfg)
+	}
 	primary, err := NewOpenAICompatible(OpenAIConfig{
 		Endpoint:         cfg.Endpoint,
 		Model:            cfg.Model,
 		APIKey:           cfg.APIKey,
 		Timeout:          cfg.Timeout,
 		AllowPrivateHTTP: cfg.AllowPrivateHTTP,
+		FreeOnly:         cfg.FreeOnly,
 	})
 	if err != nil {
 		return nil, err
@@ -470,11 +539,85 @@ func BuildProviderChain(cfg ProviderChainConfig) (Provider, error) {
 			APIKey:           fbKey,
 			Timeout:          cfg.Timeout,
 			AllowPrivateHTTP: cfg.AllowPrivateHTTP,
+			FreeOnly:         cfg.FreeOnly,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("fallback model %q: %w", fbModel, err)
 		}
 		chain = append(chain, fb)
+	}
+	return NewFallbackProvider(chain...)
+}
+
+// buildProviderTree expands the validated flat route array in DFS order and
+// constructs one bounded provider per resolved node.
+func buildProviderTree(cfg ProviderChainConfig) (Provider, error) {
+	opCfg := configstore.Config{
+		ProviderURL:          strings.TrimSpace(cfg.Endpoint),
+		ProviderModel:        strings.TrimSpace(cfg.Model),
+		ProviderAPIKey:       cfg.APIKey,
+		ProviderAllowPrivate: cfg.AllowPrivateHTTP,
+		ProviderFreeOnly:     cfg.FreeOnly,
+		ProviderRoutes:       cfg.Routes,
+		FallbackModels:       cfg.FallbackModels,
+		FallbackURL:          strings.TrimSpace(cfg.FallbackEndpoint),
+		FallbackAPIKey:       strings.TrimSpace(cfg.FallbackAPIKey),
+	}
+	resolved, err := configstore.ResolveProviderRoutes(opCfg)
+	if err != nil {
+		return nil, err
+	}
+	primaryOrigin := endpointHostKey(opCfg.ProviderURL)
+	fallbackOwner := opCfg.FallbackURL
+	if fallbackOwner == "" {
+		fallbackOwner = opCfg.ProviderURL
+	}
+	fallbackOrigin := endpointHostKey(fallbackOwner)
+	fbKey := strings.TrimSpace(cfg.FallbackAPIKey)
+	chain := make([]Provider, 0, len(resolved))
+	for _, route := range resolved {
+		key := ""
+		switch route.Credential {
+		case "", "none":
+		case "primary":
+			if endpointHostKey(route.Endpoint) != primaryOrigin {
+				return nil, fmt.Errorf("route %q: primary credential cannot be used off its origin", route.ID)
+			}
+			key = cfg.APIKey
+		case "fallback":
+			if endpointHostKey(route.Endpoint) != fallbackOrigin {
+				return nil, fmt.Errorf("route %q: fallback credential cannot be used off its origin", route.ID)
+			}
+			key = fbKey
+			if key == "" && fallbackOrigin == primaryOrigin {
+				key = cfg.APIKey
+			}
+			if key != "" && key == cfg.APIKey && primaryOrigin != fallbackOrigin {
+				return nil, errors.New("fallback API key must differ from the primary API key when the fallback endpoint differs from the primary endpoint")
+			}
+		default:
+			return nil, fmt.Errorf("route %q: invalid credential %q", route.ID, route.Credential)
+		}
+		if cfg.FreeOnly {
+			if route.Endpoint != configstore.FreeOnlyProviderEndpoint {
+				return nil, fmt.Errorf("route %q: free-only provider endpoint must be %s", route.ID, configstore.FreeOnlyProviderEndpoint)
+			}
+			if !validFreeOnlyModelID(route.Model) {
+				return nil, fmt.Errorf("route %q: free-only provider model must end in %s", route.ID, configstore.FreeOnlyModelSuffix)
+			}
+		}
+		p, err := NewOpenAICompatible(OpenAIConfig{
+			Endpoint:         route.Endpoint,
+			Model:            route.Model,
+			APIKey:           key,
+			Timeout:          cfg.Timeout,
+			AllowPrivateHTTP: cfg.AllowPrivateHTTP,
+			FreeOnly:         cfg.FreeOnly,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("route %q: %w", route.ID, err)
+		}
+		chain = append(chain, p)
 	}
 	return NewFallbackProvider(chain...)
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
+	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/store/postgres"
@@ -385,7 +386,7 @@ func checkProviderSetup(cfg configstore.Config, add func(name, status, detail st
 	endpoint := cfg.ProviderURL
 	model := cfg.ProviderModel
 	fallbacks := cfg.FallbackModels
-	if endpoint == "" && model == "" && len(fallbacks) == 0 {
+	if endpoint == "" && model == "" && len(fallbacks) == 0 && len(cfg.ProviderRoutes) == 0 && !cfg.ProviderFreeOnly {
 		add("provider", "warn", "not configured (offline deterministic review only); run diffotter setup --interactive to configure a provider")
 		return
 	}
@@ -393,14 +394,30 @@ func checkProviderSetup(cfg configstore.Config, add func(name, status, detail st
 		add("provider", "fail", "DIFFOTTER_PROVIDER_URL and DIFFOTTER_PROVIDER_MODEL must both be set (or configured via diffotter setup --interactive)")
 		return
 	}
-	provider, err := buildOpenAIProvider(endpoint, model, cfg.ProviderAPIKey, defaultProviderTimeout, cfg.ProviderAllowPrivate, fallbacks, cfg.FallbackURL, cfg.FallbackAPIKey)
+	provider, err := engine.BuildProviderChain(engine.ProviderChainConfig{
+		Endpoint:         endpoint,
+		Model:            model,
+		APIKey:           cfg.ProviderAPIKey,
+		Timeout:          defaultProviderTimeout,
+		AllowPrivateHTTP: cfg.ProviderAllowPrivate,
+		FreeOnly:         cfg.ProviderFreeOnly,
+		Routes:           cfg.ProviderRoutes,
+		FallbackModels:   fallbacks,
+		FallbackEndpoint: cfg.FallbackURL,
+		FallbackAPIKey:   cfg.FallbackAPIKey,
+	})
 	if err != nil {
 		add("provider", "fail", err.Error())
 		return
 	}
 	detail := "endpoint configured; never sends the primary key to a different endpoint"
-	if len(fallbacks) > 0 {
+	if len(cfg.ProviderRoutes) > 0 {
+		detail = fmt.Sprintf("endpoint configured with %d route node(s)", len(cfg.ProviderRoutes))
+	} else if len(fallbacks) > 0 {
 		detail = fmt.Sprintf("endpoint configured with %d fallback model(s)", len(fallbacks))
+	}
+	if cfg.ProviderFreeOnly {
+		detail += "; free-only zero-price policy enforced"
 	}
 	if cfg.ProviderAllowPrivate {
 		detail += "; private-LAN HTTP enabled (operator-controlled endpoints only)"
@@ -412,6 +429,10 @@ func checkProviderSetup(cfg configstore.Config, add func(name, status, detail st
 // checkSupportSetup validates the optional advisory supporting decision model
 // configuration without sending any request.
 func checkSupportSetup(cfg configstore.Config, add func(name, status, detail string)) {
+	if cfg.ProviderFreeOnly && supportSettingsConfigured(cfg) {
+		add("support-model", "fail", "support model is disabled in provider free-only mode (no paid support paths)")
+		return
+	}
 	verifier, err := buildSupportVerifier(supportBuildConfig{
 		Provider:         cfg.SupportProvider,
 		URL:              cfg.SupportURL,

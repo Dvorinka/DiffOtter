@@ -259,7 +259,22 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			fbURL = opCfg.FallbackURL
 		}
 		fbKey := opCfg.FallbackAPIKey
-		built, provErr := buildOpenAIProvider(endpoint, modelName, apiKey, *providerTimeout, allowPriv, fbModels, fbURL, fbKey)
+		routes := opCfg.ProviderRoutes
+		if fallbackSet {
+			routes = nil
+		}
+		built, provErr := engine.BuildProviderChain(engine.ProviderChainConfig{
+			Endpoint:         endpoint,
+			Model:            modelName,
+			APIKey:           apiKey,
+			Timeout:          *providerTimeout,
+			AllowPrivateHTTP: allowPriv,
+			FreeOnly:         opCfg.ProviderFreeOnly,
+			Routes:           routes,
+			FallbackModels:   fbModels,
+			FallbackEndpoint: fbURL,
+			FallbackAPIKey:   fbKey,
+		})
 		if provErr != nil {
 			printf(stderr, "diffotter: invalid provider config: %v\n", provErr)
 			return 2
