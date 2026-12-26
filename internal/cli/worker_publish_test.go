@@ -183,7 +183,7 @@ func TestWorkerAutoPublishShadowAndIdempotentReconcile(t *testing.T) {
 		t.Fatalf("expected publish marker %q on external objects", marker)
 	}
 	res := &review.Result{State: review.StateCompleted, Verdict: review.VerdictClean}
-	recSuffix := pubWorker.autoPublish(ctx, repo, snap, run2, res, nil)
+	recSuffix := pubWorker.autoPublish(ctx, repo, snap, run2, res)
 	if strings.Contains(recSuffix, "publish_err=") {
 		t.Fatalf("reconcile failed: %q", recSuffix)
 	}

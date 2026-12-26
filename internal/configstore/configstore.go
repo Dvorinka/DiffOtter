@@ -156,9 +156,14 @@ type Config struct {
 	ProviderFreeOnly     bool            `json:"providerFreeOnly,omitempty"`
 	ProviderRoutes       []ProviderRoute `json:"providerRoutes,omitempty"`
 	ProviderRoutesErr    string          `json:"-"`
-	FallbackModels       []string        `json:"fallbackModels,omitempty"`
-	FallbackURL          string          `json:"fallbackProviderUrl,omitempty"`
-	FallbackAPIKey       string          `json:"fallbackProviderApiKey,omitempty"`
+	// ProviderRouteTimeoutSeconds bounds each complete provider route attempt
+	// (including its internal retries). Zero inherits the worker provider
+	// timeout. Env DIFFOTTER_PROVIDER_ROUTE_TIMEOUT accepts a duration or seconds.
+	ProviderRouteTimeoutSeconds int      `json:"providerRouteTimeoutSeconds,omitempty"`
+	ProviderRouteTimeoutErr     string   `json:"-"`
+	FallbackModels              []string `json:"fallbackModels,omitempty"`
+	FallbackURL                 string   `json:"fallbackProviderUrl,omitempty"`
+	FallbackAPIKey              string   `json:"fallbackProviderApiKey,omitempty"`
 	// GitHub App
 	GitHubAppID          string `json:"githubAppId,omitempty"`
 	GitHubAppPrivateKey  string `json:"githubAppPrivateKey,omitempty"`
@@ -546,6 +551,13 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	}
 	out.ProviderFreeOnly = incoming.ProviderFreeOnly
 	out.ProviderRoutes = normalizedProviderRoutes(incoming.ProviderRoutes)
+	if incoming.ProviderRouteTimeoutSeconds > 0 {
+		out.ProviderRouteTimeoutSeconds = incoming.ProviderRouteTimeoutSeconds
+	} else if existing.ProviderRouteTimeoutSeconds > 0 {
+		// Setup API payloads predate this field; preserve a manually configured
+		// route timeout until a caller explicitly provides a value.
+		out.ProviderRouteTimeoutSeconds = existing.ProviderRouteTimeoutSeconds
+	}
 	if len(incoming.FallbackModels) > 0 {
 		cleaned := make([]string, 0, len(incoming.FallbackModels))
 		for _, m := range incoming.FallbackModels {
@@ -616,6 +628,14 @@ func ResolveEnv(fileCfg Config) Config {
 		} else {
 			out.ProviderRoutes = routes
 			out.ProviderRoutesErr = ""
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_ROUTE_TIMEOUT")); raw != "" {
+		if secs, err := parseRouteTimeoutSeconds(raw); err != nil {
+			out.ProviderRouteTimeoutErr = err.Error()
+		} else {
+			out.ProviderRouteTimeoutSeconds = secs
+			out.ProviderRouteTimeoutErr = ""
 		}
 	}
 

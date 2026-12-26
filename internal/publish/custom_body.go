@@ -148,6 +148,9 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 			fmt.Fprintf(&b, "- Formatting notes: %s\n", review.MDEscape(out.FormattingNotes))
 		}
 	}
+	if link := dashboardLink(in.DashboardURL); link != "" {
+		fmt.Fprintf(&b, "\nReview details (sign-in required): %s\n", link)
+	}
 
 	if flags.Summary {
 		b.WriteString("\n## Summary\n")

@@ -226,7 +226,7 @@ function ProofPreview(): React.ReactElement {
     ["Head commit", "222222222222...2222"],
     ["Snapshot digest", "sha256:8f31c4...b02e"],
     ["Outbound egress", "0 calls (air-gap verified)"],
-    ["Offline analyzers", "43 native checks"],
+    ["Offline analyzers", "44 native checks"],
     ["Coverage", "5 of 5 files analyzed, 0 skipped"],
   ];
   return (

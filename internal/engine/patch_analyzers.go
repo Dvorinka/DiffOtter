@@ -45,9 +45,22 @@ var (
 	reRustShellCommand  = regexp.MustCompile(`\bCommand::new\s*\(\s*["'](?:/bin/)?(?:sh|bash)["']\s*\)`)
 	rePyEvalExec        = regexp.MustCompile(`\b(eval|exec)\s*\(`)
 	rePyExtractAll      = regexp.MustCompile(`\bextractall\s*\(`)
+	rePyRequestsCall    = regexp.MustCompile(`\brequests\.(?:get|post|put|patch|delete|head|options)\s*\(\s*([^()]*?)\s*\)`)
 	reK8sHostNamespace  = regexp.MustCompile(`^\s*(?:hostNetwork|hostPID|hostIPC)\s*:\s*true\b`)
 	reK8sHostPath       = regexp.MustCompile(`^\s*(?:-\s*)?hostPath\s*:`)
 )
+
+func pythonRequestsMissingTimeout(text string) bool {
+	if !strings.Contains(text, "requests.") {
+		return false
+	}
+	loc := rePyRequestsCall.FindStringSubmatchIndex(text)
+	if loc == nil {
+		return false
+	}
+	args := text[loc[2]:loc[3]]
+	return !strings.Contains(args, "timeout") && !strings.Contains(args, "**")
+}
 
 func dockerEnvSecretLiteral(text string) string {
 	if !containsASCIIFold(text, "env") && !containsASCIIFold(text, "arg") {
@@ -436,6 +449,14 @@ func filePatchFindings(file patch.File) []astCandidate {
 					severity: review.SeverityError,
 					category: "security",
 					message:  msg,
+				})
+			}
+			if strings.Contains(line.Text, "requests.") && pythonRequestsMissingTimeout(line.Text) {
+				out = append(out, astCandidate{
+					line:     line.Number,
+					severity: review.SeverityWarning,
+					category: "reliability",
+					message:  "Python requests call omits timeout; pass an explicit timeout to avoid hanging.",
 				})
 			}
 			if strings.Contains(line.Text, "extractall") && !strings.Contains(line.Text, "filter=") && rePyExtractAll.MatchString(line.Text) {

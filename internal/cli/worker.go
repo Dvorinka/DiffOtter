@@ -79,10 +79,11 @@ func printWorkerUsage(w io.Writer) {
 		"or _FILE, or DIFFOTTER_GITHUB_TOKEN), the current pull request state is",
 		"rechecked and its bounded patch fetched read-only. --model (or",
 		"DIFFOTTER_PROVIDER_MODEL) additionally runs the configured provider",
-		"(--provider-url or DIFFOTTER_PROVIDER_URL, key from",
+		"--provider-url or DIFFOTTER_PROVIDER_URL, key from",
 		"DIFFOTTER_PROVIDER_API_KEY) on fetched patches; --local-command <cmd> runs an",
 		"operator-configured local review command instead (mutually exclusive with",
-		"--model). Optional --allow-private-http,",
+		"--model). --provider-route-timeout <d> bounds each complete provider route",
+		"attempt (default: the provider timeout). Optional --allow-private-http,",
 		"--fallback-model, and --fallback-provider-url configure private-LAN HTTP and",
 		"fallback chains. --sarif-in <path> ingests external SARIF 2.1.0 results",
 		"read-only (bounded, no tools executed) when forming review runs.",
@@ -100,37 +101,38 @@ func printWorkerUsage(w io.Writer) {
 }
 
 type workerConfig struct {
-	StoreDir            string
-	DSN                 string
-	ConfigPath          string
-	OperatorConfig      configstore.Config
-	AutoMigrate         bool
-	Watch               bool
-	PollInterval        time.Duration
-	PolicyPath          string
-	SARIFPath           string
-	MaxPatchBytes       int64
-	Model               string
-	LocalCommand        string
-	LocalCommandTimeout time.Duration
-	ProviderURL         string
-	ProviderTimeout     time.Duration
-	AllowPrivateHTTP    bool
-	ProviderFreeOnly    bool
-	ProviderRoutes      []configstore.ProviderRoute
-	FallbackModels      []string
-	FallbackProviderURL string
-	AutoFixPR           bool
-	PublishEnabled      bool
-	AutoPublishMode     string
-	SupportProvider     string
-	SupportURL          string
-	SupportModel        string
-	SupportTimeout      time.Duration
-	SupportMaxFindings  int
-	SupportAllowPrivate bool
-	SupportZDR          *bool
-	SupportProviderOnly []string
+	StoreDir             string
+	DSN                  string
+	ConfigPath           string
+	OperatorConfig       configstore.Config
+	AutoMigrate          bool
+	Watch                bool
+	PollInterval         time.Duration
+	PolicyPath           string
+	SARIFPath            string
+	MaxPatchBytes        int64
+	Model                string
+	LocalCommand         string
+	LocalCommandTimeout  time.Duration
+	ProviderURL          string
+	ProviderTimeout      time.Duration
+	ProviderRouteTimeout time.Duration
+	AllowPrivateHTTP     bool
+	ProviderFreeOnly     bool
+	ProviderRoutes       []configstore.ProviderRoute
+	FallbackModels       []string
+	FallbackProviderURL  string
+	AutoFixPR            bool
+	PublishEnabled       bool
+	AutoPublishMode      string
+	SupportProvider      string
+	SupportURL           string
+	SupportModel         string
+	SupportTimeout       time.Duration
+	SupportMaxFindings   int
+	SupportAllowPrivate  bool
+	SupportZDR           *bool
+	SupportProviderOnly  []string
 }
 
 func runWorker(args []string, stdout, stderr io.Writer) int {
@@ -614,6 +616,7 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 		Model:            cfg.Model,
 		APIKey:           apiKey,
 		Timeout:          cfg.ProviderTimeout,
+		RouteTimeout:     cfg.ProviderRouteTimeout,
 		AllowPrivateHTTP: cfg.AllowPrivateHTTP,
 		FreeOnly:         cfg.ProviderFreeOnly,
 		Routes:           cfg.ProviderRoutes,
@@ -685,6 +688,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	localCommandTimeout := fs.Duration("local-command-timeout", 0, "")
 	providerURL := fs.String("provider-url", "", "")
 	providerTimeout := fs.Duration("provider-timeout", defaultProviderTimeout, "")
+	providerRouteTimeout := fs.Duration("provider-route-timeout", 0, "")
 	allowPrivateHTTP := fs.Bool("allow-private-http", false, "")
 	fallbackModel := fs.String("fallback-model", "", "")
 	fallbackURL := fs.String("fallback-provider-url", "", "")
@@ -733,6 +737,21 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	if *providerTimeout <= 0 {
 		write(stderr, "diffotter: --provider-timeout must be positive")
 		return nil, 2
+	}
+	routeTimeout := *providerRouteTimeout
+	if setFlags["provider-route-timeout"] {
+		if routeTimeout <= 0 {
+			write(stderr, "diffotter: --provider-route-timeout must be positive")
+			return nil, 2
+		}
+	} else if opCfg.ProviderRouteTimeoutErr != "" {
+		write(stderr, "diffotter: DIFFOTTER_PROVIDER_ROUTE_TIMEOUT: "+opCfg.ProviderRouteTimeoutErr)
+		return nil, 2
+	} else if opCfg.ProviderRouteTimeoutSeconds < 0 || opCfg.ProviderRouteTimeoutSeconds > 3600 {
+		write(stderr, "diffotter: providerRouteTimeoutSeconds must be between 1 and 3600")
+		return nil, 2
+	} else if opCfg.ProviderRouteTimeoutSeconds > 0 {
+		routeTimeout = time.Duration(opCfg.ProviderRouteTimeoutSeconds) * time.Second
 	}
 	modelValue := strings.TrimSpace(*model)
 	localCommandValue := strings.TrimSpace(*localCommand)
@@ -849,36 +868,37 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		return nil, 2
 	}
 	return &workerConfig{
-		StoreDir:            storeValue,
-		DSN:                 dsnValue,
-		ConfigPath:          cfgPath,
-		OperatorConfig:      opCfg,
-		AutoMigrate:         *autoMigrate,
-		Watch:               *watch,
-		PollInterval:        *pollInterval,
-		PolicyPath:          strings.TrimSpace(*policyPath),
-		SARIFPath:           sarifPath,
-		MaxPatchBytes:       *maxPatchBytes,
-		Model:               modelValue,
-		LocalCommand:        localCommandValue,
-		LocalCommandTimeout: *localCommandTimeout,
-		ProviderURL:         strings.TrimSpace(*providerURL),
-		ProviderTimeout:     *providerTimeout,
-		AllowPrivateHTTP:    allowPriv,
-		ProviderFreeOnly:    opCfg.ProviderFreeOnly,
-		ProviderRoutes:      routes,
-		FallbackModels:      fbModels,
-		FallbackProviderURL: strings.TrimSpace(*fallbackURL),
-		PublishEnabled:      pubEnabled,
-		AutoPublishMode:     autoMode,
-		AutoFixPR:           fixPR,
-		SupportProvider:     opCfg.SupportProvider,
-		SupportURL:          supportURLValue,
-		SupportModel:        supportModelValue,
-		SupportTimeout:      *supportTimeout,
-		SupportMaxFindings:  *supportMaxFindings,
-		SupportAllowPrivate: supportAllowPriv,
-		SupportZDR:          opCfg.SupportZDR,
-		SupportProviderOnly: opCfg.SupportProviderOnly,
+		StoreDir:             storeValue,
+		DSN:                  dsnValue,
+		ConfigPath:           cfgPath,
+		OperatorConfig:       opCfg,
+		AutoMigrate:          *autoMigrate,
+		Watch:                *watch,
+		PollInterval:         *pollInterval,
+		PolicyPath:           strings.TrimSpace(*policyPath),
+		SARIFPath:            sarifPath,
+		MaxPatchBytes:        *maxPatchBytes,
+		Model:                modelValue,
+		LocalCommand:         localCommandValue,
+		LocalCommandTimeout:  *localCommandTimeout,
+		ProviderURL:          strings.TrimSpace(*providerURL),
+		ProviderTimeout:      *providerTimeout,
+		ProviderRouteTimeout: routeTimeout,
+		AllowPrivateHTTP:     allowPriv,
+		ProviderFreeOnly:     opCfg.ProviderFreeOnly,
+		ProviderRoutes:       routes,
+		FallbackModels:       fbModels,
+		FallbackProviderURL:  strings.TrimSpace(*fallbackURL),
+		PublishEnabled:       pubEnabled,
+		AutoPublishMode:      autoMode,
+		AutoFixPR:            fixPR,
+		SupportProvider:      opCfg.SupportProvider,
+		SupportURL:           supportURLValue,
+		SupportModel:         supportModelValue,
+		SupportTimeout:       *supportTimeout,
+		SupportMaxFindings:   *supportMaxFindings,
+		SupportAllowPrivate:  supportAllowPriv,
+		SupportZDR:           opCfg.SupportZDR,
+		SupportProviderOnly:  opCfg.SupportProviderOnly,
 	}, 0
 }

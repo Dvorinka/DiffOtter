@@ -81,6 +81,13 @@ func TestR40NewAnalyzersPositive(t *testing.T) {
 			want:  "Python eval()",
 		},
 		{
+			name:  "python-requests-timeout",
+			path:  "scripts/fetch.py",
+			lines: []string{"import requests", "response = requests.get(url)"},
+			line:  2,
+			want:  "requests call omits timeout",
+		},
+		{
 			name:  "python-extractall",
 			path:  "scripts/unpack.py",
 			lines: []string{"import tarfile", "tar.extractall(dest)"},
@@ -193,7 +200,7 @@ func TestR40NewAnalyzersFalsePositiveTraps(t *testing.T) {
 		lines []string
 	}{
 		{"internal/config/session.go", []string{"package config", `var JWT_SECRET = "placeholder-change-me"`, `// JWT_SECRET = "synthetic-commented-000111"`}},
-		{"scripts/run.py", []string{"# eval(user_input)", "result = ast.literal_eval(raw)", "model.eval()", "cursor.execute('select 1')"}},
+		{"scripts/run.py", []string{"# eval(user_input)", "result = ast.literal_eval(raw)", "model.eval()", "cursor.execute('select 1')", "requests.get(url, timeout=5)"}},
 		{"migrations/0012_safe.sql", []string{"-- +goose Up", "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';", "-- +goose Down", "ALTER TABLE users DROP COLUMN role;"}},
 		{"deploy/Dockerfile", []string{"FROM alpine:3.20", "ARG API_TOKEN", "ENV API_TOKEN=${API_TOKEN}", "ENV API_TOKEN=placeholder", "COPY tool.tar.gz /tmp/tool.tar.gz"}},
 		{"deploy/k8s/app.yaml", []string{"apiVersion: v1", "# hostPath: /var/run", "spec:", "  hostNetwork: false", "  containers: []"}},

@@ -4161,7 +4161,7 @@ components:
           type: string
         mode:
           type: string
-          enum: [preview, advisory_check, review_comment]
+          enum: [preview, advisory_check, review_comment, fix_pr]
         state:
           type: string
           enum: [previewed, pending, published, failed, superseded, unknown]

@@ -688,7 +688,7 @@ export function SetupPage({
               />
               <span>
                 Auto-fix PRs (default on when publishing is enabled): open a pull request with DiffOtter&#39;s deterministic
-                fixes against the reviewed branch. Requires GitHub App Contents: Read and write. DiffOtter never merges or
+                fixes against the reviewed branch. Requires GitHub App Contents: write and Pull requests: write. DiffOtter never merges or
                 approves.
               </span>
             </label>

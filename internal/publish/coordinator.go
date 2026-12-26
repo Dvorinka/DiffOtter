@@ -67,6 +67,9 @@ type Request struct {
 	// Output optionally customizes the published PR body/comments. Nil keeps
 	// the default deterministic body byte-for-byte unchanged.
 	Output *policy.OutputPolicy
+	// DashboardURL is optional operator-configured API/dashboard base URL. When
+	// set, the published body carries a sign-in-required dashboard link.
+	DashboardURL string
 }
 
 // IdempotencyKey identifies one run/head/mode publication.
@@ -163,7 +166,7 @@ func (c *Coordinator) Publish(ctx context.Context, req Request) (result *store.P
 	if err != nil {
 		return nil, fmt.Errorf("list findings: %w", err)
 	}
-	body, comments := BuildReviewBody(ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: req.Output, FinishingTouches: run.FinishingTouches})
+	body, comments := BuildReviewBody(ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: req.Output, FinishingTouches: run.FinishingTouches, DashboardURL: req.DashboardURL})
 	candidate := &store.PublishIntent{
 		RunID:          run.ID,
 		SnapshotID:     snap.ID,

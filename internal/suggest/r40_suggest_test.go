@@ -106,6 +106,37 @@ func TestR40SuggestionRulesGitApply(t *testing.T) {
 			message:  "DROP TABLE without IF EXISTS in migration up section.",
 			wantText: "DROP TABLE IF EXISTS users;",
 		},
+		{
+			name:     "k8s-host-namespace",
+			path:     "deploy/k8s/app.yaml",
+			lines:    []string{"apiVersion: v1", "kind: Pod", "spec:", "  hostNetwork: true"},
+			line:     4,
+			category: "security",
+			message:  "Container manifest enables a host namespace (hostNetwork/hostPID/hostIPC); keep workloads isolated.",
+			wantText: "hostNetwork: false",
+		},
+		{
+			name: "gha-pr-target-ref",
+			path: ".github/workflows/ci.yml",
+			lines: []string{
+				"on:", "  pull_request_target:", "jobs:", "  build:", "    steps:",
+				"      - uses: actions/checkout@v4", "        with:",
+				"          ref: ${{ github.event.pull_request.head.sha }}",
+			},
+			line:     8,
+			category: "security",
+			message:  "pull_request_target workflow checks out untrusted pull request head code; do not check out PR code with target-repository secrets.",
+			wantText: "ref: ${{ github.event.pull_request.base.sha }}",
+		},
+		{
+			name:     "py-requests-timeout",
+			path:     "scripts/fetch.py",
+			lines:    []string{"import requests", "response = requests.get(url)"},
+			line:     2,
+			category: "reliability",
+			message:  "Python requests call omits timeout; pass an explicit timeout to avoid hanging.",
+			wantText: "requests.get(url, timeout=10)",
+		},
 	}
 
 	for _, tc := range cases {
