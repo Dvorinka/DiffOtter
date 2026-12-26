@@ -563,6 +563,14 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 
 **Closes:** full Go/web/Postgres/backup/air-gap/quality/gitleaks/docsync/browser QA gate passes with zero skips; supporting assessments are provably advisory in unit, engine, API, Postgres and browser tests; unset support configuration makes zero network calls; version and publishing defaults stay unchanged.
 
+### R41-11 Free-only provider routing tree and replay-safe publishing
+
+**Problem.** Flat fallback lists cannot express multi-model OpenRouter failover with an enforceable zero-price policy, and a replayed repository membership event could silently clear the operator's publish opt-in.
+
+**Work.** Add the bounded DFS provider route tree (`providerRoutes`), strict free-only lock (`providerFreeOnly`) with zero-price/deny-data-collection routing, Setup route editor and simulation, Setup API/OpenAPI/TS fields, CLI/worker/doctor/eval/config env wiring, hydration of meta-only snapshots before engine review, and membership upsert rules that preserve publish consent while access is active and revoke it when access is lost.
+
+**Closes:** focused Go and web tests pass; `just check` and `just web-check` pass; live sandbox run publishes an advisory check; composition and publication are verified on CT 920 with 30 migrations.
+
 ## Definition of finished
 
 The agent's work is finished when every row marked Ready or Queued in the [roadmap](ROADMAP.md#remaining-execution-order) is Done with evidence, `just check`, `just test-db`, `just web-check`, `just qa-browser`, `just qa-local` and `just backup-drill` pass on one checkout with no skips, and the only open rows are External with their missing operator action listed. Report that state plainly. Do not call the product fully promoted while an external gate is open.
