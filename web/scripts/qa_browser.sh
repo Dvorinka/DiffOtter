@@ -928,6 +928,34 @@ if [[ "$PREVIEW_BODY_OK" != "true" ]]; then
   echo "FAIL: preview sheet does not show the exact review body (summary/walkthrough/test gaps/findings, one marker)" >&2
   exit 1
 fi
+PREVIEW_META_OK="$($AB eval "Boolean(document.querySelector('[data-testid=\"publish-preview-commit\"]') && document.querySelector('[data-testid=\"publish-preview-previous-head\"]') && document.querySelector('[data-testid=\"publish-preview-current-head\"]') && document.querySelector('[data-testid=\"publish-gates\"]') && document.querySelector('[data-testid=\"publish-preview-freshness\"]'))")"
+echo "publish_preview_commit_gates: $PREVIEW_META_OK"
+if [[ "$PREVIEW_META_OK" != "true" ]]; then
+  echo "FAIL: preview sheet is missing commit freshness or publishing gates" >&2
+  exit 1
+fi
+PREVIEW_READER_OK="$($AB eval "(() => { const article = document.querySelector('[data-testid^=\"publish-intent-\"]'); const rendered = article?.querySelector('[data-testid^=\"publish-intent-rendered-\"]'); const pre = article?.querySelector('[data-testid^=\"publish-intent-body-\"]'); const readBtn = article?.querySelector('[data-testid^=\"publish-intent-view-read-\"]'); if (!rendered || !pre || !readBtn || readBtn.getAttribute('aria-pressed') !== 'true') return false; return Boolean(rendered.offsetParent !== null && pre.offsetParent === null && rendered.querySelector('h2') && rendered.querySelector('ul')); })()")"
+echo "publish_preview_rendered_reader: $PREVIEW_READER_OK"
+if [[ "$PREVIEW_READER_OK" != "true" ]]; then
+  echo "FAIL: preview sheet did not show the safe rendered reading view by default" >&2
+  exit 1
+fi
+$AB click '[data-testid^="publish-intent-view-source-"]' >/dev/null
+$AB wait 180 >/dev/null
+PREVIEW_SOURCE_OK="$($AB eval "(() => { const article = document.querySelector('[data-testid^=\"publish-intent-\"]'); const rendered = article?.querySelector('[data-testid^=\"publish-intent-rendered-\"]'); const pre = article?.querySelector('[data-testid^=\"publish-intent-body-\"]'); const sourceBtn = article?.querySelector('[data-testid^=\"publish-intent-view-source-\"]'); return Boolean(rendered && rendered.offsetParent === null && pre && pre.offsetParent !== null && sourceBtn && sourceBtn.getAttribute('aria-pressed') === 'true' && (pre.textContent || '').includes('## Summary')); })()")"
+echo "publish_preview_exact_source_toggle: $PREVIEW_SOURCE_OK"
+if [[ "$PREVIEW_SOURCE_OK" != "true" ]]; then
+  echo "FAIL: exact source toggle did not show the untouched pre" >&2
+  exit 1
+fi
+$AB click '[data-testid^="publish-intent-view-read-"]' >/dev/null
+$AB wait 180 >/dev/null
+PREVIEW_READ_RESTORED="$($AB eval "(() => { const rendered = document.querySelector('[data-testid^=\"publish-intent-\"] [data-testid^=\"publish-intent-rendered-\"]'); return Boolean(rendered && rendered.offsetParent !== null); })()")"
+echo "publish_preview_reading_restored: $PREVIEW_READ_RESTORED"
+if [[ "$PREVIEW_READ_RESTORED" != "true" ]]; then
+  echo "FAIL: reading view did not restore after toggling source" >&2
+  exit 1
+fi
 $AB fill '[data-testid="preview-policy-json"]' '{"schemaVersion":1,"output":{"tone":"concise","sections":{"walkthrough":false,"finishingTouches":false}}}' >/dev/null
 $AB click '[data-testid="generate-preview-btn"]' >/dev/null
 $AB wait --fn "Array.from(document.querySelectorAll('[data-testid^=\"publish-intent-body-\"]')).some((el) => (el.textContent || '').includes('Review guidance') && !(el.textContent || '').includes('## Walkthrough'))" >/dev/null

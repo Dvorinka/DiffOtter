@@ -247,7 +247,7 @@ function renderBlocks(blocks: BlockNode[], prefix: string): React.ReactNode[] {
                       key={`${key}-th${cellIndex}`}
                       scope="col"
                       className={cn(
-                        "border-b border-line px-2.5 py-2 font-semibold text-ink [overflow-wrap:anywhere]",
+                        "min-w-[4rem] border-b border-line px-2.5 py-2 font-semibold text-ink [overflow-wrap:anywhere]",
                         alignClass(block.align[cellIndex] ?? null),
                       )}
                     >
@@ -263,7 +263,7 @@ function renderBlocks(blocks: BlockNode[], prefix: string): React.ReactNode[] {
                       <td
                         key={`${key}-td${rowIndex}-${cellIndex}`}
                         className={cn(
-                          "border-t border-line px-2.5 py-2 text-ink-muted [overflow-wrap:anywhere]",
+                          "min-w-[4rem] border-t border-line px-2.5 py-2 text-ink-muted [overflow-wrap:anywhere]",
                           alignClass(block.align[cellIndex] ?? null),
                         )}
                       >
@@ -304,6 +304,27 @@ function renderBlocks(blocks: BlockNode[], prefix: string): React.ReactNode[] {
           <DetailsBlock key={key} open={block.open} summary={block.summary} prefix={key}>
             {renderBlocks(block.children, key)}
           </DetailsBlock>
+        );
+      case "reviewHero":
+        return (
+          <div key={key} data-testid="preview-review-hero" className="my-3">
+            <img
+              data-theme-variant="light"
+              src={block.lightSrc}
+              alt=""
+              width={block.width}
+              className="block h-auto w-full rounded-[8px] dark:hidden"
+              style={{ maxWidth: block.width }}
+            />
+            <img
+              data-theme-variant="dark"
+              src={block.darkSrc}
+              alt=""
+              width={block.width}
+              className="hidden h-auto w-full rounded-[8px] dark:block"
+              style={{ maxWidth: block.width }}
+            />
+          </div>
         );
       case "hr":
         return <hr key={key} className="my-4 border-0 border-t border-line" />;

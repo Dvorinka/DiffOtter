@@ -445,8 +445,9 @@ export function PublishPreviewSheet({
             )
           ) : (
             <p className="m-0 text-[12.5px] text-ink-muted" data-testid="publish-preview-no-preview">
-              No preview has been written for this run yet. Write a preview to compare the rendered
-              GitHub view with the exact Markdown source.
+              {canPreviewPublish
+                ? "No preview has been written for this run yet. Write a preview to compare the rendered GitHub view with the exact Markdown source."
+                : "No preview can be written for this snapshot until the capture is complete and a review run has completed."}
             </p>
           )}
 
@@ -507,19 +508,6 @@ export function PublishPreviewSheet({
             </Alert>
           )}
 
-          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
-            Output policy JSON (optional)
-            <Textarea
-              data-testid="preview-policy-json"
-              aria-label="Output policy JSON"
-              value={previewPolicyJSON}
-              onChange={(e) => onPreviewPolicyJSONChange(e.target.value)}
-              placeholder='{"schemaVersion":1,"output":{"sections":{"summary":true}}}'
-              className="min-h-24 font-mono text-[12px] font-normal leading-relaxed"
-              spellCheck={false}
-            />
-          </label>
-
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <Button
@@ -565,6 +553,19 @@ export function PublishPreviewSheet({
               {pendingPublication ? " A publication request is currently in progress." : ""}
             </p>
           </div>
+
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
+            Output policy JSON (optional)
+            <Textarea
+              data-testid="preview-policy-json"
+              aria-label="Output policy JSON"
+              value={previewPolicyJSON}
+              onChange={(e) => onPreviewPolicyJSONChange(e.target.value)}
+              placeholder='{"schemaVersion":1,"output":{"sections":{"summary":true}}}'
+              className="min-h-20 font-mono text-[12px] font-normal leading-relaxed"
+              spellCheck={false}
+            />
+          </label>
 
           {publishIntents.length === 0 ? (
             canPreviewPublish ? (

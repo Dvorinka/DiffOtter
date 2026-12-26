@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 
 import {
+  REVIEW_HERO,
   countPublishMarkers,
   decodeEntities,
   parseMarkdown,
@@ -200,6 +202,20 @@ test("diffs inside nested list items keep their content readable", () => {
   assert.ok(flattenText(nested.items[0].children[0].children).includes("generated client cannot be edited"));
 });
 
+test("ordered lists and task lists parse with the expected markers", () => {
+  const blocks = parseMarkdown("1. First step\n2. Second step\n\n- [ ] Open task\n- [X] Done task\n\n---\n");
+  assert.equal(blocks[0].type, "list");
+  assert.equal(blocks[0].ordered, true);
+  assert.equal(blocks[0].start, 1);
+  assert.equal(blocks[0].items.length, 2);
+  assert.equal(flattenText(blocks[0].items[1].children[0].children), "Second step");
+  assert.equal(blocks[1].type, "list");
+  assert.equal(blocks[1].ordered, false);
+  assert.equal(blocks[1].items[0].checked, false);
+  assert.equal(blocks[1].items[1].checked, true);
+  assert.equal(blocks[2].type, "hr");
+});
+
 test("comments and markers are hidden from reading output but preserved in source", () => {
   const source = "Review line\n\n<!-- diffotter:run=run_1:head=abc123 -->\n";
   const blocks = parseMarkdown(source);
@@ -208,6 +224,58 @@ test("comments and markers are hidden from reading output but preserved in sourc
   assert.equal(countPublishMarkers(source), 1);
   const decoded = decodeEntities("&lt;b&gt;safe&lt;/b&gt; &#38; &#x41; &nbsp; &unknown;");
   assert.equal(decoded, "<b>safe</b> & A \u00a0 &unknown;");
+});
+
+test("approved review hero PNGs are bundled locally with valid PNG headers", () => {
+  for (const variant of ["light", "dark"]) {
+    assert.equal(REVIEW_HERO[`${variant}Src`], `/brand/review-hero-${variant}.png`);
+    const bytes = fs.readFileSync(new URL(`../public/brand/review-hero-${variant}.png`, import.meta.url));
+    assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.ok(bytes.length > 1000);
+  }
+});
+
+test("exact theme-aware review hero pair maps to one bundled image block", () => {
+  const source = `Intro\n\n${REVIEW_HERO.lightLine}\n${REVIEW_HERO.darkLine}\n\nOutro\n`;
+  const blocks = parseMarkdown(source);
+  assert.equal(blocks.length, 3);
+  assert.equal(blocks[1].type, "reviewHero");
+  assert.equal(blocks[1].lightSrc, "/brand/review-hero-light.png");
+  assert.equal(blocks[1].darkSrc, "/brand/review-hero-dark.png");
+  assert.equal(blocks[1].width, 360);
+  const serialized = JSON.stringify(blocks);
+  assert.equal(serialized.includes("example.invalid"), false);
+  assert.equal(serialized.includes("https://"), false);
+  assert.equal(serialized.includes("<img"), false);
+});
+
+test("single review hero lines and unknown HTML fall back to inert text", () => {
+  for (const source of [
+    REVIEW_HERO.lightLine,
+    REVIEW_HERO.darkLine,
+    `${REVIEW_HERO.darkLine}\n${REVIEW_HERO.lightLine}`,
+    `${REVIEW_HERO.lightLine}\n\n${REVIEW_HERO.darkLine}`,
+    '<img src="https://evil.test/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+    `${REVIEW_HERO.lightLine} extra`,
+    '<img src="https://example.invalid/static/review-hero-light.png#gh-light-mode-only" alt="x" width="360">\n<img src="https://example.invalid/static/review-hero-dark.png#gh-dark-mode-only" alt="x" width="360">',
+  ]) {
+    const blocks = parseMarkdown(source);
+    assert.equal(blocks.some((block) => block.type === "reviewHero"), false);
+    assert.equal(JSON.stringify(blocks).includes("/brand/review-hero-"), false);
+    assert.equal(blocks.some((block) => block.type === "paragraph"), true);
+    assert.ok(flattenText(blocks[0].children).includes("<img"));
+  }
+  const fenced = parseMarkdown("```html\n" + REVIEW_HERO.lightLine + "\n" + REVIEW_HERO.darkLine + "\n```");
+  assert.equal(fenced.length, 1);
+  assert.equal(fenced[0].type, "code");
+  assert.ok(fenced[0].value.includes("example.invalid"));
+  assert.equal(resolveTrustedImage("https://example.invalid/static/review-hero-light.png#gh-light-mode-only"), null);
+  assert.equal(resolveTrustedImage("/brand/review-hero-light.png"), null);
+  const unknown = parseMarkdown('<div onclick="alert(1)">hello</div>\n\n<script>alert(2)</script>');
+  assert.equal(unknown.every((block) => block.type === "paragraph"), true);
+  const text = unknown.map((block) => flattenText(block.children)).join("\n");
+  assert.ok(text.includes('<div onclick="alert(1)">hello</div>'));
+  assert.ok(text.includes("<script>alert(2)</script>"));
 });
 
 test("malformed and pathological Markdown stays parsed, bounded and readable", () => {

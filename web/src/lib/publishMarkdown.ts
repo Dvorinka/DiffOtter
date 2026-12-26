@@ -39,7 +39,20 @@ export type BlockNode =
   | { type: "blockquote"; children: BlockNode[] }
   | { type: "alert"; kind: AlertKind; children: BlockNode[] }
   | { type: "details"; open: boolean; summary: InlineNode[]; children: BlockNode[] }
-  | { type: "hr" };
+  | { type: "hr" }
+  | { type: "reviewHero"; lightSrc: string; darkSrc: string; width: number };
+
+/** Exact theme-aware image pair emitted by the shared review renderer. Only
+ * this literal pair maps to the bundled artwork; anything else stays text. */
+export const REVIEW_HERO = {
+  lightLine:
+    '<img src="https://example.invalid/static/review-hero-light.png#gh-light-mode-only" alt="" width="360">',
+  darkLine:
+    '<img src="https://example.invalid/static/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">',
+  lightSrc: "/brand/review-hero-light.png",
+  darkSrc: "/brand/review-hero-dark.png",
+  width: 360,
+} as const;
 
 const TRUSTED_BRAND_IMAGES: Record<string, string> = {
   "/brand/diffotter-mark.svg": "/brand/diffotter-mark.svg",
@@ -548,10 +561,15 @@ function parseTableAlign(line: string): Array<"left" | "center" | "right" | null
   return align;
 }
 
+function isReviewHeroPair(lines: string[], i: number): boolean {
+  return (lines[i] ?? "").trim() === REVIEW_HERO.lightLine && (lines[i + 1] ?? "").trim() === REVIEW_HERO.darkLine;
+}
+
 function startsBlock(lines: string[], i: number): boolean {
   const line = lines[i] ?? "";
   if (isBlank(line)) return true;
   const trimmed = line.trim();
+  if (isReviewHeroPair(lines, i)) return true;
   if (trimmed.startsWith("<!--")) return true;
   if (isFenceStart(line)) return true;
   if (isHeading(line)) return true;
@@ -594,6 +612,17 @@ function parseBlocks(inputLines: string[], depth = 0): BlockNode[] {
         i = end + 1;
         continue;
       }
+    }
+
+    if (isReviewHeroPair(lines, i)) {
+      blocks.push({
+        type: "reviewHero",
+        lightSrc: REVIEW_HERO.lightSrc,
+        darkSrc: REVIEW_HERO.darkSrc,
+        width: REVIEW_HERO.width,
+      });
+      i += 2;
+      continue;
     }
 
     const details = isDetailsOpen(line);
