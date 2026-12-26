@@ -530,19 +530,19 @@ func TestPublishCoordinatorReviewBodyContent(t *testing.T) {
 	body := fake.reviews[0].Body
 	fake.mu.Unlock()
 	for _, want := range []string{
-		"## Needs attention: 1 open finding",
+		"## Needs attention: 1 warning",
 		"**octo/example PR #7** at `" + publishHeadSHA[:12] + "`",
 		"## What changed",
 		"**Risk:",
 		"> **Coverage unavailable.** No coverage record is stored for this run",
 		"> **Test gap.** 1 code file changed with no test file updates in this snapshot.",
 		"## Findings",
-		"### 1. Warning in correctness",
-		"`main.go:2` (new side, reviewed head). [Open at reviewed head](<https://github.com/octo/example/blob/" + publishHeadSHA + "/main.go#L2>)",
-		"Use `/diffotter explain <id>` with any finding ID below for stored evidence.",
+		"### ▲ Warning in correctness at [`main.go:2`](<https://github.com/octo/example/blob/" + publishHeadSHA + "/main.go#L2>)",
+		"Run `/diffotter explain <id>` for the stored evidence.",
 		"- Head: `" + publishHeadSHA + "` (reviewed)",
 		"- Base: `" + publishBaseSHA + "`",
-		"| Runtime and core | 1 file, +1 | 1 finding | `main.go` |",
+		"\n```json\n{\n  \"kind\": \"diffotter.review\",",
+		"| Runtime and core | `████████` +1 | ▲\u00a01 | `main.go` |",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("published body missing %q\n--- body ---\n%s", want, body)

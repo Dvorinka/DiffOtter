@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 22" width="225" height="22" role="img"><title>Change segment, gap</title>
+<defs><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V7" stroke="#747a6c" stroke-width="3.4"/></pattern></defs><rect x="1" y="1" width="221" height="20" rx="6" fill="url(#h)" stroke="#747a6c"/>
+</svg>

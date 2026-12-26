@@ -2,6 +2,7 @@ package publish
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -166,30 +167,28 @@ func TestBuildReviewBodyDeterministic(t *testing.T) {
 func TestBuildReviewBodySections(t *testing.T) {
 	body, comments := BuildReviewBody(testInput(t))
 	for _, want := range []string{
-		"## Needs attention: 2 open findings",
+		"## Needs attention: 1 error, 1 warning",
 		"**octo/example PR #42** at `" + testHeadSHA[:12] + "`.",
 		"**Risk: High, score 11.**",
 		"**Coverage incomplete.** 3 of 5 files analyzed, 2 skipped.",
 		"`assets/logo.png` (binary file)",
 		"`docs/old.md` (deleted file)",
 		"## What changed",
-		"**5 files changed, +3 / -1 across 4 responsibilities.**",
-		"| Responsibility | Change | Signals | Files |",
-		"| Data and migrations | 1 file, +1 | 1 migration file | `internal/store/migrations/0021_expiry.sql` |",
-		"| Runtime and core | 1 file, +1 | 2 findings, 1 sensitive path | `internal/auth/token.go` |",
-		"| Tests | 1 file, +1 | 1 test file, 1 sensitive path | `internal/auth/token_test.go` |",
-		"| Docs, config and assets | 2 files, -1 | 1 binary file | `assets/logo.png`, `docs/old.md` |",
-		"<summary>Files and review scope (5 files, grouped by responsibility)</summary>",
+		"**5 files changed, +3 / -1 across 4 areas.**",
+		"| Area | Lines changed | Open findings | Files |",
+		"| Data and migrations | `████████` +1 | - | `0021_expiry.sql` |",
+		"| Runtime and core | `████████` +1 | ◆\u00a01 ▲\u00a01 | `token.go` |",
+		"| Tests | `████████` +1 | - | `token_test.go` |",
+		"| Docs, config and assets | `░░░░░░░░` -1, 2 not analyzed | - | `logo.png`, `old.md` |",
+		"<summary>Files and review scope (5 files)</summary>",
 		"<summary>Review identity and policy</summary>",
 		"- Base: `" + testBaseSHA + "`",
 		"- Head: `" + testHeadSHA + "` (reviewed)",
 		"## Findings",
-		"### 1. Error in security (`f_1`)",
-		"token compared with ==",
-		"`internal/auth/token.go:1` (old side, base). [Open at reviewed base](<https://github.com/octo/example/blob/" + testBaseSHA + "/internal/auth/token.go#L1>)",
-		"`internal/auth/token.go:2` (new side, reviewed head). [Open at reviewed head](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>)",
-		"Use `/diffotter explain <id>` with any finding ID below for stored evidence. Findings are advisory; DiffOtter never approves or merges.",
-		"### 2. Warning in correctness (`f_2`)",
+		"> [!CAUTION]\n> **Risk: High, score 11.**",
+		"### ◆ Error in security at [`internal/auth/token.go:1`](<https://github.com/octo/example/blob/" + testBaseSHA + "/internal/auth/token.go#L1>)\n\ntoken compared with == (`f_1`, old side)\n\n```diff\n package auth\n+// TODO: handle expiry\n var token = 1\n```",
+		"Run `/diffotter explain <id>` for the stored evidence. Findings are advisory; DiffOtter never approves or merges.",
+		"### ▲ Warning in correctness at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>)\n\nhandle expiry (`f_2`)",
 		"1 finding suppressed by policy; 1 finding dismissed by a reviewer.",
 	} {
 		if !strings.Contains(body, want) {
@@ -215,19 +214,17 @@ func TestBuildReviewBodySections(t *testing.T) {
 		t.Errorf("second comment = %+v, want RIGHT line 2", comments[1])
 	}
 	// Deterministic order: error (f_1, line 1) sorts before warning (f_2, line 2).
-	if !strings.Contains(comments[0].Body, "**Error in security:**") || !strings.Contains(comments[1].Body, "**Warning in correctness:**") {
+	if !strings.Contains(comments[0].Body, "**◆ Error in security:**") || !strings.Contains(comments[1].Body, "**▲ Warning in correctness:**") {
 		t.Errorf("comment order or labels not deterministic: %+v", comments)
 	}
-	// Refined inline guidance includes evidence, pinned link, next action,
+	// The comment sits on the cited line, so it carries only the message, the
 	// real command and the advisory boundary.
-	for _, want := range []string{
-		"**Evidence:** `internal/auth/token.go:1` (old side, base). [Open at reviewed base](<https://github.com/octo/example/blob/" + testBaseSHA + "/internal/auth/token.go#L1>).",
-		"**Next:** Review the cited line. Run `/diffotter explain f_1` for the stored evidence.",
-		"Advisory only. Does not approve or merge.",
-	} {
-		if !strings.Contains(comments[0].Body, want) {
-			t.Errorf("first inline comment missing %q\n%s", want, comments[0].Body)
-		}
+	if want := "**◆ Error in security:** token compared with ==\n\nRun `/diffotter explain f_1` for the stored evidence. Advisory only. DiffOtter does not approve or merge."; comments[0].Body != want {
+		t.Errorf("first inline comment = %q, want %q", comments[0].Body, want)
+	}
+	// Findings precede checks and the change map.
+	if strings.Index(body, "## Findings") > strings.Index(body, "## What changed") {
+		t.Errorf("findings must come before the change map\n%s", body)
 	}
 }
 
@@ -295,13 +292,11 @@ func TestBuildReviewBodyActionableFindingGuidance(t *testing.T) {
 	body, comments := BuildReviewBody(in)
 	for _, want := range []string{
 		"## No open findings; 1 recorded finding already decided",
-		"### 1. Error in security (`f_1`)",
-		"TLS verification is disabled",
-		"**Evidence:** `internal/auth/token.go:2` (new side, reviewed head). [Open at reviewed head](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>).",
+		"### ◆ Error in security at [`internal/auth/token.go:2`](<https://github.com/octo/example/blob/" + testHeadSHA + "/internal/auth/token.go#L2>)",
+		"TLS verification is disabled (`f_1`)",
 		"Recorded decision: accepted by alice (known risk).",
-		"**Next:** Check whether the recorded reviewer decision still applies.",
-		"Use `/diffotter explain <id>` with any finding ID below for stored evidence.",
-		"<summary>Stored suggestion: Re-enable TLS</summary>",
+		"Run `/diffotter explain <id>` for the stored evidence.",
+		"<summary>Suggested fix: Re-enable TLS</summary>",
 		"````diff",
 		"Restore certificate verification.",
 	} {
@@ -320,7 +315,10 @@ func TestBuildReviewBodyActionableFindingGuidance(t *testing.T) {
 			t.Errorf("finding body invented or claimed %q", absent)
 		}
 	}
-	if len(comments) != 1 || !strings.Contains(comments[0].Body, "Check whether the recorded reviewer decision still applies. Run `/diffotter explain f_1` for the stored evidence.") {
+	if strings.Contains(comments[0].Body, "```suggestion") {
+		t.Errorf("decided finding must not offer a one-click fix: %q", comments[0].Body)
+	}
+	if len(comments) != 1 || !strings.Contains(comments[0].Body, "Recorded decision: accepted by alice (known risk).") || !strings.Contains(comments[0].Body, "Run `/diffotter explain f_1` for the stored evidence.") {
 		t.Fatalf("inline comment missing recorded-decision guidance or command: %+v", comments)
 	}
 }
@@ -338,7 +336,7 @@ func TestBuildReviewBodyPartialAndIncompleteNeverClean(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Partial coverage is not a clean review or approval.",
-			"> **Coverage incomplete.** 1 of 2 files analyzed, 1 skipped. Skipped: `internal/auth/token_test.go` (skipped for fixture).",
+			"> `█████░░░░░` **Coverage incomplete.** 1 of 2 files analyzed, 1 skipped. Skipped: `internal/auth/token_test.go` (skipped for fixture).",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("partial body missing %q\n%s", want, body)
@@ -384,7 +382,7 @@ func TestBuildReviewBodyPartialAndIncompleteNeverClean(t *testing.T) {
 				t.Errorf("incomplete body missing %q\n--- body ---\n%s", want, body)
 			}
 		}
-		for _, bad := range []string{"No actionable findings", "No open findings", "## Findings\n\n### 1.", "> **Test gap.** 0"} {
+		for _, bad := range []string{"No actionable findings", "No open findings", "### ", "> **Test gap.** 0"} {
 			if strings.Contains(body, bad) {
 				t.Errorf("incomplete body contains clean-looking %q", bad)
 			}
@@ -405,17 +403,17 @@ func TestBuildReviewBodyPartialAndIncompleteNeverClean(t *testing.T) {
 		if !strings.Contains(body, "Review incomplete") || !strings.Contains(body, "Risk: not assessed") || !strings.Contains(body, "provider timeout") {
 			t.Errorf("pending run body missing incomplete warning\n--- body ---\n%s", body)
 		}
-		if strings.Contains(body, "No active findings") || strings.Contains(body, "## Findings\n\n### 1.") {
+		if strings.Contains(body, "No active findings") || strings.Contains(body, "### ") {
 			t.Errorf("pending run body claims assessed findings\n%s", body)
 		}
 	})
 	t.Run("never green when partial coverage has findings", func(t *testing.T) {
 		in := testInput(t)
 		body, _ := BuildReviewBody(in)
-		if !strings.Contains(body, "## Needs attention: 2 open findings") {
+		if !strings.Contains(body, "## Needs attention: 1 error, 1 warning") {
 			t.Fatalf("expected attention heading\n%s", body)
 		}
-		if !strings.Contains(body, "> **Coverage incomplete.**") || strings.Contains(body, "## No actionable findings in this review") {
+		if !strings.Contains(body, " **Coverage incomplete.** ") || strings.Contains(body, "## No actionable findings in this review") {
 			t.Errorf("findings on partial coverage were not marked partial\n%s", body)
 		}
 	})
@@ -488,11 +486,18 @@ func TestBuildReviewBodyEscapesUntrustedText(t *testing.T) {
 		},
 	}
 	body, comments := BuildReviewBody(in)
-	for _, bad := range []string{
-		"<img", "<!-- diffotter:run=fake", "*[link]", "@user", "@octocat",
-		"https://evil.example", "www.evil.example", "</details> | pipe",
-	} {
+	// The agent view is a code block, where Markdown and mentions are inert.
+	human, _, _ := strings.Cut(body, "<summary>Agent view (JSON)</summary>")
+	for _, bad := range []string{"<img", "<!-- diffotter:run=fake", "</details> | pipe"} {
 		if strings.Contains(body, bad) {
+			t.Errorf("body contains unescaped %q\n--- body ---\n%s", bad, body)
+		}
+	}
+	for _, bad := range []string{
+		"*[link]", "@user", "@octocat",
+		"https://evil.example", "www.evil.example",
+	} {
+		if strings.Contains(human, bad) {
 			t.Errorf("body contains unescaped %q\n--- body ---\n%s", bad, body)
 		}
 	}
@@ -667,7 +672,7 @@ func TestBuildReviewBodyMobileReadability(t *testing.T) {
 	}
 	// Full commit hashes stay inside the collapsed identity details rather than
 	// the first screen.
-	prefix := strings.Join(lines[:firstDetails], "\n")
+	prefix := regexp.MustCompile(`\(<https://[^>]+>\)`).ReplaceAllString(strings.Join(lines[:firstDetails], "\n"), "")
 	if strings.Contains(prefix, testHeadSHA) || strings.Contains(prefix, testBaseSHA) {
 		t.Errorf("40-char hashes leak into the top screen\n%s", prefix)
 	}
@@ -688,20 +693,21 @@ func TestBuildReviewBodyHeroImageAppearance(t *testing.T) {
 	without, _ := BuildReviewBody(in)
 	withOutput := testInput(t)
 	withOutput.Output = &policy.OutputPolicy{Appearance: &policy.OutputAppearance{
-		HeroImageBaseURL: "https://static.example.com/diffotter/review/",
+		HeroImageBaseURL: "https://static.example.com/diffotter/review/", Charts: boolPtr(false),
 	}}
 	with, _ := BuildReviewBody(withOutput)
-	wantLight := `<img src="https://static.example.com/diffotter/review/review-hero-light.png#gh-light-mode-only" alt="" width="360">`
-	wantDark := `<img src="https://static.example.com/diffotter/review/review-hero-dark.png#gh-dark-mode-only" alt="" width="360">`
-	if !strings.HasPrefix(with, wantLight+"\n"+wantDark+"\n\n") {
+	heroLines := `<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://static.example.com/diffotter/review/review-hero-attention-dark.png">
+<img src="https://static.example.com/diffotter/review/review-hero-attention-light.png" alt="" width="360">
+</picture>`
+	if !strings.HasPrefix(with, heroLines+"\n\n") {
 		t.Fatalf("hero image markup missing at top\n--- body ---\n%s", with[:min(260, len(with))])
 	}
-	heroLines := wantLight + "\n" + wantDark
 	if strings.Contains(heroLines, "run_1") || strings.Contains(heroLines, testHeadSHA) || strings.Contains(heroLines, "?") || strings.Contains(heroLines, "octo") {
 		t.Errorf("hero URLs carry per-PR data: %s", heroLines)
 	}
 	// Turning images off yields exactly the text-first default output.
-	if got := removeHeroImages(with); got != without {
+	if got := strings.TrimPrefix(with, heroLines+"\n\n"); got != without {
 		t.Errorf("image-off fallback differs from default text body\n--- got ---\n%s\n--- want ---\n%s", got, without)
 	}
 	// Invalid appearance constructed directly fails closed to text-only.
@@ -893,7 +899,7 @@ func TestCustomTemplateWithAppearanceKeepsTemplateAndEscapesValues(t *testing.T)
 		in.Findings[i].Message = "ping @octocat see https://evil.example"
 	}
 	body, comments := BuildReviewBody(in)
-	if !strings.HasPrefix(body, `<img src="https://static.example.com/review/review-hero-light.png#gh-light-mode-only"`) {
+	if !strings.HasPrefix(body, "<picture>\n") || !strings.Contains(body, `<img src="https://static.example.com/review/review-hero-attention-light.png"`) {
 		t.Fatalf("appearance hero missing with custom template\n%s", body)
 	}
 	if !strings.Contains(body, "Custom review for octo/example PR #42 at "+testHeadSHA+" (2 findings).") {

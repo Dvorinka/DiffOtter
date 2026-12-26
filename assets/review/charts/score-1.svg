@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img"><title>Risk score 1</title>
+<circle cx="64" cy="64" r="62" fill="#171914" stroke="#4a4f42" stroke-width="2"/>
+<circle cx="64" cy="64" r="52" fill="none" stroke="#fcfaf1" stroke-width="9" pathLength="100" stroke-dasharray="17 83" transform="rotate(-85 64 64)"/>
+<circle cx="64" cy="64" r="52" fill="none" stroke="#fcfaf1" stroke-width="9" pathLength="100" stroke-dasharray="17 83" transform="rotate(-13 64 64)"/>
+<circle cx="64" cy="64" r="52" fill="none" stroke="#2c3027" stroke-width="9" pathLength="100" stroke-dasharray="17 83" transform="rotate(59 64 64)"/>
+<circle cx="64" cy="64" r="52" fill="none" stroke="#2c3027" stroke-width="9" pathLength="100" stroke-dasharray="17 83" transform="rotate(131 64 64)"/>
+<circle cx="64" cy="64" r="52" fill="none" stroke="#2c3027" stroke-width="9" pathLength="100" stroke-dasharray="17 83" transform="rotate(203 64 64)"/>
+<text x="64" y="78" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif" font-size="42" font-weight="700" text-anchor="middle" fill="#fcfaf1">1</text>
+</svg>

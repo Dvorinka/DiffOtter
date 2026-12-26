@@ -13,15 +13,20 @@ func TestReviewHeroAssetsMatchRendererContract(t *testing.T) {
 	dir := filepath.Join("..", "..", "assets", "review")
 	for _, tc := range []struct {
 		theme string
-		asset string
+		state heroState
 		bg    string
 		fg    string
 	}{
-		{"light", heroLightAsset, "#f8f6ef", "#171914"},
-		{"dark", heroDarkAsset, "#171914", "#fcfaf1"},
+		{"light", heroClean, "#f8f6ef", "#171914"},
+		{"dark", heroClean, "#171914", "#fcfaf1"},
+		{"light", heroAttention, "#f8f6ef", "#171914"},
+		{"dark", heroAttention, "#171914", "#fcfaf1"},
+		{"light", heroIncomplete, "#f8f6ef", "#171914"},
+		{"dark", heroIncomplete, "#171914", "#fcfaf1"},
 	} {
-		t.Run(tc.theme, func(t *testing.T) {
-			svgPath := filepath.Join(dir, "diffotter-review-hero-"+tc.theme+".svg")
+		asset := tc.state.asset(tc.theme)
+		t.Run(asset, func(t *testing.T) {
+			svgPath := filepath.Join(dir, "diffotter-"+strings.TrimSuffix(asset, ".png")+".svg")
 			svg, err := os.ReadFile(svgPath)
 			if err != nil {
 				t.Fatalf("read vector source: %v", err)
@@ -37,7 +42,7 @@ func TestReviewHeroAssetsMatchRendererContract(t *testing.T) {
 					t.Errorf("vector source missing required artwork payload %q", want)
 				}
 			}
-			pngPath := filepath.Join(dir, tc.asset)
+			pngPath := filepath.Join(dir, asset)
 			pngBytes, err := os.ReadFile(pngPath)
 			if err != nil {
 				t.Fatalf("read optimized asset: %v", err)

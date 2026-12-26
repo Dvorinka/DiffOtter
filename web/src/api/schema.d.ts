@@ -6003,6 +6003,18 @@ export interface components {
             pattern: string;
             instruction: string;
         };
+        /** @description Presentation of the review. It never changes findings, verdicts or publication gates. */
+        StudioOutputAppearance: {
+            heroImageBaseUrl?: string;
+            /** @description Quote the reviewed diff under the worst open errors. Omitted means true. */
+            codeContext?: boolean;
+            /** @description Emit GitHub one-click suggestion blocks for exact single-line fixes. Omitted means true. */
+            applySuggestions?: boolean;
+            /** @description Add a collapsed JSON copy of the review for coding agents to the default layout. Omitted means true. */
+            agentView?: boolean;
+            /** @description Draw risk, coverage and change size from the static chart images under heroImageBaseUrl. Omitted means true; without a base URL the text bars stay. */
+            charts?: boolean;
+        };
         /** @description Whole-block output customization; the highest-precedence layer that sets it wins. */
         StudioOutputPolicy: {
             sections?: components["schemas"]["StudioOutputSections"];
@@ -6011,6 +6023,7 @@ export interface components {
             formattingNotes?: string;
             prMessageTemplate?: string;
             inlineCommentTemplate?: string;
+            appearance?: components["schemas"]["StudioOutputAppearance"];
             pathInstructions?: components["schemas"]["StudioPathInstruction"][];
         };
         StudioPreMergeCheckConfig: {

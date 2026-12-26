@@ -8,16 +8,20 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..")
 const GOLDENS = path.resolve(process.argv[2] || path.join(ROOT, "internal/publish/testdata/goldens"));
 const OUT = path.resolve(process.argv[3] || path.join(ROOT, ".cache/review-gallery"));
 const SCENARIOS = [
+  { key: "fixable", label: "One-click fixes" },
   { key: "clean", label: "Clean" },
-  { key: "actionable", label: "Actionable findings" },
+  { key: "actionable", label: "Needs attention" },
   { key: "partial", label: "Partial coverage" },
   { key: "large", label: "Large review" },
 ];
-const SYNTHETIC_BASE = "https://static.diffotter.example/review/";
 
-fs.mkdirSync(path.join(OUT, "assets"), { recursive: true });
-for (const name of ["review-hero-light.png", "review-hero-dark.png", "diffotter-review-hero-light.svg", "diffotter-review-hero-dark.svg"]) {
-  fs.copyFileSync(path.join(ROOT, "assets/review", name), path.join(OUT, "assets", name));
+fs.mkdirSync(OUT, { recursive: true });
+
+// Assets are inlined so the page is one portable file.
+function assetUri(url) {
+  const name = url.split("/review/")[1];
+  const type = name.endsWith(".svg") ? "svg+xml" : "png";
+  return `data:image/${type};base64,${fs.readFileSync(path.join(ROOT, "assets/review", name)).toString("base64")}`;
 }
 
 function escapeHtml(s) {
@@ -30,6 +34,11 @@ function escapeAttr(s) {
 
 function inlineMarkdown(raw) {
   const tokens = [];
+  // The renderer's own images: severity marks and linked ribbon segments.
+  raw = raw.replace(/(<a href="[^"]*">)?<img src="([^"]+)"([^<>]*)>(<\/a>)?/g, (_, open = "", src, rest, close = "") => {
+    tokens.push(`${open}<img src="${assetUri(src)}"${rest}>${close}`);
+    return `\u0000${tokens.length - 1}\u0000`;
+  });
   let text = raw.replace(/(`+)([\s\S]*?)\1/g, (_, _fence, inner) => {
     let content = inner;
     if (content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "") {
@@ -39,9 +48,9 @@ function inlineMarkdown(raw) {
     tokens.push(`<code>${escapeHtml(content)}</code>`);
     return `\u0000${id}\u0000`;
   });
-  text = text.replace(/\[([^\]]+)\]\(<([^>]+)>\)/g, (_, label, href) => {
+  text = text.replace(/(?<!\\)\[([^\]]+)\]\(<([^>]+)>\)/g, (_, label, href) => {
     const id = tokens.length;
-    tokens.push(`<a href="${escapeAttr(href.replace(SYNTHETIC_BASE, "assets/"))}">${inlineMarkdown(label)}</a>`);
+    tokens.push(`<a href="${escapeAttr(href)}">${escapeHtml(label)}</a>`);
     return `\u0000${id}\u0000`;
   });
   // Values from the renderer are already entity-escaped; only raw angle
@@ -50,7 +59,9 @@ function inlineMarkdown(raw) {
   text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/(^|[^\w])\*([^*]+)\*(?!\w)/g, "$1<em>$2</em>");
   text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-  text = text.replace(/\u0000(\d+)\u0000/g, (_, id) => tokens[Number(id)]);
+  text = text.replace(/\\([\\`*_[\]|~!])/g, "$1");
+  // Links can hold code tokens, so expand until none are left.
+  while (/\u0000\d+\u0000/.test(text)) text = text.replace(/\u0000(\d+)\u0000/g, (_, id) => tokens[Number(id)]);
   return text;
 }
 
@@ -94,7 +105,7 @@ function startsBlock(line) {
     /^<details/i.test(line) ||
     /^<\/details/i.test(line) ||
     /^<summary/i.test(line) ||
-    /^<img/i.test(line)
+    /^<picture/i.test(line)
   );
 }
 
@@ -112,29 +123,29 @@ function renderMarkdown(md) {
       i++;
       continue;
     }
-    if (/^<img/i.test(line) || /^<\/?details/i.test(line) || /^<summary/i.test(line)) {
-      if (/^<img/i.test(line)) {
-        out.push(line.replace(/src="([^"]+)"/g, (_, src) => {
-          const clean = src.replace(SYNTHETIC_BASE, "assets/");
-          return `src="${clean}"`;
-        }));
-      } else {
-        out.push(line);
-      }
+    if (/^<picture/i.test(line)) {
+      const block = [];
+      while (i < lines.length && lines[i].trim() !== "") block.push(lines[i++]);
+      const pictures = block.join("\n").split("</picture>").filter((p) => p.trim());
+      out.push(`<p class="pictures">${pictures.map((html) => {
+        const dark = /srcset="([^"]+)"/.exec(html)[1];
+        const [, light, attrs] = /<img src="([^"]+)"([^>]*)>/.exec(html);
+        return `<img class="on-light" src="${assetUri(light)}"${attrs}><img class="on-dark" src="${assetUri(dark)}"${attrs}>`;
+      }).join(" ")}</p>`);
+      continue;
+    }
+    if (/^<\/?details/i.test(line) || /^<summary/i.test(line)) {
+      out.push(line);
       i++;
       continue;
     }
-    if (/^```/.test(line)) {
-      const opener = line.trim();
+    const fence = /^(`{3,})(.*)$/.exec(line);
+    if (fence) {
       i++;
       const body = [];
-      while (i < lines.length && !/^```/.test(lines[i].trim())) {
-        body.push(lines[i]);
-        i++;
-      }
-      if (i < lines.length) i++;
-      const lang = opener.slice(3).trim() || "text";
-      out.push(`<pre><code class="language-${escapeAttr(lang)}">${escapeHtml(body.join("\n"))}</code></pre>`);
+      while (i < lines.length && lines[i].trimEnd() !== fence[1]) body.push(lines[i++]);
+      i++;
+      out.push(fence[2].trim() === "suggestion" ? suggestionCard(body) : codeBlock(fence[2].trim(), body));
       continue;
     }
     let m = /^(#{2,3}) (.*)$/.exec(line);
@@ -146,13 +157,14 @@ function renderMarkdown(md) {
     }
     if (/^\|/.test(line) && i + 1 < lines.length && /^\|[\s:|-]+\|?\s*$/.test(lines[i + 1])) {
       const header = splitTableRow(line);
+      const align = /:-+:/.test(lines[i + 1]) ? " class=\"center\"" : "";
       i += 2;
       const rows = [];
       while (i < lines.length && /^\|/.test(lines[i])) {
         rows.push(splitTableRow(lines[i]));
         i++;
       }
-      let table = "<div class=\"table-wrap\"><table><thead><tr>";
+      let table = "<div class=\"table-wrap\"><table" + align + "><thead><tr>";
       for (const cell of header) table += `<th>${inlineMarkdown(cell)}</th>`;
       table += "</tr></thead><tbody>";
       for (const row of rows) {
@@ -172,13 +184,14 @@ function renderMarkdown(md) {
         quote.push(lines[i]);
         i++;
       }
-      const items = quote.filter((q) => /^> - /.test(q)).map((q) => inlineMarkdown(q.replace(/^> - /, "")));
-      const paras = quote.filter((q) => !/^> - /.test(q)).map((q) => inlineMarkdown(q.replace(/^> ?/, "")));
-      let html = "<blockquote>";
-      for (const p of paras) html += `<p>${p}</p>`;
-      if (items.length) html += `<ul>${items.map((it) => `<li>${it}</li>`).join("")}</ul>`;
-      html += "</blockquote>";
-      out.push(html);
+      const alert = /^> \[!(NOTE|WARNING|CAUTION)\]$/.exec(quote[0]);
+      const inner = renderMarkdown((alert ? quote.slice(1) : quote).map((q) => q.replace(/^> ?/, "")).join("\n"));
+      if (alert) {
+        const kind = alert[1].toLowerCase();
+        out.push(`<div class="alert ${kind}"><p class="alert-title">${ICONS[kind]}${kind[0].toUpperCase()}${kind.slice(1)}</p>${inner}</div>`);
+      } else {
+        out.push(`<blockquote>${inner}</blockquote>`);
+      }
       continue;
     }
     if (/^- /.test(line)) {
@@ -207,70 +220,89 @@ function renderMarkdown(md) {
   return out.join("\n");
 }
 
+const ICONS = {
+  note: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7v4.5M8 4.4v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  warning: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6 15 14H1Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6v3.6M8 11.7v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  caution: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.1 1h5.8L15 5.1v5.8L10.9 15H5.1L1 10.9V5.1Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 4.5v4.2M8 11.3v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+};
+
+function codeBlock(language, lines) {
+  const tone = (line) => (language !== "diff" ? "" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "");
+  return `<pre tabindex="0"><code>${lines.map((line) => `<span class="${tone(line)}">${escapeHtml(line) || " "}</span>`).join("\n")}</code></pre>`;
+}
+
+function suggestionCard(lines) {
+  const change = lines.length ? codeBlock("diff", lines.map((line) => `+${line}`)) : "<p>Deletes the commented line.</p>";
+  return `<div class="suggestion"><header>Suggested change</header>${change}<footer>GitHub shows its Commit suggestion button here</footer></div>`;
+}
+
 function commentCard(comment) {
-  return `<article class="inline-comment" data-path="${escapeAttr(comment.path)}" data-line="${comment.line}" data-side="${escapeAttr(comment.side || "")}">
-    <header><code>${escapeHtml(comment.path)}:${comment.line}</code><span>${escapeHtml(comment.side || "")} side</span></header>
+  return `<article class="inline-comment">
+    <header><code>${escapeHtml(comment.path)}</code> line ${comment.line}${comment.side === "LEFT" ? ", old side" : ""}</header>
     <div class="md">${renderMarkdown(comment.body)}</div>
   </article>`;
 }
 
-function renderPage(theme) {
-  const cards = [];
-  for (const sc of SCENARIOS) {
-    const off = fs.readFileSync(path.join(GOLDENS, `${sc.key}.md`), "utf8");
-    const on = fs.readFileSync(path.join(GOLDENS, `${sc.key}.image-on.md`), "utf8");
-    const comments = JSON.parse(fs.readFileSync(path.join(GOLDENS, `${sc.key}.comments.json`), "utf8")) || [];
-    const commentBlock = comments.length
-      ? `<details class="inline-comments"><summary>Inline review comments (${comments.length})</summary>${comments.map(commentCard).join("")}</details>`
-      : `<p class="no-comments">No inline comments for this example.</p>`;
-    cards.push(`<section class="scenario" id="${sc.key}" data-scenario="${sc.key}">
-      <h2>${sc.label}</h2>
-      <div class="pair">
-        <article class="cell">
-          <div class="label"><span class="chip">Images on</span><span>operator asset URL configured</span></div>
-          <div class="review-card md theme-${theme}" data-mode="images-on">${renderMarkdown(on)}</div>
-        </article>
-        <article class="cell">
-          <div class="label"><span class="chip">Images off</span><span>text and native GFM only</span></div>
-          <div class="review-card md theme-${theme}" data-mode="images-off">${renderMarkdown(off)}</div>
-        </article>
-      </div>
-      <div class="comments">${commentBlock}</div>
-    </section>`);
-  }
+// The same lines an agent reads: between the bare json fence and its close.
+function agentPane(body) {
+  const json = /\n```json\n([\s\S]*?)\n```\n/.exec(body)[1];
+  const view = JSON.parse(json);
+  const fixes = view.findings.filter((f) => f.fix).length;
+  const facts = [["conclusion", view.conclusion], ["findings", view.findings.length], ["exact fixes", fixes], ["size", `${(json.length / 1024).toFixed(1)} KB`]];
+  const code = escapeHtml(json).replace(/("(?:[^"\\]|\\.)*")(\s*:)?|\b(-?\d+(?:\.\d+)?|true|false|null)\b/g, (m, str, colon, lit) =>
+    str ? (colon ? `<b class="k">${str}</b>${colon}` : `<b class="s">${str}</b>`) : `<b class="n">${lit}</b>`);
+  return `<aside class="agent" aria-label="Agent view"><header><strong>Agent view</strong> the JSON in this comment</header>
+    <dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(String(v))}</dd></div>`).join("")}</dl>
+    <pre tabindex="0"><code>${code}</code></pre></aside>`;
+}
+
+function scenarioSection({ key, label }, index) {
+  const body = fs.readFileSync(path.join(GOLDENS, `${key}.image-on.md`), "utf8");
+  const text = fs.readFileSync(path.join(GOLDENS, `${key}.md`), "utf8");
+  const comments = JSON.parse(fs.readFileSync(path.join(GOLDENS, `${key}.comments.json`), "utf8"));
+  const inline = comments.length
+    ? `<h2 class="inline-title">${comments.length} inline ${comments.length === 1 ? "comment" : "comments"} on the diff</h2>${comments.map(commentCard).join("")}`
+    : `<p class="quiet">No inline comments: nothing needs a person.</p>`;
+  return `<section data-scenario="${key}" aria-label="${label}"${index ? " hidden" : ""}>
+    <div class="review"><article class="comment"><header><strong>diffotter</strong> <span class="bot">bot</span> reviewed</header><div class="md with-images">${renderMarkdown(body)}</div><div class="md text-only">${renderMarkdown(text)}</div></article>
+    ${inline}</div>
+    ${agentPane(body)}
+  </section>`;
+}
+
+function renderPage() {
+  const tabs = SCENARIOS.map(({ key, label }, i) => `<button type="button" data-set="scenario" data-value="${key}" aria-pressed="${i === 0}">${label}</button>`).join("");
   return `<!doctype html>
-<html lang="en" data-theme="${theme}">
+<html lang="en" data-theme="light" data-images="on" data-view="both">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DiffOtter GitHub review gallery (${theme}, synthetic)</title>
+<title>DiffOtter review preview</title>
 <style>${CSS}</style>
 </head>
-<body class="theme-${theme}">
-<header class="page-head">
-  <div class="brand"><img src="assets/review-hero-${theme}.png" alt="" width="180"></div>
-  <div>
-    <h1>DiffOtter GitHub review presentation gallery</h1>
-    <p>Synthetic fixtures rendered locally from the actual <code>internal/publish</code> renderer goldens. No live posting, no real repository data.</p>
-    <p class="mode">Theme: ${theme}. Each example appears twice: with the optional operator-hosted hero artwork and with images disabled.</p>
-  </div>
-</header>
-<main>${cards.join("\n")}</main>
-<footer>Synthetic examples only. GitHub output uses native GFM, tables, code blocks, and details/summary. Dashboard preview keeps the exact same body bytes.</footer>
+<body>
+<nav aria-label="Preview controls">
+  <div class="group" role="group" aria-label="Review state">${tabs}</div>
+  <div class="group" role="group" aria-label="View"><button type="button" data-set="view" data-value="both" aria-pressed="true">Both</button><button type="button" data-set="view" data-value="review" aria-pressed="false">Review</button><button type="button" data-set="view" data-value="agent" aria-pressed="false">Agent JSON</button></div>
+  <div class="group" role="group" aria-label="Theme"><button type="button" data-set="theme" data-value="light" aria-pressed="true">Light</button><button type="button" data-set="theme" data-value="dark" aria-pressed="false">Dark</button></div>
+  <div class="group" role="group" aria-label="Images"><button type="button" data-set="images" data-value="on" aria-pressed="true">Images on</button><button type="button" data-set="images" data-value="off" aria-pressed="false">Images off</button></div>
+</nav>
+<main>${SCENARIOS.map(scenarioSection).join("\n")}</main>
+<p class="quiet page-note">Sample data. The text is the renderer's exact output; the frame around it imitates GitHub.</p>
 <script>
 (() => {
-  const params = new URLSearchParams(location.search);
-  const scenario = params.get("scenario");
-  if (scenario) {
-    document.querySelectorAll(".scenario").forEach((el) => {
-      if (el.dataset.scenario !== scenario) el.style.display = "none";
-    });
-  }
-  const check = () => {
-    document.documentElement.dataset.layoutOverflow = String(document.documentElement.scrollWidth > window.innerWidth);
+  const root = document.documentElement;
+  const set = (name, value) => {
+    if (name === "scenario") document.querySelectorAll("section").forEach((el) => { el.hidden = el.dataset.scenario !== value; });
+    else root.dataset[name] = value;
+    document.querySelectorAll('[data-set="' + name + '"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
+    root.dataset.layoutOverflow = String(root.scrollWidth > window.innerWidth);
   };
-  check();
-  window.addEventListener("load", check);
+  document.querySelectorAll("[data-set]").forEach((b) => b.addEventListener("click", () => set(b.dataset.set, b.dataset.value)));
+  set("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  for (const [name, value] of new URLSearchParams(location.search)) {
+    if (document.querySelector('[data-set="' + CSS.escape(name) + '"][data-value="' + CSS.escape(value) + '"]')) set(name, value);
+  }
 })();
 </script>
 </body>
@@ -279,84 +311,73 @@ function renderPage(theme) {
 }
 
 const CSS = `
-:root{color-scheme:light}
+:root{color-scheme:light;--bg:#fff;--soft:#f6f8fa;--fg:#1f2328;--quiet:#59636e;--line:#d1d9e0;--link:#0969da;--note:#0969da;--warn:#9a6700;--caution:#cf222e;--add:#dafbe1;--del:#ffebe9;--code:#818b981f;--str:#0a3069}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1117;--soft:#151b23;--fg:#f0f6fc;--quiet:#9198a1;--line:#3d444d;--link:#4493f8;--note:#4493f8;--warn:#d29922;--caution:#f85149;--add:#2ea04326;--del:#f8514926;--code:#656c7633;--str:#a5d6ff}
 *{box-sizing:border-box}
-html,body{margin:0;padding:0}
-body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f3f3ee;color:#1f2328;padding:24px}
-body.theme-dark{background:#0d0f0b;color:#e6edf3}
-.page-head{max-width:1480px;margin:0 auto 28px;display:flex;gap:20px;align-items:center;flex-wrap:wrap}
-.page-head .brand img{width:180px;height:40px;display:block;border-radius:8px}
-.page-head h1{font-size:22px;letter-spacing:-.4px;margin:0 0 6px}
-.page-head p{margin:2px 0;color:#57606a;font-size:13px}
-.theme-dark .page-head p{color:#8b949e}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}
+nav{max-width:1480px;margin:0 auto 16px;display:flex;flex-wrap:wrap;gap:8px}
+.group{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px}
+button{font:inherit;font-size:13px;min-height:32px;padding:4px 10px;border:0;border-radius:6px;background:none;color:var(--quiet);cursor:pointer}
+button:hover{color:var(--fg)}
+button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
 main{max-width:1480px;margin:0 auto}
-.scenario{margin:0 0 36px;padding:0 0 24px;border-bottom:1px solid #d0d7de}
-.theme-dark .scenario{border-color:#30363d}
-.scenario>h2{font-size:18px;margin:0 0 12px;letter-spacing:-.2px}
-.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-.cell{min-width:0}
-.label{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:12px;color:#57606a}
-.theme-dark .label{color:#8b949e}
-.chip{display:inline-block;border:1px solid #d0d7de;border-radius:99px;padding:2px 8px;font-size:11px;color:#1f2328;background:#fff}
-.theme-dark .chip{border-color:#30363d;background:#161b22;color:#e6edf3}
-.review-card{background:#fff;border:1px solid #d0d7de;border-radius:10px;padding:18px 20px;min-width:0;overflow-wrap:anywhere}
-.theme-dark .review-card{background:#161b22;border-color:#30363d}
-.review-card img{max-width:100%;height:auto;display:block;margin:0 0 12px}
-.review-card:not(.theme-dark) img[src$="#gh-dark-mode-only"]{display:none}
-.review-card.theme-dark img[src$="#gh-light-mode-only"]{display:none}
-.md h2{font-size:20px;line-height:1.25;letter-spacing:-.4px;margin:0 0 8px;border:0;padding:0}
-.md h3{font-size:15px;margin:18px 0 6px}
-.md p{margin:8px 0}
-.md code{font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f6f8fa;border-radius:5px;padding:1px 4px;overflow-wrap:anywhere}
-.md.theme-dark code{background:#0d1117}
-.md pre{background:#f6f8fa;border-radius:7px;padding:10px 12px;overflow:auto;max-width:100%}
-.md.theme-dark pre{background:#0d1117}
-.md pre code{background:none;padding:0;white-space:pre-wrap;word-break:break-word}
-.md blockquote{margin:10px 0;padding:8px 12px;border-left:3px solid #d7941c;background:#fbf7ec;border-radius:0 6px 6px 0}
-.md.theme-dark blockquote{background:#211c11}
-.md blockquote p{margin:4px 0}
-.md ul{margin:6px 0;padding-left:20px}
-.md li{margin:3px 0}
-.md a{color:#0969da;text-decoration:none}
-.md.theme-dark a{color:#58a6ff}
-.md a:hover{text-decoration:underline}
-.md details{border:1px solid #d0d7de;border-radius:8px;padding:8px 10px;margin:10px 0;background:#fafbfc}
-.md.theme-dark details{border-color:#30363d;background:#11151c}
-.md details summary{cursor:pointer;font-weight:600}
-.md details[open] summary{margin-bottom:6px}
-.table-wrap{max-width:100%;overflow-x:auto;margin:10px 0}
-.md table{border-collapse:collapse;width:100%;font-size:13px}
-.md th,.md td{border:1px solid #d0d7de;padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:break-word}
-.md.theme-dark th,.md.theme-dark td{border-color:#30363d}
-.md th{background:#f6f8fa;font-weight:600}
-.md.theme-dark th{background:#0d1117}
-.inline-comments{margin-top:10px;border:1px solid #d0d7de;border-radius:8px;padding:8px 10px;background:#fafbfc}
-.theme-dark .inline-comments{border-color:#30363d;background:#11151c}
-.inline-comments summary{cursor:pointer;font-weight:600;font-size:13px}
-.inline-comment{margin:10px 0;padding:10px 12px;border:1px solid #d0d7de;border-radius:8px;background:#fff;overflow-wrap:anywhere}
-.theme-dark .inline-comment{border-color:#30363d;background:#161b22}
-.inline-comment header{display:flex;gap:8px;align-items:center;font-size:12px;color:#57606a}
-.theme-dark .inline-comment header{color:#8b949e}
-.inline-comment header code{font:12px ui-monospace,Menlo,Consolas,monospace}
-.no-comments{font-size:12px;color:#57606a;margin:8px 0 0}
-.theme-dark .no-comments{color:#8b949e}
-footer{max-width:1480px;margin:24px auto;font-size:12px;color:#57606a}
-.theme-dark footer{color:#8b949e}
-@media (max-width:900px){.pair{grid-template-columns:1fr}body{padding:14px}.review-card{padding:14px}.page-head h1{font-size:19px}}
-@media (max-width:520px){
-  .table-wrap{overflow:visible}
-  .md table,.md thead,.md tbody,.md tr,.md td{display:block;width:100%}
-  .md thead{display:none}
-  .md tr{border:1px solid #d0d7de;border-radius:7px;margin:0 0 8px;padding:3px 6px;background:#fff}
-  .md.theme-dark tr{border-color:#30363d;background:#161b22}
-  .md td{border:0;padding:4px 3px;font-size:12px}
-  .md td:before{content:attr(data-label);display:block;font-size:10px;font-weight:600;color:#57606a}
-  .md.theme-dark td:before{color:#8b949e}
-}
-@media (max-width:420px){body{padding:10px}.review-card{padding:12px}.md h2{font-size:18px}.md table{font-size:12px}}
+section{display:grid;gap:24px;align-items:start;grid-template-columns:minmax(0,1fr)}
+[hidden]{display:none}
+[data-view=review] .agent,[data-view=agent] .review{display:none}
+.review,.agent{min-width:0;width:100%;max-width:920px}
+.agent{border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.agent>header{padding:8px 16px;background:var(--soft);border-bottom:1px solid var(--line);color:var(--quiet);font-size:13px}
+.agent>header strong{color:var(--fg)}
+.agent dl{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line)}
+.agent dt{color:var(--quiet);font-size:12px}
+.agent dd{margin:0;font-weight:600}
+.agent pre{margin:0;padding:12px 16px 24px;overflow:auto;max-height:640px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.agent b{font-weight:400}.k{color:var(--link)}.s{color:var(--str)}.n{color:var(--caution)}
+@media (min-width:1100px){[data-view=both] section{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}.agent{position:sticky;top:16px}}
+.comment,.inline-comment{border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.comment>header,.inline-comment>header{padding:8px 16px;background:var(--soft);border-bottom:1px solid var(--line);color:var(--quiet);font-size:13px;overflow-wrap:anywhere}
+.comment>header strong{color:var(--fg)}
+.bot{border:1px solid var(--line);border-radius:99px;padding:0 6px;font-size:12px}
+.md{padding:16px;overflow-wrap:break-word}
+.inline-title{font-size:16px;margin:24px 0 8px}
+.inline-comment{margin:0 0 12px;max-width:760px}
+.quiet{color:var(--quiet);font-size:13px}
+.page-note{max-width:1480px;margin:16px auto 0}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md h2{font-size:21px;line-height:1.25;margin:24px 0 16px;padding-bottom:.3em;border-bottom:1px solid var(--line)}
+.md h3{font-size:17.5px;line-height:1.35;margin:24px 0 12px}
+.md p,.md ul,.md pre,.md table,.md details{margin:0 0 16px}
+.md ul{padding-left:2em}.md li+li{margin-top:.25em}
+.md a{color:var(--link);text-decoration:underline;text-underline-offset:.2em}
+.md code,.inline-comment header code{font:85%/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);border-radius:6px;padding:.2em .4em}
+.md pre{padding:12px 0;background:var(--soft);border-radius:6px;overflow:auto;font-size:14px}
+.md pre code{display:inline-block;min-width:100%;padding:0;background:none;white-space:pre;tab-size:4}
+.md pre span{display:inline-block;min-width:100%;padding:0 16px}
+.add{background:var(--add)}.del{background:var(--del)}
+.md img{max-width:100%;height:auto;vertical-align:middle}
+[data-theme=light] .on-dark,[data-theme=dark] .on-light,[data-images=off] .with-images,[data-images=on] .text-only{display:none}
+.md table{display:block;width:max-content;max-width:100%;overflow:auto;border-spacing:0;border-collapse:collapse}
+.md th,.md td{padding:6px 13px;border:1px solid var(--line);text-align:left}
+.md tr:nth-child(2n){background:var(--soft)}
+.md .center :is(th,td){text-align:center}
+.md summary{cursor:pointer}
+.md details[open]>summary{margin-bottom:12px}
+.md blockquote{margin:0 0 16px;padding:0 1em;color:var(--quiet);border-left:.25em solid var(--line)}
+.alert{--tone:var(--note);margin:0 0 16px;padding:8px 16px;border-left:.25em solid var(--tone)}
+.alert.warning{--tone:var(--warn)}.alert.caution{--tone:var(--caution)}
+.alert>:last-child{margin-bottom:0}
+.alert-title{display:flex;align-items:center;gap:8px;color:var(--tone);font-weight:500}
+.alert-title svg{width:16px;height:16px}
+.suggestion{margin:0 0 16px;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.suggestion>*{margin:0!important}
+.suggestion pre{border-radius:0}
+.suggestion>p{padding:12px 16px;background:var(--del)}
+.suggestion header,.suggestion footer{padding:8px 16px;font-size:13px;color:var(--quiet)}
+.suggestion header{border-bottom:1px solid var(--line)}
+.suggestion footer{border-top:1px solid var(--line)}
+@media (max-width:640px){body{padding:8px}.md{padding:12px}button{min-height:40px}}
 `;
 
-fs.writeFileSync(path.join(OUT, "review-gallery-light.html"), renderPage("light"));
-fs.writeFileSync(path.join(OUT, "review-gallery-dark.html"), renderPage("dark"));
-fs.writeFileSync(path.join(OUT, "index.html"), `<!doctype html><meta charset="utf-8"><title>DiffOtter review gallery</title><p>Local synthetic gallery: <a href="review-gallery-light.html">light</a> or <a href="review-gallery-dark.html">dark</a>.</p>\n`);
-console.log(`review_gallery: wrote light/dark gallery to ${OUT}`);
+fs.writeFileSync(path.join(OUT, "index.html"), renderPage());
+console.log(`review_gallery: wrote ${path.join(OUT, "index.html")}`);

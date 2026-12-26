@@ -35,7 +35,7 @@ func TestDefaultOutputUnchangedWhenUnconfigured(t *testing.T) {
 	if first != again || len(c1) != len(c2) {
 		t.Fatal("default output not deterministic")
 	}
-	for _, want := range []string{"## Needs attention: 2 open findings", "## What changed", "## Findings", "**Risk:", "**Coverage"} {
+	for _, want := range []string{"## Needs attention: 1 warning, 1 info finding", "## What changed", "## Findings", "**Risk:", "**Coverage"} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("default output missing %q", want)
 		}
