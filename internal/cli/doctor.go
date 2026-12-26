@@ -105,6 +105,22 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	status, detail := doctorGitCheck()
 	add("git", status, detail)
+	if _, statErr := os.Stat(profilesPath()); statErr == nil || strings.TrimSpace(os.Getenv("DIFFOTTER_PROFILES_FILE")) != "" {
+		if pf, err := loadProfiles(); err != nil {
+			add("profiles", "fail", "profiles file is invalid; repair it or run `diffotter profile list`")
+		} else if len(pf.Profiles) == 0 {
+			add("profiles", "warn", "no server profiles configured (run `diffotter login --server <url>`)")
+		} else {
+			current := selectedProfileName("", pf)
+			stored := 0
+			for _, p := range pf.Profiles {
+				if strings.TrimSpace(p.Token) != "" {
+					stored++
+				}
+			}
+			add("profiles", "ok", fmt.Sprintf("%d profile(s), current=%s, tokensStored=%d (tokens never printed)", len(pf.Profiles), current, stored))
+		}
+	}
 	status, detail = doctorWorktreeCheck()
 	add("worktree", status, detail)
 	activePolicy, _, policyErr := loadPolicy(configPath)

@@ -16,6 +16,10 @@ ignore:
   - KUBECTL
   # External model identifier (OpenRouter Jev model id), not a repository file path.
   - typesafe/jev-1.14
+  # Standard OS/user environment variables isolated by CLI tests, not runtime
+  # DiffOtter configuration.
+  - HOME
+  - DBUS_SESSION_BUS_ADDRESS
   # Dev-only showcase renderer overrides in scripts/render_showcase.sh and scripts/showcase/*.mjs.
   - AUTH_URL
   - CHROME_BIN
@@ -25,7 +29,7 @@ ignore:
   # Generated local files intentionally absent from the checkout.
   - .diffotter.config.json
   - .diffotter.json
-  # External MCP client config file paths referenced in docs/MCP.md as
+  # External MCP client config file paths referenced in docs/mcp.md as
   # examples; they live in the user's home directory, not this repo.
   - claude_desktop_config.json
   # Planned by docs/COMPLETION.md and docs/REPRODUCTIONS.md. Remove each entry

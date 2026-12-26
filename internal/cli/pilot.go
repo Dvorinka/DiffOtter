@@ -151,6 +151,7 @@ var secretKeyPatterns = []string{
 
 var secretValuePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}`),
+	regexp.MustCompile(`\bdot_[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 	regexp.MustCompile(`\bxox[aprs]-[A-Za-z0-9-]{10,}`),
 	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),
@@ -205,8 +206,13 @@ func redact(v any) (any, int) {
 				}
 				continue
 			}
+			outKey := key
+			if looksSecret(key) {
+				outKey = "[redacted]"
+				replacements++
+			}
 			redacted, n := redact(value)
-			out[key] = redacted
+			out[outKey] = redacted
 			replacements += n
 		}
 		return out, replacements

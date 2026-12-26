@@ -198,10 +198,21 @@ func (s *Server) handleUpdateFindingDisposition(w http.ResponseWriter, r *http.R
 		writeProblem(w, internalServerError(routeOf(r), "configured store does not support disposition updates"))
 		return
 	}
-	f, _, _, prob := s.authorizeFinding(r, pathValue(r, "findingId"), workspace)
+	f, run, snap, prob := s.authorizeFinding(r, pathValue(r, "findingId"), workspace)
 	if prob != nil {
 		writeProblem(w, prob)
 		return
+	}
+	_ = run
+	var event *store.AuditEvent
+	if snap != nil {
+		if repo, rerr := s.store.GetRepository(r.Context(), snap.RepositoryID); rerr == nil {
+			event = s.newAuditEvent(r, "finding.triage", "finding", string(f.ID), store.AuditOutcomeFailure)
+			event.WorkspaceID = repo.WorkspaceID
+			event.Detail["repository"] = repo.FullName
+			event.Detail["interface"] = "http"
+			defer func() { s.recordAudit(r, event) }()
+		}
 	}
 	var req struct {
 		Disposition     string `json:"disposition"`
@@ -230,6 +241,10 @@ func (s *Server) handleUpdateFindingDisposition(w http.ResponseWriter, r *http.R
 		}
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("update disposition: %v", err)))
 		return
+	}
+	if event != nil {
+		event.Outcome = store.AuditOutcomeSuccess
+		event.Detail["state"] = disposition
 	}
 	writeJSON(w, http.StatusOK, toAPIFinding(updated))
 }
@@ -319,7 +334,7 @@ func (s *Server) handleUpsertFileReview(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, internalServerError(routeOf(r), "configured store does not support file reviews"))
 		return
 	}
-	snap, _, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	snap, repo, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
 	if prob != nil {
 		writeProblem(w, prob)
 		return
@@ -350,6 +365,12 @@ func (s *Server) handleUpsertFileReview(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("upsert file review: %v", err)))
 		return
 	}
+	event := s.newAuditEvent(r, "file.review", "snapshot", string(snap.ID), store.AuditOutcomeSuccess)
+	event.WorkspaceID = repo.WorkspaceID
+	event.Detail["repository"] = repo.FullName
+	event.Detail["state"] = fmt.Sprintf("%t", saved.Reviewed)
+	event.Detail["interface"] = "http"
+	s.recordAudit(r, event)
 	writeJSON(w, http.StatusOK, &FileReview{
 		ID:            string(saved.ID),
 		SnapshotID:    string(saved.SnapshotID),
@@ -418,7 +439,7 @@ func (s *Server) handleCreateReviewNote(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, internalServerError(routeOf(r), "configured store does not support review notes"))
 		return
 	}
-	snap, _, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
+	snap, repo, prob := s.authorizeSnapshot(r, pathValue(r, "snapshotId"), workspace)
 	if prob != nil {
 		writeProblem(w, prob)
 		return
@@ -463,6 +484,12 @@ func (s *Server) handleCreateReviewNote(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("create review note: %v", err)))
 		return
 	}
+	event := s.newAuditEvent(r, "note.create", "snapshot", string(snap.ID), store.AuditOutcomeSuccess)
+	event.WorkspaceID = repo.WorkspaceID
+	event.Detail["repository"] = repo.FullName
+	event.Detail["state"] = "created"
+	event.Detail["interface"] = "http"
+	s.recordAudit(r, event)
 	writeJSON(w, http.StatusCreated, toAPIReviewNote(created))
 }
 
@@ -487,7 +514,8 @@ func (s *Server) handleUpdateReviewNote(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("get note: %v", err)))
 		return
 	}
-	if _, _, prob := s.authorizeSnapshot(r, string(existing.SnapshotID), workspace); prob != nil {
+	_, repo, prob := s.authorizeSnapshot(r, string(existing.SnapshotID), workspace)
+	if prob != nil {
 		writeProblem(w, prob)
 		return
 	}
@@ -512,5 +540,11 @@ func (s *Server) handleUpdateReviewNote(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("update note: %v", err)))
 		return
 	}
+	uevent := s.newAuditEvent(r, "note.update", "note", string(existing.ID), store.AuditOutcomeSuccess)
+	uevent.WorkspaceID = repo.WorkspaceID
+	uevent.Detail["repository"] = repo.FullName
+	uevent.Detail["state"] = fmt.Sprintf("resolved=%t", resolved)
+	uevent.Detail["interface"] = "http"
+	s.recordAudit(r, uevent)
 	writeJSON(w, http.StatusOK, toAPIReviewNote(updated))
 }

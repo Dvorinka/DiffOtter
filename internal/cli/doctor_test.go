@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,9 +15,40 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
 )
 
+// isolateDoctorProfileEnv prevents an operator's real profiles file or
+// environment from leaking into doctor tests and returns the isolated path.
+func isolateDoctorProfileEnv(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "xdg", "diffotter", "profiles.json")
+	t.Setenv("DIFFOTTER_PROFILES_FILE", "")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg"))
+	return path
+}
+
+func doctorChecksByName(report doctorReport) map[string]doctorCheck {
+	out := make(map[string]doctorCheck, len(report.Checks))
+	for _, check := range report.Checks {
+		out[check.Name] = check
+	}
+	return out
+}
+
+func requireDoctorCheck(t *testing.T, report doctorReport, name, status, detailContains string) {
+	t.Helper()
+	check, ok := doctorChecksByName(report)[name]
+	if !ok {
+		t.Fatalf("doctor report missing check %q: %+v", name, report.Checks)
+	}
+	if check.Status != status || (detailContains != "" && !strings.Contains(check.Detail, detailContains)) {
+		t.Fatalf("doctor check %q = %+v, want status=%s detail containing %q", name, check, status, detailContains)
+	}
+}
+
 func TestDoctorHealthyLocalReport(t *testing.T) {
 	t.Setenv("DIFFOTTER_PROVIDER_URL", "")
 	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "")
+	isolateDoctorProfileEnv(t)
 	repo := newTestRepo(t)
 	writeFile(t, repo, "a.txt", "clean\n")
 	commitAll(t, repo, "initial")
@@ -47,17 +80,65 @@ func TestDoctorHealthyLocalReport(t *testing.T) {
 	if !report.Healthy || len(report.Checks) != 5 || report.PolicyRevision != "local-review-v1" {
 		t.Fatalf("doctor report = %+v", report)
 	}
-	names := []string{"git", "worktree", "policy", "provider", "support-model"}
-	for i, check := range report.Checks {
-		if check.Name != names[i] || check.Status != "ok" {
-			t.Fatalf("check[%d] = %+v", i, check)
-		}
+	for _, name := range []string{"git", "worktree", "policy", "provider", "support-model"} {
+		requireDoctorCheck(t, report, name, "ok", "")
 	}
+	if _, present := doctorChecksByName(report)["profiles"]; present {
+		t.Fatalf("unexpected profiles check when profiles are absent and unconfigured: %+v", report.Checks)
+	}
+}
+
+func TestDoctorProfilesPresentAndMissingAreIsolated(t *testing.T) {
+	t.Setenv("DIFFOTTER_PROVIDER_URL", "")
+	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "")
+	profilesPath := isolateDoctorProfileEnv(t)
+	repo := newTestRepo(t)
+	writeFile(t, repo, "a.txt", "clean\n")
+	commitAll(t, repo, "initial")
+
+	// A configured but missing profiles file reports a named warn check.
+	t.Setenv("DIFFOTTER_PROFILES_FILE", profilesPath)
+	code, out, errOut := runCLI(t, repo, "doctor", "--format", "json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("doctor missing profiles: code=%d stderr=%q out=%s", code, errOut, out)
+	}
+	var missing doctorReport
+	if err := json.Unmarshal([]byte(out), &missing); err != nil {
+		t.Fatalf("decode missing profiles report: %v\n%s", err, out)
+	}
+	requireDoctorCheck(t, missing, "profiles", "warn", "no server profiles configured")
+	requireDoctorCheck(t, missing, "git", "ok", "")
+	requireDoctorCheck(t, missing, "provider", "ok", "not configured")
+
+	// A present healthy profiles file reports ok without printing tokens.
+	if err := os.MkdirAll(filepath.Dir(profilesPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const syntheticToken = "dot_doctor_profile_secret_never_print"
+	profilesJSON := `{"current":"default","profiles":{"default":{"server":"http://127.0.0.1:8080","token":"` + syntheticToken + `"}}}`
+	if err := os.WriteFile(profilesPath, []byte(profilesJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI(t, repo, "doctor", "--format", "json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("doctor present profiles: code=%d stderr=%q out=%s", code, errOut, out)
+	}
+	if strings.Contains(out, syntheticToken) {
+		t.Fatalf("doctor leaked profiles token: %s", out)
+	}
+	var present doctorReport
+	if err := json.Unmarshal([]byte(out), &present); err != nil {
+		t.Fatalf("decode present profiles report: %v\n%s", err, out)
+	}
+	requireDoctorCheck(t, present, "profiles", "ok", "1 profile(s), current=default, tokensStored=1")
+	requireDoctorCheck(t, present, "worktree", "ok", "")
+	requireDoctorCheck(t, present, "policy", "ok", "none (built-in defaults)")
 }
 
 func TestDoctorFindsPolicyAndProviderProblems(t *testing.T) {
 	t.Setenv("DIFFOTTER_PROVIDER_URL", "")
 	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "")
+	isolateDoctorProfileEnv(t)
 	repo := newTestRepo(t)
 	writeFile(t, repo, "a.txt", "clean\n")
 	commitAll(t, repo, "initial")
@@ -84,12 +165,9 @@ func TestDoctorFindsPolicyAndProviderProblems(t *testing.T) {
 	if report.Healthy || !strings.HasPrefix(report.PolicyRevision, "local-review-v1+policy_") {
 		t.Fatalf("doctor report = %+v", report)
 	}
-	provider := report.Checks[3]
-	if provider.Name != "provider" || provider.Status != "fail" ||
-		!strings.Contains(provider.Detail, "loopback") ||
-		!strings.Contains(provider.Detail, "API key attached") {
-		t.Fatalf("provider check = %+v", provider)
-	}
+	requireDoctorCheck(t, report, "policy", "ok", "valid policy loaded")
+	requireDoctorCheck(t, report, "provider", "fail", "loopback")
+	requireDoctorCheck(t, report, "provider", "fail", "API key attached")
 	if strings.Contains(out, "super-secret-key-value") {
 		t.Fatalf("doctor leaked API key:\n%s", out)
 	}

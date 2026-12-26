@@ -106,7 +106,7 @@ Only for an authorized release. Update all of `internal/cli/version.go`, the def
 5. Add `diffotter deliveries retry <delivery-id> --dsn <dsn>`. It moves one `dead` delivery to `pending`, resets attempts, and refuses any other state. Register it in the dispatch and help in `internal/cli/cli.go` and in `internal/cli/completion.go`.
 6. Test recovery: a 503 followed by a healthy response gives one snapshot and one completed run. A pull request event followed by its installation gives one completed run. Removed scope still gives none. Existing `deferred=` tests in `internal/cli/durable_worker_test.go` must pass unchanged.
 
-**Closes:** both reproductions pass, plus `just test-db`, the documented shadow smoke and `just check`. Update [CLI](CLI.md#webhook-worker), the [Operations](OPERATIONS.md) troubleshooting table and the [architecture](ARCHITECTURE.md).
+**Closes:** both reproductions pass, plus `just test-db`, the documented shadow smoke and `just check`. Update [CLI](cli.md#webhook-worker), the [Operations](OPERATIONS.md) troubleshooting table and the [architecture](ARCHITECTURE.md).
 
 ## R04-02a Durable publication
 
@@ -376,12 +376,12 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 **Problem.** `diffotter mcp serve` requires `--dsn` or `--demo` (cannot inspect the user's real local checkout via `--local` and `--state-file`), `persistLocalStateLocked` silently ignores marshal/atomic-write errors (`return`), and DiffOtter has no first-class `git` pre-commit / pre-push hook manager for instant local adoption.
 
 **Work.**
-1. Extend `diffotter mcp serve` with `--local` (plus `--state-file`, `--staged`, `--base`, `--policy`) reusing the local capture/state loader; preserve read-only bounds, exact-SHA guards, redacted errors, and `--allow-write-proposals` default off. Update bash/zsh/fish completions and [MCP.md](MCP.md).
+1. Extend `diffotter mcp serve` with `--local` (plus `--state-file`, `--staged`, `--base`, `--policy`) reusing the local capture/state loader; preserve read-only bounds, exact-SHA guards, redacted errors, and `--allow-write-proposals` default off. Update bash/zsh/fish completions and [mcp.md](mcp.md).
 2. Surface local state persistence failures honestly in [local_state.go](../internal/api/local_state.go) and [memstore.go](../internal/api/memstore.go) (bounded redacted warning/error + `lastPersistError` or `Store` error propagation, corrupt-file `.bak` quarantine option rather than silent overwrite).
 3. Add `diffotter hook install|uninstall|status` managing an idempotent, marker-delimited `pre-commit` / `pre-push` hook running offline `diffotter review` (refusing to overwrite foreign hooks without explicit marker/confirmation, preserving executable mode and clean removal).
 4. Add unit/CLI tests for local MCP stdio, corrupt/unwritable state file behavior, and hook install/reinstall/foreign-hook refusal/uninstall.
 
-**Closes:** `just check`, live `mcp serve --local --state-file` smoke check, hook fixture tests, and updated `docs/CLI.md` / `docs/MCP.md`.
+**Closes:** `just check`, live `mcp serve --local --state-file` smoke check, hook fixture tests, and updated `docs/cli.md` / `docs/mcp.md`.
 
 ### R40-03 Deeper offline analyzers, fix suggestions and quality corpus
 
@@ -451,7 +451,7 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 **Work.**
 1. Run an independent cross-model adversarial review via Mistral 5 Flash (`mistral-5-0-flash`, `thinking: max`) auditing security (SSRF, symlink/path traversal, env scrubbing, XSS/CSP, auth/team scope, secret redaction, SSE isolation), concurrency/races, Postgres claim fencing, deterministic output stability, and Riverbed accessibility. Fix every confirmed blocker/should finding and re-verify.
 2. Run the complete verification matrix on the final working tree: `just web-check`, `diff -qr web/dist internal/webui/dist`, `just build-all`, `just check`, `just bench`, disposable Postgres `just test-db` (`-race`, 0 skips), `just backup-drill`, `scripts/scale_bench.sh --count 1000 --workers "1 2 4"`, `govulncheck ./...`, `actionlint`, `gitleaks`, `just test-airgap`, `just offline-install-test`, `just release-check`, `just sbom`, `diffotter quality report --gate`, `web/scripts/qa_browser.sh`, `web/scripts/qa_local_mode.sh`, `desloppify`, `git diff --check`, and `docsync check` (0 findings).
-3. Sync `docs/ROADMAP.md` (`R40-01`..`R40-08` -> `Done`), `docs/HANDOFF.md`, `docs/CLI.md`, `docs/OPERATIONS.md`, `docs/PROJECT_MAP.md`, `CHANGELOG.md` (`Unreleased`), and `README.md`. Leave version `2.0.0`, tags, and git commit/push untouched pending explicit user authorization.
+3. Sync `docs/ROADMAP.md` (`R40-01`..`R40-08` -> `Done`), `docs/HANDOFF.md`, `docs/cli.md`, `docs/OPERATIONS.md`, `docs/PROJECT_MAP.md`, `CHANGELOG.md` (`Unreleased`), and `README.md`. Leave version `2.0.0`, tags, and git commit/push untouched pending explicit user authorization.
 
 **Closes:** all matrix checks exit 0 with 0 skips and 0 unresolved security/correctness findings.
 
@@ -601,3 +601,83 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 ## Definition of finished
 
 The agent's work is finished when every row marked Ready or Queued in the [roadmap](ROADMAP.md#remaining-execution-order) is Done with evidence, `just check`, `just test-db`, `just web-check`, `just qa-browser`, `just qa-local` and `just backup-drill` pass on one checkout with no skips, and the only open rows are External with their missing operator action listed. Report that state plainly. Do not call the product fully promoted while an external gate is open.
+
+## Phase 2 agent surface track
+
+### R42-01 Generated API coverage map and CI check
+
+**Problem.** The HTTP API, CLI and MCP surfaces drifted; a new operation could be added with no human or agent path.
+
+**Work.**
+1. Keep one checked-in decision registry mapping every route-table operation to a CLI command, an MCP tool or an explicit design exclusion with reason.
+2. Generate `docs/API_COVERAGE.md` from the registry and fail `go test` (and therefore CI) when a route has no decision, an openapi operation is missing, or the generated table is stale.
+
+**Closes:** `go test ./internal/api ./internal/coverage -run TestAPICoverageMap`, generated table matches checkout, unmapped-route negative test.
+
+### R42-02 Human-grade CLI parity, login, profiles, streaming and JSON
+
+**Problem.** CLI commands were ad hoc, without server profiles, token-from-stdin login, consistent JSON flags, streaming waits or full parity with non-excluded API operations.
+
+**Work.**
+1. Add `login`/`logout`/`whoami` and multi-server profiles with token read from environment or stdin (never a CLI argument), profile resolution for remote commands, and shell completion updates.
+2. Add noun/verb remote commands covering every non-excluded API operation with stable JSON shape (`--json` everywhere), meaningful exit codes, actionable errors and non-interactive defaults.
+3. Add destructive `--yes` guards, meaningful `--dry-run` previews, streaming `events watch` and `runs watch`, and `doctor` checks for profiles, completion and MCP client installs.
+
+**Closes:** CLI parity tests for coverage map, login/profile/redaction/stdin tests, `--json` contract tests, `--yes`/`--dry-run` tests, completion and doctor tests.
+
+### R42-03 Task-shaped MCP stdio and Streamable HTTP
+
+**Problem.** The MCP server exposed six ad hoc read tools over stdio only and could not be reached over the authenticated HTTP server.
+
+**Work.**
+1. Organize a task-shaped catalog (20-35 tools) across reviews, findings/triage, policy, workspace/queue, setup/connect and exports with read-only/destructive annotations, strict schemas with enums and examples, bounded pagination/continuation and UI links; keep all six legacy `diffotter_*` names as aliases.
+2. Serve the same catalog over stdio (`diffotter mcp serve`) and authenticated Streamable HTTP `POST /v1/mcp` using the API auth/workspace path; add resources for diffs/walkthroughs/handoffs/docs and workflow prompts.
+3. Mark untrusted input text clearly and never return secrets.
+
+**Closes:** catalog tests, stdio and HTTP protocol tests, legacy alias tests, resource/prompt tests, pagination/truncation tests, tool-list size baseline vs after.
+
+### R42-04 Scoped agent tokens, workspace isolation, audit and Connect API
+
+**Problem.** Agent access had no scoped token lifecycle, last-connected tracking, audit identity or Connect UI.
+
+**Work.**
+1. Add migration `0032` agent-token metadata (`description`, `last_connected_at`, `last_client`) and Connect API routes to list/create/revoke scoped principals defaulting to read with opt-in `review`/`operate`, plus last-connected recording on `/v1/mcp`.
+2. Enforce token capabilities and workspace isolation on the API, both MCP transports and CLI; record every agent write in the audit log with token identity; risky actions return preview and require explicit confirm.
+3. Add Connect UI token creation, one-time token display, client config snippets and agent connection table.
+
+**Closes:** Go/Postgres/MemStore tests proving read token cannot write and cross-workspace access fails via CLI and both MCP transports; audit identity tests; OpenAPI/TS; Connect UI browser tests.
+
+### R42-05 MCP install clients and generated CLI/MCP docs
+
+**Problem.** Connecting clients required hand-editing configs and docs were manual.
+
+**Work.**
+1. Add `diffotter mcp install <claude|codex|cursor|opencode|vscode>` that previews the diff, merges into existing config without losing other servers, writes atomically and supports `--dry-run` and HTTP transport.
+2. Generate `docs/cli.md`, `docs/mcp.md` and `llms.txt` from command/tool metadata with a freshness test; update README quick start and roadmap.
+
+**Closes:** install tests for all five clients incl. merge/invalid/idempotent/redaction, docs freshness test, docsync and README commands verified.
+
+### R42-06 Visual QA, dist parity and real E2E surface tests
+
+**Problem.** Setup route editor and Connect UI lacked 1440/390 light/dark visual evidence, and the full review-triage-export job was not proven through real clients.
+
+**Work.**
+1. Run headless browser visual/axe QA at 1440px and 390px in light and dark for Setup route-tree editor and Connect UI; fix overflow/contrast/focus issues and inspect screenshots.
+2. Rebuild embedded assets and prove `diff -qr web/dist internal/webui/dist` clean.
+3. Keep automated tests driving a real local API server with scratch Postgres and a local git fixture through review, triage and export using ONLY stdio MCP, ONLY Streamable HTTP MCP and ONLY the CLI.
+
+**Closes:** browser QA artifacts/assertions, dist parity, E2E tests passing with `DIFFOTTER_TEST_DSN` (0 skips) and measured after metrics.
+
+### R42-07 Phase 3 review corrections
+
+**Problem.** Independent #11 review found raw `tools/call` payloads violating MCP `CallToolResult`, workspace/capability checks bypassing each other for agent and legacy tools, audit workspace loss, ambiguous scoped-token defaults, Connect tab/revocation focus gaps, an invalid remote retention coverage mapping, a stale Connect install command, brittle doctor profile tests, missing route-tree persistence/reduced-motion QA, incomplete migration 0032 baseline/partial-schema handling, and human OIDC/SCIM principals leaking into Connect agent list/revoke.
+
+**Work.**
+1. Make `tools/call` return the negotiated `CallToolResult` contract on stdio and HTTP with text content, `structuredContent` on `2025-06-18`, protocol-vs-tool errors, `_meta`/`MCP-Protocol-Version` compatibility and bounded responses, while REST `POST /v1/reviews` keeps its original body/status and E2E/API tests validate the wire contract independently.
+2. Enforce configured workspace restrictions and capability callbacks together; scope agent list/revoke authorization and filtering to actual memberships, deny out-of-scope multi-membership global revokes, exclude human OIDC/SCIM principals, and propagate resolved resource workspaces into audits.
+3. Default scoped tokens to a single uniquely authorized workspace only for workspace-wide grants; keep multi-workspace/repository-only grants explicit; work from copied Connect config for queue/learned rules/policy overrides and document selection.
+4. Fix Connect tab accessibility (roving tabindex, arrows, Home/End, labelled panel), revocation safe focus/Escape/cancel/focus restoration, and a working endpoint/env-stdin install command with no secrets.
+5. Add `diffotter workspace retention prune --dry-run|--yes` for the real remote route with fake-server tests and strengthen CLI path/flag validation in docsgen.
+6. Harden migration 0032 with idempotent `ADD COLUMN IF NOT EXISTS`, `last_client` baseline predicate and partial-schema/default tests; isolate doctor profiles and assert named checks; extend QA for nested route-tree save/reload, simulation progression, keyboard and reduced motion; refresh generated/manual/embedded docs and HANDOFF.
+
+**Closes:** focused Go/API/CLI/docsgen tests, scratch PostgreSQL migration and E2E tests, Go and web gates, headless QA, `docsync`, generated/embedded asset parity and green PR #11 CI on the final head.

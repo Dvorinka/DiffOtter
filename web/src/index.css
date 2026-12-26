@@ -861,6 +861,7 @@
 
 .provider-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px 12px;
   margin-top: 12px;
   min-width: 0;

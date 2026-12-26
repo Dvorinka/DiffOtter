@@ -61,9 +61,9 @@ diff --git a/internal/engine/run_test.go b/internal/engine/run_test.go
 +func TestRun(t *testing.T) {}
 +
  func helperTest() {}
-diff --git a/docs/CLI.md b/docs/CLI.md
---- a/docs/CLI.md
-+++ b/docs/CLI.md
+diff --git a/docs/cli.md b/docs/cli.md
+--- a/docs/cli.md
++++ b/docs/cli.md
 @@ -1 +1 @@
 -old docs
 +new docs
@@ -112,7 +112,7 @@ func TestComputeDeterministicGroupingEveryFileOnce(t *testing.T) {
 	// Every changed file appears exactly once across layers.
 	wantPaths := []string{
 		"api/openapi.yaml",
-		"docs/CLI.md",
+		"docs/cli.md",
 		"go.mod",
 		"internal/engine/run.go",
 		"internal/engine/run_test.go",
@@ -168,7 +168,7 @@ func TestComputeDeterministicGroupingEveryFileOnce(t *testing.T) {
 		"web/src/components/Banner.tsx":      review.ChangeLayerUI,
 		"internal/engine/run.go":             review.ChangeLayerRuntime,
 		"internal/engine/run_test.go":        review.ChangeLayerTests,
-		"docs/CLI.md":                        review.ChangeLayerDocs,
+		"docs/cli.md":                        review.ChangeLayerDocs,
 		"go.mod":                             review.ChangeLayerDocs,
 		"scripts/deploy.py":                  review.ChangeLayerRuntime,
 	}

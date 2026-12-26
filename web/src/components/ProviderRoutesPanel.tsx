@@ -1034,7 +1034,7 @@ export function ProviderRoutesPanel({
           </p>
         ) : null}
 
-        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_350px]">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_350px]">
           <div className="provider-tree-canvas" data-testid="setup-provider-tree">
             <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
               <div className="min-w-0">

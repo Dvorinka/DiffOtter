@@ -18,11 +18,11 @@ func TestMigrateEmptyAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
-	if len(applied) < 31 {
-		t.Fatalf("applied = %d migrations, want >= 31: %v", len(applied), applied)
+	if len(applied) < 32 {
+		t.Fatalf("applied = %d migrations, want >= 32: %v", len(applied), applied)
 	}
-	if applied[len(applied)-1] != "0031_fix_pr_intents.sql" {
-		t.Fatalf("last applied = %q, want 0031_fix_pr_intents.sql", applied[len(applied)-1])
+	if applied[len(applied)-1] != "0032_agent_tokens.sql" {
+		t.Fatalf("last applied = %q, want 0032_agent_tokens.sql", applied[len(applied)-1])
 	}
 
 	// Second call is a no-op.
@@ -99,8 +99,8 @@ func TestMigrateBaselinesPreMigratedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate on pre-migrated DB: %v", err)
 	}
-	if len(applied) != 22 || applied[0] != "0010_issue_context.sql" || applied[1] != "0011_delivery_retry.sql" || applied[2] != "0012_publish_claims.sql" || applied[3] != "0013_principals.sql" || applied[4] != "0014_actor_ids.sql" || applied[5] != "0015_forge_columns.sql" || applied[6] != "0016_oidc_principals.sql" || applied[7] != "0017_scim_provisioning.sql" || applied[8] != "0018_audit_events.sql" || applied[9] != "0019_workspace_retention.sql" || applied[10] != "0020_finding_suggestions.sql" || applied[11] != "0021_command_replies.sql" || applied[12] != "0022_run_unanchored.sql" || applied[13] != "0023_run_docstrings.sql" || applied[14] != "0024_run_prereview.sql" || applied[15] != "0025_run_finishing_touches.sql" || applied[16] != "0026_webhook_outbox.sql" || applied[17] != "0027_policy_overrides.sql" || applied[18] != "0028_queue_saved_views.sql" || applied[19] != "0029_delivery_claim_indexes.sql" || applied[20] != "0030_finding_support.sql" || applied[21] != "0031_fix_pr_intents.sql" {
-		t.Fatalf("applied = %v, want [0010_issue_context.sql 0011_delivery_retry.sql 0012_publish_claims.sql 0013_principals.sql 0014_actor_ids.sql 0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql]", applied)
+	if len(applied) != 23 || applied[0] != "0010_issue_context.sql" || applied[1] != "0011_delivery_retry.sql" || applied[2] != "0012_publish_claims.sql" || applied[3] != "0013_principals.sql" || applied[4] != "0014_actor_ids.sql" || applied[5] != "0015_forge_columns.sql" || applied[6] != "0016_oidc_principals.sql" || applied[7] != "0017_scim_provisioning.sql" || applied[8] != "0018_audit_events.sql" || applied[9] != "0019_workspace_retention.sql" || applied[10] != "0020_finding_suggestions.sql" || applied[11] != "0021_command_replies.sql" || applied[12] != "0022_run_unanchored.sql" || applied[13] != "0023_run_docstrings.sql" || applied[14] != "0024_run_prereview.sql" || applied[15] != "0025_run_finishing_touches.sql" || applied[16] != "0026_webhook_outbox.sql" || applied[17] != "0027_policy_overrides.sql" || applied[18] != "0028_queue_saved_views.sql" || applied[19] != "0029_delivery_claim_indexes.sql" || applied[20] != "0030_finding_support.sql" || applied[21] != "0031_fix_pr_intents.sql" || applied[22] != "0032_agent_tokens.sql" {
+		t.Fatalf("applied = %v, want [0010_issue_context.sql 0011_delivery_retry.sql 0012_publish_claims.sql 0013_principals.sql 0014_actor_ids.sql 0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql]", applied)
 	}
 
 	s, err := Open(dsn)
@@ -135,8 +135,8 @@ func TestMigrateOIDCPrincipalsPreserveRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 16 || applied[0] != "0016_oidc_principals.sql" || applied[1] != "0017_scim_provisioning.sql" || applied[2] != "0018_audit_events.sql" || applied[3] != "0019_workspace_retention.sql" || applied[4] != "0020_finding_suggestions.sql" || applied[5] != "0021_command_replies.sql" || applied[6] != "0022_run_unanchored.sql" || applied[7] != "0023_run_docstrings.sql" || applied[8] != "0024_run_prereview.sql" || applied[9] != "0025_run_finishing_touches.sql" || applied[10] != "0026_webhook_outbox.sql" || applied[11] != "0027_policy_overrides.sql" || applied[12] != "0028_queue_saved_views.sql" || applied[13] != "0029_delivery_claim_indexes.sql" || applied[14] != "0030_finding_support.sql" || applied[15] != "0031_fix_pr_intents.sql" {
-		t.Fatalf("upgrade applied = %v, want [0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql]", applied)
+	if len(applied) != 17 || applied[0] != "0016_oidc_principals.sql" || applied[1] != "0017_scim_provisioning.sql" || applied[2] != "0018_audit_events.sql" || applied[3] != "0019_workspace_retention.sql" || applied[4] != "0020_finding_suggestions.sql" || applied[5] != "0021_command_replies.sql" || applied[6] != "0022_run_unanchored.sql" || applied[7] != "0023_run_docstrings.sql" || applied[8] != "0024_run_prereview.sql" || applied[9] != "0025_run_finishing_touches.sql" || applied[10] != "0026_webhook_outbox.sql" || applied[11] != "0027_policy_overrides.sql" || applied[12] != "0028_queue_saved_views.sql" || applied[13] != "0029_delivery_claim_indexes.sql" || applied[14] != "0030_finding_support.sql" || applied[15] != "0031_fix_pr_intents.sql" || applied[16] != "0032_agent_tokens.sql" {
+		t.Fatalf("upgrade applied = %v, want [0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql]", applied)
 	}
 
 	s, err := Open(dsn)
@@ -221,8 +221,8 @@ func TestMigrateForgeColumnsPreserveRowsAndAllowCrossForgeIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 17 || applied[0] != "0015_forge_columns.sql" || applied[1] != "0016_oidc_principals.sql" || applied[2] != "0017_scim_provisioning.sql" || applied[3] != "0018_audit_events.sql" || applied[4] != "0019_workspace_retention.sql" || applied[5] != "0020_finding_suggestions.sql" || applied[6] != "0021_command_replies.sql" || applied[7] != "0022_run_unanchored.sql" || applied[8] != "0023_run_docstrings.sql" || applied[9] != "0024_run_prereview.sql" || applied[10] != "0025_run_finishing_touches.sql" || applied[11] != "0026_webhook_outbox.sql" || applied[12] != "0027_policy_overrides.sql" || applied[13] != "0028_queue_saved_views.sql" || applied[14] != "0029_delivery_claim_indexes.sql" || applied[15] != "0030_finding_support.sql" || applied[16] != "0031_fix_pr_intents.sql" {
-		t.Fatalf("upgrade applied = %v, want [0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql]", applied)
+	if len(applied) != 18 || applied[0] != "0015_forge_columns.sql" || applied[1] != "0016_oidc_principals.sql" || applied[2] != "0017_scim_provisioning.sql" || applied[3] != "0018_audit_events.sql" || applied[4] != "0019_workspace_retention.sql" || applied[5] != "0020_finding_suggestions.sql" || applied[6] != "0021_command_replies.sql" || applied[7] != "0022_run_unanchored.sql" || applied[8] != "0023_run_docstrings.sql" || applied[9] != "0024_run_prereview.sql" || applied[10] != "0025_run_finishing_touches.sql" || applied[11] != "0026_webhook_outbox.sql" || applied[12] != "0027_policy_overrides.sql" || applied[13] != "0028_queue_saved_views.sql" || applied[14] != "0029_delivery_claim_indexes.sql" || applied[15] != "0030_finding_support.sql" || applied[16] != "0031_fix_pr_intents.sql" || applied[17] != "0032_agent_tokens.sql" {
+		t.Fatalf("upgrade applied = %v, want [0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql]", applied)
 	}
 
 	s, err := Open(dsn)
@@ -300,5 +300,124 @@ func TestMigrateForgeColumnsPreserveRowsAndAllowCrossForgeIDs(t *testing.T) {
 	}
 	if forges[store.ForgeGitHub] != 1 || forges["gitlab"] != 1 {
 		t.Fatalf("delivery forges = %v, want one github and one gitlab", forges)
+	}
+}
+
+func TestMigrateAgentTokenColumnsDefaultsAndPartialSchema(t *testing.T) {
+	ctx := context.Background()
+	t.Run("defaults on existing principals", func(t *testing.T) {
+		dsn := createTestDatabase(t)
+		db := openRawDB(t, dsn)
+		// Apply 0001..0031 via raw SQL so the 0032 columns and ledger rows are absent.
+		applyMigrationUps(t, db, 0, 31)
+		if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-pre', 'pre-existing')`); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO principals (id, name, token_hash) VALUES ('pr-existing', 'existing-agent', 'hash-existing')`); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		_ = db.Close()
+
+		applied, err := Migrate(ctx, dsn)
+		if err != nil {
+			t.Fatalf("Migrate: %v", err)
+		}
+		if len(applied) != 1 || applied[0] != "0032_agent_tokens.sql" {
+			t.Fatalf("applied = %v, want only 0032_agent_tokens.sql", applied)
+		}
+		s, err := Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		p, err := s.GetPrincipal(ctx, "pr-existing")
+		if err != nil {
+			t.Fatalf("GetPrincipal: %v", err)
+		}
+		if p.Name != "existing-agent" || p.Description != "" || p.LastClient != "" || p.LastConnectedAt != nil {
+			t.Fatalf("existing principal metadata = %+v, want blank defaults and nil last-connected", p)
+		}
+	})
+
+	for _, missing := range []string{"description", "last_client", "last_connected_at"} {
+		t.Run("partial schema missing "+missing, func(t *testing.T) {
+			dsn := createTestDatabase(t)
+			db := openRawDB(t, dsn)
+			applyMigrationUps(t, db, 0, 31)
+			if _, err := db.Exec(`INSERT INTO workspaces (id, name) VALUES ('w-part', 'partial')`); err != nil {
+				_ = db.Close()
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO principals (id, name, token_hash) VALUES ('pr-part', 'partial-agent', 'hash-part')`); err != nil {
+				_ = db.Close()
+				t.Fatal(err)
+			}
+			cols := map[string]string{
+				"description":       "TEXT NOT NULL DEFAULT 'manual description'",
+				"last_client":       "TEXT NOT NULL DEFAULT 'manual-client'",
+				"last_connected_at": "TIMESTAMPTZ",
+			}
+			for col, ddl := range cols {
+				if col == missing {
+					continue
+				}
+				if _, err := db.Exec(`ALTER TABLE principals ADD COLUMN ` + col + ` ` + ddl); err != nil {
+					_ = db.Close()
+					t.Fatal(err)
+				}
+			}
+			if missing != "last_connected_at" {
+				if _, err := db.Exec(`UPDATE principals SET last_connected_at = NOW() WHERE id = 'pr-part'`); err != nil {
+					_ = db.Close()
+					t.Fatal(err)
+				}
+			}
+			_ = db.Close()
+
+			applied, err := Migrate(ctx, dsn)
+			if err != nil {
+				t.Fatalf("Migrate partial schema missing %s: %v", missing, err)
+			}
+			if len(applied) != 1 || applied[0] != "0032_agent_tokens.sql" {
+				t.Fatalf("applied = %v, want 0032 to finish the incomplete schema", applied)
+			}
+			s, err := Open(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			p, err := s.GetPrincipal(ctx, "pr-part")
+			if err != nil {
+				t.Fatalf("GetPrincipal: %v", err)
+			}
+			if p.Name != "partial-agent" {
+				t.Fatalf("principal lost: %+v", p)
+			}
+			if missing == "description" && p.Description != "" {
+				t.Fatalf("description = %q, want default empty", p.Description)
+			}
+			if missing == "last_client" && p.LastClient != "" {
+				t.Fatalf("last_client = %q, want default empty", p.LastClient)
+			}
+			if missing != "description" && p.Description != "manual description" {
+				t.Fatalf("existing description = %q, want preserved", p.Description)
+			}
+			if missing != "last_client" && p.LastClient != "manual-client" {
+				t.Fatalf("existing last_client = %q, want preserved", p.LastClient)
+			}
+			if missing == "last_connected_at" && p.LastConnectedAt != nil {
+				t.Fatalf("last_connected_at = %v, want nil", p.LastConnectedAt)
+			}
+			if missing != "last_connected_at" && p.LastConnectedAt == nil {
+				t.Fatalf("existing last_connected_at was lost")
+			}
+			// A second Migrate is a no-op and records 0032 exactly once.
+			again, err := Migrate(ctx, dsn)
+			if err != nil || len(again) != 0 {
+				t.Fatalf("second Migrate = %v err=%v", again, err)
+			}
+		})
 	}
 }

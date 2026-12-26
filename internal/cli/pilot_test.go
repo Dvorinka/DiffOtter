@@ -203,9 +203,12 @@ func TestEvalExportRedactsCredentials(t *testing.T) {
 }
 
 func TestRedactStripsSecretKeysAndValues(t *testing.T) {
+	dotToken := "dot_" + strings.Repeat("D", 24)
 	input := map[string]any{
 		"Authorization": "Bearer ghp_" + strings.Repeat("B", 30),
 		"apiKey":        "AKIA" + strings.Repeat("C", 16),
+		"dot_error":     "request failed with token=" + dotToken,
+		dotToken:        "value-under-secret-key",
 		"safe":          "ordinary value",
 		"nested": []any{
 			map[string]any{"client_secret": "s3cr3t"},
@@ -213,21 +216,27 @@ func TestRedactStripsSecretKeysAndValues(t *testing.T) {
 		},
 	}
 	redacted, replacements := redact(input)
-	if replacements < 3 {
-		t.Fatalf("replacements = %d, want >= 3", replacements)
+	if replacements < 5 {
+		t.Fatalf("replacements = %d, want >= 5", replacements)
 	}
 	out, err := json.Marshal(redacted)
 	if err != nil {
 		t.Fatalf("marshal redacted: %v", err)
 	}
 	text := string(out)
-	for _, secret := range []string{"ghp_" + strings.Repeat("B", 30), "AKIA" + strings.Repeat("C", 16), "s3cr3t"} {
+	for _, secret := range []string{"ghp_" + strings.Repeat("B", 30), "AKIA" + strings.Repeat("C", 16), "s3cr3t", dotToken} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("redact leaked %q: %s", secret, text)
 		}
 	}
 	if !strings.Contains(text, "[redacted]") {
 		t.Fatalf("redact did not placeholder values: %s", text)
+	}
+	if !strings.Contains(text, `"dot_error":"[redacted]"`) {
+		t.Fatalf("redact did not strip token in string value: %s", text)
+	}
+	if !strings.Contains(text, `"[redacted]":"value-under-secret-key"`) {
+		t.Fatalf("redact did not sanitize secret-shaped map key: %s", text)
 	}
 	if !strings.Contains(text, "ordinary value") || !strings.Contains(text, `"ok":true`) {
 		t.Fatalf("redact altered non-secret data: %s", text)

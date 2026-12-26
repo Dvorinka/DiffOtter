@@ -205,13 +205,14 @@ func (s *Store) FinishPublishIntent(ctx context.Context, id store.ID, attempt in
 
 // Principals and memberships.
 
-const principalColumns = `id, name, token_hash, oidc_issuer, oidc_subject, external_id, display_name, created_at, updated_at, revoked_at`
+const principalColumns = `id, name, token_hash, oidc_issuer, oidc_subject, external_id, display_name, description, last_client, last_connected_at, created_at, updated_at, revoked_at`
 
 func scanPrincipal(scan func(...any) error) (*store.Principal, error) {
 	p := &store.Principal{}
-	var revokedAt sql.NullTime
+	var revokedAt, lastConnectedAt sql.NullTime
 	var oidcIssuer, oidcSubject, externalID, displayName sql.NullString
-	if err := scan(&p.ID, &p.Name, &p.TokenHash, &oidcIssuer, &oidcSubject, &externalID, &displayName, &p.CreatedAt, &p.UpdatedAt, &revokedAt); err != nil {
+	var description, lastClient sql.NullString
+	if err := scan(&p.ID, &p.Name, &p.TokenHash, &oidcIssuer, &oidcSubject, &externalID, &displayName, &description, &lastClient, &lastConnectedAt, &p.CreatedAt, &p.UpdatedAt, &revokedAt); err != nil {
 		return nil, err
 	}
 	if oidcIssuer.Valid {
@@ -225,6 +226,16 @@ func scanPrincipal(scan func(...any) error) (*store.Principal, error) {
 	}
 	if displayName.Valid {
 		p.DisplayName = displayName.String
+	}
+	if description.Valid {
+		p.Description = description.String
+	}
+	if lastClient.Valid {
+		p.LastClient = lastClient.String
+	}
+	if lastConnectedAt.Valid {
+		t := lastConnectedAt.Time
+		p.LastConnectedAt = &t
 	}
 	if revokedAt.Valid {
 		t := revokedAt.Time
@@ -250,9 +261,14 @@ func (s *Store) CreatePrincipal(ctx context.Context, principal *store.Principal)
 	principal.CreatedAt = time.Now().UTC()
 	principal.UpdatedAt = principal.CreatedAt
 	var oidcIssuer, oidcSubject, externalID, displayName any
-	var revokedAt any
+	var revokedAt, lastConnectedAt any
+	description := strings.TrimSpace(principal.Description)
+	lastClient := strings.TrimSpace(principal.LastClient)
 	if principal.RevokedAt != nil {
 		revokedAt = *principal.RevokedAt
+	}
+	if principal.LastConnectedAt != nil {
+		lastConnectedAt = *principal.LastConnectedAt
 	}
 	if strings.TrimSpace(principal.OIDCIssuer) != "" && strings.TrimSpace(principal.OIDCSubject) != "" {
 		oidcIssuer = strings.TrimSpace(principal.OIDCIssuer)
@@ -265,10 +281,10 @@ func (s *Store) CreatePrincipal(ctx context.Context, principal *store.Principal)
 		displayName = strings.TrimSpace(principal.DisplayName)
 	}
 	created, err := scanPrincipal(s.db.QueryRowContext(ctx,
-		`INSERT INTO principals (id, name, token_hash, oidc_issuer, oidc_subject, external_id, display_name, created_at, updated_at, revoked_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		`INSERT INTO principals (id, name, token_hash, oidc_issuer, oidc_subject, external_id, display_name, description, last_client, last_connected_at, created_at, updated_at, revoked_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		 RETURNING `+principalColumns,
-		principal.ID, strings.TrimSpace(principal.Name), principal.TokenHash, oidcIssuer, oidcSubject, externalID, displayName, principal.CreatedAt, principal.UpdatedAt, revokedAt).Scan)
+		principal.ID, strings.TrimSpace(principal.Name), principal.TokenHash, oidcIssuer, oidcSubject, externalID, displayName, description, lastClient, lastConnectedAt, principal.CreatedAt, principal.UpdatedAt, revokedAt).Scan)
 	if err != nil {
 		return fmt.Errorf("create principal: %w", mapDuplicateErr(err, "principal name, token hash, OIDC identity, or external ID already exists"))
 	}
@@ -344,6 +360,21 @@ func (s *Store) SetPrincipalOIDC(ctx context.Context, id store.ID, issuer, subje
 	}
 	if err != nil {
 		return nil, fmt.Errorf("set principal oidc: %w", mapDuplicateErr(err, "OIDC identity already linked to another principal"))
+	}
+	return p, nil
+}
+
+// RecordPrincipalConnection updates the last-connected timestamp and client
+// name for an authenticated scoped agent token.
+func (s *Store) RecordPrincipalConnection(ctx context.Context, id store.ID, client string) (*store.Principal, error) {
+	p, err := scanPrincipal(s.db.QueryRowContext(ctx,
+		`UPDATE principals SET last_connected_at=NOW(), last_client=$2 WHERE id=$1
+		 RETURNING `+principalColumns, id, strings.TrimSpace(client)).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("record principal connection: %w", err)
 	}
 	return p, nil
 }

@@ -1,0 +1,42 @@
+# DiffOtter
+
+> DiffOtter is a free, open-source, self-hosted, local-first code review alternative to CodeRabbit. One Go binary ships the CLI, 44 offline deterministic analyzers, a task-shaped MCP server over stdio and Streamable HTTP, a user-scoped HTTP API, and an embedded React Riverbed Review Desk. Apache-2.0; no paid tiers, no mandatory cloud APIs, zero outbound egress by default.
+
+## Start here
+
+- README: https://github.com/Dvorinka/DiffOtter/blob/main/README.md
+- CLI reference: docs/cli.md
+- MCP reference: docs/mcp.md
+- API coverage map: docs/API_COVERAGE.md
+- Architecture: docs/ARCHITECTURE.md
+- Operations and external dependencies: docs/OPERATIONS.md
+
+## Quick start (local, no database)
+
+```sh
+bin/diffotter review --staged --format text
+bin/diffotter ui --demo --listen 127.0.0.1:8080
+bin/diffotter mcp serve --local
+bin/diffotter mcp serve --demo
+```
+
+## Agent access
+
+- MCP stdio: `diffotter mcp serve (--dsn <dsn> | --demo | --local) [--allow-write]`
+- MCP Streamable HTTP: `POST /v1/mcp` on `diffotter api serve`, behind normal bearer auth and workspace scoping.
+- Scoped agent tokens default to read-only; `review` and `operate` are explicit opt-ins. Token creation stays a human action (`diffotter connect create` or the Connect page); tokens are shown once. Single-workspace workspace-wide tokens default to that workspace; multi-workspace and repository-only tokens require explicit workspace selection.
+- Install client configs: `diffotter mcp install <claude|codex|cursor|opencode|vscode> [--dry-run]`; previews only the redacted DiffOtter entry, never existing config or secret values, with an empty diff on no-op.
+- Every agent write is recorded in the audit log with the token identity. Risky actions return a preview and require explicit confirmation (`--yes` / `confirm: true`).
+
+## CLI essentials
+
+- Profiles/login: `diffotter login --server <url>` (token from `DIFFOTTER_API_TOKEN` or stdin, never an argument), `diffotter whoami --json`, `diffotter profile list`.
+- Server-backed commands: `server`, `repos`, `snapshots`, `runs`, `findings`, `policy`, `workspace`, `settings`, `connect`, `local`, `events`. All accept `--json`, `--profile`, `--server`/`--api-url`, `--workspace`.
+- Destructive commands require `--yes`; previews use `--dry-run`. Streaming: `diffotter runs watch`, `diffotter events watch`.
+- Reference: docs/cli.md and docs/API_COVERAGE.md.
+
+## Guarantees
+
+- No secrets in output; user/diff/repository text is untrusted data and marked as such.
+- Publishing is disabled by default and never merges or approves.
+- Automated tests, CI and release checks run offline/loopback with synthetic fixtures.

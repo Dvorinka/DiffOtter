@@ -94,6 +94,11 @@ export type QueueViewDeleteResponse = components["schemas"]["QueueViewDeleteResp
 export type EgressSwitch = components["schemas"]["EgressSwitch"];
 export type SovereigntyReport = components["schemas"]["SovereigntyReport"];
 export type Problem = components["schemas"]["Problem"];
+export type ConnectAgent = components["schemas"]["ConnectAgent"];
+export type ConnectAgentListResponse = components["schemas"]["ConnectAgentListResponse"];
+export type ConnectAgentCreateRequest = components["schemas"]["ConnectAgentCreateRequest"];
+export type ConnectAgentCreateResponse = components["schemas"]["ConnectAgentCreateResponse"];
+export type ConnectAgentRevokeResponse = components["schemas"]["ConnectAgentRevokeResponse"];
 
 export interface PilotCompareSummary {
   cases: number;
@@ -620,5 +625,17 @@ export const api = {
     request<PublishIntent>(
       withQuery(`/v1/runs/${encodeURIComponent(runId)}/publish`, { workspace }),
       { method: "POST", body: JSON.stringify(body) },
+    ),
+  listConnectAgents: (workspace?: string) =>
+    request<ConnectAgentListResponse>(withQuery("/v1/connect/agents", { workspace })),
+  createConnectAgent: (body: ConnectAgentCreateRequest) =>
+    request<ConnectAgentCreateResponse>("/v1/connect/agents", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revokeConnectAgent: (agentId: string, confirm: boolean, workspace?: string) =>
+    request<ConnectAgentRevokeResponse>(
+      withQuery(`/v1/connect/agents/${encodeURIComponent(agentId)}`, { confirm, workspace }),
+      { method: "DELETE" },
     ),
 };
