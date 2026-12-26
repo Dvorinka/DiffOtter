@@ -55,6 +55,7 @@ const EMPTY_CONFIG: SetupConfig = {
   apiBaseUrl: "",
   publishEnabled: false,
   autoPublishMode: "off",
+  autoFixPr: true,
   providerApiKeySet: false,
   fallbackProviderApiKeySet: false,
   supportApiKeySet: false,
@@ -280,6 +281,7 @@ export function SetupPage({
         apiBaseUrl: cfg.apiBaseUrl,
         publishEnabled: cfg.publishEnabled,
         autoPublishMode: cfg.autoPublishMode,
+        autoFixPr: cfg.autoFixPr,
         clearSecrets: { ...clears, supportApiKey: freeOnly ? true : clears.supportApiKey },
       };
       if (secrets.providerApiKey.trim()) body.providerApiKey = secrets.providerApiKey;
@@ -676,6 +678,20 @@ export function SetupPage({
               />
               <span>Enable publishing to GitHub (off by default; per-repo opt-in still required)</span>
             </label>
+            <label className="flex items-start gap-2 text-[13px] text-ink-muted">
+              <input
+                type="checkbox"
+                data-testid="setup-auto-fix-pr"
+                checked={cfg.autoFixPr ?? true}
+                onChange={(e) => setField("autoFixPr", e.target.checked)}
+                className="mt-0.5 cursor-pointer"
+              />
+              <span>
+                Auto-fix PRs (default on when publishing is enabled): open a pull request with DiffOtter&#39;s deterministic
+                fixes against the reviewed branch. Requires GitHub App Contents: Read and write. DiffOtter never merges or
+                approves.
+              </span>
+            </label>
           </div>
         </section>
 
@@ -713,6 +729,10 @@ export function SetupPage({
             <SummaryRow label="Database" value={cfg.dsnSet ? "configured" : "not set (local/demo only)"} />
             <SummaryRow label="API auth" value={cfg.apiTokenSet ? "bearer token stored" : "not set (dev mode)"} />
             <SummaryRow label="Publishing" value={cfg.publishEnabled ? `enabled (${cfg.autoPublishMode})` : "disabled (shadow)"} />
+            <SummaryRow
+              label="Auto-fix PRs"
+              value={cfg.publishEnabled ? (cfg.autoFixPr ?? true ? "on (deterministic fix PRs)" : "off") : "inactive while publishing is disabled"}
+            />
           </dl>
           {result ? (
             <div className="flex flex-col gap-2 px-4 pb-4" data-testid="setup-result">

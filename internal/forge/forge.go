@@ -152,3 +152,39 @@ type Forge interface {
 	ReconcileCheckRun(ctx context.Context, gate PublishGate, installationID int64, owner, repo string, prNumber int, runID, headSHA, checkName, title, summary, conclusion string) (*PublishOutcome, error)
 	ReconcilePullReview(ctx context.Context, gate PublishGate, installationID int64, owner, repo string, prNumber int, runID, headSHA, body string, comments []PullReviewComment) (*PublishOutcome, error)
 }
+
+// FixFileEdit is one complete post-fix file body committed to a fix branch.
+type FixFileEdit struct {
+	Path    string
+	Content []byte
+}
+
+// FixPullRequest creates a branch and pull request carrying deterministic
+// fixes. HeadRef is the original PR branch used as the new PR base, HeadSHA
+// is the exact reviewed commit the fix branch starts from, and Branch is the
+// deterministic idempotency key for the fix branch.
+type FixPullRequest struct {
+	HeadRef string
+	HeadSHA string
+	Branch  string
+	Title   string
+	Body    string
+	Files   []FixFileEdit
+}
+
+// FixPullForge is the optional write capability behind automatic fix pull
+// requests. Only adapters that implement it can file fix PRs.
+type FixPullForge interface {
+	FetchFileAtRef(ctx context.Context, installationID int64, owner, repo, path, ref string, maxBytes int64) (*FileContent, error)
+	CreateFixPull(ctx context.Context, gate PublishGate, installationID int64, owner, repo string, prNumber int, req FixPullRequest) (*PublishOutcome, error)
+}
+
+// AsFixPullForge returns the FixPullForge capability of f, or nil when the
+// adapter cannot create fix pull requests.
+func AsFixPullForge(f Forge) FixPullForge {
+	if f == nil {
+		return nil
+	}
+	fp, _ := f.(FixPullForge)
+	return fp
+}

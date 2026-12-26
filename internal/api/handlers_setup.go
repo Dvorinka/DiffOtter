@@ -46,6 +46,7 @@ type SetupConfigResponse struct {
 	APIBaseURL             string                      `json:"apiBaseUrl"`
 	PublishEnabled         bool                        `json:"publishEnabled"`
 	AutoPublishMode        string                      `json:"autoPublishMode"`
+	AutoFixPR              bool                        `json:"autoFixPr"`
 	ProviderAPIKeySet      bool                        `json:"providerApiKeySet"`
 	FallbackAPIKeySet      bool                        `json:"fallbackProviderApiKeySet"`
 	SupportAPIKeySet       bool                        `json:"supportApiKeySet"`
@@ -86,6 +87,7 @@ type SetupConfigUpdateRequest struct {
 	APIBaseURL           string                      `json:"apiBaseUrl"`
 	PublishEnabled       bool                        `json:"publishEnabled"`
 	AutoPublishMode      string                      `json:"autoPublishMode"`
+	AutoFixPR            *bool                       `json:"autoFixPr,omitempty"`
 	ClearSecrets         configstore.ClearSecrets    `json:"clearSecrets,omitempty"`
 }
 
@@ -167,6 +169,7 @@ func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 		APIBaseURL:             red.APIBaseURL,
 		PublishEnabled:         red.PublishEnabled,
 		AutoPublishMode:        autoMode,
+		AutoFixPR:              red.AutoFixPRAllowed(),
 		ProviderAPIKeySet:      status.ProviderAPIKeySet,
 		FallbackAPIKeySet:      status.FallbackAPIKeySet,
 		SupportAPIKeySet:       status.SupportAPIKeySet,
@@ -232,6 +235,7 @@ func (s *Server) handlePutSetup(w http.ResponseWriter, r *http.Request) {
 		APIBaseURL:           payload.APIBaseURL,
 		PublishEnabled:       payload.PublishEnabled,
 		AutoPublishMode:      payload.AutoPublishMode,
+		AutoFixPR:            payload.AutoFixPR,
 	}
 	merged := configstore.MergeUpdate(existing, incoming, payload.ClearSecrets)
 	if err := configstore.Validate(merged); err != nil {

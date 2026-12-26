@@ -5710,6 +5710,7 @@ components:
         - apiBaseUrl
         - publishEnabled
         - autoPublishMode
+        - autoFixPr
         - providerApiKeySet
         - fallbackProviderApiKeySet
         - supportApiKeySet
@@ -5779,6 +5780,9 @@ components:
           type: boolean
         autoPublishMode:
           type: string
+        autoFixPr:
+          type: boolean
+          description: Open a deterministic fix pull request when publishing is enabled; defaults to true when unset.
         providerApiKeySet:
           type: boolean
         fallbackProviderApiKeySet:
@@ -5874,6 +5878,9 @@ components:
           type: boolean
         autoPublishMode:
           type: string
+        autoFixPr:
+          type: boolean
+          description: Open a deterministic fix pull request when publishing is enabled; defaults to true when unset.
         clearSecrets:
           $ref: '#/components/schemas/ClearSecrets'
 

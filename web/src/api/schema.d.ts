@@ -5515,6 +5515,8 @@ export interface components {
             apiBaseUrl: string;
             publishEnabled: boolean;
             autoPublishMode: string;
+            /** @description Open a deterministic fix pull request when publishing is enabled; defaults to true when unset. */
+            autoFixPr: boolean;
             providerApiKeySet: boolean;
             fallbackProviderApiKeySet: boolean;
             supportApiKeySet: boolean;
@@ -5553,6 +5555,8 @@ export interface components {
             apiBaseUrl: string;
             publishEnabled: boolean;
             autoPublishMode: string;
+            /** @description Open a deterministic fix pull request when publishing is enabled; defaults to true when unset. */
+            autoFixPr?: boolean;
             clearSecrets?: components["schemas"]["ClearSecrets"];
         };
         SetupCheck: {

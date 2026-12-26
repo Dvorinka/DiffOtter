@@ -118,6 +118,7 @@ type workerConfig struct {
 	ProviderRoutes      []configstore.ProviderRoute
 	FallbackModels      []string
 	FallbackProviderURL string
+	AutoFixPR           bool
 	PublishEnabled      bool
 	AutoPublishMode     string
 	SupportProvider     string
@@ -277,6 +278,8 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			outboxDests:            outboxDests,
 			publishGloballyEnabled: cfg.PublishEnabled,
 			autoPublishMode:        cfg.AutoPublishMode,
+			autoFixPR:              cfg.AutoFixPR,
+			dashboardURL:           strings.TrimSpace(cfg.OperatorConfig.APIBaseURL),
 		}
 		if !cfg.Watch {
 			count, failed, err := runWorkerPass(ctx, worker, pgStore, stdout, stderr)
@@ -690,6 +693,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	supportAllowPrivate := fs.Bool("support-allow-private-http", false, "")
 	publishEnabled := fs.Bool("publish-enabled", false, "")
 	autoPublishMode := fs.String("auto-publish-mode", "", "")
+	autoFixPR := fs.Bool("auto-fix-pr", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, 0
@@ -830,6 +834,10 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 	if !setFlags["auto-publish-mode"] {
 		autoMode = opCfg.AutoPublishMode
 	}
+	fixPR := opCfg.AutoFixPRAllowed()
+	if setFlags["auto-fix-pr"] {
+		fixPR = *autoFixPR
+	}
 	switch autoMode {
 	case "", "off":
 		autoMode = "off"
@@ -861,6 +869,7 @@ func parseWorkerConfig(args []string, stderr io.Writer) (*workerConfig, int) {
 		FallbackProviderURL: strings.TrimSpace(*fallbackURL),
 		PublishEnabled:      pubEnabled,
 		AutoPublishMode:     autoMode,
+		AutoFixPR:           fixPR,
 		SupportProvider:     opCfg.SupportProvider,
 		SupportURL:          supportURLValue,
 		SupportModel:        supportModelValue,

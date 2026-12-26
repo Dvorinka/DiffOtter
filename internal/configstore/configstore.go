@@ -218,6 +218,15 @@ type Config struct {
 	// Publishing
 	PublishEnabled  bool   `json:"publishEnabled,omitempty"`
 	AutoPublishMode string `json:"autoPublishMode,omitempty"`
+	// AutoFixPR files a fix pull request with deterministic suggestions when
+	// publishing is enabled. Nil defaults to on.
+	AutoFixPR *bool `json:"autoFixPr,omitempty"`
+}
+
+// AutoFixPRAllowed reports whether automatic fix pull requests are enabled.
+// An unset value defaults to true so publishing is fully automatic.
+func (c Config) AutoFixPRAllowed() bool {
+	return c.AutoFixPR == nil || *c.AutoFixPR
 }
 
 // SecretStatus reports whether each secret field is populated without exposing values.
@@ -531,6 +540,10 @@ func MergeUpdate(existing, incoming Config, clear ClearSecrets) Config {
 	if out.AutoPublishMode == "" {
 		out.AutoPublishMode = "off"
 	}
+	if incoming.AutoFixPR != nil {
+		v := *incoming.AutoFixPR
+		out.AutoFixPR = &v
+	}
 	out.ProviderFreeOnly = incoming.ProviderFreeOnly
 	out.ProviderRoutes = normalizedProviderRoutes(incoming.ProviderRoutes)
 	if len(incoming.FallbackModels) > 0 {
@@ -687,6 +700,10 @@ func ResolveEnv(fileCfg Config) Config {
 		mode = "off"
 	}
 	out.AutoPublishMode = mode
+	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_AUTO_FIX_PR")); raw != "" {
+		v := strings.EqualFold(raw, "true")
+		out.AutoFixPR = &v
+	}
 	return out
 }
 

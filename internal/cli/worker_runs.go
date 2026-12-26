@@ -349,6 +349,9 @@ func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository
 			notes = append(notes, fmt.Sprintf("publish_err=%s:%s", mode, intent.State))
 		}
 	}
+	if note := w.runAutoFixPR(ctx, repo, snap, run, findings); strings.TrimSpace(note) != "" {
+		notes = append(notes, strings.TrimSpace(note))
+	}
 	if len(notes) == 0 {
 		return ""
 	}
