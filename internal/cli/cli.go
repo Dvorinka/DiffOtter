@@ -18,30 +18,54 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "diff":
 		return runDiff(args[1:], stdout, stderr)
 	case "review":
+		if len(args) > 1 && (args[1] == "server" || args[1] == "store") {
+			return runReviewRemote(args[1:], stdout, stderr)
+		}
 		return runReview(args[1:], stdout, stderr)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
 	case "setup":
+		if len(args) > 1 && args[1] == "remote" {
+			return runSetupRemote(args[2:], stdout, stderr)
+		}
 		return runSetup(args[1:], stdout, stderr)
 	case "eval":
 		return runEval(args[1:], stdout, stderr)
 	case "pilot":
+		if len(args) > 1 && args[1] == "server-compare" {
+			return runPilotServerCompare(args[2:], stdout, stderr)
+		}
 		return runPilot(args[1:], stdout, stderr)
 	case "webhook":
 		return runWebhook(args[1:], stdout, stderr)
 	case "worker":
 		return runWorker(args[1:], stdout, stderr)
 	case "snapshots":
+		if len(args) > 1 {
+			switch args[1] {
+			case "show", "diff", "summary", "since", "file-reviews", "notes", "mark", "note":
+				return runSnapshotsRemote(args[1:], stdout, stderr)
+			}
+		}
 		return runSnapshots(args[1:], stdout, stderr)
 	case "usage":
 		return runUsageExport(args[1:], stdout, stderr)
 	case "audit":
 		return runAudit(args[1:], stdout, stderr)
 	case "installations":
+		if len(args) > 1 {
+			switch args[1] {
+			case "list", "show", "repositories":
+				return runInstallationsRemote(args[1:], stdout, stderr)
+			}
+		}
 		return runInstallations(args[1:], stdout, stderr)
 	case "deliveries":
+		if len(args) > 1 && args[1] == "list" {
+			return runDeliveriesRemote(args[1:], stdout, stderr)
+		}
 		return runDeliveries(args[1:], stdout, stderr)
 	case "principal":
 		return runPrincipal(args[1:], stdout, stderr)
@@ -75,6 +99,36 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runHook(args[1:], stdout, stderr)
 	case "quality":
 		return runQuality(args[1:], stdout, stderr)
+	case "login":
+		return runLogin(args[1:], stdout, stderr)
+	case "logout":
+		return runLogout(args[1:], stdout, stderr)
+	case "whoami":
+		return runWhoami(args[1:], stdout, stderr)
+	case "profile":
+		return runProfile(args[1:], stdout, stderr)
+	case "server":
+		return runServer(args[1:], stdout, stderr)
+	case "events":
+		return runEvents(args[1:], stdout, stderr)
+	case "local":
+		return runLocal(args[1:], stdout, stderr)
+	case "repos":
+		return runRepos(args[1:], stdout, stderr)
+	case "runs":
+		return runRuns(args[1:], stdout, stderr)
+	case "findings":
+		return runFindings(args[1:], stdout, stderr)
+	case "notes":
+		return runNotes(args[1:], stdout, stderr)
+	case "policy":
+		return runPolicy(args[1:], stdout, stderr)
+	case "workspace":
+		return runWorkspace(args[1:], stdout, stderr)
+	case "settings":
+		return runSettings(args[1:], stdout, stderr)
+	case "connect":
+		return runConnect(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "completion":
@@ -133,7 +187,22 @@ func printUsage(w io.Writer) {
 		"  verify    Run opt-in local verification scenarios with bounded evidence",
 		"  tools     Opt-in tool bridges (parcelot fetch)",
 		"  outbox    List, drain or retry the signed outbound webhook outbox",
-		"  mcp       Run the opt-in local stdio MCP review server",
+		"  mcp       Run the local stdio MCP server or install a supported MCP client config",
+		"  login     Store and verify a server profile (token from env or stdin, never an argument)",
+		"  logout    Clear the stored token for a server profile",
+		"  whoami    Show the authenticated identity and capability for the selected profile",
+		"  profile   List, show, select or remove server profiles",
+		"  server    Call server health, readyz, meta, sovereignty or metrics",
+		"  events    Stream workspace events (events watch)",
+		"  local     Refresh a local checkout or review its diff on the server",
+		"  repos     List, inspect, export, set or delete repository data",
+		"  runs      Inspect, export, ask, watch, rerun checks or publish a run",
+		"  findings  Show, inspect audits or triage one finding",
+		"  notes     Update an inline review note body or resolved state",
+		"  policy    Analyzers, policy validation/explanation, suggestions and learnings",
+		"  workspace Digest, posture, usage, queue, saved views and retention",
+		"  settings  Review Settings Studio show/set/delete/preview",
+		"  connect   Manage scoped agent tokens and last-connected agents",
 		"  hook      Install, remove, or inspect managed offline Git hooks",
 		"  quality   Run the offline synthetic review-quality calibration report",
 		"  version  Print the version and supported result schema versions",
@@ -258,7 +327,27 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 			printMcpServeUsage(stdout)
 			return 0
 		}
+		if len(args) > 1 && args[1] == "install" {
+			printMcpInstallUsage(stdout)
+			return 0
+		}
 		printMcpUsage(stdout)
+		return 0
+	case "login":
+		printLoginUsage(stdout)
+		return 0
+	case "logout":
+		printLogoutUsage(stdout)
+		return 0
+	case "whoami":
+		printWhoamiUsage(stdout)
+		return 0
+	case "profile":
+		printProfileUsage(stdout)
+		return 0
+	case "server", "events", "local", "repos", "runs", "findings", "notes", "policy", "workspace", "settings", "connect":
+		// Each noun handler prints its subcommand usage on missing/help arguments.
+		printf(stdout, "Usage: diffotter %s <subcommand> [options]\nRun \"diffotter %s help\" or \"diffotter %s <subcommand> --help\" for options and examples.\n", args[0], args[0], args[0])
 		return 0
 	case "hook":
 		printHookUsage(stdout)

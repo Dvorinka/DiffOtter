@@ -144,7 +144,7 @@ func TestPing(t *testing.T) {
 
 func TestUnknownMethod(t *testing.T) {
 	srv := newDemoServer(t, false)
-	lines := serveLines(t, srv, `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`+"\n")
+	lines := serveLines(t, srv, `{"jsonrpc":"2.0","id":1,"method":"nonexistent/method"}`+"\n")
 	_, _, rpcErr := rpcResult(t, lines[0])
 	if rpcErr == nil {
 		t.Fatal("expected error for unknown method")

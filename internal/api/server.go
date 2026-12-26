@@ -336,6 +336,9 @@ func (s *Server) authRequired(r *http.Request) (workspace string, err *Problem) 
 		}
 		return workspaceFromContext(r.Context()), nil
 	}
+	if c := callerFromContext(r.Context()); c != nil && !c.Operator {
+		return workspaceFromContext(r.Context()), nil
+	}
 	return s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace")), nil
 }
 

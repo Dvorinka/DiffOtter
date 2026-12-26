@@ -183,6 +183,7 @@ func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, 
 		"0029_delivery_claim_indexes.sql":      indexExists(ctx, db, "deliveries_pending_due_idx") && indexExists(ctx, db, "deliveries_claimed_expiry_idx") && indexExists(ctx, db, "snapshots_repo_pr_created_idx"),
 		"0030_finding_support.sql":             columnExists(ctx, db, "findings", "support") && columnExists(ctx, db, "runs", "support_summary"),
 		"0031_fix_pr_intents.sql":              constraintDefinitionContains(ctx, db, "publish_intents", "publish_intents_mode_check", "'fix_pr'"),
+		"0032_agent_tokens.sql":                columnExists(ctx, db, "principals", "last_connected_at") && columnExists(ctx, db, "principals", "description"),
 	}
 	for _, file := range files {
 		if !present[file] {

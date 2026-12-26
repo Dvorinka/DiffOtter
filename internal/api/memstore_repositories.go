@@ -213,3 +213,60 @@ func (m *MemStore) ListDeliveries(_ context.Context) ([]*store.Delivery, error) 
 	}
 	return out, nil
 }
+
+func (m *MemStore) CreateRepository(_ context.Context, r *store.Repository) error {
+	if r == nil {
+		return store.ErrInvalidInput
+	}
+	if r.ID == "" {
+		r.ID = store.NewID("repo_")
+	}
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.workspaces[r.WorkspaceID]; !ok {
+		return store.ErrNotFound
+	}
+	for _, existing := range m.repositories {
+		if existing.InstallationID == r.InstallationID && existing.ProviderRepository == r.ProviderRepository {
+			return store.ErrDuplicate
+		}
+	}
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = time.Now().UTC()
+	}
+	cp := *r
+	m.repositories[cp.ID] = &cp
+	return nil
+}
+
+func (m *MemStore) CreateSnapshot(_ context.Context, sn *store.Snapshot) error {
+	if sn == nil {
+		return store.ErrInvalidInput
+	}
+	if sn.ID == "" {
+		sn.ID = store.NewID("s")
+	}
+	if err := sn.Validate(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.repositories[sn.RepositoryID]; !ok {
+		return store.ErrNotFound
+	}
+	if _, exists := m.snapshots[sn.ID]; exists {
+		return store.ErrDuplicate
+	}
+	if sn.CreatedAt.IsZero() {
+		sn.CreatedAt = time.Now().UTC()
+	}
+	cp := *sn
+	cp.IncompleteReasons = append([]string(nil), sn.IncompleteReasons...)
+	cp.IssueContext = cloneIssueRefs(sn.IssueContext)
+	cp.Patch = append([]byte(nil), sn.Patch...)
+	m.snapshots[cp.ID] = &cp
+	return nil
+}

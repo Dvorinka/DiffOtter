@@ -107,23 +107,9 @@ func (s *Server) authenticateTeam(r *http.Request) (*caller, string, *Problem) {
 		c := &caller{ID: "operator", Name: "operator", Operator: true}
 		return c, s.resolveWorkspace(r.Context(), r.URL.Query().Get("workspace")), nil
 	}
-	ts, ok := s.store.(teamStore)
-	if !ok {
-		return nil, "", Unauthorized(routeOf(r), "missing or invalid bearer token")
-	}
-	digest := sha256.Sum256([]byte(token))
-	hash := hex.EncodeToString(digest[:])
-	p, err := ts.GetPrincipalByTokenHash(r.Context(), hash)
-	if err != nil || p.RevokedAt != nil {
-		return nil, "", Unauthorized(routeOf(r), "missing or invalid bearer token")
-	}
-	memberships, err := ts.ListEffectiveMemberships(r.Context(), p.ID)
-	if err != nil {
-		return nil, "", internalServerError(routeOf(r), "resolve principal membership failed")
-	}
-	c := &caller{ID: string(p.ID), Name: p.Name}
-	for _, m := range memberships {
-		c.Memberships = append(c.Memberships, *m)
+	c, prob := s.lookupPrincipalToken(r.Context(), token)
+	if prob != nil {
+		return nil, "", prob
 	}
 	rawWorkspace := strings.TrimSpace(r.URL.Query().Get("workspace"))
 	workspace := ""
@@ -131,6 +117,30 @@ func (s *Server) authenticateTeam(r *http.Request) (*caller, string, *Problem) {
 		workspace = s.resolveWorkspace(r.Context(), rawWorkspace)
 	}
 	return c, workspace, nil
+}
+
+// lookupPrincipalToken resolves a scoped principal bearer token into a caller
+// with its effective memberships. Revoked or unknown tokens are Unauthorized.
+func (s *Server) lookupPrincipalToken(ctx context.Context, token string) (*caller, *Problem) {
+	ts, ok := s.store.(teamStore)
+	if !ok {
+		return nil, Unauthorized("", "missing or invalid bearer token")
+	}
+	digest := sha256.Sum256([]byte(token))
+	hash := hex.EncodeToString(digest[:])
+	p, err := ts.GetPrincipalByTokenHash(ctx, hash)
+	if err != nil || p.RevokedAt != nil {
+		return nil, Unauthorized("", "missing or invalid bearer token")
+	}
+	memberships, err := ts.ListEffectiveMemberships(ctx, p.ID)
+	if err != nil {
+		return nil, internalServerError("", "resolve principal membership failed")
+	}
+	c := &caller{ID: string(p.ID), Name: p.Name}
+	for _, m := range memberships {
+		c.Memberships = append(c.Memberships, *m)
+	}
+	return c, nil
 }
 
 // checkRepoObject applies workspace filtering and team capability scope for one
@@ -149,8 +159,7 @@ func (s *Server) checkRepoObject(r *http.Request, workspace string, repo *store.
 		}
 		return Forbidden(routeOf(r), forbiddenMsg)
 	}
-	if s.teamMode {
-		c := callerFromContext(r.Context())
+	if c := callerFromContext(r.Context()); c != nil && !c.Operator {
 		need := routeCapabilityFromContext(r.Context())
 		if !c.allows(need, repo.WorkspaceID, repo.ID) {
 			event := s.newAuditEvent(r, "access.object", "repository", string(repo.ID), store.AuditOutcomeDeny)
@@ -166,10 +175,10 @@ func (s *Server) checkRepoObject(r *http.Request, workspace string, repo *store.
 
 // requireWorkspaceScope requires a workspace-wide membership for team callers.
 func (s *Server) requireWorkspaceScope(r *http.Request, workspaceID store.ID) *Problem {
-	if !s.teamMode {
+	c := callerFromContext(r.Context())
+	if c == nil || c.Operator {
 		return nil
 	}
-	c := callerFromContext(r.Context())
 	need := routeCapabilityFromContext(r.Context())
 	if c == nil || !c.allowsWorkspace(need, workspaceID) {
 		event := s.newAuditEvent(r, "access.workspace", "workspace", string(workspaceID), store.AuditOutcomeDeny)
@@ -222,10 +231,10 @@ func (s *Server) actorName(r *http.Request, requested string) string {
 }
 
 func (s *Server) filterRepositoriesForCaller(r *http.Request, repos []*store.Repository) []*store.Repository {
-	if !s.teamMode {
+	c := callerFromContext(r.Context())
+	if c == nil || c.Operator {
 		return repos
 	}
-	c := callerFromContext(r.Context())
 	need := routeCapabilityFromContext(r.Context())
 	out := make([]*store.Repository, 0, len(repos))
 	for _, repo := range repos {

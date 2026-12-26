@@ -1,4 +1,4 @@
-package mcpserver
+package mcpcore
 
 import (
 	"bytes"
@@ -39,17 +39,23 @@ const (
 	MaxProposalReasonBytes = 2000
 )
 
-// toolDef is one MCP tool definition with its handler.
+// toolDef is one MCP tool definition with its handler and annotations.
 type toolDef struct {
 	name        string
+	title       string
 	description string
 	inputSchema map[string]any
-	call        func(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError)
+	call        func(ctx context.Context, s *Server, args json.RawMessage) (any, *Error)
+	readOnly    bool
+	destructive bool
+	idempotent  bool
 }
 
-// buildTools returns the tool catalog. The write-proposal tool is included
-// only when explicitly enabled.
-func buildTools(allowWriteProposals bool) []toolDef {
+// buildTools returns the task-shaped tool catalog plus the six legacy tool
+// names kept as aliases for one release. The legacy write-proposal tool is
+// included only when explicitly enabled.
+func buildTools(cfg Config) []toolDef {
+	allowWriteProposals := cfg.AllowWriteProposals
 	tools := []toolDef{
 		{
 			name:        toolPrefix + "list_reviews",
@@ -129,6 +135,11 @@ func buildTools(allowWriteProposals bool) []toolDef {
 			call: callProposeReviewAction,
 		})
 	}
+	for i := range tools {
+		tools[i].readOnly = true
+		tools[i].idempotent = true
+	}
+	tools = append(tools, newTaskTools(cfg)...)
 	return tools
 }
 
@@ -172,26 +183,26 @@ func strictDecode(args json.RawMessage, v any) error {
 }
 
 // invalidParams returns a bounded invalid-params RPC error.
-func invalidParams(detail string) *rpcError {
-	return toolError(nil, codeInvalidParams, "invalid params: "+detail, "invalid_params")
+func invalidParams(detail string) *Error {
+	return toolError(nil, CodeInvalidParams, "invalid params: "+detail, "invalid_params")
 }
 
 // notFound returns a bounded not-found RPC error.
-func notFound(what string) *rpcError {
-	return toolError(nil, codeNotFound, what+" not found", "not_found")
+func notFound(what string) *Error {
+	return toolError(nil, CodeNotFound, what+" not found", "not_found")
 }
 
 // staleHead returns a bounded stale-head RPC error that leaks no stored SHAs.
-func staleHead() *rpcError {
-	return toolError(nil, codeStaleHead, "stale head: stored review does not match the expected SHA", "stale_head")
+func staleHead() *Error {
+	return toolError(nil, CodeStaleHead, "stale head: stored review does not match the expected SHA", "stale_head")
 }
 
 // storeErr maps a store error to a bounded RPC error without leaking internals.
-func storeErr(err error) *rpcError {
+func storeErr(err error) *Error {
 	if errors.Is(err, store.ErrNotFound) {
 		return notFound("record")
 	}
-	return toolError(nil, codeToolError, "store read failed", "store_error")
+	return toolError(nil, CodeToolError, "store read failed", "store_error")
 }
 
 // truncateRunes bounds a string to n runes, adding an ellipsis when truncated.
@@ -224,7 +235,7 @@ type reviewSummary struct {
 }
 
 // callListReviews implements diffotter_list_reviews.
-func callListReviews(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError) {
+func callListReviews(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		Limit      int    `json:"limit"`
 		Workspace  string `json:"workspace"`
@@ -312,6 +323,9 @@ func callListReviews(ctx context.Context, s *Server, args json.RawMessage) (any,
 			break
 		}
 		if repoFilter != "" && repo.FullName != repoFilter {
+			continue
+		}
+		if !s.canReadRepo(ctx, repo) {
 			continue
 		}
 		snapshots, err := s.cfg.Store.ListSnapshots(ctx, repo.ID)
@@ -417,7 +431,7 @@ func toBoundedFinding(f *store.Finding) boundedFinding {
 }
 
 // callListFindings implements diffotter_list_findings.
-func callListFindings(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError) {
+func callListFindings(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		RunID      string `json:"runId"`
 		SnapshotID string `json:"snapshotId"`
@@ -466,6 +480,9 @@ func callListFindings(ctx context.Context, s *Server, args json.RawMessage) (any
 			return nil, storeErr(err)
 		}
 	}
+	if _, _, _, rpcErr := s.authorizeReviewTarget(ctx, string(runID), "", "read", false); rpcErr != nil {
+		return nil, rpcErr
+	}
 
 	findings, err := s.cfg.Store.ListFindings(ctx, runID)
 	if err != nil {
@@ -494,7 +511,7 @@ func callListFindings(ctx context.Context, s *Server, args json.RawMessage) (any
 }
 
 // callGetFinding implements diffotter_get_finding.
-func callGetFinding(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError) {
+func callGetFinding(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		FindingID string `json:"findingId"`
 	}
@@ -508,6 +525,9 @@ func callGetFinding(ctx context.Context, s *Server, args json.RawMessage) (any, 
 	f, err := s.cfg.Store.GetFinding(ctx, store.ID(in.FindingID))
 	if err != nil {
 		return nil, storeErr(err)
+	}
+	if _, _, _, rpcErr := s.authorizeReviewTarget(ctx, string(f.RunID), "", "read", false); rpcErr != nil {
+		return nil, rpcErr
 	}
 
 	// Bounded audits.
@@ -548,7 +568,7 @@ func callGetFinding(ctx context.Context, s *Server, args json.RawMessage) (any, 
 }
 
 // callGetPolicy implements diffotter_get_policy.
-func callGetPolicy(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError) {
+func callGetPolicy(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		Workspace  string `json:"workspace"`
 		Repository string `json:"repository"`
@@ -611,6 +631,16 @@ func callGetPolicy(ctx context.Context, s *Server, args json.RawMessage) (any, *
 		repoID = repo.ID
 		if scopeID == "" {
 			scopeID = repo.WorkspaceID
+		}
+	}
+
+	if repoID != "" {
+		if rpcErr := s.authorize(ctx, "read", scopeID, repoID); rpcErr != nil {
+			return nil, rpcErr
+		}
+	} else if scopeID != "" {
+		if rpcErr := s.authorize(ctx, "read", scopeID, ""); rpcErr != nil {
+			return nil, rpcErr
 		}
 	}
 
@@ -683,7 +713,7 @@ func callGetPolicy(ctx context.Context, s *Server, args json.RawMessage) (any, *
 }
 
 // callGetReviewSummary implements diffotter_get_review_summary.
-func callGetReviewSummary(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError) {
+func callGetReviewSummary(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		RunID        string `json:"runId"`
 		SnapshotID   string `json:"snapshotId"`
@@ -736,6 +766,10 @@ func callGetReviewSummary(ctx context.Context, s *Server, args json.RawMessage) 
 		}
 		sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
 		run = runs[0]
+	}
+
+	if _, _, _, rpcErr := s.authorizeReviewTarget(ctx, string(run.ID), "", "read", false); rpcErr != nil {
+		return nil, rpcErr
 	}
 
 	// Exact-SHA guard: refuse stale without leaking stored values.
@@ -877,7 +911,7 @@ func callGetReviewSummary(ctx context.Context, s *Server, args json.RawMessage) 
 }
 
 // callGetHandoff implements diffotter_get_handoff.
-func callGetHandoff(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError) {
+func callGetHandoff(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		RunID        string `json:"runId"`
 		SnapshotID   string `json:"snapshotId"`
@@ -928,6 +962,10 @@ func callGetHandoff(ctx context.Context, s *Server, args json.RawMessage) (any, 
 		run = runs[0]
 	}
 
+	if _, _, _, rpcErr := s.authorizeReviewTarget(ctx, string(run.ID), "", "read", false); rpcErr != nil {
+		return nil, rpcErr
+	}
+
 	// Exact-SHA guard.
 	if in.ExpectedHead != "" && in.ExpectedHead != snap.Head {
 		return nil, staleHead()
@@ -953,25 +991,25 @@ func callGetHandoff(ctx context.Context, s *Server, args json.RawMessage) (any, 
 	if err != nil {
 		switch {
 		case errors.Is(err, handoff.ErrNoAcceptedFindings):
-			return nil, toolError(nil, codeToolError, "run has no accepted findings to hand off", "no_accepted_findings")
+			return nil, toolError(nil, CodeToolError, "run has no accepted findings to hand off", "no_accepted_findings")
 		case errors.Is(err, handoff.ErrRunNotCurrent):
-			return nil, toolError(nil, codeToolError, "run is not completed", "run_not_completed")
+			return nil, toolError(nil, CodeToolError, "run is not completed", "run_not_completed")
 		case errors.Is(err, handoff.ErrSnapshotIncomplete):
-			return nil, toolError(nil, codeToolError, "snapshot is incomplete", "snapshot_incomplete")
+			return nil, toolError(nil, CodeToolError, "snapshot is incomplete", "snapshot_incomplete")
 		case errors.Is(err, handoff.ErrMissingHead):
-			return nil, toolError(nil, codeToolError, "snapshot has no exact head SHA", "missing_head")
+			return nil, toolError(nil, CodeToolError, "snapshot has no exact head SHA", "missing_head")
 		default:
-			return nil, toolError(nil, codeToolError, "handoff build refused", "handoff_refused")
+			return nil, toolError(nil, CodeToolError, "handoff build refused", "handoff_refused")
 		}
 	}
 	raw, err := handoff.Encode(bundle)
 	if err != nil {
-		return nil, toolError(nil, codeToolError, "handoff encode failed", "encode_failed")
+		return nil, toolError(nil, CodeToolError, "handoff encode failed", "encode_failed")
 	}
 	// Return the bundle as parsed JSON so it sits inside structuredContent.
 	var bundleJSON map[string]any
 	if err := json.Unmarshal(raw, &bundleJSON); err != nil {
-		return nil, toolError(nil, codeToolError, "handoff decode failed", "decode_failed")
+		return nil, toolError(nil, CodeToolError, "handoff decode failed", "decode_failed")
 	}
 	return map[string]any{
 		"handoff":  bundleJSON,
@@ -983,7 +1021,7 @@ func callGetHandoff(ctx context.Context, s *Server, args json.RawMessage) (any, 
 // callProposeReviewAction implements diffotter_propose_review_action (opt-in
 // only). It validates and returns a bounded proposal payload. It NEVER
 // mutates the store, writes audits, touches files, or publishes.
-func callProposeReviewAction(ctx context.Context, s *Server, args json.RawMessage) (any, *rpcError) {
+func callProposeReviewAction(ctx context.Context, s *Server, args json.RawMessage) (any, *Error) {
 	var in struct {
 		Action       string `json:"action"`
 		TargetID     string `json:"targetId"`

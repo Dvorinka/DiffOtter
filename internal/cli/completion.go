@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help login logout whoami profile server events local repos runs findings notes policy workspace settings connect"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -200,6 +200,21 @@ _diffotter() {
     'usage:Export recorded run usage and cost by repository, provider and day'
     'audit:List or export append-only operational audit events'
     'installations:List registered GitHub App installations'
+    'login:Store and verify a server profile'
+    'logout:Clear the stored token for a profile'
+    'whoami:Show the authenticated identity'
+    'profile:List, show, select or remove server profiles'
+    'server:Call server health, readyz, meta, sovereignty or metrics'
+    'events:Watch workspace events'
+    'local:Refresh a local checkout or review its diff on the server'
+    'repos:List, inspect, export, set or delete repository data'
+    'runs:Inspect, export, ask, watch, rerun checks or publish a run'
+    'findings:Show, inspect audits or triage one finding'
+    'notes:Update an inline review note'
+    'policy:Analyzers, policy validation, suggestions and learnings'
+    'workspace:Digest, posture, usage, queue, views and retention'
+    'settings:Review Settings Studio show, set, delete or preview'
+    'connect:Manage scoped agent tokens and last-connected agents'
     'deliveries:Retry a dead stored delivery'
     'principal:Manage team principals and memberships'
     'migrate:Apply embedded Postgres migrations'
@@ -351,7 +366,7 @@ compdef _diffotter diffotter
 `
 
 const fishCompletionScript = `# fish completion for diffotter
-set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help
+set -l commands init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help login logout whoami profile server events local repos runs findings notes policy workspace settings connect
 
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a init -d "Create a starter .diffotter.json policy file"
 complete -c diffotter -f -n "not __fish_seen_subcommand_from $commands" -a diff -d "Write a unified diff for local changes"
@@ -503,6 +518,21 @@ complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-
 complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-timeout -d "Support model timeout"
 complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-max-findings -d "Max findings checked by support model"
 complete -c diffotter -n "__fish_seen_subcommand_from review worker" -l support-allow-private-http -d "Allow plain HTTP support endpoint on private LAN IPs"
+complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l allow-write -d "Enable write tools on a trusted stdio server"
+complete -c diffotter -n "__fish_seen_subcommand_from login whoami profile connect repos runs findings policy workspace settings server events local" -l profile -d "Server profile"
+complete -c diffotter -n "__fish_seen_subcommand_from login whoami profile connect repos runs findings policy workspace settings server events local" -l server -d "Server URL override"
+complete -c diffotter -n "__fish_seen_subcommand_from login whoami profile connect repos runs findings policy workspace settings server events local" -l json -d "JSON output"
+complete -c diffotter -n "__fish_seen_subcommand_from connect repos policy workspace settings runs" -l yes -d "Confirm destructive action"
+complete -c diffotter -n "__fish_seen_subcommand_from connect repos policy workspace settings runs" -l dry-run -d "Preview without applying"
+complete -c diffotter -f -n "__fish_seen_subcommand_from mcp" -a "serve install"
+complete -c diffotter -f -n "__fish_seen_subcommand_from server" -a "health readyz meta sovereignty metrics"
+complete -c diffotter -f -n "__fish_seen_subcommand_from repos" -a "list show posture pulls pull set export delete-data"
+complete -c diffotter -f -n "__fish_seen_subcommand_from runs" -a "list show findings export ask publish-intents publish-preview publish recreate rerun-checks ignore-check watch"
+complete -c diffotter -f -n "__fish_seen_subcommand_from findings" -a "show audits triage"
+complete -c diffotter -f -n "__fish_seen_subcommand_from policy" -a "analyzers validate explain suggestions apply-suggestions learnings"
+complete -c diffotter -f -n "__fish_seen_subcommand_from workspace" -a "digest posture usage queue queue-views retention"
+complete -c diffotter -f -n "__fish_seen_subcommand_from settings" -a "studio"
+complete -c diffotter -f -n "__fish_seen_subcommand_from connect" -a "list create revoke"
 `
 
 func runCompletion(args []string, stdout, stderr io.Writer) int {

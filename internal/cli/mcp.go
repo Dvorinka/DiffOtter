@@ -22,9 +22,10 @@ func printMcpUsage(w io.Writer) {
 		"Usage: diffotter mcp <subcommand>",
 		"",
 		"Subcommands:",
-		"  serve    Run the opt-in local stdio MCP review server",
+		"  serve    Run `diffotter mcp serve` (local stdio MCP server with task-shaped tools, resources and prompts)",
+		"  install  `diffotter mcp install` previews and writes DiffOtter into a supported MCP client config",
 		"",
-		`Run "diffotter mcp serve --help" for subcommand options.`,
+		`Run "diffotter mcp <subcommand> --help" for subcommand options.`,
 	)
 }
 
@@ -53,11 +54,14 @@ func printMcpServeUsage(w io.Writer) {
 		"Options:",
 		"  --config <path>   Operator config file (default DIFFOTTER_CONFIG or .diffotter.config.json)",
 		"  --workspace <id>  Scope all tools to one workspace ID or name",
+		"  --allow-write     Enable write tools (triage, notes, checks, review_patch,",
+		"                    publish preview). Default off: the server is read-only",
+		"                    and write tools return write_disabled. Over Streamable",
+		"                    HTTP, scoped token capabilities are always enforced.",
 		"  --allow-write-proposals",
-		"                    Add the diffotter_propose_review_action tool, which",
-		"                    returns a bounded proposal payload for a human to",
-		"                    apply in DiffOtter. Default off: the tool is absent",
-		"                    and calls are refused. It never mutates anything.",
+		"                    Add the legacy diffotter_propose_review_action tool,",
+		"                    which returns a bounded proposal payload for a human",
+		"                    to apply in DiffOtter. Default off. It never mutates.",
 		"",
 		"stdout carries JSON-RPC responses only. Diagnostics go to stderr,",
 		"redacted. SIGINT or stdin EOF exits 0.",
@@ -74,6 +78,8 @@ func runMcp(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "serve":
 		return runMcpServe(args[1:], stdout, stderr)
+	case "install":
+		return runMcpInstall(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		printMcpUsage(stdout)
 		return 0
@@ -99,6 +105,7 @@ func runMcpServe(args []string, stdout, stderr io.Writer) int {
 	policyPath := fs.String("policy", "", "")
 	workspace := fs.String("workspace", "", "")
 	allowWriteProposals := fs.Bool("allow-write-proposals", false, "")
+	allowWrite := fs.Bool("allow-write", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -212,10 +219,17 @@ func runMcpServe(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	resolvedConfigPath := strings.TrimSpace(*configPath)
+	if resolvedConfigPath == "" {
+		resolvedConfigPath = configstore.DefaultPath()
+	}
 	srv, err := mcpserver.NewServer(mcpserver.Config{
 		Store:               readStore,
 		Workspace:           wsScope,
 		AllowWriteProposals: *allowWriteProposals,
+		AllowWrites:         *allowWrite,
+		ActorName:           "stdio-mcp-agent",
+		ConfigPath:          resolvedConfigPath,
 		Version:             Version,
 		Stderr:              stderr,
 	})

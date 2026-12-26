@@ -106,7 +106,7 @@ Only for an authorized release. Update all of `internal/cli/version.go`, the def
 5. Add `diffotter deliveries retry <delivery-id> --dsn <dsn>`. It moves one `dead` delivery to `pending`, resets attempts, and refuses any other state. Register it in the dispatch and help in `internal/cli/cli.go` and in `internal/cli/completion.go`.
 6. Test recovery: a 503 followed by a healthy response gives one snapshot and one completed run. A pull request event followed by its installation gives one completed run. Removed scope still gives none. Existing `deferred=` tests in `internal/cli/durable_worker_test.go` must pass unchanged.
 
-**Closes:** both reproductions pass, plus `just test-db`, the documented shadow smoke and `just check`. Update [CLI](CLI.md#webhook-worker), the [Operations](OPERATIONS.md) troubleshooting table and the [architecture](ARCHITECTURE.md).
+**Closes:** both reproductions pass, plus `just test-db`, the documented shadow smoke and `just check`. Update [CLI](cli.md#webhook-worker), the [Operations](OPERATIONS.md) troubleshooting table and the [architecture](ARCHITECTURE.md).
 
 ## R04-02a Durable publication
 
@@ -376,12 +376,12 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 **Problem.** `diffotter mcp serve` requires `--dsn` or `--demo` (cannot inspect the user's real local checkout via `--local` and `--state-file`), `persistLocalStateLocked` silently ignores marshal/atomic-write errors (`return`), and DiffOtter has no first-class `git` pre-commit / pre-push hook manager for instant local adoption.
 
 **Work.**
-1. Extend `diffotter mcp serve` with `--local` (plus `--state-file`, `--staged`, `--base`, `--policy`) reusing the local capture/state loader; preserve read-only bounds, exact-SHA guards, redacted errors, and `--allow-write-proposals` default off. Update bash/zsh/fish completions and [MCP.md](MCP.md).
+1. Extend `diffotter mcp serve` with `--local` (plus `--state-file`, `--staged`, `--base`, `--policy`) reusing the local capture/state loader; preserve read-only bounds, exact-SHA guards, redacted errors, and `--allow-write-proposals` default off. Update bash/zsh/fish completions and [mcp.md](mcp.md).
 2. Surface local state persistence failures honestly in [local_state.go](../internal/api/local_state.go) and [memstore.go](../internal/api/memstore.go) (bounded redacted warning/error + `lastPersistError` or `Store` error propagation, corrupt-file `.bak` quarantine option rather than silent overwrite).
 3. Add `diffotter hook install|uninstall|status` managing an idempotent, marker-delimited `pre-commit` / `pre-push` hook running offline `diffotter review` (refusing to overwrite foreign hooks without explicit marker/confirmation, preserving executable mode and clean removal).
 4. Add unit/CLI tests for local MCP stdio, corrupt/unwritable state file behavior, and hook install/reinstall/foreign-hook refusal/uninstall.
 
-**Closes:** `just check`, live `mcp serve --local --state-file` smoke check, hook fixture tests, and updated `docs/CLI.md` / `docs/MCP.md`.
+**Closes:** `just check`, live `mcp serve --local --state-file` smoke check, hook fixture tests, and updated `docs/cli.md` / `docs/mcp.md`.
 
 ### R40-03 Deeper offline analyzers, fix suggestions and quality corpus
 
@@ -451,7 +451,7 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 **Work.**
 1. Run an independent cross-model adversarial review via Mistral 5 Flash (`mistral-5-0-flash`, `thinking: max`) auditing security (SSRF, symlink/path traversal, env scrubbing, XSS/CSP, auth/team scope, secret redaction, SSE isolation), concurrency/races, Postgres claim fencing, deterministic output stability, and Riverbed accessibility. Fix every confirmed blocker/should finding and re-verify.
 2. Run the complete verification matrix on the final working tree: `just web-check`, `diff -qr web/dist internal/webui/dist`, `just build-all`, `just check`, `just bench`, disposable Postgres `just test-db` (`-race`, 0 skips), `just backup-drill`, `scripts/scale_bench.sh --count 1000 --workers "1 2 4"`, `govulncheck ./...`, `actionlint`, `gitleaks`, `just test-airgap`, `just offline-install-test`, `just release-check`, `just sbom`, `diffotter quality report --gate`, `web/scripts/qa_browser.sh`, `web/scripts/qa_local_mode.sh`, `desloppify`, `git diff --check`, and `docsync check` (0 findings).
-3. Sync `docs/ROADMAP.md` (`R40-01`..`R40-08` -> `Done`), `docs/HANDOFF.md`, `docs/CLI.md`, `docs/OPERATIONS.md`, `docs/PROJECT_MAP.md`, `CHANGELOG.md` (`Unreleased`), and `README.md`. Leave version `2.0.0`, tags, and git commit/push untouched pending explicit user authorization.
+3. Sync `docs/ROADMAP.md` (`R40-01`..`R40-08` -> `Done`), `docs/HANDOFF.md`, `docs/cli.md`, `docs/OPERATIONS.md`, `docs/PROJECT_MAP.md`, `CHANGELOG.md` (`Unreleased`), and `README.md`. Leave version `2.0.0`, tags, and git commit/push untouched pending explicit user authorization.
 
 **Closes:** all matrix checks exit 0 with 0 skips and 0 unresolved security/correctness findings.
 

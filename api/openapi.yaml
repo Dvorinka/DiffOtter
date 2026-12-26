@@ -2217,6 +2217,131 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /v1/connect/agents:
+    get:
+      summary: List scoped agent tokens with workspaces, capabilities and last-connected timestamps (never token values or hashes)
+      tags: [workspace]
+      responses:
+        '200':
+          description: Agent token list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectAgentListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      summary: Create a scoped agent token; defaults to read-only capability, writes are opt-in
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectAgentCreateRequest'
+      responses:
+        '201':
+          description: Created token shown once (only its SHA-256 digest is stored)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectAgentCreateResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/connect/agents/{agentId}:
+    delete:
+      summary: Revoke a scoped agent token; without confirm=true returns a preview and changes nothing
+      tags: [workspace]
+      parameters:
+        - in: path
+          name: agentId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: confirm
+          schema:
+            type: boolean
+          description: Explicit confirmation required to revoke the token immediately.
+      responses:
+        '200':
+          description: Revocation preview or confirmed revocation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectAgentRevokeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/reviews:
+    post:
+      summary: Run the offline deterministic review engine on a unified diff and store snapshot, run and findings
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoredReviewRequest'
+      responses:
+        '201':
+          description: Stored review with bounded findings and Review Desk links
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredReviewResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/mcp:
+    post:
+      summary: MCP Streamable HTTP endpoint exposing the task-shaped tool catalog with normal API auth and workspace scoping
+      tags: [workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/McpJSONRPCRequest'
+      responses:
+        '200':
+          description: JSON-RPC response (or batch array) with MCP result or error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpJSONRPCResponse'
+        '202':
+          description: Notification accepted (notifications/initialized)
+        '400':
+          description: Invalid request or JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          description: Only POST is supported; no server-initiated SSE stream is offered
+
 components:
   securitySchemes:
     bearerAuth:
@@ -6658,3 +6783,205 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PolicyLayerSummary'
+
+    ConnectAgent:
+      type: object
+      required: [id, name, workspaces, capabilities, createdAt, revoked]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        workspaces:
+          type: array
+          items:
+            type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+            enum: [read, review, operate]
+        createdAt:
+          type: string
+          format: date-time
+        revoked:
+          type: boolean
+        revokedAt:
+          type: string
+          format: date-time
+        lastConnectedAt:
+          type: string
+          format: date-time
+          description: Last authenticated connection by this agent token, recorded on the MCP endpoint.
+        lastClient:
+          type: string
+        token:
+          type: string
+          description: One-time token value returned only by the create response.
+
+    ConnectAgentListResponse:
+      type: object
+      required: [agents, count, mcpPath, readOnly]
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectAgent'
+        count:
+          type: integer
+        mcpPath:
+          type: string
+        readOnly:
+          type: boolean
+
+    ConnectAgentCreateRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$'
+          example: docs-agent
+        description:
+          type: string
+          maxLength: 200
+          example: Docs triage agent
+        workspace:
+          type: string
+          description: Workspace ID or name; defaults to the server default workspace.
+        capability:
+          type: string
+          enum: [read, review, operate]
+          default: read
+          description: Defaults to read-only. review/operate are explicit opt-ins for writes.
+
+    ConnectAgentCreateResponse:
+      type: object
+      required: [agent, token, shownOnce, notice]
+      properties:
+        agent:
+          $ref: '#/components/schemas/ConnectAgent'
+        token:
+          type: string
+          description: Opaque dot_ token shown once; only its SHA-256 digest is stored.
+        shownOnce:
+          type: boolean
+        notice:
+          type: string
+
+    ConnectAgentRevokeResponse:
+      type: object
+      required: [revoked, confirmationRequired]
+      properties:
+        revoked:
+          type: boolean
+        confirmationRequired:
+          type: boolean
+        agent:
+          $ref: '#/components/schemas/ConnectAgent'
+        notice:
+          type: string
+
+    StoredReviewRequest:
+      type: object
+      required: [patch]
+      additionalProperties: false
+      properties:
+        patch:
+          type: string
+          maxLength: 524288
+          description: Unified diff text; stored as untrusted review evidence.
+        repository:
+          type: string
+          default: local/diff
+          pattern: '^[^/]+/[^/]+$'
+        workspace:
+          type: string
+        head:
+          type: string
+        base:
+          type: string
+        mode:
+          type: string
+          enum: [working_tree, staged, base]
+        policyJson:
+          type: string
+          maxLength: 65536
+
+    StoredReviewResponse:
+      type: object
+      required: [runId, snapshotId, repository, workspaceId, state, verdict, findingCount]
+      additionalProperties: true
+      properties:
+        runId:
+          type: string
+        snapshotId:
+          type: string
+        repository:
+          type: string
+        workspaceId:
+          type: string
+        head:
+          type: string
+        base:
+          type: string
+        state:
+          type: string
+        verdict:
+          type: string
+        findingCount:
+          type: integer
+        findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        untrustedData:
+          type: boolean
+        dataNotice:
+          type: string
+        links:
+          type: object
+          additionalProperties:
+            type: string
+
+    McpJSONRPCRequest:
+      type: object
+      required: [jsonrpc, method]
+      additionalProperties: true
+      properties:
+        jsonrpc:
+          type: string
+          enum: ['2.0']
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+        method:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+
+    McpJSONRPCResponse:
+      type: object
+      required: [jsonrpc]
+      additionalProperties: true
+      properties:
+        jsonrpc:
+          type: string
+          enum: ['2.0']
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+            - type: 'null'
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: object
+          additionalProperties: true

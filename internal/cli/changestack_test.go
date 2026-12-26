@@ -13,13 +13,13 @@ func TestReviewOutputIncludesChangeStack(t *testing.T) {
 	writeFile(t, repo, "go.mod", "module example.com/app\n\ngo 1.27\n")
 	writeFile(t, repo, "internal/engine/run.go", "package engine\n\nfunc helper() {}\n")
 	writeFile(t, repo, "web/src/App.tsx", "export const x = 1;\n")
-	writeFile(t, repo, "docs/CLI.md", "# CLI\n")
+	writeFile(t, repo, "docs/cli.md", "# CLI\n")
 	commitAll(t, repo, "initial")
 
 	// Change a Go file (new exported func), a UI file and a docs file.
 	writeFile(t, repo, "internal/engine/run.go", "package engine\n\nfunc helper() {}\n\n// Run reviews.\nfunc Run() error {\n\treturn nil\n}\n")
 	writeFile(t, repo, "web/src/App.tsx", "export const x = 2;\n")
-	writeFile(t, repo, "docs/CLI.md", "# CLI\n\nMore docs.\n")
+	writeFile(t, repo, "docs/cli.md", "# CLI\n\nMore docs.\n")
 
 	// JSON output carries the additive changeStack field.
 	code, out, errOut := runCLI(t, repo, "review", "--format", "json")
@@ -40,7 +40,7 @@ func TestReviewOutputIncludesChangeStack(t *testing.T) {
 			seen[f.Path]++
 		}
 	}
-	for _, want := range []string{"internal/engine/run.go", "web/src/App.tsx", "docs/CLI.md"} {
+	for _, want := range []string{"internal/engine/run.go", "web/src/App.tsx", "docs/cli.md"} {
 		if seen[want] != 1 {
 			t.Errorf("path %q grouped %d times, want 1 (all: %v)", want, seen[want], seen)
 		}

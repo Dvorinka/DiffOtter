@@ -64,7 +64,7 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | Parcelot bridge and signed outbox | **Shipped (R30-17):** opt-in bounded Parcelot SARIF/dependency import (pinned HTTPS or file) and HMAC-signed outbound webhook outbox in migration 0026 with backoff/dead-letter; unset means zero egress |
 | Review Settings Studio | **Shipped (R30-18):** per-setting effective values/sources, scoped policy overrides in migration 0027, retention, redacted connected tools, exact shared-renderer preview, validation and audit; existing Policy/Setup pages remain |
 | Triage and risk queue | **Shipped (R30-19):** bounded deterministic read-only queue ranked by merge risk, checks, coverage, stale head and age with weighted why-rank reasons, filters and saved views in migration 0028; no per-person ranking or auto-merge |
-| Local MCP review server | **Shipped (R30-20/R40-02):** opt-in `diffotter mcp serve` stdio MCP server with bounded read-only tools (`diffotter_list_reviews`, `diffotter_list_findings`, `diffotter_get_finding`, `diffotter_get_policy`, `diffotter_get_review_summary`, `diffotter_get_handoff`) for T3 Code/Claude/Codex clients; `--local` read-only checkout capture plus `--state-file`, `--state-file-quarantine`, `--staged`, `--base`, and `--policy`; exact-SHA stale-head guards, redacted errors, no network, no store writes; optional `--allow-write-proposals` returns a proposal payload for human application only. See [docs/MCP.md](docs/MCP.md) |
+| Task-shaped CLI, MCP and Connect surface (R42) | **Shipped:** `diffotter login`/profiles with token from env or stdin only, `--json` noun/verb commands covering 77 non-excluded API operations (95 route operations total with 18 documented exclusions enforced in CI by [API_COVERAGE.md](docs/API_COVERAGE.md)), `events watch`/`runs watch` streaming, `--yes`/`--dry-run` guards, `mcp install <claude\|codex\|cursor\|opencode\|vscode>` preview-and-merge, and a task-shaped 28-tool MCP server over stdio and authenticated Streamable HTTP `POST /v1/mcp` (legacy six tool names kept as aliases, annotations, resources, prompts, pagination/continuation, untrusted-data markers). Scoped agent tokens default read-only with opt-in `review`/`operate`, workspace isolation, audit identity on writes, and a Connect page for token creation, config snippets and last-connected timestamps. Generated [cli.md](docs/cli.md), [mcp.md](docs/mcp.md) and [llms.txt](llms.txt). See [docs/mcp.md](docs/mcp.md) |
 | Local-first workflows and streaming (R40) | **Shipped:** marker-delimited idempotent `diffotter hook install\|uninstall\|status` offline pre-commit/pre-push hooks (foreign hooks refused unless `--force`); corrupt local state `.bak` quarantine and redacted persistence errors; stdlib workspace-scoped SSE `GET /v1/events/stream` with exponential-backoff fallback and opt-in local checkout auto-refresh (Postgres LISTEN/NOTIFY bridges worker events); atomic single-query Postgres delivery claim CTE + partial claim indexes + PR-scoped snapshot metadata index (migration 0029) |
 | Deeper offline review (R40) | **Shipped:** 44 native analyzers, 14 deterministic fix-suggestion rules verified with `git apply --check`, 32-case synthetic quality corpus, Riverbed batch triage with audit, policy-diff Workbench comparison, clean-tree Staged/Base switcher, hunk keyboard navigation and clustered RiverBank marks |
 | Review continuity and hardening (R41) | **Shipped:** bounded snapshot-to-snapshot "since last look" comparison API and Review Desk panel (file/line deltas plus new and gone findings, explicit unavailable states); keyboard `w` "Why this finding" evidence card; redirect-refusing forge/App/setup/API clients; prompt-marker defusal for hostile diffs; concurrent migration 0029 indexes; large-file line-bounded Review Desk previews (400-line preview, 5k-line first file 1,676 -> 525 ms); buffered worker notifications (11 -> 7 SQL statements per delivery); resource-split API types/handlers; complete external dependency inventory with no-Postgres local zero-egress proof |
@@ -130,7 +130,7 @@ When bearer auth or OIDC SSO is enabled, the entry screen presents an interactiv
 
 ### System architecture and trust boundaries
 
-Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0029`), with publishing gated off by default and no runtime plugin loading.
+Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0032`), with publishing gated off by default and no runtime plugin loading.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-architecture-dark.png">
@@ -188,7 +188,7 @@ bin/diffotter ui --demo --listen 127.0.0.1:8080                                 
 Self-hosted Postgres, multi-forge worker, team mode, and operations commands:
 
 ```sh
-bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0031)
+bin/diffotter migrate --dsn "$DIFFOTTER_DSN"                          # apply embedded migrations (0001..0032)
 bin/diffotter api serve --dsn "$DIFFOTTER_DSN"                        # API + embedded Review Desk (--auto-migrate optional)
 bin/diffotter webhook serve --dsn "$DIFFOTTER_DSN"                    # signed ingress for GitHub, GitLab, Forgejo, Bitbucket, Azure DevOps
 bin/diffotter worker --dsn "$DIFFOTTER_DSN" --watch --poll-interval 2s
@@ -198,8 +198,9 @@ bin/diffotter usage --dsn "$DIFFOTTER_DSN" --format csv               # usage/co
 bin/diffotter config suggest --format json                           # read-only auto-config suggestions (preview; --apply --confirm writes)
 bin/diffotter verify suggest --format json                           # opt-in verification scenario scaffolds (never executes)
 bin/diffotter quality report --gate                                 # offline synthetic corpus calibration gates
-bin/diffotter mcp serve --demo                                       # opt-in local read-only stdio MCP server
+bin/diffotter mcp serve --demo                                       # task-shaped stdio MCP server (read-only unless --allow-write)
 bin/diffotter mcp serve --local --state-file ~/.local/state/diffotter/state.json
+bin/diffotter mcp install claude --dry-run                          # preview client config; drops --dry-run to write safely
 bin/diffotter hook install                                           # marker-delimited offline pre-commit/pre-push hooks
 bin/diffotter handoff export --run <run-id> --dsn "$DIFFOTTER_DSN"    # tamper-evident bundle of accepted findings
 bin/diffotter handoff verify bundle.json --repo .                     # fail closed if head moved or bundle tampered
@@ -225,7 +226,7 @@ bin/diffotter review --support-model jev
 bin/diffotter review --support-model typesafe/jev-1.14 --support-url https://openrouter.ai/api/v1/decisions
 ```
 
-Supporting assessments are advisory only: they never suppress findings, change severity, or change the verdict. OpenRouter requests default to strict ZDR routing, respect `DIFFOTTER_SUPPORT_PROVIDER_ONLY`, refuse redirects, send only bounded finding excerpts with prompt markers defused, and record exact provider-reported USD cost (`usage.cost`) when present. See [CLI](docs/CLI.md#review-provider-and-output) and [Operations](docs/OPERATIONS.md#egress-inventory) for the full contract.
+Supporting assessments are advisory only: they never suppress findings, change severity, or change the verdict. OpenRouter requests default to strict ZDR routing, respect `DIFFOTTER_SUPPORT_PROVIDER_ONLY`, refuse redirects, send only bounded finding excerpts with prompt markers defused, and record exact provider-reported USD cost (`usage.cost`) when present. See [CLI](docs/cli.md#review-provider-and-output) and [Operations](docs/OPERATIONS.md#egress-inventory) for the full contract.
 
 ## Native offline analyzers (44 checks)
 
@@ -294,10 +295,12 @@ bash scripts/render_showcase.sh
 | Document | Purpose |
 | --- | --- |
 | [Project map](docs/PROJECT_MAP.md) | Package layout, data flows, and test ownership |
-| [CLI reference](docs/CLI.md) | Commands, flags, policy v1 contract, and exit codes |
+| [CLI reference](docs/cli.md) | Generated command surface, profiles/login, remote noun/verb commands, policy v1 contract, and exit codes |
+| [API coverage map](docs/API_COVERAGE.md) | Generated decision table for every HTTP operation (CLI, MCP or explicit exclusion) enforced by CI |
+| [llms.txt](llms.txt) | Concise machine-readable project summary for agents |
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
-| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0029`), OIDC/SCIM/audit, air-gap, and Kubernetes |
-| [MCP server](docs/MCP.md) | Local read-only stdio MCP server tools, bounds, and client configuration for T3 Code/Claude/Codex |
+| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0032`), OIDC/SCIM/audit, air-gap, and Kubernetes |
+| [MCP server](docs/mcp.md) | Task-shaped stdio and Streamable HTTP MCP catalog, resources, prompts, scoped tokens, bounds and client setup |
 | [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
 | [Adapter guide](docs/ADAPTERS.md) | How to add a compiled forge or provider adapter (`internal/exampleadapter`) |
 | [Roadmap](docs/ROADMAP.md), [Handoff](docs/HANDOFF.md), [Completion](docs/COMPLETION.md) | Ordered execution queue, current status, and acceptance briefs |

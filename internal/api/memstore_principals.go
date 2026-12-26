@@ -13,6 +13,7 @@ import (
 func clonePrincipal(p *store.Principal) *store.Principal {
 	cp := *p
 	cp.RevokedAt = cloneTimePtr(p.RevokedAt)
+	cp.LastConnectedAt = cloneTimePtr(p.LastConnectedAt)
 	return &cp
 }
 
@@ -40,6 +41,8 @@ func (m *MemStore) CreatePrincipal(_ context.Context, principal *store.Principal
 	principal.Name = strings.TrimSpace(principal.Name)
 	principal.ExternalID = strings.TrimSpace(principal.ExternalID)
 	principal.DisplayName = strings.TrimSpace(principal.DisplayName)
+	principal.Description = strings.TrimSpace(principal.Description)
+	principal.LastClient = strings.TrimSpace(principal.LastClient)
 	principal.CreatedAt = time.Now().UTC()
 	principal.UpdatedAt = principal.CreatedAt
 	m.principals[principal.ID] = clonePrincipal(principal)
@@ -112,6 +115,19 @@ func (m *MemStore) SetPrincipalOIDC(_ context.Context, id store.ID, issuer, subj
 	}
 	p.OIDCIssuer = issuer
 	p.OIDCSubject = subject
+	return clonePrincipal(p), nil
+}
+
+func (m *MemStore) RecordPrincipalConnection(_ context.Context, id store.ID, client string) (*store.Principal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.principals[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	now := time.Now().UTC()
+	p.LastConnectedAt = &now
+	p.LastClient = strings.TrimSpace(client)
 	return clonePrincipal(p), nil
 }
 

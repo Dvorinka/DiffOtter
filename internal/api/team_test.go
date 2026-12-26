@@ -98,6 +98,8 @@ func TestRoutePolicyTableCapabilities(t *testing.T) {
 		"POST /v1/policy/learnings":                           capabilityReview,
 		"POST /v1/runs/{runId}/publish-preview":               capabilityReview,
 		"POST /v1/review/patch":                               capabilityReview,
+		"POST /v1/reviews":                                    capabilityReview,
+		"POST /v1/mcp":                                        capabilityRead,
 		"GET /v1/metrics":                                     capabilityOperate,
 		"GET /v1/installations":                               capabilityOperate,
 		"GET /v1/installations/{installationId}":              capabilityOperate,
@@ -112,6 +114,9 @@ func TestRoutePolicyTableCapabilities(t *testing.T) {
 		"POST /v1/runs/{runId}/checks/{checkId}/ignore":       capabilityOperate,
 		"POST /v1/local/refresh":                              capabilityOperate,
 		"POST /v1/admin/retention/prune":                      capabilityOperate,
+		"GET /v1/connect/agents":                              capabilityOperate,
+		"POST /v1/connect/agents":                             capabilityOperate,
+		"DELETE /v1/connect/agents/{agentId}":                 capabilityOperate,
 		"GET /v1/audit-events":                                capabilityOperate,
 		"GET /v1/audit-events/export":                         capabilityOperate,
 		"GET /v1/setup":                                       capabilityOperate,
@@ -160,7 +165,7 @@ func TestRoutePolicyTableCapabilities(t *testing.T) {
 		path := strings.NewReplacer(
 			"{owner}", "octo", "{repo}", "example", "{pullNumber}", "1",
 			"{snapshotId}", "s1", "{runId}", "r1", "{findingId}", "f1",
-			"{installationId}", "1", "{noteId}", "n1", "{ruleId}", "lr1",
+			"{installationId}", "1", "{noteId}", "n1", "{ruleId}", "lr1", "{agentId}", "p1",
 		).Replace(pattern)
 		req := httptest.NewRequest(method, path, nil)
 		rec := httptest.NewRecorder()
@@ -186,8 +191,7 @@ func newTeamFixture(t *testing.T) *teamFixture {
 	ms := NewMemStore()
 	now := time.Now().UTC()
 	for _, ws := range []string{"ws1", "ws2"} {
-		// MemStore resolves raw workspace IDs directly.
-		_ = ws
+		ms.workspaces[store.ID(ws)] = &store.Workspace{ID: store.ID(ws), Name: ws, CreatedAt: now}
 	}
 	ms.repositories["r1"] = &store.Repository{ID: "r1", WorkspaceID: "ws1", InstallationID: 1, ProviderRepository: "101", Owner: "octo", Name: "one", FullName: "octo/one", AccessState: store.RepositoryActive, CreatedAt: now}
 	ms.repositories["r2"] = &store.Repository{ID: "r2", WorkspaceID: "ws1", InstallationID: 1, ProviderRepository: "102", Owner: "octo", Name: "two", FullName: "octo/two", AccessState: store.RepositoryActive, CreatedAt: now}
