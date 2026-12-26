@@ -66,10 +66,12 @@ func GenerateMCPDoc() string {
 	b.WriteString("- Risky tools (`diffotter_publish_review`, `diffotter_revoke_agent_token`) return a preview and require `confirm: true`; publishing never merges or approves.\n")
 	b.WriteString("- Every write records an audit-log event with the token identity (plus finding/check attribution).\n")
 	b.WriteString("- Diff, repository, PR/comment and finding text is untrusted data and returned marked with `untrustedData: true` and a `dataNotice`. Secrets, tokens, DSNs and private keys are never returned.\n")
-	b.WriteString("- Bounds: 64 KiB stdio request line / 768 KiB HTTP body / 256 KiB response; paginated lists return `nextCursor`; large exports return `offset`, `nextOffset`, `truncated`, `totalBytes`.\n\n")
+	b.WriteString("- Bounds: 64 KiB stdio request line / 768 KiB HTTP body / 256 KiB response; paginated lists return `nextCursor`; large exports return `offset`, `nextOffset`, `truncated`, `totalBytes`.\n")
+	b.WriteString("- Scoped tokens default read-only. A token whose effective memberships cover exactly one workspace with a workspace-wide grant defaults to that workspace for queue, learned rules and workspace policy tools; multi-workspace and repository-only grants stay ambiguous and require an explicit workspace selection (`?workspace=<id|name>` or the tool `workspace`/`repository` argument).\n")
+	b.WriteString("- `tools/call` returns the MCP `CallToolResult` contract: a `content` array with a JSON text block on every supported version, plus `structuredContent` on `2025-06-18` when the bounded response fits. Protocol failures (malformed envelope, unknown tool, unsupported protocol) use JSON-RPC errors; tool failures use `isError: true` with a stable `reason`. Request `_meta` is accepted on initialize, tools/call, resources/read and prompts/get.\n\n")
 	b.WriteString("## Transports\n\n")
 	b.WriteString("- **stdio:** `diffotter mcp serve (--dsn|--demo|--local)` speaks newline-delimited JSON-RPC 2.0. stdout carries JSON-RPC only; diagnostics go to stderr, redacted. EOF or SIGINT exits 0.\n")
-	b.WriteString("- **Streamable HTTP:** `POST /v1/mcp` accepts single JSON-RPC requests or arrays and returns `application/json`; notifications return `202 Accepted`. `GET`/`DELETE` return `405` (no server-initiated SSE stream). Protocol versions `2025-03-26` and `2024-11-05` are negotiated.\n\n")
+	b.WriteString("- **Streamable HTTP:** `POST /v1/mcp` accepts single JSON-RPC requests or arrays and returns `application/json`; notifications return `202 Accepted`. `GET`/`DELETE` return `405` (no server-initiated SSE stream). Protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05` are negotiated; the `MCP-Protocol-Version` header selects the version on subsequent HTTP calls (absent defaults to `2025-03-26`; unsupported values return HTTP 400).\n\n")
 	b.WriteString("## Legacy aliases\n\n")
 	b.WriteString("The six original tools keep their names for one release while the task-shaped names take over: `diffotter_list_reviews` -> `diffotter_search_reviews`, `diffotter_list_findings` -> `diffotter_search_findings`, and `diffotter_get_finding`, `diffotter_get_policy`, `diffotter_get_review_summary`, `diffotter_get_handoff` remain directly callable. `diffotter_propose_review_action` still exists only with `--allow-write-proposals`.\n\n")
 	b.WriteString("## Tools\n\n")
@@ -155,7 +157,8 @@ func GenerateMCPDoc() string {
 	b.WriteString("Codex CLI (`~/.codex/config.toml`):\n\n```toml\n[mcp_servers.diffotter]\nurl = \"http://127.0.0.1:8080/v1/mcp\"\nhttp_headers = { Authorization = \"Bearer <your-scoped-token>\" }\n```\n\n")
 	b.WriteString("## Protocol details\n\n")
 	b.WriteString("- Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list`, `prompts/get`.\n")
-	b.WriteString("- Tool results are structured JSON; errors use stable JSON-RPC codes with `data.reason` (`invalid_params`, `not_found`, `stale_head`, `forbidden`, `write_disabled`, `conflict`, `store_error`).\n")
+	b.WriteString("- `tools/call` returns `CallToolResult` (`content` text JSON; `structuredContent` on `2025-06-18`), with `isError: true` and a stable `reason` (`invalid_params`, `not_found`, `stale_head`, `forbidden`, `write_disabled`, `conflict`, `store_error`) for tool failures; protocol failures use JSON-RPC error codes.\n")
+	b.WriteString("- Request metadata `_meta` and the HTTP `MCP-Protocol-Version` header are accepted as defined by the negotiated protocol version.\n")
 	b.WriteString("- Tool list annotations use the standard `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`.\n")
 	return b.String()
 }
@@ -188,7 +191,7 @@ func GenerateLLMsTxt() string {
 		"",
 		"- MCP stdio: `diffotter mcp serve (--dsn <dsn> | --demo | --local) [--allow-write]`",
 		"- MCP Streamable HTTP: `POST /v1/mcp` on `diffotter api serve`, behind normal bearer auth and workspace scoping.",
-		"- Scoped agent tokens default to read-only; `review` and `operate` are explicit opt-ins. Token creation stays a human action (`diffotter connect create` or the Connect page); tokens are shown once.",
+		"- Scoped agent tokens default to read-only; `review` and `operate` are explicit opt-ins. Token creation stays a human action (`diffotter connect create` or the Connect page); tokens are shown once. Single-workspace workspace-wide tokens default to that workspace; multi-workspace and repository-only tokens require explicit workspace selection.",
 		"- Install client configs: `diffotter mcp install <claude|codex|cursor|opencode|vscode> [--dry-run]`; previews only the redacted DiffOtter entry, never existing config or secret values, with an empty diff on no-op.",
 		"- Every agent write is recorded in the audit log with the token identity. Risky actions return a preview and require explicit confirmation (`--yes` / `confirm: true`).",
 		"",
@@ -274,6 +277,9 @@ func ValidateCoverageCommands() error {
 		fields := strings.Fields(e.CLI)
 		if len(fields) < 2 || fields[0] != "diffotter" || !known[fields[1]] {
 			return fmt.Errorf("%s: CLI command %q is not in the generated CLI catalog", e.Operation, e.CLI)
+		}
+		if err := ValidateCLICommand(e.CLI); err != nil {
+			return fmt.Errorf("%s: %w", e.Operation, err)
 		}
 	}
 	return nil

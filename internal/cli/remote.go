@@ -1233,7 +1233,7 @@ func runWorkspaceQueueViews(args []string, stdout, stderr io.Writer) int {
 
 func runWorkspaceRetention(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		write(stderr, "Usage: diffotter workspace retention <show|set> [options]")
+		write(stderr, "Usage: diffotter workspace retention <show|set|prune> [options]")
 		return 2
 	}
 	verb := args[0]
@@ -1241,9 +1241,11 @@ func runWorkspaceRetention(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	c := addRemoteFlags(fs)
 	days := fs.String("days", "", "")
+	olderThan := fs.String("older-than", "", "")
 	usage := func(w io.Writer) {
-		write(w, "Usage: diffotter workspace retention <show|set> [options]")
+		write(w, "Usage: diffotter workspace retention <show|set|prune> [options]")
 		write(w, "  show [--workspace <id|name>] | set --days <n|off> [--workspace <id|name>] --yes")
+		write(w, "  prune [--older-than <duration>] --dry-run|--yes      # instance-wide operate route; --dry-run previews, --yes applies")
 	}
 	api, code := connectFromFlags(fs, c, args[1:], stderr, usage)
 	if api == nil {
@@ -1284,6 +1286,34 @@ func runWorkspaceRetention(args []string, stdout, stderr io.Writer) int {
 			return remoteError(stderr, "workspace retention set", err)
 		}
 		return emitRemote(stdout, c.jsonOut, out, nil)
+	case "prune":
+		if c.yes && c.dryRun {
+			write(stderr, "diffotter: workspace retention prune accepts --dry-run or --yes, not both")
+			return 2
+		}
+		if !c.yes && !c.dryRun {
+			write(stderr, "diffotter: workspace retention prune is destructive: add --yes to apply or --dry-run to preview")
+			return 2
+		}
+		body := map[string]any{"apply": c.yes}
+		if v := strings.TrimSpace(*olderThan); v != "" {
+			if _, err := parseRetentionDuration(v); err != nil {
+				printf(stderr, "diffotter: --older-than: %v\n", err)
+				return 2
+			}
+			body["olderThan"] = v
+		}
+		var out map[string]any
+		if err := api.doJSON(http.MethodPost, "/v1/admin/retention/prune", nil, body, &out); err != nil {
+			return remoteError(stderr, "workspace retention prune", err)
+		}
+		mode := "preview"
+		if c.yes {
+			mode = "applied"
+		}
+		return emitRemote(stdout, c.jsonOut, out, []string{
+			fmt.Sprintf("workspace retention prune (%s): deliveries=%v patchesCleared=%v cutoff=%v", mode, out["deliveriesCount"], out["patchesCleared"], out["cutoff"]),
+		})
 	default:
 		printf(stderr, "diffotter: unknown workspace retention subcommand %q\n", verb)
 		return 2

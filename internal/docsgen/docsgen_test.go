@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Dvorinka/DiffOtter/internal/coverage"
 )
 
 func TestGeneratedDocsFresh(t *testing.T) {
@@ -55,6 +57,40 @@ func TestMCPDocCoversLegacyAliasesAndTools(t *testing.T) {
 	for _, want := range []string{"diffotter_list_reviews", "diffotter_search_reviews", "diffotter_publish_review", "diffotter_list_agents", "POST /v1/mcp", "diffotter://reviews/{id}/{kind}", "triage_review"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("generated MCP doc missing %q", want)
+		}
+	}
+}
+
+func TestValidateCLICommandEnforcesRealPathsAndFlags(t *testing.T) {
+	for _, entry := range coverage.Registry() {
+		if entry.CLI == "" {
+			continue
+		}
+		if err := ValidateCLICommand(entry.CLI); err != nil {
+			t.Fatalf("coverage CLI %q invalid: %v", entry.CLI, err)
+		}
+	}
+	for _, command := range []string{
+		"diffotter workspace retention prune --yes",
+		"diffotter workspace retention prune --dry-run --older-than 7d",
+		"diffotter workspace retention prune --json --older-than 7d --dry-run",
+		"diffotter repos delete-data --confirm owner/repo --yes",
+	} {
+		if err := ValidateCLICommand(command); err != nil {
+			t.Errorf("valid command %q rejected: %v", command, err)
+		}
+	}
+	for _, command := range []string{
+		"diffotter retention prune --yes",
+		"diffotter connect bogus --yes",
+		"diffotter connect revoke --frobnicate",
+		"diffotter connect revoke --yes stray",
+		"diffotter workspace retention prune --older-than",
+		"diffotter repos delete-data --confirm owner/repo --frobnicate",
+		"diffotter policy learnings update --apply",
+	} {
+		if err := ValidateCLICommand(command); err == nil {
+			t.Errorf("invalid command %q was accepted", command)
 		}
 	}
 }

@@ -52,7 +52,7 @@ func Registry() []Entry {
 		{Operation: "GET /v1/installations/{installationId}", CLI: "diffotter installations show"},
 		{Operation: "GET /v1/installations/{installationId}/repositories", CLI: "diffotter installations repositories"},
 		{Operation: "GET /v1/deliveries", CLI: "diffotter deliveries list"},
-		{Operation: "POST /v1/admin/retention/prune", CLI: "diffotter retention prune --yes"},
+		{Operation: "POST /v1/admin/retention/prune", CLI: "diffotter workspace retention prune --yes", Note: "instance-wide operate route; --dry-run previews apply=false, --yes sends apply=true, never silently prunes"},
 		{Operation: "GET /v1/connect/agents", CLI: "diffotter connect list", MCP: "diffotter_list_agents"},
 		{Operation: "POST /v1/connect/agents", CLI: "diffotter connect create", Note: "token issuance stays a human operator action; MCP never mints credentials"},
 		{Operation: "DELETE /v1/connect/agents/{agentId}", CLI: "diffotter connect revoke --yes", MCP: "diffotter_revoke_agent_token"},

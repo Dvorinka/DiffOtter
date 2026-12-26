@@ -57,7 +57,7 @@ var CLICatalog = []CLICommand{
 	{"findings", "diffotter findings <show|audits|triage> [options]", "Show, inspect audits or triage one finding."},
 	{"notes", "diffotter notes update <noteId> [--body <text>] [--resolved true|false] [--json]", "Update an inline review note body or resolved state."},
 	{"policy", "diffotter policy <analyzers|validate|explain|suggestions|apply-suggestions|learnings> [options]", "Inspect policy metadata, validate/explain policy, suggestions and learned rules."},
-	{"workspace", "diffotter workspace <digest|posture|usage|queue|queue-views|retention> [options]", "Workspace analytics, triage queue, saved views and retention."},
+	{"workspace", "diffotter workspace <digest|posture|usage|queue|queue-views|retention> [options]", "Workspace analytics, triage queue, saved views and retention (including remote retention prune preview/apply)."},
 	{"settings", "diffotter settings studio <show|set|delete|preview> [options]", "Review Settings Studio effective settings and scoped overrides."},
 	{"connect", "diffotter connect <list|create|revoke> [options]", "Manage scoped agent tokens; tokens default read-only and are shown once."},
 }

@@ -71,7 +71,7 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `PATCH /v1/repos/{owner}/{repo}` | `diffotter repos set --yes` | - | - |
 | `POST /scim/v2/Groups` | - | - | SCIM 2.0 identity-provider provisioning protocol (IdP plumbing) |
 | `POST /scim/v2/Users` | - | - | SCIM 2.0 identity-provider provisioning protocol (IdP plumbing) |
-| `POST /v1/admin/retention/prune` | `diffotter retention prune --yes` | - | - |
+| `POST /v1/admin/retention/prune` | `diffotter workspace retention prune --yes` | - | instance-wide operate route; --dry-run previews apply=false, --yes sends apply=true, never silently prunes |
 | `POST /v1/auth/oidc/logout` | - | - | OIDC browser login and session plumbing |
 | `POST /v1/connect/agents` | `diffotter connect create` | - | token issuance stays a human operator action; MCP never mints credentials |
 | `POST /v1/local/refresh` | `diffotter local refresh` | - | - |
