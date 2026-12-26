@@ -48,8 +48,15 @@ function renderInline(nodes: InlineNode[], prefix: string): React.ReactNode[] {
             key={key}
             src={node.src}
             alt={node.alt}
-            loading="lazy"
-            className="my-1 inline-block h-8 w-auto max-w-full align-middle"
+            title={node.title}
+            width={node.width}
+            data-preview-chart-image={node.chart ? "true" : undefined}
+            className={
+              node.width
+                ? "my-1 inline-block h-auto max-w-full align-middle"
+                : "my-1 inline-block h-8 w-auto max-w-full align-middle"
+            }
+            style={node.width ? { width: node.width, maxWidth: "100%" } : undefined}
           />
         );
       case "break":
@@ -161,177 +168,231 @@ function alignClass(align: "left" | "center" | "right" | null): string {
   return align === "center" ? "text-center" : align === "right" ? "text-right" : "text-left";
 }
 
-function renderBlocks(blocks: BlockNode[], prefix: string): React.ReactNode[] {
-  return blocks.map((block, index) => {
-    const key = `${prefix}-b${index}`;
-    switch (block.type) {
-      case "heading": {
-        const tag = block.level <= 2 ? "h2" : block.level === 3 ? "h3" : block.level === 4 ? "h4" : block.level === 5 ? "h5" : "h6";
-        const Heading = tag as "h2" | "h3" | "h4" | "h5" | "h6";
-        const style =
-          tag === "h2"
-            ? "mt-5 mb-2 border-b border-line pb-1.5 text-[18px] font-semibold leading-snug tracking-[-0.015em] text-ink first:mt-0"
-            : tag === "h3"
-              ? "mt-4 mb-1.5 text-[15px] font-semibold leading-snug text-ink"
-              : "mt-3.5 mb-1 text-[14px] font-semibold leading-snug text-ink";
-        return (
-          <Heading key={key} className={cn(style, WRAP)}>
-            {renderInline(block.children, key)}
-          </Heading>
-        );
-      }
-      case "paragraph":
-        return (
-          <p key={key} className={cn("my-2.5 text-[14px] leading-[1.58] text-ink first:mt-0 last:mb-0", WRAP)}>
-            {renderInline(block.children, key)}
-          </p>
-        );
-      case "code":
-        return <CodeBlock key={key} lang={block.lang} value={block.value} prefix={key} />;
-      case "list": {
-        const hasTasks = block.items.some((item) => item.checked !== null);
-        const List = block.ordered ? "ol" : "ul";
-        const listStyle = hasTasks
-          ? "list-none pl-0"
-          : block.ordered
-            ? "list-decimal pl-5"
-            : "list-disc pl-5";
-        return (
-          <List
-            key={key}
-            start={block.ordered && block.start !== 1 ? block.start : undefined}
-            className={cn("my-2.5 min-w-0 space-y-1.5 text-[14px] leading-[1.55] text-ink marker:text-ink-subtle", listStyle)}
-          >
-            {block.items.map((item, itemIndex) => {
-              const itemKey = `${key}-li${itemIndex}`;
-              const content = renderBlocks(item.children, itemKey);
-              if (item.checked !== null) {
-                return (
-                  <li key={itemKey} className="flex min-w-0 items-start gap-2">
-                    <input
-                      type="checkbox"
-                      checked={item.checked}
-                      disabled
-                      readOnly
-                      aria-label={item.checked ? "Completed task" : "Incomplete task"}
-                      className="mt-1 size-3.5 shrink-0 accent-[var(--ink)]"
-                    />
-                    <div className="min-w-0 flex-1">{content}</div>
-                  </li>
-                );
-              }
+function renderBlock(block: BlockNode, key: string): React.ReactNode {
+  switch (block.type) {
+    case "heading": {
+      const tag = block.level <= 2 ? "h2" : block.level === 3 ? "h3" : block.level === 4 ? "h4" : block.level === 5 ? "h5" : "h6";
+      const Heading = tag as "h2" | "h3" | "h4" | "h5" | "h6";
+      const style =
+        tag === "h2"
+          ? "mt-5 mb-2 border-b border-line pb-1.5 text-[18px] font-semibold leading-snug tracking-[-0.015em] text-ink first:mt-0"
+          : tag === "h3"
+            ? "mt-4 mb-1.5 text-[15px] font-semibold leading-snug text-ink"
+            : "mt-3.5 mb-1 text-[14px] font-semibold leading-snug text-ink";
+      return (
+        <Heading key={key} className={cn(style, WRAP)}>
+          {renderInline(block.children, key)}
+        </Heading>
+      );
+    }
+    case "paragraph":
+      return (
+        <p key={key} className={cn("my-2.5 text-[14px] leading-[1.58] text-ink first:mt-0 last:mb-0", WRAP)}>
+          {renderInline(block.children, key)}
+        </p>
+      );
+    case "code":
+      return <CodeBlock key={key} lang={block.lang} value={block.value} prefix={key} />;
+    case "list": {
+      const hasTasks = block.items.some((item) => item.checked !== null);
+      const List = block.ordered ? "ol" : "ul";
+      const listStyle = hasTasks
+        ? "list-none pl-0"
+        : block.ordered
+          ? "list-decimal pl-5"
+          : "list-disc pl-5";
+      return (
+        <List
+          key={key}
+          start={block.ordered && block.start !== 1 ? block.start : undefined}
+          className={cn("my-2.5 min-w-0 space-y-1.5 text-[14px] leading-[1.55] text-ink marker:text-ink-subtle", listStyle)}
+        >
+          {block.items.map((item, itemIndex) => {
+            const itemKey = `${key}-li${itemIndex}`;
+            const content = renderBlocks(item.children, itemKey);
+            if (item.checked !== null) {
               return (
-                <li key={itemKey} className="min-w-0 [&>p]:my-0 [&>p]:text-[14px]">
-                  {content}
+                <li key={itemKey} className="flex min-w-0 items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    disabled
+                    readOnly
+                    aria-label={item.checked ? "Completed task" : "Incomplete task"}
+                    className="mt-1 size-3.5 shrink-0 accent-[var(--ink)]"
+                  />
+                  <div className="min-w-0 flex-1">{content}</div>
                 </li>
               );
-            })}
-          </List>
-        );
-      }
-      case "table":
-        return (
-          <div
-            key={key}
-            tabIndex={0}
-            role="region"
-            aria-label="Rendered table"
-            data-testid="preview-table"
-            className="my-3 max-w-full overflow-x-auto rounded-[8px] border border-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
-          >
-            <table className="w-full border-collapse text-left text-[13px] leading-[1.5]">
-              <thead className="bg-surface-inset">
-                <tr>
-                  {block.header.map((cell, cellIndex) => (
-                    <th
-                      key={`${key}-th${cellIndex}`}
-                      scope="col"
+            }
+            return (
+              <li key={itemKey} className="min-w-0 [&>p]:my-0 [&>p]:text-[14px]">
+                {content}
+              </li>
+            );
+          })}
+        </List>
+      );
+    }
+    case "table":
+      return (
+        <div
+          key={key}
+          tabIndex={0}
+          role="region"
+          aria-label="Rendered table"
+          data-testid="preview-table"
+          className="my-3 max-w-full overflow-x-auto rounded-[8px] border border-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+        >
+          <table className="w-full border-collapse text-left text-[13px] leading-[1.5]">
+            <thead className="bg-surface-inset">
+              <tr>
+                {block.header.map((cell, cellIndex) => (
+                  <th
+                    key={`${key}-th${cellIndex}`}
+                    scope="col"
+                    className={cn(
+                      "min-w-[4rem] border-b border-line px-2.5 py-2 font-semibold text-ink break-words",
+                      alignClass(block.align[cellIndex] ?? null),
+                    )}
+                  >
+                    {renderInline(cell, `${key}-th${cellIndex}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr key={`${key}-tr${rowIndex}`} className="align-top">
+                  {row.map((cell, cellIndex) => (
+                    <td
+                      key={`${key}-td${rowIndex}-${cellIndex}`}
                       className={cn(
-                        "min-w-[4rem] border-b border-line px-2.5 py-2 font-semibold text-ink [overflow-wrap:anywhere]",
+                        "min-w-[4rem] border-t border-line px-2.5 py-2 text-ink-muted [overflow-wrap:anywhere]",
                         alignClass(block.align[cellIndex] ?? null),
                       )}
                     >
-                      {renderInline(cell, `${key}-th${cellIndex}`)}
-                    </th>
+                      {renderInline(cell, `${key}-td${rowIndex}-${cellIndex}`)}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {block.rows.map((row, rowIndex) => (
-                  <tr key={`${key}-tr${rowIndex}`} className="align-top">
-                    {row.map((cell, cellIndex) => (
-                      <td
-                        key={`${key}-td${rowIndex}-${cellIndex}`}
-                        className={cn(
-                          "min-w-[4rem] border-t border-line px-2.5 py-2 text-ink-muted [overflow-wrap:anywhere]",
-                          alignClass(block.align[cellIndex] ?? null),
-                        )}
-                      >
-                        {renderInline(cell, `${key}-td${rowIndex}-${cellIndex}`)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      case "blockquote":
-        return (
-          <blockquote
-            key={key}
-            data-testid="preview-blockquote"
-            className="my-3 border-l-[3px] border-line-strong pl-3.5 text-ink-muted"
-          >
-            {renderBlocks(block.children, key)}
-          </blockquote>
-        );
-      case "alert":
-        return (
-          <div
-            key={key}
-            role="note"
-            data-testid="preview-notice"
-            data-notice-kind={block.kind}
-            className={cn("my-3 rounded-[8px] border px-3.5 py-2.5", ALERT_STYLES[block.kind])}
-          >
-            <p className="m-0 text-[12.5px] font-semibold text-ink">{ALERT_TITLES[block.kind]}</p>
-            <div className="mt-1 text-[13.5px] text-ink-muted">{renderBlocks(block.children, key)}</div>
-          </div>
-        );
-      case "details":
-        return (
-          <DetailsBlock key={key} open={block.open} summary={block.summary} prefix={key}>
-            {renderBlocks(block.children, key)}
-          </DetailsBlock>
-        );
-      case "reviewHero":
-        return (
-          <div key={key} data-testid="preview-review-hero" data-hero-state={block.state} className="my-3">
-            <img
-              data-theme-variant="light"
-              src={block.lightSrc}
-              alt=""
-              width={block.width}
-              className="block h-auto w-full rounded-[8px] dark:hidden"
-              style={{ maxWidth: block.width }}
-            />
-            <img
-              data-theme-variant="dark"
-              src={block.darkSrc}
-              alt=""
-              width={block.width}
-              className="hidden h-auto w-full rounded-[8px] dark:block"
-              style={{ maxWidth: block.width }}
-            />
-          </div>
-        );
-      case "hr":
-        return <hr key={key} className="my-4 border-0 border-t border-line" />;
-      default:
-        return null;
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    case "blockquote":
+      return (
+        <blockquote
+          key={key}
+          data-testid="preview-blockquote"
+          className="my-3 border-l-[3px] border-line-strong pl-3.5 text-ink-muted"
+        >
+          {renderBlocks(block.children, key)}
+        </blockquote>
+      );
+    case "alert":
+      return (
+        <div
+          key={key}
+          role="note"
+          data-testid="preview-notice"
+          data-notice-kind={block.kind}
+          className={cn("my-3 rounded-[8px] border px-3.5 py-2.5", ALERT_STYLES[block.kind])}
+        >
+          <p className="m-0 text-[12.5px] font-semibold text-ink">{ALERT_TITLES[block.kind]}</p>
+          <div className="mt-1 text-[13.5px] text-ink-muted">{renderBlocks(block.children, key)}</div>
+        </div>
+      );
+    case "details":
+      return (
+        <DetailsBlock key={key} open={block.open} summary={block.summary} prefix={key}>
+          {renderBlocks(block.children, key)}
+        </DetailsBlock>
+      );
+    case "reviewHero":
+      return (
+        <div key={key} data-testid="preview-review-hero" data-hero-state={block.state} className="my-3">
+          <img
+            data-theme-variant="light"
+            src={block.lightSrc}
+            alt=""
+            width={block.width}
+            className="block h-auto w-full rounded-[8px] dark:hidden"
+            style={{ maxWidth: block.width }}
+          />
+          <img
+            data-theme-variant="dark"
+            src={block.darkSrc}
+            alt=""
+            width={block.width}
+            className="hidden h-auto w-full rounded-[8px] dark:block"
+            style={{ maxWidth: block.width }}
+          />
+        </div>
+      );
+    case "hr":
+      return <hr key={key} className="my-4 border-0 border-t border-line" />;
+    default:
+      return null;
+  }
+}
+
+function renderReviewChart(block: Extract<BlockNode, { type: "reviewChart" }>, key: string): React.ReactElement {
+  return (
+    <div
+      key={key}
+      data-testid="preview-review-chart"
+      className="min-w-0 flex-1 basis-[280px] max-w-[320px]"
+    >
+      <img
+        data-theme-variant="light"
+        src={block.lightSrc}
+        alt={block.alt}
+        width={block.width}
+        className="block h-auto w-full dark:hidden"
+      />
+      <img
+        data-theme-variant="dark"
+        src={block.darkSrc}
+        alt={block.alt}
+        width={block.width}
+        className="hidden h-auto w-full dark:block"
+      />
+    </div>
+  );
+}
+
+function renderBlocks(blocks: BlockNode[], prefix: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index];
+    if (!block) continue;
+    const key = `${prefix}-b${index}`;
+    if (block.type === "reviewChart") {
+      const charts: Array<Extract<BlockNode, { type: "reviewChart" }>> = [block];
+      let next = index + 1;
+      while (next < blocks.length) {
+        const candidate = blocks[next];
+        if (!candidate || candidate.type !== "reviewChart") break;
+        charts.push(candidate);
+        next++;
+      }
+      out.push(
+        <div
+          key={`${key}-charts`}
+          data-testid="preview-review-charts"
+          className="my-3 flex max-w-full flex-wrap items-start gap-3"
+        >
+          {charts.map((chart, chartIndex) => renderReviewChart(chart, `${key}-chart${chartIndex}`))}
+        </div>,
+      );
+      index = next - 1;
+      continue;
     }
-  });
+    out.push(renderBlock(block, key));
+  }
+  return out;
 }
 
 export interface PublishMarkdownProps {

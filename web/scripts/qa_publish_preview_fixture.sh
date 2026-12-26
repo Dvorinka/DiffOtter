@@ -75,7 +75,7 @@ JS
   fi
 }
 
-FIXTURES=(clean actionable incomplete previous long hero-edge picture-edge)
+FIXTURES=(clean actionable incomplete previous long hero-edge picture-edge charts)
 for fixture in "${FIXTURES[@]}"; do
   for theme in light dark; do
     for size in "390 844" "1440 900"; do
@@ -198,6 +198,25 @@ $AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
 $AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
 assert_eval "picture edge renders three state heroes with one visible dark image each" \
   "(() => { const blocks = Array.from(document.querySelectorAll('[data-testid=\"preview-review-hero\"]')); const visible = blocks.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); return Boolean(blocks.length === 3 && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/review-hero-attention-dark.png' && visible[1][0] === '/brand/review-hero-incomplete-dark.png' && visible[2][0] === '/brand/review-hero-dark.png'); })()" \
+  "true"
+
+$AB open "${BASE}/?fixture=charts&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "charts render two panel charts and fifteen local inline chart images in light" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_charts\"]'); if (!r) return false; const hero = r.querySelector('[data-testid=\"preview-review-hero\"]'); const blocks = Array.from(r.querySelectorAll('[data-testid=\"preview-review-chart\"]')); const visible = blocks.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); const inline = Array.from(r.querySelectorAll('img[data-preview-chart-image=\"true\"]')); const linked = r.querySelector('a[href=\"https://example.com/client#L16\"] img'); return Boolean(hero && hero.getAttribute('data-hero-state') === 'attention' && blocks.length === 2 && blocks.every((b) => b.querySelectorAll('img').length === 2) && visible.length === 2 && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/charts/risk-5-light.svg' && visible[1][0] === '/brand/charts/coverage-6-light.svg' && inline.length === 15 && inline.every((img) => (img.getAttribute('src') || '').startsWith('/brand/charts/')) && linked && linked.getAttribute('src') === '/brand/charts/current-error-6.svg'); })()" \
+  "true"
+assert_eval "charts malformed fallback stays text and exact source keeps raw chart URLs" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_charts\"]'); const text = r ? r.textContent || '' : ''; const pre = document.querySelector('[data-testid=\"publish-intent-body-pi_charts\"]'); const src = pre ? pre.textContent || '' : ''; return Boolean(r && text.includes('Malformed chart fallback:') && text.includes('srcset=\"https://static.diffotter.example/review/charts/risk-9-dark.svg\"') && text.includes('Unsafe inline chart fallback:') && text.includes('https://evil.test/logo.svg') && (src.match(/<picture>/g) || []).length === 4 && src.includes('https://static.diffotter.example/review/charts/risk-5-light.svg') && src.includes('<!-- diffotter:run=run_fixture_charts')); })()" \
+  "true"
+$AB open "${BASE}/?fixture=charts&theme=dark" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "charts render two panel charts as dark variants in dark theme" \
+  "(() => { const blocks = Array.from(document.querySelectorAll('[data-testid=\"preview-review-chart\"]')); const visible = blocks.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); return Boolean(blocks.length === 2 && visible.length === 2 && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/charts/risk-5-dark.svg' && visible[1][0] === '/brand/charts/coverage-6-dark.svg'); })()" \
+  "true"
+assert_eval "charts dark theme keeps local images visible without remote sources" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_charts\"]'); const imgs = r ? Array.from(r.querySelectorAll('img')) : []; return Boolean(r && imgs.length >= 19 && imgs.every((img) => !/^https?:/.test(img.getAttribute('src') || ''))); })()" \
   "true"
 
 echo "publish_preview_fixture: PASS"

@@ -4,9 +4,11 @@
  * paragraphs, lists, task lists, tables, blockquotes and alerts, fenced code
  * and diff blocks, links, emphasis, inline code and a single allowlisted
  * details/summary pattern. Raw HTML is never parsed as markup, images are
- * limited to bundled Brand artwork, and the exact source stays untouched in
- * the caller for copy and publishing.
+ * limited to bundled Brand artwork and fixed renderer chart pieces, and the
+ * exact source stays untouched in the caller for copy and publishing.
  */
+
+import { parseReviewChartSource, resolveReviewChartUrl } from "./reviewCharts.ts";
 
 export type InlineNode =
   | { type: "text"; value: string }
@@ -15,7 +17,15 @@ export type InlineNode =
   | { type: "em"; children: InlineNode[] }
   | { type: "del"; children: InlineNode[] }
   | { type: "link"; href: string; children: InlineNode[] }
-  | { type: "image"; src: string; alt: string; fallback: string }
+  | {
+      type: "image";
+      src: string;
+      alt: string;
+      fallback: string;
+      width?: number;
+      title?: string;
+      chart?: boolean;
+    }
   | { type: "break" };
 
 export interface ListItem {
@@ -46,6 +56,13 @@ export type BlockNode =
       darkSrc: string;
       width: number;
       state: "clean" | "attention" | "incomplete";
+    }
+  | {
+      type: "reviewChart";
+      lightSrc: string;
+      darkSrc: string;
+      alt: string;
+      width: number;
     };
 
 /** Exact theme-aware image pair emitted by the shared review renderer. Only
@@ -89,30 +106,70 @@ interface ReviewHeroBlock {
   state: "clean" | "attention" | "incomplete";
 }
 
-function parseReviewHeroAt(lines: string[], i: number): { block: ReviewHeroBlock; consumed: number } | null {
+interface ReviewChartBlock {
+  type: "reviewChart";
+  lightSrc: string;
+  darkSrc: string;
+  alt: string;
+  width: number;
+}
+
+function parseReviewPictureAt(
+  lines: string[],
+  i: number,
+): { block: ReviewHeroBlock | ReviewChartBlock; consumed: number } | null {
   const first = (lines[i] ?? "").trim();
   if (first === "<picture>") {
     const source = /^<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)">$/.exec((lines[i + 1] ?? "").trim());
-    const image = /^<img src="([^"]+)" alt="" width="360">$/.exec((lines[i + 2] ?? "").trim());
+    const image = /^<img src="([^"]+)" alt="([^"]*)" width="([0-9]{1,3})">$/.exec((lines[i + 2] ?? "").trim());
     const close = (lines[i + 3] ?? "").trim();
     if (!source || !image || close !== "</picture>") return null;
-    const darkUrl = source[1] ?? "";
-    const lightUrl = image[1] ?? "";
-    const darkMatch = /^(https?:\/\/[^\s<>"'?#]+)\/(review-hero-[a-z-]*(?:dark|light)\.png)$/.exec(darkUrl);
-    const lightMatch = /^(https?:\/\/[^\s<>"'?#]+)\/(review-hero-[a-z-]*(?:dark|light)\.png)$/.exec(lightUrl);
-    if (!darkMatch || !lightMatch) return null;
-    const darkFile = darkMatch[2] ?? "";
-    const lightFile = lightMatch[2] ?? "";
-    const stateInfo = REVIEW_HERO_STATES[lightFile];
-    if (!stateInfo) return null;
-    if (darkFile !== stateInfo.darkSrc.split("/").pop() || darkMatch[1] !== lightMatch[1]) return null;
+    const darkUrl = decodeEntities(source[1] ?? "");
+    const lightUrl = decodeEntities(image[1] ?? "");
+    const alt = decodeEntities(image[2] ?? "");
+    const width = Number.parseInt(image[3] ?? "", 10);
+    if (!Number.isFinite(width) || width < 1 || width > 640) return null;
+
+    if (alt === "" && width === 360) {
+      const darkMatch = /^(https?:\/\/[^\s<>"'?#]+)\/(review-hero-[a-z-]*(?:dark|light)\.png)$/.exec(darkUrl);
+      const lightMatch = /^(https?:\/\/[^\s<>"'?#]+)\/(review-hero-[a-z-]*(?:dark|light)\.png)$/.exec(lightUrl);
+      if (darkMatch && lightMatch) {
+        const darkFile = darkMatch[2] ?? "";
+        const lightFile = lightMatch[2] ?? "";
+        const stateInfo = REVIEW_HERO_STATES[lightFile];
+        if (
+          stateInfo &&
+          darkFile === stateInfo.darkSrc.split("/").pop() &&
+          darkMatch[1] === lightMatch[1]
+        ) {
+          return {
+            block: {
+              type: "reviewHero",
+              lightSrc: stateInfo.lightSrc,
+              darkSrc: stateInfo.darkSrc,
+              width: 360,
+              state: stateInfo.state,
+            },
+            consumed: 4,
+          };
+        }
+      }
+      return null;
+    }
+
+    const darkChart = parseReviewChartSource(darkUrl);
+    const lightChart = parseReviewChartSource(lightUrl);
+    if (!darkChart || !lightChart) return null;
+    if (darkChart.base !== lightChart.base) return null;
+    if (!lightChart.file.endsWith("-light.svg") || !darkChart.file.endsWith("-dark.svg")) return null;
+    if (lightChart.file.slice(0, -"-light.svg".length) !== darkChart.file.slice(0, -"-dark.svg".length)) return null;
     return {
       block: {
-        type: "reviewHero",
-        lightSrc: stateInfo.lightSrc,
-        darkSrc: stateInfo.darkSrc,
-        width: 360,
-        state: stateInfo.state,
+        type: "reviewChart",
+        lightSrc: lightChart.local,
+        darkSrc: darkChart.local,
+        alt,
+        width,
       },
       consumed: 4,
     };
@@ -353,6 +410,37 @@ function plainText(nodes: InlineNode[]): string {
   return out;
 }
 
+/** Parse one renderer-emitted chart <img> tag. The URL must map to a fixed
+ * bundled chart file, so raw or remote HTML never becomes a live image. */
+function parseInlineChartImage(tag: string): InlineNode | null {
+  const match = /^<img src="([^"]+)" alt="([^"]*)"(?: title="([^"]*)")? width="([0-9]{1,3})">$/.exec(tag);
+  if (!match) return null;
+  const src = resolveReviewChartUrl(decodeEntities(match[1] ?? ""));
+  if (!src) return null;
+  const width = Number.parseInt(match[4] ?? "", 10);
+  if (!Number.isFinite(width) || width < 1 || width > 640) return null;
+  const alt = decodeEntities(match[2] ?? "");
+  const title = match[3] === undefined ? undefined : decodeEntities(match[3]);
+  return {
+    type: "image",
+    src,
+    alt,
+    fallback: alt,
+    width,
+    ...(title ? { title } : {}),
+    chart: true,
+  };
+}
+
+function parseInlineChartLink(raw: string): InlineNode | null {
+  const match = /^<a href="([^"]+)">(<img [^>]+>)<\/a>$/.exec(raw);
+  if (!match) return null;
+  const href = safeLinkHref(match[1] ?? "");
+  const image = parseInlineChartImage(match[2] ?? "");
+  if (!href || !image) return null;
+  return { type: "link", href, children: [image] };
+}
+
 function parseInline(input: string, depth: number): InlineNode[] {
   if (depth > 8) return [{ type: "text", value: decodeEntities(input) }];
   const nodes: InlineNode[] = [];
@@ -441,6 +529,44 @@ function parseInline(input: string, depth: number): InlineNode[] {
     }
 
     if (ch === "<") {
+      const rest = input.slice(i);
+      if (/^<picture>/i.test(rest)) {
+        const close = rest.toLowerCase().indexOf("</picture>");
+        if (close !== -1) {
+          const raw = rest.slice(0, close + "</picture>".length);
+          pushText(raw);
+          i += raw.length;
+          continue;
+        }
+      }
+      if (/^<a\s/i.test(rest)) {
+        const close = rest.toLowerCase().indexOf("</a>");
+        if (close === -1) {
+          pushText(rest);
+          i = input.length;
+          continue;
+        }
+        const raw = rest.slice(0, close + "</a>".length);
+        const node = parseInlineChartLink(raw);
+        if (node) pushNode(node);
+        else pushText(raw);
+        i += raw.length;
+        continue;
+      }
+      if (/^<img\s/i.test(rest)) {
+        const end = rest.indexOf(">");
+        if (end === -1) {
+          pushText(rest);
+          i = input.length;
+          continue;
+        }
+        const raw = rest.slice(0, end + 1);
+        const node = parseInlineChartImage(raw);
+        if (node) pushNode(node);
+        else pushText(raw);
+        i += raw.length;
+        continue;
+      }
       const close = input.indexOf(">", i + 1);
       if (close !== -1) {
         const inner = input.slice(i + 1, close).trim();
@@ -625,13 +751,13 @@ function splitTableRow(line: string): string[] {
 }
 
 function parseTableAlign(line: string): Array<"left" | "center" | "right" | null> | null {
-  if (!line.includes("|") && !/^\s*:?-{3,}:?\s*$/.test(line)) return null;
+  if (!line.includes("|") && !/^\s*:?-+:?\s*$/.test(line)) return null;
   const cells = splitTableRow(line);
   if (cells.length === 0) return null;
   const align: Array<"left" | "center" | "right" | null> = [];
   for (const cell of cells) {
     const trimmed = cell.trim();
-    if (!/^:?-{3,}:?$/.test(trimmed)) return null;
+    if (!/^:?-+:?$/.test(trimmed)) return null;
     const left = trimmed.startsWith(":");
     const right = trimmed.endsWith(":");
     align.push(left && right ? "center" : right ? "right" : left ? "left" : null);
@@ -643,7 +769,7 @@ function startsBlock(lines: string[], i: number): boolean {
   const line = lines[i] ?? "";
   if (isBlank(line)) return true;
   const trimmed = line.trim();
-  if (parseReviewHeroAt(lines, i)) return true;
+  if (parseReviewPictureAt(lines, i)) return true;
   if (trimmed.startsWith("<!--")) return true;
   if (isFenceStart(line)) return true;
   if (isHeading(line)) return true;
@@ -688,7 +814,7 @@ function parseBlocks(inputLines: string[], depth = 0): BlockNode[] {
       }
     }
 
-    const hero = parseReviewHeroAt(lines, i);
+    const hero = parseReviewPictureAt(lines, i);
     if (hero) {
       blocks.push(hero.block);
       i += hero.consumed;

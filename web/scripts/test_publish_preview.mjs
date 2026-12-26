@@ -11,6 +11,7 @@ import {
   safeLinkHref,
   trustedBrandImages,
 } from "../src/lib/publishMarkdown.ts";
+import { isReviewChartFile, resolveReviewChartUrl } from "../src/lib/reviewCharts.ts";
 import {
   derivePublishGates,
   describeCommitContext,
@@ -242,6 +243,170 @@ test("approved review hero PNGs are bundled locally with valid PNG headers", () 
     assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
     assert.ok(bytes.length > 1000);
   }
+});
+
+test("approved review chart pieces are bundled locally and every file is a fixed known name", () => {
+  const dir = new URL("../public/brand/charts/", import.meta.url);
+  const files = fs.readdirSync(dir).sort();
+  assert.equal(files.length, 268);
+  for (const file of files) {
+    assert.equal(isReviewChartFile(file), true, `unexpected chart asset ${file}`);
+    const bytes = fs.readFileSync(new URL(file, dir), "utf8");
+    assert.ok(bytes.trimStart().startsWith("<svg "), `${file} is not an SVG`);
+    assert.ok(bytes.includes("</svg>"), `${file} is truncated`);
+  }
+  for (const file of files.filter((name) => /-(light|dark)\.svg$/.test(name))) {
+    const other = file.replace(/-(light|dark)\.svg$/, (_match, tone) => `-${tone === "light" ? "dark" : "light"}.svg`);
+    assert.equal(files.includes(other), true, `${file} lacks its pair ${other}`);
+  }
+  assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/risk-5-light.svg"), "/brand/charts/risk-5-light.svg");
+  assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/risk-9-light.svg"), null);
+  assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/risk-5-light.svg?x=1"), null);
+  assert.equal(resolveReviewChartUrl("https://user:pass@static.diffotter.example/review/charts/risk-5-light.svg"), null);
+  assert.equal(resolveReviewChartUrl("https://static.diffotter.example/review/charts/../charts/risk-5-light.svg"), null);
+  assert.equal(resolveReviewChartUrl("https://evil.test/review-hero-light.png"), null);
+  assert.equal(resolveReviewChartUrl("/brand/charts/risk-5-light.svg"), null);
+});
+
+test("renderer chart picture pairs map to local theme-aware chart files", () => {
+  const base = "https://static.diffotter.example/review";
+  const source = [
+    "<picture>",
+    `<source media="(prefers-color-scheme: dark)" srcset="${base}/charts/risk-5-dark.svg">`,
+    `<img src="${base}/charts/risk-5-light.svg" alt="Merge risk level 5 of 5, Critical" width="320">`,
+    "</picture>",
+    "<picture>",
+    `<source media="(prefers-color-scheme: dark)" srcset="${base}/charts/coverage-10-dark.svg">`,
+    `<img src="${base}/charts/coverage-10-light.svg" alt="3 of 3 files analyzed" width="320">`,
+    "</picture>",
+    "",
+    "<!-- diffotter:run=run_1:head=abc -->",
+  ].join("\n");
+  const blocks = parseMarkdown(source);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].type, "reviewChart");
+  assert.equal(blocks[0].lightSrc, "/brand/charts/risk-5-light.svg");
+  assert.equal(blocks[0].darkSrc, "/brand/charts/risk-5-dark.svg");
+  assert.equal(blocks[0].alt, "Merge risk level 5 of 5, Critical");
+  assert.equal(blocks[0].width, 320);
+  assert.equal(blocks[1].type, "reviewChart");
+  assert.equal(blocks[1].lightSrc, "/brand/charts/coverage-10-light.svg");
+  assert.equal(blocks[1].darkSrc, "/brand/charts/coverage-10-dark.svg");
+  assert.equal(blocks[1].alt, "3 of 3 files analyzed");
+  const serialized = JSON.stringify(blocks);
+  assert.equal(serialized.includes("static.diffotter.example"), false);
+  assert.equal(serialized.includes("https://"), false);
+  assert.equal(serialized.includes("<picture>"), false);
+});
+
+test("inline renderer chart marks, scorecard images and linked current segments map locally", () => {
+  const base = "https://static.diffotter.example/review";
+  const source = [
+    `## <img src="${base}/charts/mark-error.svg" alt="◆" width="20"> Error in security at [file](https://example.com/file#L1)`,
+    "",
+    "| Open findings | Risk score | Coverage |",
+    "| :-: | :-: | :-: |",
+    `| <img src="${base}/charts/count-error-1.svg" alt="1" width="64"> <img src="${base}/charts/count-warning-2.svg" alt="2" width="64"> | <img src="${base}/charts/score-11.svg" alt="11" width="64"> | <img src="${base}/charts/ring-100.svg" alt="100%" width="64"> |`,
+    "",
+    `<img src="${base}/charts/current-done-3.svg" alt="Data: 1 line changed" title="Data: 1 line changed" width="75"><a href="https://github.com/octo/example/blob/abc/file#L1"><img src="${base}/charts/current-error-6.svg" alt="Runtime: 2 lines changed, 1 error" title="Runtime: 2 lines changed, 1 error" width="150"></a>`,
+    "",
+    `- <img src="${base}/charts/mark-pass.svg" alt="" width="16"> **Pass:** Tests updated.`,
+    `- <img src="${base}/charts/mark-gap.svg" alt="" width="16"> **Skipped:** PR title requirements.`,
+  ].join("\n");
+  const blocks = parseMarkdown(source);
+  assert.equal(blocks[0].type, "heading");
+  const headingImages = [];
+  walkInline(blocks[0].children, (node) => {
+    if (node.type === "image") headingImages.push(node);
+  });
+  assert.equal(headingImages.length, 1);
+  assert.equal(headingImages[0].src, "/brand/charts/mark-error.svg");
+  assert.equal(headingImages[0].alt, "◆");
+  assert.equal(headingImages[0].width, 20);
+  assert.equal(headingImages[0].chart, true);
+  assert.equal(flattenText(blocks[0].children).includes("Error in security"), true);
+
+  assert.equal(blocks[1].type, "table");
+  const row = blocks[1].rows[0];
+  const countImages = row[0].filter((node) => node.type === "image");
+  assert.deepEqual(countImages.map((node) => node.src), [
+    "/brand/charts/count-error-1.svg",
+    "/brand/charts/count-warning-2.svg",
+  ]);
+  assert.deepEqual(countImages.map((node) => node.width), [64, 64]);
+  assert.equal(row[1][0].type, "image");
+  assert.equal(row[1][0].src, "/brand/charts/score-11.svg");
+  assert.equal(row[2][0].src, "/brand/charts/ring-100.svg");
+  assert.equal(row[2][0].alt, "100%");
+
+  assert.equal(blocks[2].type, "paragraph");
+  assert.equal(blocks[2].children[0].type, "image");
+  assert.equal(blocks[2].children[0].src, "/brand/charts/current-done-3.svg");
+  assert.equal(blocks[2].children[0].title, "Data: 1 line changed");
+  assert.equal(blocks[2].children[0].width, 75);
+  assert.equal(blocks[2].children[1].type, "link");
+  assert.equal(blocks[2].children[1].href, "https://github.com/octo/example/blob/abc/file#L1");
+  assert.equal(blocks[2].children[1].children[0].type, "image");
+  assert.equal(blocks[2].children[1].children[0].src, "/brand/charts/current-error-6.svg");
+  assert.equal(blocks[2].children[1].children[0].title, "Runtime: 2 lines changed, 1 error");
+  assert.equal(blocks[2].children[1].children[0].width, 150);
+
+  assert.equal(blocks[3].type, "list");
+  assert.equal(blocks[3].items.length, 2);
+  assert.equal(blocks[3].items[0].children[0].children[0].type, "image");
+  assert.equal(blocks[3].items[0].children[0].children[0].src, "/brand/charts/mark-pass.svg");
+  assert.equal(blocks[3].items[1].children[0].children[0].src, "/brand/charts/mark-gap.svg");
+  const serialized = JSON.stringify(blocks);
+  assert.equal(serialized.includes("static.diffotter.example"), false);
+  assert.equal(serialized.includes('"href":"https://example.com/file#L1"'), true);
+  assert.equal(serialized.includes('"href":"https://github.com/octo/example/blob/abc/file#L1"'), true);
+});
+
+test("malformed chart pictures and raw chart HTML stay inert without remote fetches", () => {
+  const base = "https://static.diffotter.example/review";
+  const malformed = [
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/charts/risk-9-dark.svg">\n<img src="${base}/charts/risk-9-light.svg" alt="Unknown" width="320">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/charts/coverage-6-dark.svg">\n<img src="${base}/charts/risk-5-light.svg" alt="Mismatched" width="320">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="https://evil.test/charts/risk-5-dark.svg">\n<img src="${base}/charts/risk-5-light.svg" alt="Base mismatch" width="320">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/charts/risk-5-dark.svg?x=1">\n<img src="${base}/charts/risk-5-light.svg?x=1" alt="Query" width="320">\n</picture>`,
+  ];
+  for (const source of malformed) {
+    const blocks = parseMarkdown(source);
+    assert.equal(blocks.some((block) => block.type === "reviewChart"), false);
+    assert.equal(JSON.stringify(blocks).includes("/brand/charts/"), false);
+    assert.ok(flattenText(blocks[0].children).includes("<picture>"));
+  }
+  const raw = [
+    `<img src="${base}/charts/risk-9-light.svg" alt="Unknown" width="20">`,
+    `<img src="${base}/charts/mark-error.svg" alt="Too wide" width="999">`,
+    `<img src="${base}/charts/mark-error.svg" alt="No width">`,
+    `<img src="https://evil.test/logo.svg" alt="Remote" width="20">`,
+    `<a href="javascript:alert(1)"><img src="${base}/charts/mark-error.svg" alt="Bad link" width="20"></a>`,
+    `<a href="https://example.com/x"><img src="${base}/charts/risk-9-light.svg" alt="Bad image" width="20"></a>`,
+  ].join("\n");
+  const blocks = parseMarkdown(raw);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].type, "paragraph");
+  const nodes = [];
+  walkInline(blocks[0].children, (node) => nodes.push(node));
+  assert.equal(nodes.some((node) => node.type === "image"), false);
+  assert.equal(nodes.some((node) => node.type === "link"), false);
+  const text = flattenText(blocks[0].children);
+  assert.ok(text.includes("risk-9-light.svg"));
+  assert.ok(text.includes("Too wide"));
+  assert.ok(text.includes("javascript:alert(1)"));
+  assert.ok(text.includes("evil.test/logo.svg"));
+  const imageWithEntities = parseMarkdown(
+    `<img src="${base}/charts/mark-gap.svg" alt="A &#34;quoted&#34; &amp; &lt;safe&gt;" title="T &#34;one&#34;" width="16">`,
+  );
+  assert.equal(imageWithEntities[0].type, "paragraph");
+  const decoded = imageWithEntities[0].children[0];
+  assert.equal(decoded.type, "image");
+  assert.equal(decoded.alt, 'A "quoted" & <safe>');
+  assert.equal(decoded.title, 'T "one"');
+  const fenced = parseMarkdown("```html\n" + malformed[0] + "\n```");
+  assert.equal(fenced[0].type, "code");
+  assert.ok(fenced[0].value.includes("<picture>"));
 });
 
 test("exact theme-aware review hero picture goldens map to bundled state artwork", () => {
