@@ -563,13 +563,40 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 
 **Closes:** full Go/web/Postgres/backup/air-gap/quality/gitleaks/docsync/browser QA gate passes with zero skips; supporting assessments are provably advisory in unit, engine, API, Postgres and browser tests; unset support configuration makes zero network calls; version and publishing defaults stay unchanged.
 
-### R41-11 Free-only provider routing tree and replay-safe publishing
+### R41-11 Free-only provider routing tree
 
-**Problem.** Flat fallback lists cannot express multi-model OpenRouter failover with an enforceable zero-price policy, and a replayed repository membership event could silently clear the operator's publish opt-in.
+**Problem.** Free OpenRouter models fail and change often, and operators need a safe ordered routing tree that cannot silently spend paid credits or leak credentials across endpoints.
 
-**Work.** Add the bounded DFS provider route tree (`providerRoutes`), strict free-only lock (`providerFreeOnly`) with zero-price/deny-data-collection routing, Setup route editor and simulation, Setup API/OpenAPI/TS fields, CLI/worker/doctor/eval/config env wiring, hydration of meta-only snapshots before engine review, and membership upsert rules that preserve publish consent while access is active and revoke it when access is lost.
+**Work.**
+1. Add validated `providerRoutes` (up to 256 nodes, DFS order, endpoint and credential-origin inheritance) and `providerFreeOnly` (exact OpenRouter chat completions endpoint, `:free` models only, zero `max_price` without overriding OpenRouter account privacy, supporting model disabled). Wire Setup API/OpenAPI/TS, Setup route editor, CLI/worker/doctor/env (`DIFFOTTER_PROVIDER_FREE_ONLY`, `DIFFOTTER_PROVIDER_ROUTES`) and replay-safe repository membership sync that preserves publish opt-in.
+2. Add tests for route order, credential isolation, free-only validation/request policy, Setup UI tree simulation and publish opt-in preservation.
 
-**Closes:** focused Go and web tests pass; `just check` and `just web-check` pass; live sandbox run publishes an advisory check; composition and publication are verified on CT 920 with 30 migrations.
+**Closes:** `just check`, `just web-check`, browser QA on Setup route editor, and docs sync.
+
+### R41-12 Automatic fix pull requests
+
+**Problem.** Deterministic suggestions were human-applied only, while reviewers wanted opt-in automatic fix PRs gated by the same publishing controls.
+
+**Work.**
+1. Add `internal/fixpr` diff applier/body builder and optional `forge.FixPullForge` implemented by GitHub (`FetchFileAtRef`, `CreateFixPull` on deterministic `diffotter/fix-pr<N>-<run>` branches against the original head ref).
+2. Wire `autoFixPr` (default true when publishing is enabled; `--auto-fix-pr`, `DIFFOTTER_AUTO_FIX_PR`) with Setup API/OpenAPI/TS toggle, global/repo opt-in plus Contents/Pull requests write checks, and never merge/approve. Fix PR body links the original PR and optional sign-in-required dashboard URL only when `apiBaseUrl` is set.
+3. Add loopback and Postgres worker tests for creation, idempotent replay, and permission/stale skips.
+
+**Closes:** `just check`, focused Postgres fix-PR tests and docs sync.
+
+### R41-13 Post-rollout hardening: auto-fix durability, suggestions and route resilience
+
+**Problem.** Automatic fix PRs dropped a second suggestion when context windows overlapped, only ran when auto-publish was non-off, and lacked durable intent records; deterministic suggestions covered only 11 rules; free model routes could repeatedly burn the full provider timeout; and dashboard links, fix-PR parsing/GitHub races and Setup copy needed hardening.
+
+**Work.**
+1. Apply independent suggestions per file atomically from one common base, preserving adjacent/overlapping context edits, skipping stale/malformed/path-mismatched/conflicting suggestions and reporting conflicts under `## Conflicts` in the fix PR body with tests.
+2. Run auto-fix independently of auto-publish mode when global + repo publishing opt-in and Contents/Pull requests write allow; claim/finish a durable `publish_intents` row (`mode=fix_pr`, migration 0031) keyed by run/head/mode so retries/concurrent workers reconcile; fix-PR failures are delivery notes and never fail the review; shadow repos without publish opt-in keep default-off suggestions/gating.
+3. Expand deterministic coverage to 44 analyzers and 14 suggestion rules (add Python single-line `requests` timeout analyzer/fix, K8s host namespace false, GHA `pull_request_target` base SHA ref; keep secrets and non-deterministic cases suggestion-free) with `git apply --check` and analyzer trap tests.
+4. Add bounded in-memory route health cooldown (two minutes after failure; healthy routes first, all failures still reported) and configurable per-route total attempt timeout (`--provider-route-timeout`, `DIFFOTTER_PROVIDER_ROUTE_TIMEOUT`, `providerRouteTimeoutSeconds`); keep free-only `max_price` zero and omit `data_collection`; add tree precedence/health/timeout tests.
+5. Keep dashboard links gated on configured `apiBaseUrl` and labeled `sign-in required` in review and fix PR bodies; document that public read-only share pages and per-user public/private link preferences are not implemented and API/OIDC auth remains required.
+6. Harden `fixpr.ParseDiff`/`Apply` (CRLF, empty context lines, omitted hunk counts, sole-line deletion, size/line bounds, safe path and exact-anchor checks) and GitHub `CreateFixPull` (safe diffotter namespaced refs, head SHA/ref/file validation before writes, live head-ref match, 403 permission mapping, 409/422 branch/content/PR race reconciliation); bound/redact worker errors and neutralize untrusted text in fix PR bodies; add negative/race tests.
+
+**Closes:** `just check`, `just test-db` (`-race`, 0 skips), `just backup-drill` (31 migrations), `just web-check`/`just web-lint`/`just web-build` with dist parity, `docsync check` 0 findings, and new fixed/negative/race tests passing.
 
 ## Definition of finished
 

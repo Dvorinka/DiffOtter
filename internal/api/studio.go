@@ -735,6 +735,7 @@ func (s *Server) handleStudioPreview(w http.ResponseWriter, r *http.Request) {
 		Findings:         findings,
 		Output:           expl.EffectivePolicy.Output,
 		FinishingTouches: run.FinishingTouches,
+		DashboardURL:     s.dashboardURL(),
 	})
 	resp.PreviewAvailable = true
 	resp.Body = body

@@ -341,6 +341,12 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		}
 		opCfg = loaded
 		opCfgLoaded = true
+		if opCfg.ProviderRouteTimeoutErr != "" {
+			return fmt.Errorf("DIFFOTTER_PROVIDER_ROUTE_TIMEOUT: %s", opCfg.ProviderRouteTimeoutErr)
+		}
+		if opCfg.ProviderRouteTimeoutSeconds < 0 || opCfg.ProviderRouteTimeoutSeconds > 3600 {
+			return fmt.Errorf("providerRouteTimeoutSeconds must be between 1 and 3600")
+		}
 		return nil
 	}
 	if modelRequested {
@@ -361,6 +367,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			write(stderr, "diffotter: provider timeout must be positive")
 			return 2
 		}
+		routeTimeout := time.Duration(opCfg.ProviderRouteTimeoutSeconds) * time.Second
 		apiKey = opCfg.ProviderAPIKey
 		allowPriv := *allowPrivateHTTP
 		if !allowPrivateSet {
@@ -385,6 +392,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			Model:            modelName,
 			APIKey:           apiKey,
 			Timeout:          pTimeout,
+			RouteTimeout:     routeTimeout,
 			AllowPrivateHTTP: allowPriv,
 			FreeOnly:         opCfg.ProviderFreeOnly,
 			Routes:           routes,

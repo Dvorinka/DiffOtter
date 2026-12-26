@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/publish"
 )
@@ -471,5 +472,43 @@ func TestDemoWorkspaceEndToEnd(t *testing.T) {
 	var noDoc PatchReviewResponse
 	if err := json.Unmarshal(body, &noDoc); err != nil || len(noDoc.Result.Docstrings) != 0 {
 		t.Fatalf("default workbench leaked docstrings: %+v err=%v", noDoc.Result.Docstrings, err)
+	}
+}
+
+func TestPublishPreviewDashboardLinkRequiresConfiguredAPIBaseURL(t *testing.T) {
+	ms := NewDemoStore()
+	cfgPath := t.TempDir() + "/config.json"
+	if err := configstore.Write(cfgPath, configstore.Config{APIBaseURL: "https://diffotter.example"}); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(ms, WithConfigPath(cfgPath), WithMeta(ServerMeta{Mode: "demo", SampleData: true, ShadowOnly: true, Workspace: "shadow"}))
+	mux := http.NewServeMux()
+	srv.Mux(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	resp, body := doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr42_latest/publish-preview", map[string]any{"actor": "alice"})
+	requireStatus(t, resp, 201)
+	var intent PublishIntent
+	if err := json.Unmarshal(body, &intent); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(intent.SummaryBody, "Review details (sign-in required): https://diffotter.example") {
+		t.Fatalf("configured dashboard link missing from preview:\n%s", intent.SummaryBody)
+	}
+	if strings.Contains(intent.SummaryBody, "http://") && !strings.Contains(intent.SummaryBody, "sign-in required") {
+		t.Fatalf("unexpected unsigned dashboard link:\n%s", intent.SummaryBody)
+	}
+
+	if err := configstore.Write(cfgPath, configstore.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = doJSON(t, http.MethodPost, ts.URL+"/v1/runs/run_pr42_latest/publish-preview", map[string]any{"actor": "alice"})
+	requireStatus(t, resp, 201)
+	if err := json.Unmarshal(body, &intent); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(intent.SummaryBody, "Review details (sign-in required):") {
+		t.Fatalf("dashboard link emitted without apiBaseUrl:\n%s", intent.SummaryBody)
 	}
 }

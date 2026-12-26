@@ -2,6 +2,7 @@ package publish
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -43,6 +44,10 @@ type ReviewBodyInput struct {
 	// results to render in the custom body. Nil preserves the placeholder
 	// message when the section is enabled but no recipes are configured.
 	FinishingTouches []review.FinishingTouchRecipe
+	// DashboardURL is optional operator-configured API/dashboard base URL. When
+	// set, the body includes a clearly labeled sign-in-required link; it is
+	// never derived from request headers and public share links are not added.
+	DashboardURL string
 }
 
 // BuildReviewBody renders the deterministic PR review body shared by the
@@ -187,6 +192,9 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "DiffOtter review for %s PR #%d (head %s)\n", review.MDEscape(repo.FullName), snap.PullRequestNumber, shortSHA(snap.Head))
+	if link := dashboardLink(in.DashboardURL); link != "" {
+		fmt.Fprintf(&b, "\nReview details (sign-in required): %s\n", link)
+	}
 
 	if !complete {
 		b.WriteString("\n> **Incomplete run:** ")
@@ -423,6 +431,24 @@ func severityRank(s review.Severity) int {
 	default:
 		return 2
 	}
+}
+
+// dashboardLink validates the operator-configured dashboard base URL before it
+// is placed in a Markdown PR body. Only http(s) origins/URLs without query,
+// credentials or unsafe characters are accepted; anything else is omitted.
+func dashboardLink(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.ContainsAny(raw, " \t\r\n<>\"`") {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return ""
+	}
+	return strings.TrimRight(raw, "/")
 }
 
 func shortSHA(sha string) string {

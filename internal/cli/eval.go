@@ -228,6 +228,14 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			printf(stderr, "diffotter: %v\n", cfgErr)
 			return 2
 		}
+		if opCfg.ProviderRouteTimeoutErr != "" {
+			printf(stderr, "diffotter: DIFFOTTER_PROVIDER_ROUTE_TIMEOUT: %s\n", opCfg.ProviderRouteTimeoutErr)
+			return 2
+		}
+		if opCfg.ProviderRouteTimeoutSeconds < 0 || opCfg.ProviderRouteTimeoutSeconds > 3600 {
+			write(stderr, "diffotter: providerRouteTimeoutSeconds must be between 1 and 3600")
+			return 2
+		}
 		if endpoint == "" {
 			endpoint = opCfg.ProviderURL
 		}
@@ -268,6 +276,7 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			Model:            modelName,
 			APIKey:           apiKey,
 			Timeout:          *providerTimeout,
+			RouteTimeout:     time.Duration(opCfg.ProviderRouteTimeoutSeconds) * time.Second,
 			AllowPrivateHTTP: allowPriv,
 			FreeOnly:         opCfg.ProviderFreeOnly,
 			Routes:           routes,

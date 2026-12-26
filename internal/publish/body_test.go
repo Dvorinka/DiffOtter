@@ -383,3 +383,26 @@ func TestBuildReviewBodyInlineCommentBoundAndSides(t *testing.T) {
 		t.Errorf("comments = %d, want bound %d", len(comments), maxInlineComments)
 	}
 }
+
+func TestBuildReviewBodyDashboardLinkOnlyWhenConfiguredAndSignInRequired(t *testing.T) {
+	in := testInput(t)
+	body, _ := BuildReviewBody(in)
+	if strings.Contains(body, "Review details (sign-in required):") {
+		t.Fatalf("dashboard link emitted without DashboardURL:\n%s", body)
+	}
+	in.DashboardURL = "https://diffotter.example/"
+	body, _ = BuildReviewBody(in)
+	if strings.Count(body, "Review details (sign-in required): https://diffotter.example") != 1 {
+		t.Fatalf("dashboard link missing or duplicated:\n%s", body)
+	}
+	if strings.Count(body, "<!-- diffotter:run=") != 1 {
+		t.Fatalf("marker count changed by dashboard link:\n%s", body)
+	}
+	for _, bad := range []string{"https://user:pass@diffotter.example", "https://diffotter.example/?token=secret", "javascript:alert(1)", "https://diffotter.example/<script>"} {
+		in.DashboardURL = bad
+		out, _ := BuildReviewBody(in)
+		if strings.Contains(out, "Review details") {
+			t.Fatalf("unsafe dashboard URL %q was emitted:\n%s", bad, out)
+		}
+	}
+}

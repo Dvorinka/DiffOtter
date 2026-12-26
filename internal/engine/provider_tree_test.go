@@ -265,6 +265,126 @@ func TestProviderInvalidOutputFailsRunNotClean(t *testing.T) {
 	}
 }
 
+func TestProviderTreeRouteHealthDeprioritizesRecentFailure(t *testing.T) {
+	var rootHits, childHits atomic.Int32
+	var rootHealthy atomic.Bool
+	root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rootHits.Add(1)
+		if !rootHealthy.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"findings\":[]}"}}]}`))
+	}))
+	defer root.Close()
+	child := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		childHits.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"findings\":[]}"}}]}`))
+	}))
+	defer child.Close()
+
+	provider, err := BuildProviderChain(ProviderChainConfig{
+		Endpoint: root.URL,
+		Model:    "primary-model",
+		Timeout:  time.Second,
+		Routes: []configstore.ProviderRoute{
+			{ID: "child", ParentID: "primary", Model: "child-model", Endpoint: child.URL},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, ok := provider.(*FallbackProvider)
+	if !ok {
+		t.Fatalf("provider type = %T, want *FallbackProvider", provider)
+	}
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	fp.now = func() time.Time { return now }
+
+	// First call: root fails, healthy child succeeds and root is marked cooling.
+	if _, err := provider.Review(context.Background(), Request{}); err != nil {
+		t.Fatalf("first review: %v", err)
+	}
+	if rootHits.Load() != 1 || childHits.Load() != 1 {
+		t.Fatalf("first hits root=%d child=%d, want 1/1", rootHits.Load(), childHits.Load())
+	}
+	// Second call within cooldown: healthy child takes precedence, root is skipped.
+	if _, err := provider.Review(context.Background(), Request{}); err != nil {
+		t.Fatalf("second review: %v", err)
+	}
+	if rootHits.Load() != 1 || childHits.Load() != 2 {
+		t.Fatalf("second hits root=%d child=%d, want 1/2", rootHits.Load(), childHits.Load())
+	}
+	// After cooldown root is tried again; success clears its cooling state.
+	rootHealthy.Store(true)
+	now = now.Add(3 * time.Minute)
+	if _, err := provider.Review(context.Background(), Request{}); err != nil {
+		t.Fatalf("recovered review: %v", err)
+	}
+	if rootHits.Load() != 2 || childHits.Load() != 2 {
+		t.Fatalf("recovered hits root=%d child=%d, want 2/2", rootHits.Load(), childHits.Load())
+	}
+	// Root stays first on the next call after recovery.
+	if _, err := provider.Review(context.Background(), Request{}); err != nil {
+		t.Fatalf("steady review: %v", err)
+	}
+	if rootHits.Load() != 3 || childHits.Load() != 2 {
+		t.Fatalf("steady hits root=%d child=%d, want 3/2", rootHits.Load(), childHits.Load())
+	}
+}
+
+func TestProviderTreeRouteTimeoutBoundsStalledRoute(t *testing.T) {
+	var stalledHits, fastHits atomic.Int32
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stalledHits.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer stalled.Close()
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fastHits.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"findings\":[]}"}}]}`))
+	}))
+	defer fast.Close()
+
+	provider, err := BuildProviderChain(ProviderChainConfig{
+		Endpoint:     stalled.URL,
+		Model:        "slow-primary",
+		Timeout:      5 * time.Second,
+		RouteTimeout: 80 * time.Millisecond,
+		Routes: []configstore.ProviderRoute{
+			{ID: "fast", ParentID: "primary", Model: "fast-child", Endpoint: fast.URL},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := provider.Review(context.Background(), Request{}); err != nil {
+		t.Fatalf("review with bounded slow route: %v", err)
+	}
+	elapsed := time.Since(start)
+	if elapsed > 2*time.Second {
+		t.Fatalf("route timeout did not bound stalled provider; elapsed=%s", elapsed)
+	}
+	if stalledHits.Load() != 1 {
+		t.Fatalf("stalled route hits = %d, want 1 (route timeout must stop internal retries)", stalledHits.Load())
+	}
+	if fastHits.Load() != 1 {
+		t.Fatalf("fast route hits = %d, want 1", fastHits.Load())
+	}
+	if _, err := BuildProviderChain(ProviderChainConfig{
+		Endpoint:     fast.URL,
+		Model:        "m",
+		Timeout:      time.Second,
+		RouteTimeout: -time.Second,
+	}); err == nil || !strings.Contains(err.Error(), "route timeout") {
+		t.Fatalf("negative route timeout error = %v", err)
+	}
+}
+
 func TestProviderFreeOnlyValidationAndRequestPolicy(t *testing.T) {
 	exact := configstore.FreeOnlyProviderEndpoint
 	if _, err := NewOpenAICompatible(OpenAIConfig{Endpoint: exact, Model: "vendor/a:free", FreeOnly: true}); err != nil {

@@ -224,6 +224,69 @@ var rules = []rule{
 		},
 	},
 	{
+		id:      "k8s-host-namespace",
+		title:   "Disable Kubernetes host namespace",
+		summary: "Set hostNetwork/hostPID/hostIPC to false to keep the workload isolated.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "host namespace") && reK8sHostNamespaceTrue.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			if !reK8sHostNamespaceTrue.MatchString(lineText) {
+				return nil, false
+			}
+			out := reK8sHostNamespaceTrue.ReplaceAllString(lineText, "${1}false")
+			return &out, true
+		},
+	},
+	{
+		id:      "gha-pr-target-ref",
+		title:   "Check out trusted base commit",
+		summary: "Replace the untrusted pull_request_target head ref with the pull request base SHA.",
+		match: func(category, message, lineText string) bool {
+			return category == "security" && strings.Contains(message, "pull_request_target workflow checks out untrusted") && reGHAPRTargetRefCheckout.MatchString(lineText)
+		},
+		replace: func(lineText string) (*string, bool) {
+			loc := reGHAPRTargetRefCheckout.FindStringSubmatchIndex(lineText)
+			if loc == nil {
+				return nil, false
+			}
+			out := lineText[loc[2]:loc[3]] + `${{ github.event.pull_request.base.sha }}`
+			return &out, true
+		},
+	},
+	{
+		id:      "py-requests-timeout",
+		title:   "Add a requests timeout",
+		summary: "Pass timeout=10 to the requests call so it cannot hang indefinitely.",
+		match: func(category, message, lineText string) bool {
+			if category != "reliability" || !strings.Contains(message, "requests call omits timeout") {
+				return false
+			}
+			loc := rePyRequestsTimeout.FindStringSubmatchIndex(lineText)
+			if loc == nil {
+				return false
+			}
+			args := lineText[loc[4]:loc[5]]
+			return !strings.Contains(args, "timeout") && !strings.Contains(args, "**")
+		},
+		replace: func(lineText string) (*string, bool) {
+			loc := rePyRequestsTimeout.FindStringSubmatchIndex(lineText)
+			if loc == nil {
+				return nil, false
+			}
+			args := strings.TrimSpace(lineText[loc[4]:loc[5]])
+			if strings.Contains(args, "timeout") || strings.Contains(args, "**") {
+				return nil, false
+			}
+			newArgs := "timeout=10"
+			if args != "" {
+				newArgs = args + ", timeout=10"
+			}
+			out := lineText[:loc[4]] + newArgs + lineText[loc[5]:]
+			return &out, true
+		},
+	},
+	{
 		id:      "sql-drop-if-exists",
 		title:   "Make DROP TABLE idempotent",
 		summary: "Add IF EXISTS to DROP TABLE so a missing table does not abort the migration.",
@@ -248,19 +311,22 @@ var rules = []rule{
 }
 
 var (
-	reInsecureSkipVerify = regexp.MustCompile(`\bInsecureSkipVerify\s*:\s*true\b`)
-	reRejectUnauthorized = regexp.MustCompile(`\brejectUnauthorized\s*:\s*false\b`)
-	rePyVerifyFalse      = regexp.MustCompile(`\bverify\s*=\s*False\b`)
-	rePyBareExcept       = regexp.MustCompile(`^(\s*)except\s*:\s*(?:#.*)?$`)
-	reWorldWritable      = regexp.MustCompile(`\b(?:0o?777)\b`)
-	reK8sTrue            = regexp.MustCompile(`(\b(?:privileged|allowPrivilegeEscalation)\s*:\s*)true\b`)
-	reGHAWriteAllLine    = regexp.MustCompile(`(?i)^(\s*permissions\s*:\s*)write-all\b`)
-	rePyYAMLLoad         = regexp.MustCompile(`\byaml\.load\s*\(`)
-	reGoWeakTLS          = regexp.MustCompile(`\btls\.Version(?:SSL30|TLS10|TLS11)\b`)
-	rePostMessageDouble  = regexp.MustCompile(`(postMessage\s*\(.*,\s*)"\*"(\s*\))`)
-	rePostMessageSingle  = regexp.MustCompile(`(postMessage\s*\(.*,\s*)'\*'(\s*\))`)
-	reJSWeakHashLine     = regexp.MustCompile(`(createHash\s*\(\s*["'])(?:md5|sha1)(["']\s*\))`)
-	reSQLDropTable       = regexp.MustCompile(`(?i)^\s*DROP\s+TABLE\s+`)
+	reInsecureSkipVerify     = regexp.MustCompile(`\bInsecureSkipVerify\s*:\s*true\b`)
+	reRejectUnauthorized     = regexp.MustCompile(`\brejectUnauthorized\s*:\s*false\b`)
+	rePyVerifyFalse          = regexp.MustCompile(`\bverify\s*=\s*False\b`)
+	rePyBareExcept           = regexp.MustCompile(`^(\s*)except\s*:\s*(?:#.*)?$`)
+	reWorldWritable          = regexp.MustCompile(`\b(?:0o?777)\b`)
+	reK8sTrue                = regexp.MustCompile(`(\b(?:privileged|allowPrivilegeEscalation)\s*:\s*)true\b`)
+	reGHAWriteAllLine        = regexp.MustCompile(`(?i)^(\s*permissions\s*:\s*)write-all\b`)
+	rePyYAMLLoad             = regexp.MustCompile(`\byaml\.load\s*\(`)
+	reGoWeakTLS              = regexp.MustCompile(`\btls\.Version(?:SSL30|TLS10|TLS11)\b`)
+	rePostMessageDouble      = regexp.MustCompile(`(postMessage\s*\(.*,\s*)"\*"(\s*\))`)
+	rePostMessageSingle      = regexp.MustCompile(`(postMessage\s*\(.*,\s*)'\*'(\s*\))`)
+	reJSWeakHashLine         = regexp.MustCompile(`(createHash\s*\(\s*["'])(?:md5|sha1)(["']\s*\))`)
+	reSQLDropTable           = regexp.MustCompile(`(?i)^\s*DROP\s+TABLE\s+`)
+	reK8sHostNamespaceTrue   = regexp.MustCompile(`^(\s*(?:hostNetwork|hostPID|hostIPC)\s*:\s*)true\b`)
+	reGHAPRTargetRefCheckout = regexp.MustCompile(`^(\s*ref\s*:\s*).*\bgithub\.(?:event\.pull_request\.head\.(?:sha|ref)|head_ref)\b.*$`)
+	rePyRequestsTimeout      = regexp.MustCompile(`(\brequests\.(?:get|post|put|patch|delete|head|options)\s*\()([^()]*)(\))`)
 )
 
 // Generate produces validated suggestions for the given findings against the

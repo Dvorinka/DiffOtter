@@ -89,9 +89,11 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		})
 	}
 	effPolicy, effSource := effectivePolicyWithLearnedRules(ctx, w.store, repo.WorkspaceID, repo.ID, w.policy, w.policySource)
-	if w.autoFixPR && (effPolicy == nil || effPolicy.Suggestions == nil || !effPolicy.Suggestions.Enabled) {
+	if w.autoFixPR && w.publishGloballyEnabled && repo.PublishEnabled && snap.PullRequestNumber > 0 &&
+		(effPolicy == nil || effPolicy.Suggestions == nil || !effPolicy.Suggestions.Enabled) {
 		// Automatic fix pull requests need deterministic suggestions even when
-		// the repository policy did not opt in to displaying them.
+		// the repository policy did not opt in to displaying them. Shadow
+		// repositories without publishing opt-in keep default-off behavior.
 		var base policy.Policy
 		if effPolicy != nil {
 			base = *effPolicy
@@ -224,7 +226,13 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	suffix += outboxSuffix
 	f := w.forgeFor(store.ForgeFromContext(ctx))
 	if w.publishGloballyEnabled && repo.PublishEnabled && w.autoPublishMode != "" && w.autoPublishMode != "off" && f != nil && snap.Complete && result.State == review.StateCompleted && snap.PullRequestNumber > 0 {
-		suffix += w.autoPublish(ctx, repo, snap, run, &result, findings)
+		suffix += w.autoPublish(ctx, repo, snap, run, &result)
+	}
+	// Automatic fix PRs run independently of auto-publish modes. Their own
+	// gates (global + repository opt-in + write permissions) fail closed, and
+	// any failure is reported as a delivery note without failing the review.
+	if note := strings.TrimSpace(w.runAutoFixPR(ctx, repo, snap, run, findings)); note != "" {
+		suffix += " " + note
 	}
 	return suffix, true, nil
 }
@@ -322,7 +330,7 @@ func sarifInputsDigest(inputs ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, result *review.Result, findings []*store.Finding) string {
+func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, result *review.Result) string {
 	f := w.forgeFor(store.ForgeFromContext(ctx))
 	coordinator := publish.New(w.store, f)
 	modes := []string{w.autoPublishMode}
@@ -341,6 +349,7 @@ func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository
 			Actor:         "worker",
 			GlobalEnabled: w.publishGloballyEnabled,
 			Output:        output,
+			DashboardURL:  w.dashboardURL,
 		})
 		if err != nil {
 			if intent != nil && (intent.State == store.PublishStatePending || intent.State == store.PublishStateUnknown) {
@@ -358,9 +367,6 @@ func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository
 		default:
 			notes = append(notes, fmt.Sprintf("publish_err=%s:%s", mode, intent.State))
 		}
-	}
-	if note := w.runAutoFixPR(ctx, repo, snap, run, findings); strings.TrimSpace(note) != "" {
-		notes = append(notes, strings.TrimSpace(note))
 	}
 	if len(notes) == 0 {
 		return ""

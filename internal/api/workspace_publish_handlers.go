@@ -97,7 +97,7 @@ func (s *Server) handleCreatePublishPreview(w http.ResponseWriter, r *http.Reque
 	// The preview body is rendered by the same shared deterministic renderer
 	// the publish coordinator uses, so it is byte-for-byte identical to what
 	// a live publication of this run would post.
-	body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: outputPolicy, FinishingTouches: run.FinishingTouches})
+	body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: outputPolicy, FinishingTouches: run.FinishingTouches, DashboardURL: s.dashboardURL()})
 
 	intent, err := ws.CreatePublishIntent(r.Context(), &store.PublishIntent{
 		RunID:       run.ID,
@@ -613,6 +613,7 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 		GlobalEnabled:  globalEnabled,
 		ConfirmHeadSHA: strings.TrimSpace(req.ConfirmHeadSHA),
 		Output:         outputPolicy,
+		DashboardURL:   s.dashboardURL(),
 	})
 	if err != nil {
 		switch {

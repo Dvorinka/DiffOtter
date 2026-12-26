@@ -77,6 +77,8 @@ INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by, a
 VALUES ('w_drill', NULL, '{"schemaVersion":1,"profile":"chill"}'::jsonb, 'alice', 'p_drill');
 INSERT INTO policy_overrides (workspace_id, repository_id, policy, updated_by)
 VALUES ('w_drill', 'r_drill', '{"schemaVersion":1,"failOn":"error"}'::jsonb, 'alice');
+INSERT INTO publish_intents (id, run_id, snapshot_id, head_sha, mode, state, summary_body, inline_count, actor, idempotency_key, attempts, created_at, updated_at)
+VALUES ('pi_fix_drill', 'run_drill', 's_drill', repeat('2', 40), 'fix_pr', 'published', 'diffotter fix PR drill', 1, 'worker', 'run_drill:head:fix_pr', 1, now(), now());
 INSERT INTO queue_saved_views (id, workspace_id, name, filters, created_by, actor_id)
 VALUES ('qv_drill', 'w_drill', 'drill-view', '{"state":"attention","minRiskLevel":3}'::jsonb, 'alice', 'p_drill');
 SQL
@@ -96,8 +98,13 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "30" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 30" >&2
+if [[ "$MIGRATIONS" != "31" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want 31" >&2
+  exit 1
+fi
+FIX_MODE="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT mode FROM publish_intents WHERE id='pi_fix_drill';")"
+if [[ "$FIX_MODE" != "fix_pr" ]]; then
+  echo "FAIL: restored fix_pr publish intent mode is '$FIX_MODE', want fix_pr" >&2
   exit 1
 fi
 RETENTION="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT retention_days FROM workspaces WHERE id='w_drill';")"

@@ -4715,7 +4715,7 @@ export interface components {
             snapshotId: string;
             headSha: string;
             /** @enum {string} */
-            mode: "preview" | "advisory_check" | "review_comment";
+            mode: "preview" | "advisory_check" | "review_comment" | "fix_pr";
             /** @enum {string} */
             state: "previewed" | "pending" | "published" | "failed" | "superseded" | "unknown";
             summaryBody: string;

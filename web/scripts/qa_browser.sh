@@ -1955,7 +1955,7 @@ if [[ "$SOV_COPY" != *"Copied"* && "$SOV_COPY" != *"Copy offline audit"* ]]; the
 fi
 curl -sf "${BASE_URL}/v1/system/sovereignty" > "$OUT_DIR/r40-sovereignty.json"
 grep -q '"airGapped":true' "$OUT_DIR/r40-sovereignty.json" >/dev/null
-grep -q '"builtinAnalyzers":43' "$OUT_DIR/r40-sovereignty.json" >/dev/null
+grep -q '"builtinAnalyzers":44' "$OUT_DIR/r40-sovereignty.json" >/dev/null
 grep -q '"frontendExternalOrigins":0' "$OUT_DIR/r40-sovereignty.json" >/dev/null
 grep -q '"goDirectDependencies":3' "$OUT_DIR/r40-sovereignty.json" >/dev/null
 if grep -qE '(postgres://|https?://|"dsn"|"token"|"secret")' "$OUT_DIR/r40-sovereignty.json"; then

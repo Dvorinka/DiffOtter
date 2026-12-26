@@ -325,3 +325,31 @@ func TestProviderRoutesMergeRedactionAndEnv(t *testing.T) {
 	}
 	t.Setenv("DIFFOTTER_PROVIDER_ROUTES", "")
 }
+
+func TestProviderRouteTimeoutEnvParsingAndPreservation(t *testing.T) {
+	t.Setenv("DIFFOTTER_PROVIDER_ROUTE_TIMEOUT", "90s")
+	cfg := ResolveEnv(Config{ProviderRouteTimeoutSeconds: 30})
+	if cfg.ProviderRouteTimeoutErr != "" || cfg.ProviderRouteTimeoutSeconds != 90 {
+		t.Fatalf("duration env resolved = %d err=%q, want 90", cfg.ProviderRouteTimeoutSeconds, cfg.ProviderRouteTimeoutErr)
+	}
+	t.Setenv("DIFFOTTER_PROVIDER_ROUTE_TIMEOUT", "45")
+	cfg = ResolveEnv(Config{})
+	if cfg.ProviderRouteTimeoutErr != "" || cfg.ProviderRouteTimeoutSeconds != 45 {
+		t.Fatalf("seconds env resolved = %d err=%q, want 45", cfg.ProviderRouteTimeoutSeconds, cfg.ProviderRouteTimeoutErr)
+	}
+	t.Setenv("DIFFOTTER_PROVIDER_ROUTE_TIMEOUT", "not-a-duration")
+	cfg = ResolveEnv(Config{})
+	if cfg.ProviderRouteTimeoutErr == "" || Validate(cfg) == nil || !strings.Contains(Validate(cfg).Error(), "DIFFOTTER_PROVIDER_ROUTE_TIMEOUT") {
+		t.Fatalf("invalid env accepted: err=%q validate=%v", cfg.ProviderRouteTimeoutErr, Validate(cfg))
+	}
+	t.Setenv("DIFFOTTER_PROVIDER_ROUTE_TIMEOUT", "")
+	existing := Config{ProviderURL: "http://127.0.0.1:11434/v1/chat/completions", ProviderModel: "m", ProviderRouteTimeoutSeconds: 75}
+	incoming := Config{ProviderURL: existing.ProviderURL, ProviderModel: existing.ProviderModel}
+	merged := MergeUpdate(existing, incoming, ClearSecrets{})
+	if merged.ProviderRouteTimeoutSeconds != 75 {
+		t.Fatalf("route timeout not preserved across Setup-style update: %d", merged.ProviderRouteTimeoutSeconds)
+	}
+	if err := Validate(Config{ProviderRouteTimeoutSeconds: 3601}); err == nil {
+		t.Fatal("route timeout > 3600 accepted")
+	}
+}

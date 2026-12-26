@@ -306,6 +306,14 @@ var extendedAnalyzerSpecs = []AnalyzerSpec{
 		Description: "Flags bare `except:` clauses that catch KeyboardInterrupt and SystemExit silently.",
 	},
 	{
+		ID:          "builtin.py.requests-timeout",
+		Category:    "reliability",
+		Severity:    review.SeverityWarning,
+		Scope:       "python",
+		Title:       "Python requests call missing timeout",
+		Description: "Flags single-line requests HTTP calls that omit an explicit timeout.",
+	},
+	{
 		ID:          "builtin.http.cors-wildcard-creds",
 		Category:    "security",
 		Severity:    review.SeverityError,

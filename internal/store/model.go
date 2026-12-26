@@ -407,7 +407,7 @@ type PublishIntent struct {
 	RunID          ID         `json:"runId"`
 	SnapshotID     ID         `json:"snapshotId"`
 	HeadSHA        string     `json:"headSha"`
-	Mode           string     `json:"mode"`  // preview, advisory_check, review_comment
+	Mode           string     `json:"mode"`  // preview, advisory_check, review_comment, fix_pr
 	State          string     `json:"state"` // previewed, pending, published, failed, superseded, unknown
 	SummaryBody    string     `json:"summaryBody"`
 	InlineCount    int        `json:"inlineCount"`

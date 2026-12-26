@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -43,6 +45,30 @@ type ResolvedProviderRoute struct {
 }
 
 var reProviderRouteID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func parseRouteTimeoutSeconds(raw string) (int, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	if secs, err := strconv.Atoi(raw); err == nil {
+		if secs < 1 || secs > 3600 {
+			return 0, errors.New("must be between 1 and 3600 seconds")
+		}
+		return secs, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("must be a duration or whole seconds: %w", err)
+	}
+	if d <= 0 || d > 3600*time.Second {
+		return 0, errors.New("must be between 1 and 3600 seconds")
+	}
+	secs := int((d + time.Second - 1) / time.Second)
+	if secs < 1 || secs > 3600 {
+		return 0, errors.New("must be between 1 and 3600 seconds")
+	}
+	return secs, nil
+}
 
 // ParseProviderRoutes strictly decodes the JSON array form used by the
 // DIFFOTTER_PROVIDER_ROUTES env var. Unknown fields, malformed JSON, trailing
@@ -343,6 +369,12 @@ func ValidateProviderConfig(cfg Config) error {
 	}
 	if cfg.ProviderRoutesErr != "" {
 		return fmt.Errorf("DIFFOTTER_PROVIDER_ROUTES: %s", cfg.ProviderRoutesErr)
+	}
+	if cfg.ProviderRouteTimeoutErr != "" {
+		return fmt.Errorf("DIFFOTTER_PROVIDER_ROUTE_TIMEOUT: %s", cfg.ProviderRouteTimeoutErr)
+	}
+	if cfg.ProviderRouteTimeoutSeconds < 0 || cfg.ProviderRouteTimeoutSeconds > 3600 {
+		return errors.New("providerRouteTimeoutSeconds must be between 1 and 3600")
 	}
 	if cfg.ProviderFreeOnly {
 		if cfg.ProviderAllowPrivate {

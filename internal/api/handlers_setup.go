@@ -109,6 +109,17 @@ func (s *Server) setupConfigPath() string {
 	return configstore.DefaultPath()
 }
 
+// dashboardURL returns the validated operator-configured API/dashboard base URL
+// used for sign-in-required links in published bodies. Unset or invalid
+// configuration yields no link; request headers are never consulted.
+func (s *Server) dashboardURL() string {
+	cfg, err := configstore.LoadEffective(s.setupConfigPath())
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.APIBaseURL)
+}
+
 func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 	if _, prob := s.authRequired(r); prob != nil {
 		writeProblem(w, prob)

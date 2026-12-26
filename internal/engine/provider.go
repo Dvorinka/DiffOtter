@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/configstore"
@@ -409,15 +410,36 @@ func extractProviderJSON(content string) ([]byte, error) {
 	return []byte(text), nil
 }
 
+// defaultRouteCooldown is how long a recently failing route is deprioritized
+// behind healthy routes. The state is in-memory and bounded by the chain size.
+const defaultRouteCooldown = 2 * time.Minute
+
+type routeHealth struct {
+	failures      int
+	cooldownUntil time.Time
+}
+
 // FallbackProvider tries configured providers in order and returns the first
 // successful response, preserving the winning provider's Usage.Provider.
+// Recently failing routes are deprioritized behind healthy routes for a short
+// cooldown without ever hiding the last error.
 type FallbackProvider struct {
-	providers []Provider
-	id        string
+	providers    []Provider
+	id           string
+	routeTimeout time.Duration
+	cooldown     time.Duration
+	now          func() time.Time
+
+	mu     sync.Mutex
+	health map[string]routeHealth
 }
 
 // NewFallbackProvider validates and wraps an ordered chain of providers.
 func NewFallbackProvider(providers ...Provider) (Provider, error) {
+	return newFallbackProvider(0, providers...)
+}
+
+func newFallbackProvider(routeTimeout time.Duration, providers ...Provider) (Provider, error) {
 	if len(providers) == 0 {
 		return nil, errors.New("fallback chain requires at least one provider")
 	}
@@ -433,30 +455,108 @@ func NewFallbackProvider(providers ...Provider) (Provider, error) {
 		chain = append(chain, p)
 		ids = append(ids, p.ID())
 	}
-	if len(chain) == 1 {
-		return chain[0], nil
+	id := ids[0]
+	if len(ids) > 1 {
+		id = ids[0] + "+fallback(" + strings.Join(ids[1:], ",") + ")"
 	}
 	return &FallbackProvider{
-		providers: chain,
-		id:        ids[0] + "+fallback(" + strings.Join(ids[1:], ",") + ")",
+		providers:    chain,
+		id:           id,
+		routeTimeout: routeTimeout,
+		cooldown:     defaultRouteCooldown,
+		now:          time.Now,
+		health:       make(map[string]routeHealth, len(chain)),
 	}, nil
 }
 
 // ID identifies the primary and fallback providers without credentials.
 func (f *FallbackProvider) ID() string { return f.id }
 
+// orderedProviders returns healthy routes first in configured order, then
+// routes whose short cooldown is still active. All routes stay in the list so
+// a chain of temporarily cooling routes still reports a real provider error.
+func (f *FallbackProvider) orderedProviders(now time.Time) []int {
+	healthy := make([]int, 0, len(f.providers))
+	cooling := make([]int, 0, len(f.providers))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, p := range f.providers {
+		h, ok := f.health[p.ID()]
+		if ok && now.Before(h.cooldownUntil) {
+			cooling = append(cooling, i)
+			continue
+		}
+		healthy = append(healthy, i)
+	}
+	return append(healthy, cooling...)
+}
+
+func (f *FallbackProvider) markSuccess(id string) {
+	f.mu.Lock()
+	delete(f.health, id)
+	f.mu.Unlock()
+}
+
+func (f *FallbackProvider) markFailure(id string, now time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.health) >= 1+configstore.MaxProviderRoutes {
+		if _, exists := f.health[id]; !exists {
+			return
+		}
+	}
+	h := f.health[id]
+	h.failures++
+	if h.failures > 5 {
+		h.failures = 5
+	}
+	cooldown := f.cooldown
+	if cooldown <= 0 {
+		cooldown = defaultRouteCooldown
+	}
+	h.cooldownUntil = now.Add(cooldown)
+	f.health[id] = h
+}
+
 // Review attempts each provider in order until one succeeds or all fail.
+// Healthy routes take precedence over routes that failed in the last cooldown
+// window. Each route attempt is bounded by routeTimeout when configured so one
+// stalled free model cannot consume the entire fallback budget.
 func (f *FallbackProvider) Review(ctx context.Context, req Request) (Response, error) {
+	nowFn := f.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	order := f.orderedProviders(nowFn())
 	errs := make([]error, 0, len(f.providers))
-	for _, p := range f.providers {
+	for _, idx := range order {
+		p := f.providers[idx]
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
 		}
-		resp, err := p.Review(ctx, req)
+		routeCtx := ctx
+		cancel := func() {}
+		if f.routeTimeout > 0 {
+			routeCtx, cancel = context.WithTimeout(ctx, f.routeTimeout)
+		}
+		resp, err := p.Review(routeCtx, req)
+		routeTimedOut := routeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
+		cancel()
 		if err == nil {
+			f.markSuccess(p.ID())
 			return resp, nil
 		}
+		if ctx.Err() != nil {
+			return Response{}, ctx.Err()
+		}
+		if routeTimedOut && !strings.Contains(err.Error(), "context deadline exceeded") {
+			err = fmt.Errorf("%w (route timeout %s)", err, f.routeTimeout)
+		}
+		f.markFailure(p.ID(), nowFn())
 		errs = append(errs, fmt.Errorf("%s: %w", p.ID(), err))
+	}
+	if len(errs) == 1 {
+		return Response{}, errs[0]
 	}
 	return Response{}, fmt.Errorf("all %d providers failed: %w", len(f.providers), errors.Join(errs...))
 }
@@ -465,16 +565,33 @@ func (f *FallbackProvider) Review(ctx context.Context, req Request) (Response, e
 // optional ordered fallback chain. The primary API key is never sent to a
 // fallback endpoint with a different scheme://host.
 type ProviderChainConfig struct {
-	Endpoint         string
-	Model            string
-	APIKey           string
-	Timeout          time.Duration
+	Endpoint string
+	Model    string
+	APIKey   string
+	Timeout  time.Duration
+	// RouteTimeout bounds the complete attempt for each provider route
+	// (including that provider's internal retries). Zero inherits Timeout,
+	// keeping a stalled free route from consuming the full provider budget.
+	RouteTimeout     time.Duration
 	AllowPrivateHTTP bool
 	FreeOnly         bool
 	Routes           []configstore.ProviderRoute
 	FallbackModels   []string
 	FallbackEndpoint string
 	FallbackAPIKey   string
+}
+
+func routeTimeoutFor(cfg ProviderChainConfig) (time.Duration, error) {
+	if cfg.RouteTimeout < 0 {
+		return 0, errors.New("provider route timeout must be positive or zero")
+	}
+	if cfg.RouteTimeout > 0 {
+		return cfg.RouteTimeout, nil
+	}
+	if cfg.Timeout > 0 {
+		return cfg.Timeout, nil
+	}
+	return defaultProviderTimeout, nil
 }
 
 // BuildProviderChain validates and constructs a primary provider wrapped in a
@@ -494,6 +611,10 @@ func BuildProviderChain(cfg ProviderChainConfig) (Provider, error) {
 	if err := configstore.ValidateProviderConfig(opCfg); err != nil {
 		return nil, err
 	}
+	routeTimeout, err := routeTimeoutFor(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if len(cfg.Routes) > 0 {
 		return buildProviderTree(cfg)
 	}
@@ -509,7 +630,7 @@ func BuildProviderChain(cfg ProviderChainConfig) (Provider, error) {
 		return nil, err
 	}
 	if len(cfg.FallbackModels) == 0 {
-		return primary, nil
+		return newFallbackProvider(routeTimeout, primary)
 	}
 	fbEndpoint := strings.TrimSpace(cfg.FallbackEndpoint)
 	if fbEndpoint == "" {
@@ -546,12 +667,16 @@ func BuildProviderChain(cfg ProviderChainConfig) (Provider, error) {
 		}
 		chain = append(chain, fb)
 	}
-	return NewFallbackProvider(chain...)
+	return newFallbackProvider(routeTimeout, chain...)
 }
 
 // buildProviderTree expands the validated flat route array in DFS order and
 // constructs one bounded provider per resolved node.
 func buildProviderTree(cfg ProviderChainConfig) (Provider, error) {
+	routeTimeout, err := routeTimeoutFor(cfg)
+	if err != nil {
+		return nil, err
+	}
 	opCfg := configstore.Config{
 		ProviderURL:          strings.TrimSpace(cfg.Endpoint),
 		ProviderModel:        strings.TrimSpace(cfg.Model),
@@ -619,7 +744,7 @@ func buildProviderTree(cfg ProviderChainConfig) (Provider, error) {
 		}
 		chain = append(chain, p)
 	}
-	return NewFallbackProvider(chain...)
+	return newFallbackProvider(routeTimeout, chain...)
 }
 
 // endpointHostKey reduces an endpoint URL to scheme+host for comparison.

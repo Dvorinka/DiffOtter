@@ -150,7 +150,7 @@ func Migrate(ctx context.Context, dsn string) ([]string, error) {
 }
 
 func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, applied map[string]bool) error {
-	// Checks ordered from 0001..0028; stop once a migration is not yet present.
+	// Checks ordered from 0001..0031; stop once a migration is not yet present.
 	present := map[string]bool{
 		"0001_initial.sql":                     tableExists(ctx, db, "workspaces"),
 		"0002_run_states_and_pr.sql":           columnExists(ctx, db, "snapshots", "pull_request_number"),
@@ -181,6 +181,8 @@ func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, 
 		"0027_policy_overrides.sql":            tableExists(ctx, db, "policy_overrides"),
 		"0028_queue_saved_views.sql":           tableExists(ctx, db, "queue_saved_views"),
 		"0029_delivery_claim_indexes.sql":      indexExists(ctx, db, "deliveries_pending_due_idx") && indexExists(ctx, db, "deliveries_claimed_expiry_idx") && indexExists(ctx, db, "snapshots_repo_pr_created_idx"),
+		"0030_finding_support.sql":             columnExists(ctx, db, "findings", "support") && columnExists(ctx, db, "runs", "support_summary"),
+		"0031_fix_pr_intents.sql":              constraintDefinitionContains(ctx, db, "publish_intents", "publish_intents_mode_check", "'fix_pr'"),
 	}
 	for _, file := range files {
 		if !present[file] {
@@ -265,5 +267,20 @@ func indexExists(ctx context.Context, db rowQuerier, index string) bool {
 		     JOIN pg_namespace n ON n.oid = c.relnamespace
 		    WHERE n.nspname = 'public' AND c.relname = $1 AND i.indisvalid)`,
 		index).Scan(&ok)
+	return ok
+}
+
+func constraintDefinitionContains(ctx context.Context, db rowQuerier, table, constraint, needle string) bool {
+	var ok bool
+	_ = db.QueryRowContext(ctx,
+		`SELECT EXISTS (
+		   SELECT 1
+		     FROM pg_constraint c
+		     JOIN pg_class t ON t.oid = c.conrelid
+		     JOIN pg_namespace n ON n.oid = t.relnamespace
+		    WHERE n.nspname = 'public' AND t.relname = $1
+		      AND c.conname = $2
+		      AND pg_get_constraintdef(c.oid) LIKE '%' || $3 || '%')`,
+		table, constraint, needle).Scan(&ok)
 	return ok
 }
