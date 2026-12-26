@@ -5,8 +5,10 @@ const OLD_HEAD = "aaaaaaaa111111112222222233333333444444444";
 const NEW_HEAD = "cccccccc555555556666666677777777888888888";
 
 const CLEAN_BODY = [
-  REVIEW_HERO.lightLine,
-  REVIEW_HERO.darkLine,
+  "<picture>",
+  '<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-dark.png">',
+  '<img src="https://static.diffotter.example/review/review-hero-light.png" alt="" width="360">',
+  "</picture>",
   "",
   "## Review summary",
   "",
@@ -127,6 +129,33 @@ const LONG_BODY = [
   "<!-- diffotter:run=run_fixture_long:head=" + HEAD + " -->",
 ].join("\n");
 
+const PICTURE_BODY = [
+  "Renderer-author golden pictures for attention, incomplete and clean states.",
+  "",
+  "<picture>",
+  '<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-attention-dark.png">',
+  '<img src="https://static.diffotter.example/review/review-hero-attention-light.png" alt="" width="360">',
+  "</picture>",
+  "",
+  "<picture>",
+  '<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-incomplete-dark.png">',
+  '<img src="https://static.diffotter.example/review/review-hero-incomplete-light.png" alt="" width="360">',
+  "</picture>",
+  "",
+  "<picture>",
+  '<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-dark.png">',
+  '<img src="https://static.diffotter.example/review/review-hero-light.png" alt="" width="360">',
+  "</picture>",
+  "",
+  "Malformed picture fallback:",
+  "<picture>",
+  '<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-attention-dark.png">',
+  '<img src="https://static.diffotter.example/review/review-hero-light.png" alt="" width="360">',
+  "</picture>",
+  "",
+  "<!-- diffotter:run=run_fixture_picture:head=" + HEAD + " -->",
+].join("\n");
+
 const HERO_EDGE_BODY = [
   "Exact generated pair below",
   "",
@@ -240,6 +269,9 @@ const FIXTURES = {
   }),
   long: baseProps({
     publishIntents: [intent("pi_long", LONG_BODY)],
+  }),
+  "picture-edge": baseProps({
+    publishIntents: [intent("pi_picture_edge", PICTURE_BODY)],
   }),
   "hero-edge": baseProps({
     publishIntents: [intent("pi_hero_edge", HERO_EDGE_BODY)],

@@ -40,7 +40,13 @@ export type BlockNode =
   | { type: "alert"; kind: AlertKind; children: BlockNode[] }
   | { type: "details"; open: boolean; summary: InlineNode[]; children: BlockNode[] }
   | { type: "hr" }
-  | { type: "reviewHero"; lightSrc: string; darkSrc: string; width: number };
+  | {
+      type: "reviewHero";
+      lightSrc: string;
+      darkSrc: string;
+      width: number;
+      state: "clean" | "attention" | "incomplete";
+    };
 
 /** Exact theme-aware image pair emitted by the shared review renderer. Only
  * this literal pair maps to the bundled artwork; anything else stays text. */
@@ -53,6 +59,78 @@ export const REVIEW_HERO = {
   darkSrc: "/brand/review-hero-dark.png",
   width: 360,
 } as const;
+
+const REVIEW_HERO_STATES: Record<
+  string,
+  { state: "clean" | "attention" | "incomplete"; lightSrc: string; darkSrc: string }
+> = {
+  "review-hero-light.png": {
+    state: "clean",
+    lightSrc: "/brand/review-hero-light.png",
+    darkSrc: "/brand/review-hero-dark.png",
+  },
+  "review-hero-attention-light.png": {
+    state: "attention",
+    lightSrc: "/brand/review-hero-attention-light.png",
+    darkSrc: "/brand/review-hero-attention-dark.png",
+  },
+  "review-hero-incomplete-light.png": {
+    state: "incomplete",
+    lightSrc: "/brand/review-hero-incomplete-light.png",
+    darkSrc: "/brand/review-hero-incomplete-dark.png",
+  },
+};
+
+interface ReviewHeroBlock {
+  type: "reviewHero";
+  lightSrc: string;
+  darkSrc: string;
+  width: number;
+  state: "clean" | "attention" | "incomplete";
+}
+
+function parseReviewHeroAt(lines: string[], i: number): { block: ReviewHeroBlock; consumed: number } | null {
+  const first = (lines[i] ?? "").trim();
+  if (first === "<picture>") {
+    const source = /^<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)">$/.exec((lines[i + 1] ?? "").trim());
+    const image = /^<img src="([^"]+)" alt="" width="360">$/.exec((lines[i + 2] ?? "").trim());
+    const close = (lines[i + 3] ?? "").trim();
+    if (!source || !image || close !== "</picture>") return null;
+    const darkUrl = source[1] ?? "";
+    const lightUrl = image[1] ?? "";
+    const darkMatch = /^(https?:\/\/[^\s<>"'?#]+)\/(review-hero-[a-z-]*(?:dark|light)\.png)$/.exec(darkUrl);
+    const lightMatch = /^(https?:\/\/[^\s<>"'?#]+)\/(review-hero-[a-z-]*(?:dark|light)\.png)$/.exec(lightUrl);
+    if (!darkMatch || !lightMatch) return null;
+    const darkFile = darkMatch[2] ?? "";
+    const lightFile = lightMatch[2] ?? "";
+    const stateInfo = REVIEW_HERO_STATES[lightFile];
+    if (!stateInfo) return null;
+    if (darkFile !== stateInfo.darkSrc.split("/").pop() || darkMatch[1] !== lightMatch[1]) return null;
+    return {
+      block: {
+        type: "reviewHero",
+        lightSrc: stateInfo.lightSrc,
+        darkSrc: stateInfo.darkSrc,
+        width: 360,
+        state: stateInfo.state,
+      },
+      consumed: 4,
+    };
+  }
+  if (first === REVIEW_HERO.lightLine && (lines[i + 1] ?? "").trim() === REVIEW_HERO.darkLine) {
+    return {
+      block: {
+        type: "reviewHero",
+        lightSrc: REVIEW_HERO.lightSrc,
+        darkSrc: REVIEW_HERO.darkSrc,
+        width: REVIEW_HERO.width,
+        state: "clean",
+      },
+      consumed: 2,
+    };
+  }
+  return null;
+}
 
 const TRUSTED_BRAND_IMAGES: Record<string, string> = {
   "/brand/diffotter-mark.svg": "/brand/diffotter-mark.svg",
@@ -561,15 +639,11 @@ function parseTableAlign(line: string): Array<"left" | "center" | "right" | null
   return align;
 }
 
-function isReviewHeroPair(lines: string[], i: number): boolean {
-  return (lines[i] ?? "").trim() === REVIEW_HERO.lightLine && (lines[i + 1] ?? "").trim() === REVIEW_HERO.darkLine;
-}
-
 function startsBlock(lines: string[], i: number): boolean {
   const line = lines[i] ?? "";
   if (isBlank(line)) return true;
   const trimmed = line.trim();
-  if (isReviewHeroPair(lines, i)) return true;
+  if (parseReviewHeroAt(lines, i)) return true;
   if (trimmed.startsWith("<!--")) return true;
   if (isFenceStart(line)) return true;
   if (isHeading(line)) return true;
@@ -614,14 +688,10 @@ function parseBlocks(inputLines: string[], depth = 0): BlockNode[] {
       }
     }
 
-    if (isReviewHeroPair(lines, i)) {
-      blocks.push({
-        type: "reviewHero",
-        lightSrc: REVIEW_HERO.lightSrc,
-        darkSrc: REVIEW_HERO.darkSrc,
-        width: REVIEW_HERO.width,
-      });
-      i += 2;
+    const hero = parseReviewHeroAt(lines, i);
+    if (hero) {
+      blocks.push(hero.block);
+      i += hero.consumed;
       continue;
     }
 

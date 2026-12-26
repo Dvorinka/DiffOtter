@@ -229,10 +229,76 @@ test("comments and markers are hidden from reading output but preserved in sourc
 test("approved review hero PNGs are bundled locally with valid PNG headers", () => {
   for (const variant of ["light", "dark"]) {
     assert.equal(REVIEW_HERO[`${variant}Src`], `/brand/review-hero-${variant}.png`);
-    const bytes = fs.readFileSync(new URL(`../public/brand/review-hero-${variant}.png`, import.meta.url));
+  }
+  for (const asset of [
+    "review-hero-light.png",
+    "review-hero-dark.png",
+    "review-hero-attention-light.png",
+    "review-hero-attention-dark.png",
+    "review-hero-incomplete-light.png",
+    "review-hero-incomplete-dark.png",
+  ]) {
+    const bytes = fs.readFileSync(new URL(`../public/brand/${asset}`, import.meta.url));
     assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
     assert.ok(bytes.length > 1000);
   }
+});
+
+test("exact theme-aware review hero picture goldens map to bundled state artwork", () => {
+  const base = "https://static.diffotter.example/review";
+  const cases = [
+    { state: "clean", light: "review-hero-light.png", dark: "review-hero-dark.png" },
+    { state: "attention", light: "review-hero-attention-light.png", dark: "review-hero-attention-dark.png" },
+    { state: "incomplete", light: "review-hero-incomplete-light.png", dark: "review-hero-incomplete-dark.png" },
+  ];
+  for (const item of cases) {
+    const picture = [
+      "<picture>",
+      `<source media="(prefers-color-scheme: dark)" srcset="${base}/${item.dark}">`,
+      `<img src="${base}/${item.light}" alt="" width="360">`,
+      "</picture>",
+    ].join("\n");
+    const blocks = parseMarkdown(`Intro\n\n${picture}\n\nOutro\n`);
+    assert.equal(blocks.length, 3);
+    assert.equal(blocks[1].type, "reviewHero");
+    assert.equal(blocks[1].state, item.state);
+    assert.equal(blocks[1].lightSrc, `/brand/${item.light}`);
+    assert.equal(blocks[1].darkSrc, `/brand/${item.dark}`);
+    assert.equal(blocks[1].width, 360);
+    const serialized = JSON.stringify(blocks);
+    assert.equal(serialized.includes("static.diffotter.example"), false);
+    assert.equal(serialized.includes("https://"), false);
+    assert.equal(serialized.includes("<picture>"), false);
+  }
+});
+
+test("malformed or mismatched review hero picture blocks stay inert text", () => {
+  const base = "https://static.diffotter.example/review";
+  const malformed = [
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/review-hero-attention-dark.png">\n<img src="${base}/review-hero-light.png" alt="" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/review-hero-dark.png">\n<img src="${base}/review-hero-dark.png" alt="" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="https://evil.test/review-hero-attention-dark.png">\n<img src="${base}/review-hero-attention-light.png" alt="" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/review-hero-unknown-dark.png">\n<img src="${base}/review-hero-unknown-light.png" alt="" width="360">\n</picture>`,
+    `<picture>\n<img src="${base}/review-hero-light.png" alt="" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/review-hero-dark.png?x=1">\n<img src="${base}/review-hero-light.png?x=1" alt="" width="360">\n</picture>`,
+    `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="https://static.diffotter.example/review/review-hero-dark.png">\n<img src="https://static.diffotter.example/review/review-hero-light.png" alt="x" width="360">\n</picture>`,
+  ];
+  for (const source of malformed) {
+    const blocks = parseMarkdown(source);
+    assert.equal(blocks.some((block) => block.type === "reviewHero"), false);
+    assert.equal(JSON.stringify(blocks).includes("/brand/review-hero-"), false);
+    assert.ok(flattenText(blocks[0].children).includes("<picture>"));
+  }
+  const fenced = parseMarkdown(
+    "```html\n" +
+      `<picture>\n<source media="(prefers-color-scheme: dark)" srcset="${base}/review-hero-attention-dark.png">\n<img src="${base}/review-hero-attention-light.png" alt="" width="360">\n</picture>` +
+      "\n```",
+  );
+  assert.equal(fenced[0].type, "code");
+  assert.ok(fenced[0].value.includes("<picture>"));
+  const unknownPicture = parseMarkdown("<picture>\n<source srcset=\"https://evil.test/a.png\">\n<img src=\"https://evil.test/a.png\">\n</picture>");
+  assert.equal(unknownPicture.every((block) => block.type === "paragraph"), true);
+  assert.ok(flattenText(unknownPicture[0].children).includes("evil.test"));
 });
 
 test("exact theme-aware review hero pair maps to one bundled image block", () => {

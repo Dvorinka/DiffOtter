@@ -75,7 +75,7 @@ JS
   fi
 }
 
-FIXTURES=(clean actionable incomplete previous long hero-edge)
+FIXTURES=(clean actionable incomplete previous long hero-edge picture-edge)
 for fixture in "${FIXTURES[@]}"; do
   for theme in light dark; do
     for size in "390 844" "1440 900"; do
@@ -134,7 +134,7 @@ assert_eval "clean exact source toggles visible with untouched body" \
   "true"
 $AB click '[data-testid="publish-intent-copy-pi_clean"]' >/dev/null
 assert_eval "clean copy callback receives the untouched exact source" \
-  "(() => { const copied = window.__lastCopied || ''; const pre = document.querySelector('[data-testid=\"publish-intent-body-pi_clean\"]'); return Boolean(pre && copied === pre.textContent && copied.includes('## Review summary') && copied.includes('<!-- diffotter:run=run_fixture_clean') && copied.includes('<img src=\"https://example.invalid/static/review-hero-light.png#gh-light-mode-only\" alt=\"\" width=\"360\">')); })()" \
+  "(() => { const copied = window.__lastCopied || ''; const pre = document.querySelector('[data-testid=\"publish-intent-body-pi_clean\"]'); return Boolean(pre && copied === pre.textContent && copied.includes('## Review summary') && copied.includes('<!-- diffotter:run=run_fixture_clean') && copied.includes('<picture>') && copied.includes('https://static.diffotter.example/review/review-hero-light.png') && copied.includes('srcset=\"https://static.diffotter.example/review/review-hero-dark.png\"')); })()" \
   "true"
 $AB click '[data-testid="publish-intent-view-read-pi_clean"]' >/dev/null
 assert_eval "clean reading view restored after source toggle" \
@@ -182,6 +182,22 @@ $AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
 $AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
 assert_eval "hero exact pair renders one user-visible bundled dark image" \
   "(() => { const hero = document.querySelector('[data-testid=\"preview-review-hero\"]'); if (!hero) return false; const imgs = Array.from(hero.querySelectorAll('img')); const light = imgs.find((img) => img.getAttribute('data-theme-variant') === 'light'); const dark = imgs.find((img) => img.getAttribute('data-theme-variant') === 'dark'); const visible = imgs.filter((img) => img.getBoundingClientRect().width > 0); return Boolean(imgs.length === 2 && light && dark && visible.length === 1 && visible[0] === dark && light.getBoundingClientRect().width === 0 && dark.getBoundingClientRect().width > 0 && dark.getBoundingClientRect().width <= 360); })()" \
+  "true"
+
+$AB open "${BASE}/?fixture=picture-edge&theme=light" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "picture edge renders three state heroes with one visible light image each" \
+  "(() => { const blocks = Array.from(document.querySelectorAll('[data-testid=\"preview-review-hero\"]')); const states = blocks.map((b) => b.getAttribute('data-hero-state')); const visible = blocks.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); return Boolean(blocks.length === 3 && states.join(',') === 'attention,incomplete,clean' && blocks.every((b) => b.querySelectorAll('img').length === 2) && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/review-hero-attention-light.png' && visible[1][0] === '/brand/review-hero-incomplete-light.png' && visible[2][0] === '/brand/review-hero-light.png'); })()" \
+  "true"
+assert_eval "malformed picture fallback stays text and source keeps raw URLs" \
+  "(() => { const r = document.querySelector('[data-testid=\"publish-intent-rendered-pi_picture_edge\"]'); const text = r ? r.textContent || '' : ''; const pre = document.querySelector('[data-testid=\"publish-intent-body-pi_picture_edge\"]'); const src = pre ? pre.textContent || '' : ''; return Boolean(r && text.includes('Malformed picture fallback:') && text.includes('srcset=\"https://static.diffotter.example/review/review-hero-attention-dark.png\"') && (src.match(/<picture>/g) || []).length === 4 && src.includes('<!-- diffotter:run=run_fixture_picture')); })()" \
+  "true"
+$AB open "${BASE}/?fixture=picture-edge&theme=dark" >/dev/null
+$AB wait '[data-testid="publish-preview-sheet"]' >/dev/null
+$AB wait --fn "Array.from(document.images).every((img) => img.complete)" >/dev/null
+assert_eval "picture edge renders three state heroes with one visible dark image each" \
+  "(() => { const blocks = Array.from(document.querySelectorAll('[data-testid=\"preview-review-hero\"]')); const visible = blocks.map((b) => Array.from(b.querySelectorAll('img')).filter((img) => img.getBoundingClientRect().width > 0).map((img) => img.getAttribute('src'))); return Boolean(blocks.length === 3 && visible.every((v) => v.length === 1) && visible[0][0] === '/brand/review-hero-attention-dark.png' && visible[1][0] === '/brand/review-hero-incomplete-dark.png' && visible[2][0] === '/brand/review-hero-dark.png'); })()" \
   "true"
 
 echo "publish_preview_fixture: PASS"

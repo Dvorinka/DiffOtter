@@ -307,7 +307,7 @@ function renderBlocks(blocks: BlockNode[], prefix: string): React.ReactNode[] {
         );
       case "reviewHero":
         return (
-          <div key={key} data-testid="preview-review-hero" className="my-3">
+          <div key={key} data-testid="preview-review-hero" data-hero-state={block.state} className="my-3">
             <img
               data-theme-variant="light"
               src={block.lightSrc}
