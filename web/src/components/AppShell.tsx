@@ -11,6 +11,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   RefreshCw,
   Search,
   Server,
@@ -36,7 +37,7 @@ import { validateEditorTemplate, type EditorPreset } from "@/lib/editorLinks";
 import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
-export type RouteKey = "inbox" | "queue" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "studio" | "pilot" | "setup" | "missing";
+export type RouteKey = "inbox" | "queue" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "studio" | "pilot" | "setup" | "connect" | "missing";
 
 interface AppShellProps {
   route: RouteKey;
@@ -76,6 +77,7 @@ const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ cla
   { key: "installations", label: "Installations", icon: Server },
   { key: "pilot", label: "Pilot lab", icon: FlaskConical },
   { key: "setup", label: "Setup", icon: Cog },
+  { key: "connect", label: "Connect", icon: Plug },
 ];
 
 /** Four pages fit a phone's tab bar. The rest sit behind More. */
@@ -86,6 +88,7 @@ const MORE = [
   { key: "installations", label: "Installations", icon: Server, about: "What DiffOtter may read, and whether it still can" },
   { key: "pilot", label: "Pilot lab", icon: FlaskConical, about: "Compare two review engines on the same patches" },
   { key: "setup", label: "Setup", icon: Cog, about: "Provider, GitHub App, database and publishing without env vars" },
+  { key: "connect", label: "Connect", icon: Plug, about: "Scoped agent tokens, client config snippets and last-connected agents" },
 ] as const;
 const TAB = "flex cursor-pointer flex-col items-center gap-0.5 rounded-lg py-1 text-[11px] font-medium";
 
@@ -155,7 +158,7 @@ export function AppShell({
   const canSee = useCallback(
     (key: RouteKey): boolean => {
       if (!caller) return true;
-      if (key === "installations" || key === "setup") return caller.operator && caller.capability === "operate";
+      if (key === "installations" || key === "setup" || key === "connect") return caller.operator && caller.capability === "operate";
       if (key === "workbench") return caller.capability !== "read";
       return true;
     },

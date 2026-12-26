@@ -38,6 +38,7 @@ const PolicyPage = lazy(() => import("@/pages/PolicyPage").then((m) => ({ defaul
 const StudioPage = lazy(() => import("@/pages/StudioPage").then((m) => ({ default: m.StudioPage })));
 const PilotPage = lazy(() => import("@/pages/PilotPage").then((m) => ({ default: m.PilotPage })));
 const SetupPage = lazy(() => import("@/pages/SetupPage").then((m) => ({ default: m.SetupPage })));
+const ConnectPage = lazy(() => import("@/pages/ConnectPage").then((m) => ({ default: m.ConnectPage })));
 
 export interface DeskTarget {
   file?: string;
@@ -64,6 +65,7 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
     case "studio":
     case "pilot":
     case "setup":
+    case "connect":
       return { route: raw };
     default:
       return { route: "missing" };
@@ -420,7 +422,7 @@ export function App(): React.ReactElement {
   const canReview = capability !== "read";
   const canOperate = Boolean(me ? me.operator : true) && capability === "operate";
   const routeDenied =
-    ((route === "installations" || route === "setup") && !canOperate) ||
+    ((route === "installations" || route === "setup" || route === "connect") && !canOperate) ||
     (route === "workbench" && !canReview);
 
   useEffect(() => {
@@ -640,6 +642,7 @@ export function App(): React.ReactElement {
         ) : null}
 
         {route === "setup" && canOperate ? <SetupPage mode={meta?.mode} onNotify={notify} /> : null}
+        {route === "connect" && canOperate ? <ConnectPage workspace={workspace} onNotify={notify} /> : null}
       </Suspense>
 
       {toast ? (
