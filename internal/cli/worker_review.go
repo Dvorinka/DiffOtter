@@ -384,6 +384,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 	headSHA := event.PullRequest.HeadSHA
 
 	var fetchedPatch []byte
+	var patchResult *forge.PatchResult
 	var fetchErr error
 	patchFetched := false
 	var issueCtx []store.IssueRef
@@ -432,7 +433,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 				headSHA = pull.HeadSHA
 			}
 			issueCtx = w.fetchLinkedIssues(ctx, inst, event.InstallationID, owner, name, pull)
-			fetchedPatch, fetchErr = f.FetchPullPatch(ctx, event.InstallationID, owner, name, event.PullRequest.Number, baseSHA, headSHA)
+			fetchedPatch, patchResult, fetchErr = fetchPullPatchBounded(ctx, f, event.InstallationID, owner, name, event.PullRequest.Number, baseSHA, headSHA)
 			if errors.Is(fetchErr, forge.ErrPullChanged) {
 				return w.reviewSkipped(ctx, inst, repo, event.Action, delivery.DeliveryID, " stale=true")
 			}
@@ -475,10 +476,14 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			Head:              headSHA,
 		}
 		if patchFetched {
-			sum := sha256.Sum256(fetchedPatch)
 			snap.Patch = fetchedPatch
-			snap.PatchDigest = "sha256:" + hex.EncodeToString(sum[:])
-			snap.Complete = true
+			snap.PatchDigest = patchSnapshotDigest(fetchedPatch)
+			if patchResultComplete(patchResult) {
+				snap.Complete = true
+			} else {
+				snap.Complete = false
+				snap.IncompleteReasons = missingPatchReasonsFromResult(patchResult)
+			}
 		} else {
 			sum := sha256.Sum256(delivery.Body)
 			snap.PatchDigest = "delivery-sha256:" + hex.EncodeToString(sum[:])
@@ -496,6 +501,18 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			}
 		}
 	} else {
+		newComplete := patchResultComplete(patchResult)
+		if fetchErr != nil || (snap.Complete && patchFetched && !newComplete) {
+			// The metadata listing does not hydrate the stored patch bytes.
+			// On a fetch failure or when a partial redelivery must not downgrade
+			// an already complete same-head snapshot, load the full row so an
+			// update never overwrites the stored patch with nil or partial bytes.
+			full, getErr := w.store.GetSnapshot(ctx, snap.ID)
+			if getErr != nil {
+				return reviewOutcome{}, fmt.Errorf("load existing snapshot: %w", getErr)
+			}
+			snap = full
+		}
 		dirty := false
 		if snap.Base == "" && baseSHA != "" {
 			snap.Base = baseSHA
@@ -533,15 +550,25 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			snap.IssueContext = issueCtx
 			dirty = true
 		}
-		if patchFetched && (!snap.Complete || len(snap.Patch) == 0) {
-			// Existing snapshots are loaded as metadata only; a present but
-			// empty patch means the bytes were never hydrated, not a clean diff.
-			sum := sha256.Sum256(fetchedPatch)
-			snap.Patch = fetchedPatch
-			snap.PatchDigest = "sha256:" + hex.EncodeToString(sum[:])
-			snap.Complete = true
-			snap.IncompleteReasons = nil
-			dirty = true
+		if patchFetched {
+			// Never downgrade an already complete snapshot for the same exact
+			// head/base because a later redelivery saw a partial fetch. The
+			// stored complete patch remains the authoritative evidence.
+			if !snap.Complete || newComplete {
+				var newReasons []string
+				if !newComplete {
+					newReasons = missingPatchReasonsFromResult(patchResult)
+				}
+				newDigest := patchSnapshotDigest(fetchedPatch)
+				if snap.PatchDigest != newDigest || snap.Complete != newComplete ||
+					!sameStrings(snap.IncompleteReasons, newReasons) || len(snap.Patch) == 0 {
+					snap.Patch = fetchedPatch
+					snap.PatchDigest = newDigest
+					snap.Complete = newComplete
+					snap.IncompleteReasons = newReasons
+					dirty = true
+				}
+			}
 		}
 		if fetchErr != nil && !snap.Complete && (len(snap.IncompleteReasons) != 1 || snap.IncompleteReasons[0] != fetchReason) {
 			snap.IncompleteReasons = []string{fetchReason}
@@ -559,19 +586,34 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 	}
 	if fetchErr != nil {
 		if errors.Is(fetchErr, forge.ErrPatchUnavailable) || errors.Is(fetchErr, forge.ErrPatchTooLarge) {
+			var statusNote string
 			if run.State == review.StatePending {
-				if err := w.store.CompleteRun(ctx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil, nil); err != nil {
+				finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerFinalizeTimeout)
+				reasons := appendHeadReadinessReason([]string{fetchReason}, snap, review.StateIncomplete)
+				err := w.store.CompleteRun(finalizeCtx, run.ID, review.StateIncomplete, review.VerdictUnknown, review.Coverage{}, reasons, []review.UnanchoredFinding(nil), nil, nil, nil, nil, nil)
+				if err == nil {
+					statusNote = w.publishIncompleteStatus(finalizeCtx, repo, snap, run, &review.Result{State: review.StateIncomplete, Verdict: review.VerdictUnknown})
+				}
+				cancel()
+				if err != nil {
 					return reviewOutcome{}, fmt.Errorf("complete run incomplete: %w", err)
 				}
 			}
 			return reviewOutcome{
 				snapshotID: snap.ID,
 				runID:      run.ID,
-				suffix:     " outcome=incomplete/unknown",
+				suffix:     " outcome=incomplete/unknown" + statusNote,
 			}, nil
 		}
 		if attempt >= workerMaxAttempts && run.State == review.StatePending {
-			if err := w.store.CompleteRun(ctx, run.ID, review.StateFailed, review.VerdictUnknown, review.Coverage{}, []string{fetchReason}, nil, nil, nil, nil, nil, nil); err != nil {
+			finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerFinalizeTimeout)
+			reasons := appendHeadReadinessReason([]string{fetchReason}, snap, review.StateFailed)
+			err := w.store.CompleteRun(finalizeCtx, run.ID, review.StateFailed, review.VerdictUnknown, review.Coverage{}, reasons, nil, nil, nil, nil, nil, nil)
+			if err == nil {
+				_ = w.publishIncompleteStatus(finalizeCtx, repo, snap, run, &review.Result{State: review.StateFailed, Verdict: review.VerdictUnknown})
+			}
+			cancel()
+			if err != nil {
 				return reviewOutcome{}, fmt.Errorf("complete run failed: %w", err)
 			}
 		}
