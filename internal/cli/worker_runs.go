@@ -89,6 +89,16 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		})
 	}
 	effPolicy, effSource := effectivePolicyWithLearnedRules(ctx, w.store, repo.WorkspaceID, repo.ID, w.policy, w.policySource)
+	if w.autoFixPR && (effPolicy == nil || effPolicy.Suggestions == nil || !effPolicy.Suggestions.Enabled) {
+		// Automatic fix pull requests need deterministic suggestions even when
+		// the repository policy did not opt in to displaying them.
+		var base policy.Policy
+		if effPolicy != nil {
+			base = *effPolicy
+		}
+		base.Suggestions = &policy.SuggestionsPolicy{Enabled: true}
+		effPolicy = &base
+	}
 	related := w.fetchRelatedContext(ctx, repo, inst, effPolicy)
 	// The opt-in Parcelot bridge fetches and normalizes external scan
 	// results before the review. A configured but unreachable or invalid
