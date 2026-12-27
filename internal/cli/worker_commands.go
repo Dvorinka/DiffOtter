@@ -81,11 +81,7 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 			break
 		}
 	}
-	completePatch := patchResultComplete(patchResult)
-	var missingReasons []string
-	if !completePatch {
-		missingReasons = missingPatchReasonsFromResult(patchResult)
-	}
+	completePatch, patchReasons, skippedFiles := patchResultStatus(patchResult)
 	keepComplete := false
 	if snap != nil && snap.Complete && !completePatch {
 		// Same exact head/base already has a complete stored patch. Never
@@ -114,7 +110,8 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 			Patch:             fetchedPatch,
 			PatchDigest:       patchSnapshotDigest(fetchedPatch),
 			Complete:          completePatch,
-			IncompleteReasons: missingReasons,
+			IncompleteReasons: patchReasons,
+			SkippedFiles:      skippedFiles,
 		}
 		if err := w.store.CreateSnapshot(ctx, snap); err != nil {
 			return reviewOutcome{}, fmt.Errorf("create command snapshot: %w", err)
@@ -142,7 +139,8 @@ func (w *postgresWorker) applyCommand(ctx context.Context, delivery *forge.Deliv
 			snap.Patch = fetchedPatch
 			snap.PatchDigest = patchSnapshotDigest(fetchedPatch)
 			snap.Complete = completePatch
-			snap.IncompleteReasons = missingReasons
+			snap.IncompleteReasons = patchReasons
+			snap.SkippedFiles = skippedFiles
 		}
 		if err := w.store.UpdateSnapshot(ctx, snap); err != nil {
 			return reviewOutcome{}, fmt.Errorf("update command snapshot: %w", err)

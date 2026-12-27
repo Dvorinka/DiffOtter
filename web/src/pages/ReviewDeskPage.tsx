@@ -116,7 +116,11 @@ export function ReviewDeskPage({
   const siblingRevisions = useMemo(() => {
     if (!revisionMeta) return [];
     return [...allRevisions]
-      .filter((r) => r.pullRequestNumber === revisionMeta.pullRequestNumber)
+      .filter(
+        (r) =>
+          r.pullRequestNumber === revisionMeta.pullRequestNumber &&
+          r.repositoryId === revisionMeta.repositoryId,
+      )
       .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
   }, [allRevisions, revisionMeta]);
 

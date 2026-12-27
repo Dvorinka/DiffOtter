@@ -175,7 +175,12 @@ type Snapshot struct {
 	Patch             []byte        `json:"-"`
 	Complete          bool          `json:"complete"`
 	IncompleteReasons []string      `json:"incompleteReasons,omitempty"`
-	CreatedAt         time.Time     `json:"createdAt"`
+	// SkippedFiles lists changed files explicitly left unread (binary,
+	// generated or too large) in the same parseable shape as missing patch
+	// reasons. A snapshot can be Complete with skipped files; they become
+	// partial coverage instead of blocking publication.
+	SkippedFiles []string  `json:"skippedFiles,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
 }
 
 // InstallationStats aggregates repository, snapshot, and latest-run counts for one installation.

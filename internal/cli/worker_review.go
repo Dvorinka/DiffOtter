@@ -478,12 +478,7 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 		if patchFetched {
 			snap.Patch = fetchedPatch
 			snap.PatchDigest = patchSnapshotDigest(fetchedPatch)
-			if patchResultComplete(patchResult) {
-				snap.Complete = true
-			} else {
-				snap.Complete = false
-				snap.IncompleteReasons = missingPatchReasonsFromResult(patchResult)
-			}
+			snap.Complete, snap.IncompleteReasons, snap.SkippedFiles = patchResultStatus(patchResult)
 		} else {
 			sum := sha256.Sum256(delivery.Body)
 			snap.PatchDigest = "delivery-sha256:" + hex.EncodeToString(sum[:])
@@ -555,17 +550,16 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			// head/base because a later redelivery saw a partial fetch. The
 			// stored complete patch remains the authoritative evidence.
 			if !snap.Complete || newComplete {
-				var newReasons []string
-				if !newComplete {
-					newReasons = missingPatchReasonsFromResult(patchResult)
-				}
+				newComplete, newReasons, newSkipped := patchResultStatus(patchResult)
 				newDigest := patchSnapshotDigest(fetchedPatch)
 				if snap.PatchDigest != newDigest || snap.Complete != newComplete ||
-					!sameStrings(snap.IncompleteReasons, newReasons) || len(snap.Patch) == 0 {
+					!sameStrings(snap.IncompleteReasons, newReasons) ||
+					!sameStrings(snap.SkippedFiles, newSkipped) || len(snap.Patch) == 0 {
 					snap.Patch = fetchedPatch
 					snap.PatchDigest = newDigest
 					snap.Complete = newComplete
 					snap.IncompleteReasons = newReasons
+					snap.SkippedFiles = newSkipped
 					dirty = true
 				}
 			}

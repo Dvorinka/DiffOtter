@@ -279,6 +279,7 @@ func (c *Client) recoverMissingPatch(ctx context.Context, budget *recoveryBudget
 	if err := budget.takeFile(total); err != nil {
 		outcome.Reason = forge.PatchReasonTooLarge
 		outcome.Detail = err.Error()
+		outcome.Blocking = true
 		return nil, outcome
 	}
 	chunk, err := synthesizeChunk(f, oldContent, newContent, needOld, needNew)
@@ -373,13 +374,18 @@ func (c *Client) FetchPullPatchDetailed(ctx context.Context, installationID int6
 			} else if int64(patch.Len())+int64(len(chunk)) > maxBytes {
 				outcome.Reason = forge.PatchReasonTooLarge
 				outcome.Detail = fmt.Sprintf("%s: snapshot patch budget %d bytes exceeded", ErrPatchTooLarge.Error(), maxBytes)
+				outcome.Blocking = true
 			} else {
 				patch.Write(chunk)
 			}
 		}
 		result.Files = append(result.Files, outcome)
 		if outcome.Reason != "" {
-			result.Missing = append(result.Missing, outcome)
+			if forge.PatchReasonSkippable(outcome.Reason) && !outcome.Blocking {
+				result.Skipped = append(result.Skipped, outcome)
+			} else {
+				result.Missing = append(result.Missing, outcome)
+			}
 		}
 	}
 	if expectedBase != "" || expectedHead != "" {

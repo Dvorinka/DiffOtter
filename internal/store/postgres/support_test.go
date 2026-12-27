@@ -81,8 +81,8 @@ func TestMigration0030UpDownPreservesRowsAndColumns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if len(applied) != 4 || applied[0] != "0030_finding_support.sql" || applied[1] != "0031_fix_pr_intents.sql" || applied[2] != "0032_agent_tokens.sql" || applied[3] != "0033_review_looks.sql" {
-		t.Fatalf("applied = %v, want [0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql 0033_review_looks.sql]", applied)
+	if len(applied) != 5 || applied[0] != "0030_finding_support.sql" || applied[1] != "0031_fix_pr_intents.sql" || applied[2] != "0032_agent_tokens.sql" || applied[3] != "0033_review_looks.sql" || applied[4] != "0034_snapshot_skipped_files.sql" {
+		t.Fatalf("applied = %v, want [0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql 0033_review_looks.sql 0034_snapshot_skipped_files.sql]", applied)
 	}
 
 	db = openRawDB(t, dsn)

@@ -4,6 +4,19 @@ All notable changes to DiffOtter are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its stable CLI outputs and API contracts.
 
+## [Unreleased]
+
+### GitHub review reliability
+
+- Changed snapshot ingestion so explicitly skipped files (binary, generated, or too large for bounded recovery) no longer make the whole snapshot incomplete. They are stored separately in the new `snapshots.skipped_files` column (migration [0034](../internal/store/migrations/0034_snapshot_skipped_files.sql)), remain visible as partial coverage in the review, and no longer block the AI review or publication. Only unavailable or unknown changed-file gaps still mark a snapshot incomplete. This unblocks private repositories such as Invico whose pull requests touch font files, XSD fixtures, or large assets.
+- `internal/github.FetchPullPatchDetailed` now reports skippable outcomes in `PatchResult.Skipped` and only blocking gaps in `PatchResult.Missing`; `Complete` means no blocking gap remains.
+
+### Overview and controls
+
+- Removed the top-left native project switcher. The Overview now loads and shows every connected project with pull requests by default, with the project name visible on every row.
+- Added a searchable custom project filter in the Overview toolbar. It lists projects with pull requests first, then connected projects with no pull requests yet, persists in the URL as `?project=`, survives reload and Back, and can be cleared with "Show all". The command palette also offers `Show only <project>`.
+- Replaced the last native `<select>` in the web app with a custom listbox: search for long lists, grouped options, keyboard navigation (arrows, Home/End, Enter/Space, Escape, Tab), type-to-filter, portal positioning, focus return, and accessible listbox semantics. No native `<select>` element remains in `web/src`.
+
 ## [2.2.0] - 2026-12-27
 
 ### Review look

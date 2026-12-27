@@ -27,18 +27,38 @@ type PatchFileOutcome struct {
 	Reason    string
 	Detail    string
 	Recovered bool
+	// Blocking marks an otherwise skippable reason that still keeps the
+	// snapshot incomplete, for example an aggregate snapshot or recovery
+	// budget hit that may hide most of the patch.
+	Blocking bool
 }
 
 // PatchResult is the bounded result of a partial patch fetch. Patch holds all
 // available normalized textual chunks in original file order. Complete is
-// true when every changed file has textual evidence (including pure renames
-// and files supplied with empty patch text); Missing lists explicit gaps.
+// true when no blocking gap remains: every changed file has textual evidence
+// (including pure renames and files supplied with empty patch text) or is
+// explicitly skipped as binary, generated or too large. Missing lists blocking
+// gaps (unavailable or unknown files) that keep the snapshot incomplete;
+// Skipped lists the files counted as partial coverage instead of blocking.
 type PatchResult struct {
 	Patch    []byte
 	Files    []PatchFileOutcome
 	Missing  []PatchFileOutcome
+	Skipped  []PatchFileOutcome
 	Complete bool
 	Reason   string // set when Patch cannot be used at all (for example cap/refusal)
+}
+
+// PatchReasonSkippable reports whether a missing textual patch reason is a
+// known, explicitly reportable skip (counted as partial coverage) rather than
+// a blocking fetch gap.
+func PatchReasonSkippable(reason string) bool {
+	switch reason {
+	case PatchReasonBinary, PatchReasonGenerated, PatchReasonTooLarge:
+		return true
+	default:
+		return false
+	}
 }
 
 // PartialPatchForge is the optional capability behind bounded partial patch

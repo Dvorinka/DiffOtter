@@ -176,8 +176,20 @@ func TestFetchPullPatchDetailedMixedMissingFilesAndRecovery(t *testing.T) {
 	if !recovered["added.txt"] || !recovered["mod.txt"] {
 		t.Fatalf("text missing files were not recovered: added=%t mod=%t", recovered["added.txt"], recovered["mod.txt"])
 	}
-	if len(result.Missing) != 5 {
-		t.Fatalf("missing = %d: %+v", len(result.Missing), result.Missing)
+	if len(result.Missing) != 2 || len(result.Skipped) != 3 {
+		t.Fatalf("missing=%d skipped=%d: missing=%+v skipped=%+v", len(result.Missing), len(result.Skipped), result.Missing, result.Skipped)
+	}
+	skippedPaths := map[string]bool{}
+	for _, out := range result.Skipped {
+		if !forge.PatchReasonSkippable(out.Reason) {
+			t.Errorf("skipped %s has blocking reason %q", out.Path, out.Reason)
+		}
+		skippedPaths[out.Path] = true
+	}
+	for _, want := range []string{"binary.dat", "generated.pb.go", "big.txt"} {
+		if !skippedPaths[want] {
+			t.Errorf("skipped files missing %s: %v", want, skippedPaths)
+		}
 	}
 	if result.Files[7].Status != "renamed" || !strings.Contains(result.Files[7].Detail, "pure rename") {
 		t.Fatalf("rename classification = %+v", result.Files[7])
@@ -217,6 +229,52 @@ func TestFetchPullPatchDetailedMixedMissingFilesAndRecovery(t *testing.T) {
 	}
 	if contentHits.Load() > maxPartialRecoveryRequests {
 		t.Fatalf("content requests = %d over budget %d", contentHits.Load(), maxPartialRecoveryRequests)
+	}
+}
+
+func TestFetchPullPatchDetailedSkippableFilesKeepSnapshotComplete(t *testing.T) {
+	const head, base = "2222222222222222222222222222222222222222", "1111111111111111111111111111111111111111"
+	normal := "@@ -1 +1 @@\n-old\n+new"
+	files := []pullFile{
+		{Filename: "normal.go", Status: "modified", Patch: &normal},
+		{Filename: "logo.png", Status: "modified"},
+		{Filename: "fixture.xsd", Status: "modified"},
+	}
+	// logo.png and fixture.xsd are both larger than the recovery cap, so the
+	// contents API reports ErrFileTooLarge (classified too_large) before any
+	// binary inspection. That must be an explicit skip, not a blocking gap.
+	var contentHits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/octo/example/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"number":42,"state":"open","draft":false,"head":{"sha":%q},"base":{"sha":%q}}`, head, base)
+	})
+	mux.HandleFunc("/repos/octo/example/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(files)
+	})
+	mux.HandleFunc("/repos/octo/example/contents/", func(w http.ResponseWriter, r *http.Request) {
+		contentHits.Add(1)
+		_, _ = io.WriteString(w, strings.Repeat("x", maxPartialRecoveryFileSize+1))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	result, err := testClient(srv.URL).FetchPullPatchDetailed(context.Background(), 99, "octo", "example", 42, base, head)
+	if err != nil {
+		t.Fatalf("FetchPullPatchDetailed: %v", err)
+	}
+	if !result.Complete || len(result.Missing) != 0 {
+		t.Fatalf("complete=%t missing=%+v, want complete with no blocking gaps", result.Complete, result.Missing)
+	}
+	if len(result.Skipped) != 2 {
+		t.Fatalf("skipped = %+v, want logo.png and fixture.xsd", result.Skipped)
+	}
+	for _, out := range result.Skipped {
+		if out.Reason != forge.PatchReasonTooLarge {
+			t.Fatalf("skipped %s reason = %q, want too_large", out.Path, out.Reason)
+		}
+	}
+	if !strings.Contains(string(result.Patch), "normal.go") || strings.Contains(string(result.Patch), "logo.png") || strings.Contains(string(result.Patch), "fixture.xsd") {
+		t.Fatalf("patch content = %q", string(result.Patch))
 	}
 }
 
