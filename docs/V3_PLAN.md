@@ -62,7 +62,7 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-02 Provider registry
 
-- **Evidence.** `internal/configstore/provider_routes.go:18-31` allows two keys, `primary` and `fallback`. `internal/engine/provider.go` speaks only OpenAI-compatible chat completions. `web/src/lib/providerTree.ts:2-26` and `FreeOnlyProviderEndpoint` hard-code one vendor and a list of free models. The worker reads its provider once at start.
+- **Evidence.** `internal/configstore/provider_routes.go` (lines 18-31) allows two keys, `primary` and `fallback`. `internal/engine/provider.go` speaks only OpenAI-compatible chat completions. `web/src/lib/providerTree.ts` (lines 2-26) and `FreeOnlyProviderEndpoint` hard-code one vendor and a list of free models. The worker reads its provider once at start.
 - **Do.**
   - Table `providers`: id, name, protocol, base address, sealed key, enabled, position, last check, last error. Any number of rows, each with its own key.
   - Protocols: OpenAI chat, OpenAI responses, Anthropic messages, Gemini, Ollama, and a local command. One Go interface; each protocol is one file with recorded fixtures.
@@ -122,13 +122,13 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-11 Findings that follow the code
 
-- **Evidence.** 152 of 159 findings are open, because only a person can close one. `web/src/lib/verdict.ts:99-105` ignores decisions, so even deciding every finding leaves the pull request in "Needs you".
+- **Evidence.** 152 of 159 findings are open, because only a person can close one. `web/src/lib/verdict.ts` (lines 99-105) ignores decisions, so even deciding every finding leaves the pull request in "Needs you".
 - **Do.** States set by the machine: posted, fixed (the anchored code changed and the check no longer fires), merged while open, outdated. Compare by rule, file and surrounding lines, not line number. Setting "How do you work?": Overview (default) or Triage. Triage brings back accept, dismiss, resolve and the keys. Lanes must use the state of findings.
 - **Accept.** Push a fix and the finding moves to "Fixed on the way" without a press. In Overview mode no page asks for a decision.
 
 ### R50-12 Lost projects leave
 
-- **Evidence.** Repositories and installations are never removed or hidden. `GET /v1/repos` returns inactive ones. Transfers are ignored in `internal/forge/plan.go:194-220`. The app opens the first repository, so a dead one can greet the owner forever (`App.tsx:193-209`, banner in `InboxPage.tsx:554-559`).
+- **Evidence.** Repositories and installations are never removed or hidden. `GET /v1/repos` returns inactive ones. Transfers are ignored in `internal/forge/plan.go` (lines 194-220). The app opens the first repository, so a dead one can greet the owner forever (`web/src/App.tsx` (lines 193-209), banner in `web/src/pages/InboxPage.tsx` (lines 554-559)).
 - **Do.** Inactive projects leave every normal list and appear under Settings, Projects, "No longer connected", with "Reconnect" and "Remove". A lost connection is announced once and can be closed for good. Handle `transferred`, `archived` and `unarchived`. Join a returning repository by the forge's own id, so a new installation continues the old history and does not create a second row. Remove history only after the owner confirms.
 - **Accept.** Suspend, uninstall, transfer, delete and reinstall fixtures end with one row per real repository and no permanent banner.
 
@@ -146,7 +146,7 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-15 Own controls
 
-- **Evidence.** One native select primitive used 25 times (`components/ui/primitives.tsx:53`), 13 plain checkboxes, 4 date fields, about 40 `title` tooltips, default scrollbars.
+- **Evidence.** One native select primitive used 25 times (`web/src/components/ui/primitives.tsx` (line 53)), 13 plain checkboxes, 4 date fields, about 40 `title` tooltips, default scrollbars.
 - **Do.** Select with search, checkbox, switch, date range, tooltip, menu, toast. Build on Radix where it exists, one style file, keyboard and touch first. File selection may still open the system window.
 - **Accept.** A lint rule fails on `<select>`, `type="date"`, unstyled `type="checkbox"` and `title=` on elements outside `components/ui`.
 
@@ -164,7 +164,7 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-18 Learn from noise
 
-- **Do.** Track per rule how often the finding was fixed. A rule that is almost never acted on in 30 findings is suggested for pausing; the owner can allow automatic pausing. New rules can start in a "tell only DiffOtter" state. Import `AGENTS.md`, `CLAUDE.md` and Cursor rules as suggestions that a person approves. Open an issue for findings merged while open, if turned on.
+- **Do.** Track per rule how often the finding was fixed. A rule that is almost never acted on in 30 findings is suggested for pausing; the owner can allow automatic pausing. New rules can start in a "tell only DiffOtter" state. Import `AGENTS.md`, Claude rule files and Cursor rules as suggestions that a person approves. Open an issue for findings merged while open, if turned on.
 - **Accept.** Pausing always names the rule, the numbers and the way back. Imported text is treated as untrusted data.
 
 ## Against the others
@@ -173,7 +173,7 @@ Checked 2026-12-27 on public pages, and for Kodus also in a local self-hosted co
 
 | | DiffOtter 3 | Kodus | Mira | Robin | CodeRabbit |
 | --- | --- | --- | --- | --- | --- |
-| Licence | Apache-2.0, everything | AGPL core, commercial `ee/` | Apache-2.0 | MIT | Closed |
+| Licence | Apache-2.0, everything | AGPL core, commercial extensions | Apache-2.0 | MIT | Closed |
 | Own provider | Any, six protocols | Wide list | Yes | OpenAI-compatible, Anthropic | Not stated |
 | Fallback | As many as you like, in your order, per project and step | One model, tried once | Not stated | None | Not applicable |
 | Cost view | Day, project, pull request, model, step | Day, pull request, review, developer, model, task | Not stated | None | Credits |
@@ -183,7 +183,7 @@ Checked 2026-12-27 on public pages, and for Kodus also in a local self-hosted co
 
 Worth learning from: Kodus's provider grid, rule library and issues from suggestions that were not used; Mira's code index; Robin's very small install; CodeRabbit's checks that start as warnings.
 
-**Do not copy Kodus code.** Its core is AGPL-3.0 and `ee/`, including the token page, has a commercial licence. DiffOtter is Apache-2.0. Ideas only.
+**Do not copy Kodus code.** Its core is AGPL-3.0 and extensions, including the token page, has a commercial licence. DiffOtter is Apache-2.0. Ideas only.
 
 "Best of all" needs proof, not a table. [Evaluation](EVALUATION.md) already defines the matched comparison: same pull requests, same model, blind scoring. Run it against Kodus and Mira after R50-03 and publish the numbers, including the ones DiffOtter loses.
 
