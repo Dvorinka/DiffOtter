@@ -1,6 +1,6 @@
 # DiffOtter 3 plan
 
-Examined 2026-12-27 on v2.1.0 (`b008824`), with a copy of a working instance: 104 reviews, 47 pull requests, 111 repositories. This document holds the evidence, the target and the acceptance checks for roadmap rows R50-01 to R50-19. No application code was changed while writing it; R50-19 and the label frames of R50-13 were built afterwards on `feat/review-looks`.
+Examined 2026-12-27 on v2.1.0 (`b008824`), with a copy of a working instance: 104 reviews, 47 pull requests, 111 repositories. This document holds the evidence, the target and the acceptance checks for roadmap rows R50-01 to R50-19. No application code was changed while writing it; R50-19 and the label frames of R50-13 were built afterwards.
 
 Read in this order: the short version, the screens, then the row you are taking.
 

@@ -7,7 +7,7 @@
 The planned settings-parity workstream is [settings-contract.md](settings-contract.md):
 every non-bootstrap operator setting must be configurable from Setup/Settings,
 CLI, and MCP; persisted app/CLI/MCP settings win over ENV and update the managed
-ENV file. Slices `R51-01`..`R51-05` are queued in the table below. The separate DiffOtter 3 plan owns rows `R50-01`..`R50-18`.
+ENV file. Slices `R51-01`..`R51-05` are queued in the table below. The separate DiffOtter 3 plan owns rows `R50-01`..`R50-19`.
 
 ## Remaining execution order
 
@@ -112,7 +112,7 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 92 | [R50-16](V3_PLAN.md#r50-16-speed) | Queued | R50-01 | One boot call, no per-row queries, size and time budgets in CI |
 | 93 | [R50-17](V3_PLAN.md#r50-17-run-again-means-run-again) | Ready | - | The button starts a real review and shows the expected cost |
 | 94 | [R50-18](V3_PLAN.md#r50-18-learn-from-noise) | Queued | R50-11 | Quiet rules paused with reasons, agent instructions imported |
-| 95 | [R50-19](V3_PLAN.md#r50-19-review-look) | Review | - | Presets and own looks on one page, live preview from the publishing renderer, saved settings reach pull requests. Built on `feat/review-looks` |
+| 95 | [R50-19](V3_PLAN.md#r50-19-review-look) | Done | - | Presets and own looks on one page, live preview from the publishing renderer, saved settings reach pull requests |
 | 96 | [R51-01](COMPLETION.md#r51-01-typed-settings-registry-and-precedence-contract) | Queued | - | One typed config registry with persisted-settings-over-ENV precedence and schema surface |
 | 97 | [R51-02](COMPLETION.md#r51-02-atomic-managed-env-writeback-and-sync) | Queued | R51-01 | Atomic `DIFFOTTER_ENV_FILE` projection, drift detection, sync and backups |
 | 98 | [R51-03](COMPLETION.md#r51-03-schema-driven-settings-api-and-ui) | Queued | R51-01 | General settings API and schema-driven Setup UI with source/restart/sync state |

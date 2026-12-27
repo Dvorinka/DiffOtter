@@ -2,7 +2,7 @@
 
 **Next: DiffOtter 3 (2026-12-27).** Start with the [plan](V3_PLAN.md) and take the first Ready R50 row in the [roadmap](ROADMAP.md). The examination changed documentation only.
 
-**Built since: Review look (R50-19, branch `feat/review-looks`).** Run `just web-build` before merging: the embedded `internal/webui/dist` was not rebuilt on this branch. The 14 label files show on GitHub only once they are in the release that the image address points to; until then their alternative text shows. Not checked yet: a real comment on GitHub.
+**Built since: Review look (R50-19, branch `feat/review-looks`).** The embedded `internal/webui/dist` is rebuilt on this branch. The 14 label files show on GitHub only once they are in the release that the image address points to; until then their alternative text shows. Not checked yet: a real comment on GitHub.
 
 This is the checkout's continuation checkpoint. The [roadmap](ROADMAP.md) owns milestone state and work order. The [project map](PROJECT_MAP.md) owns code navigation. Read [AGENTS.md](../AGENTS.md) before resuming.
 
