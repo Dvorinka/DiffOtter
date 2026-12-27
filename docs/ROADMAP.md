@@ -7,9 +7,11 @@
 The planned settings-parity workstream is [settings-contract.md](settings-contract.md):
 every non-bootstrap operator setting must be configurable from Setup/Settings,
 CLI, and MCP; persisted app/CLI/MCP settings win over ENV and update the managed
-ENV file. Slices `R50-01`..`R50-05` are queued in the table below.
+ENV file. Slices `R51-01`..`R51-05` are queued in the table below. The separate DiffOtter 3 plan owns rows `R50-01`..`R50-18`.
 
 ## Remaining execution order
+
+The active queue is **DiffOtter 3**, rows R50-01 to R50-18. Evidence, screens and acceptance checks are in the [DiffOtter 3 plan](V3_PLAN.md).
 
 Take the first row that is **Ready**, or **Queued** with every dependency Done. **External** rows need the operator, other people or elapsed time: skip them, do not wait. Do not reimplement shipped features.
 
@@ -92,11 +94,29 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 74 | [R41-16](#r41-16-review-desk-pr-preview-reading-view) | Done | R41-14 | Review Desk publish preview safe reading view with exact source/copy, commit freshness and gates, bundled hero + 268 chart SVGs, picture-state and chart-picture integration, legacy operator-base hero pair, exact golden parity tests and offline visual QA |
 | 75 | [R42-08](#r42-08-integrated-review-overhaul) | Done | R41-14, R41-15, R41-16, R42-07 | Single integration branch `feat/integrated-review-overhaul` (PR #17 targeting `feat/diffotter-post-rollout`) merging #11, #14, #16, #15 and #12 with normal merge commits; rebuilt embedded dist, docs/coverage map, combined CLI reference and assets; exact renderer-golden preview parity; docs/stale-claim cleanup; full combined offline gates and scratch PostgreSQL suites |
 | 76 | [R42-09](#r42-09-integration-verification-corrections) | Done | R42-08 | Independent #17 verification fixes: incomplete custom-template findings/risk/verdict/suggestions gating, escaped UTF-8-safe incomplete status reasons, clean-checkout docsync ignore for generated `web/dist`, accurate HTTP MCP batching comments, legacy hero fixture lines moved out of production, and low-risk 390 scorecard/table/diff/alert + dark chart contrast polish |
-| 77 | [R50-01](COMPLETION.md#r50-01-typed-settings-registry-and-precedence-contract) | Queued | - | One typed config registry with persisted-settings-over-ENV precedence and schema surface |
-| 78 | [R50-02](COMPLETION.md#r50-02-atomic-managed-env-writeback-and-sync) | Queued | R50-01 | Atomic `DIFFOTTER_ENV_FILE` projection, drift detection, sync and backups |
-| 79 | [R50-03](COMPLETION.md#r50-03-schema-driven-settings-api-and-ui) | Queued | R50-01 | General settings API and schema-driven Setup UI with source/restart/sync state |
-| 80 | [R50-04](COMPLETION.md#r50-04-cli-and-mcp-settings-parity) | Queued | R50-02, R50-03 | `diffotter settings` CLI and MCP read/preview/confirm settings tools |
-| 81 | [R50-05](COMPLETION.md#r50-05-end-to-end-settings-proof-and-env-only-cleanup) | Queued | R50-02..R50-04 | UI + CLI + MCP setup E2E, restart/drift/unset proof and docs cleanup |
+| 77 | [R50-01](V3_PLAN.md#r50-01-prove-that-reviews-finish) | Ready | - | Completion rate and causes measured on v2.1.0 over 30 real pull requests, at least 95% finish |
+| 78 | [R50-02](V3_PLAN.md#r50-02-provider-registry) | Ready | - | Any number of providers, six protocols, own keys, no model names in code, no restart |
+| 79 | [R50-03](V3_PLAN.md#r50-03-order-failover-and-steps) | Queued | R50-02 | Unlimited ordered fallback per instance, project and review step |
+| 80 | [R50-04](V3_PLAN.md#r50-04-connect-a-provider-with-one-paste) | Queued | R50-02, R50-15 | Paste, press, tested |
+| 81 | [R50-05](V3_PLAN.md#r50-05-store-what-a-review-used) | Queued | R50-02 | Every provider call stored with fresh, cached and output tokens, time and cost |
+| 82 | [R50-06](V3_PLAN.md#r50-06-usage-page) | Queued | R50-05, R50-08 | Cost by day, project, pull request, model and step |
+| 83 | [R50-07](V3_PLAN.md#r50-07-a-budget-that-acts) | Queued | R50-03, R50-05 | Limit that changes provider or stops the AI, safe with parallel workers |
+| 84 | [R50-08](V3_PLAN.md#r50-08-shell-with-five-destinations) | Queued | R50-15 | Overview, Reviews, Quality, Usage, Settings; no project switcher |
+| 85 | [R50-09](V3_PLAN.md#r50-09-overview) | Queued | R50-08 | One lane per project from one API call |
+| 86 | [R50-10](V3_PLAN.md#r50-10-review-page-and-long-pull-requests) | Queued | R50-08 | Grouped changes, folded noise, true totals on a 500-file fixture |
+| 87 | [R50-11](V3_PLAN.md#r50-11-findings-that-follow-the-code) | Queued | R50-10 | Fixed, merged open and outdated set by the machine; triage optional |
+| 88 | [R50-12](V3_PLAN.md#r50-12-lost-projects-leave) | Ready | - | No permanent banner, one row per real repository |
+| 89 | [R50-13](V3_PLAN.md#r50-13-label-frames-in-github-comments) | Queued | R50-01 | Own static labels added above the existing text |
+| 90 | [R50-14](V3_PLAN.md#r50-14-settings) | Queued | R50-08, R50-12 | Seven sections, every owner setting has a page |
+| 91 | [R50-15](V3_PLAN.md#r50-15-own-controls) | Ready | - | No native select, date, checkbox or tooltip left |
+| 92 | [R50-16](V3_PLAN.md#r50-16-speed) | Queued | R50-01 | One boot call, no per-row queries, size and time budgets in CI |
+| 93 | [R50-17](V3_PLAN.md#r50-17-run-again-means-run-again) | Ready | - | The button starts a real review and shows the expected cost |
+| 94 | [R50-18](V3_PLAN.md#r50-18-learn-from-noise) | Queued | R50-11 | Quiet rules paused with reasons, agent instructions imported |
+| 95 | [R51-01](COMPLETION.md#r51-01-typed-settings-registry-and-precedence-contract) | Queued | - | One typed config registry with persisted-settings-over-ENV precedence and schema surface |
+| 96 | [R51-02](COMPLETION.md#r51-02-atomic-managed-env-writeback-and-sync) | Queued | R51-01 | Atomic `DIFFOTTER_ENV_FILE` projection, drift detection, sync and backups |
+| 97 | [R51-03](COMPLETION.md#r51-03-schema-driven-settings-api-and-ui) | Queued | R51-01 | General settings API and schema-driven Setup UI with source/restart/sync state |
+| 98 | [R51-04](COMPLETION.md#r51-04-cli-and-mcp-settings-parity) | Queued | R51-02, R51-03 | `diffotter settings` CLI and MCP read/preview/confirm settings tools |
+| 99 | [R51-05](COMPLETION.md#r51-05-end-to-end-settings-proof-and-env-only-cleanup) | Queued | R51-02..R51-04 | UI + CLI + MCP setup E2E, restart/drift/unset proof and docs cleanup |
 
 
 ### R41-14 GitHub review presentation

@@ -612,7 +612,7 @@ Post-v2.0.0 hardening and craft roadmap derived from the deep source audit on `5
 **Closes:** `just check`, focused loopback/scratch Postgres regression tests (0 skips), `git diff --check`, `docsync check` 0 findings; no default egress, no paid path, no migration, no web UI/MCP changes, publishing remains off by default.
 
 
-### R50-01 Typed settings registry and precedence contract
+### R51-01 Typed settings registry and precedence contract
 
 **Problem.** `internal/configstore/configstore.go` resolves effective values as
 ENV over file (`ResolveEnv`), so an ENV variable silently wins over the Setup
@@ -636,7 +636,7 @@ ENV, with ENV remaining a fallback/seed.
 secret redaction, invalid values, restart vs hot); `docsync check` and existing
 setup tests pass.
 
-### R50-02 Atomic managed ENV writeback and sync
+### R51-02 Atomic managed ENV writeback and sync
 
 **Problem.** Setup writes the config file only; a deployment that injects ENV
 or restarts from the ENV file can drift from persisted settings. Operators asked that
@@ -657,7 +657,7 @@ app/CLI/MCP settings update the ENV entries.
 **Closes:** tests cover atomic writeback, comments/unknown keys, permissions,
 symlink, concurrent writers, read-only path, drift repair and backup retention.
 
-### R50-03 Schema-driven settings API and UI
+### R51-03 Schema-driven settings API and UI
 
 **Problem.** `/v1/setup` and `web/src/pages/SetupPage.tsx` cover the main operator fields but
 not the complete settings surface, source labels, reset/sync actions or runtime
@@ -676,7 +676,7 @@ state.
 **Closes:** API/UI tests and browser QA prove a fresh operator configures
 provider/forge/GitHub/OIDC/publishing values without direct file or env edits.
 
-### R50-04 CLI and MCP settings parity
+### R51-04 CLI and MCP settings parity
 
 **Problem.** `diffotter setup` and `diffotter config` exist, but there is no
 complete registry-driven settings noun and MCP exposes no settings tools.
@@ -692,7 +692,7 @@ complete registry-driven settings noun and MCP exposes no settings tools.
 **Closes:** CLI/MCP parity tests prove same state/audit as REST and no secrets
 leak; help/usage tests pass.
 
-### R50-05 End-to-end settings proof and ENV-only cleanup
+### R51-05 End-to-end settings proof and ENV-only cleanup
 
 **Problem.** The contract only counts when a fresh install can be configured
 through every surface, survives restart and drift, and docs stop telling
