@@ -44,7 +44,7 @@ DiffOtter brings a CodeRabbit-class review loop to infrastructure you control, w
 | PR summary and walkthrough | **Shipped (R30-02/R41-14):** shared `publish.BuildReviewBody` renders byte-identical preview and live review bodies and inline comments: human conclusion and reviewed short SHA, one state-colored callout for risk, coverage and test gaps, worst-first findings with IDs, safe pinned source links and code excerpts, exact-match one-click suggestion blocks, change map with native details drilldown, escaped bounded balanced markup, one final marker, and optional state-aware hero artwork, brand charts and scorecard, plus a collapsed JSON agent view, via operator-hosted `output.appearance.heroImageBaseUrl` |
 | PR comment commands | **Shipped (R30-03):** authorized `/diffotter` and `@diffotter` commands (`review`, `rerun`, `explain`, `summarize`, `why`, `help`); query replies answer deterministically from stored evidence for the exact current head, and `/diffotter help` returns the command guide. See [PR commands and help](docs/PR_COMMANDS.md); fuzz-tested bounded parser and migration 0021 reply tracking |
 | Review profiles | **Shipped (R30-05):** opt-in `quiet`/`chill`/`assertive` profiles with `failOn`/`minSeverity` thresholds, explicit overrides, per-setting sources in `config validate` and `/v1/policy/explain`, Policy UI, and `init --profile`; no profile leaves existing policy precedence unchanged |
-| Output customization | **Shipped (R30-09/R41-14):** opt-in policy `output` section toggles, tone/language/formatting guidance, validated PR/inline placeholder templates, path-glob instructions and `appearance` options for hero artwork, code excerpts, one-click suggestions, charts and the JSON agent view; exact custom preview API/UI, default output unchanged when unconfigured |
+| Output customization | **Shipped (R30-09/R41-14/R50-19):** a [Review look](docs/GITHUB.md#review-looks) page with six ready looks, own saved looks and a live preview; opt-in policy `output` section toggles, tone/language/formatting guidance, validated PR/inline placeholder templates, path-glob instructions and `appearance` options for hero artwork, code excerpts, one-click suggestions, charts, label frames and the JSON agent view; exact custom preview API/UI, default output unchanged when unconfigured |
 | External SARIF ingestion | **Shipped (R30-04):** opt-in `--sarif-in` on `review` and `worker`, bounded SARIF 2.1.0 parser, deterministic dedup and line anchoring, explicit unanchored reasons persisted in migration 0022; DiffOtter never executes tools named in SARIF |
 | Digest trends | **Shipped (R30-06):** bounded `from`/`to` workspace digest range filter, daily run/finding/disposition/coverage/skipped trends shared by Postgres and fallback, accessible Digest UI chart/table, empty states, no per-person rankings |
 | Docstring suggestions | **Shipped (R30-07):** opt-in Go AST deterministic docstring templates as validated insertion diff hunks in JSON/text/Markdown/prompt/export output, persisted in migration 0023; human approval only, no file edits/commits |
@@ -130,7 +130,7 @@ When bearer auth or OIDC SSO is enabled, the entry screen presents an interactiv
 
 ### System architecture and trust boundaries
 
-Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0032`), with publishing gated off by default and no runtime plugin loading.
+Local Git captures and multi-forge webhooks enter the same deterministic review engine, anchored evidence contract, and Postgres store (`0001..0033`), with publishing gated off by default and no runtime plugin loading.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/showcase-architecture-dark.png">
@@ -299,7 +299,7 @@ bash scripts/render_showcase.sh
 | [API coverage map](docs/API_COVERAGE.md) | Generated decision table for every HTTP operation (CLI, MCP or explicit exclusion) enforced by CI |
 | [llms.txt](llms.txt) | Concise machine-readable project summary for agents |
 | [Architecture](docs/ARCHITECTURE.md) | Result schema, anchoring, trust boundaries, and shadow safety |
-| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0032`), OIDC/SCIM/audit, air-gap, and Kubernetes |
+| [Operations](docs/OPERATIONS.md) | Postgres setup, migrations (`0001..0033`), OIDC/SCIM/audit, air-gap, and Kubernetes |
 | [MCP server](docs/mcp.md) | Task-shaped stdio and Streamable HTTP MCP catalog, resources, prompts, scoped tokens, bounds and client setup |
 | [Multi-forge integration](docs/GITHUB.md) | GitHub, GHES, GitLab, Forgejo, Bitbucket, and Azure DevOps webhooks, permissions, and gated publishing |
 | [PR commands and help](docs/PR_COMMANDS.md) | How to talk to DiffOtter in pull requests: commands, permissions, reply gating, troubleshooting, and dashboard Q&A |

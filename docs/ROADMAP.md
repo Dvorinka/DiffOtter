@@ -101,22 +101,23 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 81 | [R50-05](V3_PLAN.md#r50-05-store-what-a-review-used) | Queued | R50-02 | Every provider call stored with fresh, cached and output tokens, time and cost |
 | 82 | [R50-06](V3_PLAN.md#r50-06-usage-page) | Queued | R50-05, R50-08 | Cost by day, project, pull request, model and step |
 | 83 | [R50-07](V3_PLAN.md#r50-07-a-budget-that-acts) | Queued | R50-03, R50-05 | Limit that changes provider or stops the AI, safe with parallel workers |
-| 84 | [R50-08](V3_PLAN.md#r50-08-shell-with-five-destinations) | Queued | R50-15 | Overview, Reviews, Quality, Usage, Settings; no project switcher |
+| 84 | [R50-08](V3_PLAN.md#r50-08-shell-with-six-destinations) | Queued | R50-15 | Overview, Reviews, Review look, Quality, Usage, Settings; no project switcher |
 | 85 | [R50-09](V3_PLAN.md#r50-09-overview) | Queued | R50-08 | One lane per project from one API call |
 | 86 | [R50-10](V3_PLAN.md#r50-10-review-page-and-long-pull-requests) | Queued | R50-08 | Grouped changes, folded noise, true totals on a 500-file fixture |
 | 87 | [R50-11](V3_PLAN.md#r50-11-findings-that-follow-the-code) | Queued | R50-10 | Fixed, merged open and outdated set by the machine; triage optional |
 | 88 | [R50-12](V3_PLAN.md#r50-12-lost-projects-leave) | Ready | - | No permanent banner, one row per real repository |
-| 89 | [R50-13](V3_PLAN.md#r50-13-label-frames-in-github-comments) | Queued | R50-01 | Own static labels added above the existing text |
+| 89 | [R50-13](V3_PLAN.md#r50-13-label-frames-in-github-comments) | In progress | R50-01 | Own static labels added above the existing text |
 | 90 | [R50-14](V3_PLAN.md#r50-14-settings) | Queued | R50-08, R50-12 | Seven sections, every owner setting has a page |
 | 91 | [R50-15](V3_PLAN.md#r50-15-own-controls) | Ready | - | No native select, date, checkbox or tooltip left |
 | 92 | [R50-16](V3_PLAN.md#r50-16-speed) | Queued | R50-01 | One boot call, no per-row queries, size and time budgets in CI |
 | 93 | [R50-17](V3_PLAN.md#r50-17-run-again-means-run-again) | Ready | - | The button starts a real review and shows the expected cost |
 | 94 | [R50-18](V3_PLAN.md#r50-18-learn-from-noise) | Queued | R50-11 | Quiet rules paused with reasons, agent instructions imported |
-| 95 | [R51-01](COMPLETION.md#r51-01-typed-settings-registry-and-precedence-contract) | Queued | - | One typed config registry with persisted-settings-over-ENV precedence and schema surface |
-| 96 | [R51-02](COMPLETION.md#r51-02-atomic-managed-env-writeback-and-sync) | Queued | R51-01 | Atomic `DIFFOTTER_ENV_FILE` projection, drift detection, sync and backups |
-| 97 | [R51-03](COMPLETION.md#r51-03-schema-driven-settings-api-and-ui) | Queued | R51-01 | General settings API and schema-driven Setup UI with source/restart/sync state |
-| 98 | [R51-04](COMPLETION.md#r51-04-cli-and-mcp-settings-parity) | Queued | R51-02, R51-03 | `diffotter settings` CLI and MCP read/preview/confirm settings tools |
-| 99 | [R51-05](COMPLETION.md#r51-05-end-to-end-settings-proof-and-env-only-cleanup) | Queued | R51-02..R51-04 | UI + CLI + MCP setup E2E, restart/drift/unset proof and docs cleanup |
+| 95 | [R50-19](V3_PLAN.md#r50-19-review-look) | Review | - | Presets and own looks on one page, live preview from the publishing renderer, saved settings reach pull requests. Built on `feat/review-looks` |
+| 96 | [R51-01](COMPLETION.md#r51-01-typed-settings-registry-and-precedence-contract) | Queued | - | One typed config registry with persisted-settings-over-ENV precedence and schema surface |
+| 97 | [R51-02](COMPLETION.md#r51-02-atomic-managed-env-writeback-and-sync) | Queued | R51-01 | Atomic `DIFFOTTER_ENV_FILE` projection, drift detection, sync and backups |
+| 98 | [R51-03](COMPLETION.md#r51-03-schema-driven-settings-api-and-ui) | Queued | R51-01 | General settings API and schema-driven Setup UI with source/restart/sync state |
+| 99 | [R51-04](COMPLETION.md#r51-04-cli-and-mcp-settings-parity) | Queued | R51-02, R51-03 | `diffotter settings` CLI and MCP read/preview/confirm settings tools |
+| 100 | [R51-05](COMPLETION.md#r51-05-end-to-end-settings-proof-and-env-only-cleanup) | Queued | R51-02..R51-04 | UI + CLI + MCP setup E2E, restart/drift/unset proof and docs cleanup |
 
 
 ### R41-14 GitHub review presentation

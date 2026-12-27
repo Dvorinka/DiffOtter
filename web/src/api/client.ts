@@ -79,6 +79,10 @@ export type StudioOverrideSummary = components["schemas"]["StudioOverrideSummary
 export type StudioOverrideResponse = components["schemas"]["StudioOverrideResponse"];
 export type StudioDeleteResponse = components["schemas"]["StudioDeleteResponse"];
 export type StudioPreviewResponse = components["schemas"]["StudioPreviewResponse"];
+export type ReviewLook = components["schemas"]["ReviewLook"];
+export type ReviewLookInfo = components["schemas"]["ReviewLookInfo"];
+export type ReviewLooks = components["schemas"]["ReviewLooksResponse"];
+export type ReviewAppearance = components["schemas"]["StudioOutputAppearance"];
 export type StudioRetentionInfo = components["schemas"]["StudioRetentionInfo"];
 export type StudioConnectedTools = components["schemas"]["StudioConnectedTools"];
 export type WorkspaceRetention = components["schemas"]["WorkspaceRetentionResponse"];
@@ -569,11 +573,16 @@ export const api = {
     request<StudioDeleteResponse>(withQuery("/v1/settings/studio", { workspace, repository }), {
       method: "DELETE",
     }),
-  previewStudio: (body: { workspace: string; repository?: string; policyJson: string; runId?: string }) =>
+  previewStudio: (body: { workspace: string; repository?: string; policyJson: string; runId?: string; example?: "findings" | "clean" | "partial" }) =>
     request<StudioPreviewResponse>("/v1/settings/studio/preview", {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getReviewLooks: (workspace: string) => request<ReviewLooks>(withQuery("/v1/settings/looks", { workspace })),
+  saveReviewLook: (body: { workspace: string; name: string; appearance: ReviewAppearance }) =>
+    request<ReviewLookInfo>("/v1/settings/looks", { method: "POST", body: JSON.stringify(body) }),
+  deleteReviewLook: (id: string, workspace: string) =>
+    request<{ deleted: boolean }>(withQuery(`/v1/settings/looks/${encodeURIComponent(id)}`, { workspace }), { method: "DELETE" }),
   getWorkspaceRetention: (workspace?: string) =>
     request<WorkspaceRetention>(withQuery("/v1/workspace/retention", { workspace })),
   getWorkspaceQueue: (

@@ -9,6 +9,7 @@ import {
   Keyboard,
   ListChecks,
   Moon,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
@@ -37,7 +38,7 @@ import { validateEditorTemplate, type EditorPreset } from "@/lib/editorLinks";
 import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
-export type RouteKey = "inbox" | "queue" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "studio" | "pilot" | "setup" | "connect" | "missing";
+export type RouteKey = "inbox" | "queue" | "look" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "studio" | "pilot" | "setup" | "connect" | "missing";
 
 interface AppShellProps {
   route: RouteKey;
@@ -69,6 +70,7 @@ interface AppShellProps {
 const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: "inbox", label: "Inbox", icon: Inbox },
   { key: "queue", label: "Queue", icon: ListChecks },
+  { key: "look", label: "Review look", icon: Palette },
   { key: "workbench", label: "Workbench", icon: Code2 },
   { key: "digest", label: "Digest", icon: BarChart3 },
   { key: "policy", label: "Policy", icon: ShieldCheck },
@@ -82,6 +84,7 @@ const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ cla
 
 /** Four pages fit a phone's tab bar. The rest sit behind More. */
 const MORE = [
+  { key: "digest", label: "Digest", icon: BarChart3, about: "What was reviewed, found and fixed" },
   { key: "policy", label: "Policy", icon: ShieldCheck, about: "Review behavior, analyzers and learned rules" },
   { key: "posture", label: "Posture", icon: ShieldAlert, about: "Security posture, scan coverage and aging findings" },
   { key: "studio", label: "Studio", icon: SlidersHorizontal, about: "Review behavior, scoped overrides, retention and connected tools" },

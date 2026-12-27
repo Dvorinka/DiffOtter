@@ -2350,7 +2350,9 @@ export interface paths {
          *     when an accessible completed run is selected renders the exact PR
          *     review body through the shared deterministic publish renderer
          *     (byte-identical to a publish preview for the same run and effective
-         *     output policy). Without a runId, or when the run is not completed,
+         *     output policy). With example instead of runId it renders an invented
+         *     review through the same renderer, for choosing a look before any pull
+         *     request was reviewed. Without either, or when the run is not completed,
          *     returns previewAvailable=false with an explicit reason and never
          *     fabricates a body. Team scoping matches GET /v1/settings/studio.
          */
@@ -2383,6 +2385,139 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/looks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the built-in review looks and the ones this workspace saved
+         * @description Read-capability route. A look is a named starting point for
+         *     output.appearance. To use one, save it as output.appearance with
+         *     PUT /v1/settings/studio. imageBaseUrl is the public folder with this
+         *     release's review images; it is only a suggestion and is never used
+         *     until somebody saves it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    workspace?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Built-in and saved looks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReviewLooksResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        /**
+         * Save a review look under a name
+         * @description Operate capability, workspace-wide membership in team mode. Saving
+         *     under an existing name replaces that look. The image address is not
+         *     stored with a look. A workspace holds up to 50 looks. Records a
+         *     settings.look.save audit event.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReviewLookSaveRequest"];
+                };
+            };
+            responses: {
+                /** @description The saved look */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReviewLookInfo"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/looks/{lookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a saved review look
+         * @description Operate capability. Pull requests keep the look they use, because it
+         *     is stored in the policy override. Records a settings.look.delete audit
+         *     event.
+         */
+        delete: {
+            parameters: {
+                query?: {
+                    workspace?: string;
+                };
+                header?: never;
+                path: {
+                    lookId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The look was deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReviewLookDeleteResponse"];
+                    };
+                };
+                400: components["responses"]["InvalidInput"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -6014,6 +6149,56 @@ export interface components {
             agentView?: boolean;
             /** @description Draw risk, coverage and change size from the static chart images under heroImageBaseUrl. Omitted means true; without a base URL the text bars stay. */
             charts?: boolean;
+            /**
+             * @description Built-in look that fills every field left out here.
+             * @enum {string}
+             */
+            look?: "plain" | "standard" | "otter" | "charts" | "everything" | "agents";
+            /** @description Show the picture at the top. Omitted means true; needs heroImageBaseUrl. */
+            artwork?: boolean;
+            /** @description Show the table of round number charts. Omitted means true; needs charts. */
+            scorecard?: boolean;
+            /** @description Add small severity, area and fix frames to findings and inline comments. Omitted means false; needs heroImageBaseUrl. */
+            labels?: boolean;
+            /** @description Show the "What changed" table and file list. Omitted means true. */
+            changeMap?: boolean;
+            /**
+             * @description Show findings in full (default) or as one line each.
+             * @enum {string}
+             */
+            findings?: "full" | "short";
+            /** @description Findings shown before "More findings". Omitted means 5. */
+            findingsShown?: number;
+            /** @description One line of the team's own text under the conclusion. */
+            note?: string;
+        };
+        ReviewLook: {
+            id: string;
+            name: string;
+            about: string;
+            appearance: components["schemas"]["StudioOutputAppearance"];
+        };
+        ReviewLookInfo: {
+            id: string;
+            name: string;
+            appearance: components["schemas"]["StudioOutputAppearance"];
+            createdBy: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ReviewLooksResponse: {
+            builtIn: components["schemas"]["ReviewLook"][];
+            saved: components["schemas"]["ReviewLookInfo"][];
+            imageBaseUrl: string;
+        };
+        ReviewLookSaveRequest: {
+            workspace?: string;
+            name: string;
+            appearance: components["schemas"]["StudioOutputAppearance"];
+        };
+        ReviewLookDeleteResponse: {
+            deleted: boolean;
+            id: string;
         };
         /** @description Whole-block output customization; the highest-precedence layer that sets it wins. */
         StudioOutputPolicy: {
@@ -6164,14 +6349,21 @@ export interface components {
             policyJson: string;
             /** @description Optional accessible completed run to render the exact review body for. */
             runId?: string;
+            /**
+             * @description Render an invented review when no runId is given.
+             * @enum {string}
+             */
+            example?: "findings" | "clean" | "partial";
         };
         StudioPreviewResponse: {
             previewAvailable: boolean;
             /** @description Explicit state when previewAvailable is false, for example no_review_selected or run_not_completed. */
             reason?: string;
             runId?: string;
-            /** @description The exact PR review body rendered by the shared deterministic publish renderer; never fabricated. */
+            /** @description The exact PR review body rendered by the shared deterministic publish renderer. */
             body?: string;
+            /** @description The first comment on a code line, when the review has one. */
+            inlineComment?: string;
             policyRevision: string;
             effective: components["schemas"]["StudioEffectiveSettings"];
             layers: components["schemas"]["PolicyLayerSummary"][];

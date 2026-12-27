@@ -59,6 +59,14 @@ func chartAssets(t *testing.T) map[string]string {
 	for _, kind := range []string{"error", "warning", "info", "pass", "gap"} {
 		files["mark-"+kind+".svg"] = svgFile(40, 40, "Mark, "+kind, patchBox(kind, 2, 2, 36, 36, 9)+shapeAt(kind, 20, 20, 9))
 	}
+	for i, severity := range []string{"error", "warning", "info"} {
+		files["label-severity-"+severity+".svg"] = labelFrame("severity", severity, []string{chartAmber, chartAmber, chartIvory}[i],
+			[]string{"M7 0L14 7L7 14L0 7Z", "M7 1L14 13H0Z", "M7 2A5 5 0 1 1 7 12A5 5 0 1 1 7 2Z"}[i])
+	}
+	files["label-fix-ready.svg"] = labelFrame("fix", "ready", chartIvory, "M1 7L3 5L6 8L12 2L14 4L6 12Z")
+	for area := range labelAreas {
+		files["label-area-"+area+".svg"] = labelFrame("area", area, chartIvory, "")
+	}
 	for n := 0; n <= 100; n++ {
 		files[fmt.Sprintf("ring-%d.svg", n)] = percentRing(n)
 	}
@@ -268,6 +276,28 @@ func shapeAt(kind string, x, y, r int) string {
 		return fmt.Sprintf("<circle cx=\"%d\" cy=\"%d\" r=\"%d\" fill=\"#ffffff\"/>\n", x, y, max(3, r-3))
 	}
 	return ""
+}
+
+// labelFrame draws a name on ink next to its value. Amber stays "a person is
+// needed": errors and warnings only. textLength locks the width, so the frame
+// fits whatever system font the reader has.
+func labelFrame(name, value, fill, shape string) string {
+	words := strings.ReplaceAll(value, "-", " ")
+	left, icon := labelText(name)+16, 0
+	if shape != "" {
+		icon = 18
+	}
+	total := labelWidth(name, value, shape != "")
+	text := func(x int, color string, weight int, s string) string {
+		return fmt.Sprintf("<text x=\"%d\" y=\"16\" font-family=\"-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif\" font-size=\"12\" font-weight=\"%d\" fill=\"%s\" textLength=\"%d\" lengthAdjust=\"spacingAndGlyphs\">%s</text>\n", x, weight, color, labelText(s), s)
+	}
+	body := fmt.Sprintf("<rect x=\".5\" y=\".5\" width=\"%d\" height=\"23\" rx=\"5.5\" fill=\"%s\" stroke=\"#7c8073\"/>\n", total-1, fill) +
+		fmt.Sprintf("<path d=\"M6 .5H%dV23.5H6A5.5 5.5 0 0 1 .5 18V6A5.5 5.5 0 0 1 6 .5Z\" fill=\"%s\" stroke=\"#7c8073\"/>\n", left, chartInk) +
+		text(8, chartIvory, 500, name)
+	if shape != "" {
+		body += fmt.Sprintf("<path transform=\"translate(%d 5)\" d=\"%s\" fill=\"%s\"/>\n", left+8, shape, chartInk)
+	}
+	return svgFile(total, 24, name+": "+words, body+text(left+8+icon, chartInk, 650, words))
 }
 
 func TestChartAssetsMatchRenderer(t *testing.T) {

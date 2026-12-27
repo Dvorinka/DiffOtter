@@ -402,6 +402,7 @@ func (w *postgresWorker) autoPublish(ctx context.Context, repo *store.Repository
 		if w.policy != nil {
 			output = w.policy.Output
 		}
+		output = publish.StoredOutput(ctx, w.store, repo, output)
 		intent, err := coordinator.Publish(ctx, publish.Request{
 			RunID:         run.ID,
 			Mode:          mode,

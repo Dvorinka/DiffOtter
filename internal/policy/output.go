@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -18,6 +19,8 @@ const (
 	MaxOutputPathPatternBytes      = 200
 	MaxOutputInstructionBytes      = 500
 	MaxOutputHeroImageBaseURLBytes = 300
+	MaxOutputNoteBytes             = 200
+	MaxOutputFindingsShown         = 20
 )
 
 // OutputPolicy controls opt-in customization of the PR review body and inline
@@ -42,6 +45,9 @@ type OutputPolicy struct {
 // serves the fixed, per-release asset names; DiffOtter appends no per-PR data,
 // query string, token, or tracking parameter.
 type OutputAppearance struct {
+	// Look names a built-in look. It fills every field left out here, and any
+	// field that is set wins over it.
+	Look             string `json:"look,omitempty"`
 	HeroImageBaseURL string `json:"heroImageBaseUrl,omitempty"`
 	// CodeContext quotes the reviewed diff under the worst open errors.
 	// Omitted means on.
@@ -56,26 +62,86 @@ type OutputAppearance struct {
 	// the charts folder under HeroImageBaseURL. Omitted means on; without a
 	// base URL the default layout keeps its text bars.
 	Charts *bool `json:"charts,omitempty"`
+	// Artwork shows the one picture at the top. Omitted means on; it needs
+	// HeroImageBaseURL.
+	Artwork *bool `json:"artwork,omitempty"`
+	// Scorecard shows the table of round number charts. Omitted means on; it
+	// needs Charts.
+	Scorecard *bool `json:"scorecard,omitempty"`
+	// Labels adds small two-part frames (severity, area, fix) to findings and
+	// inline comments. They repeat the text, never replace it. Omitted means
+	// off; it needs HeroImageBaseURL.
+	Labels *bool `json:"labels,omitempty"`
+	// ChangeMap shows the "What changed" table and file list. Omitted means on.
+	// Files that were not analyzed are reported either way.
+	ChangeMap *bool `json:"changeMap,omitempty"`
+	// Findings is "full" (default) or "short", one line per finding.
+	Findings string `json:"findings,omitempty"`
+	// FindingsShown is how many findings show before "More findings". Zero
+	// means the default of 5.
+	FindingsShown int `json:"findingsShown,omitempty"`
+	// Note is one line of the team's own text under the conclusion.
+	Note string `json:"note,omitempty"`
 }
 
 // ShowCodeContext resolves an omitted codeContext to true.
 func (a *OutputAppearance) ShowCodeContext() bool {
-	return a == nil || a.CodeContext == nil || *a.CodeContext
+	return isOn(a.Resolved().CodeContext, true)
 }
 
 // AllowApplySuggestions resolves an omitted applySuggestions to true.
 func (a *OutputAppearance) AllowApplySuggestions() bool {
-	return a == nil || a.ApplySuggestions == nil || *a.ApplySuggestions
+	return isOn(a.Resolved().ApplySuggestions, true)
 }
 
 // ShowCharts resolves an omitted charts to true. Charts still need a base URL.
 func (a *OutputAppearance) ShowCharts() bool {
-	return a != nil && (a.Charts == nil || *a.Charts)
+	return a != nil && isOn(a.Resolved().Charts, true)
 }
 
 // ShowAgentView resolves an omitted agentView to true.
 func (a *OutputAppearance) ShowAgentView() bool {
-	return a == nil || a.AgentView == nil || *a.AgentView
+	return isOn(a.Resolved().AgentView, true)
+}
+
+// ShowArtwork resolves an omitted artwork to true. It still needs a base URL.
+func (a *OutputAppearance) ShowArtwork() bool {
+	return a != nil && isOn(a.Resolved().Artwork, true)
+}
+
+// ShowScorecard resolves an omitted scorecard to true. It still needs charts.
+func (a *OutputAppearance) ShowScorecard() bool { return isOn(a.Resolved().Scorecard, true) }
+
+// ShowLabels resolves an omitted labels to false.
+func (a *OutputAppearance) ShowLabels() bool { return isOn(a.Resolved().Labels, false) }
+
+// ShowChangeMap resolves an omitted changeMap to true.
+func (a *OutputAppearance) ShowChangeMap() bool { return isOn(a.Resolved().ChangeMap, true) }
+
+// ShortFindings reports whether findings render as one line each.
+func (a *OutputAppearance) ShortFindings() bool { return a.Resolved().Findings == FindingsShort }
+
+// VisibleFindings is the number of findings shown before "More findings".
+func (a *OutputAppearance) VisibleFindings(fallback int) int {
+	if n := a.Resolved().FindingsShown; n > 0 {
+		return min(n, MaxOutputFindingsShown)
+	}
+	return fallback
+}
+
+// TeamNote returns the team's own line, or an empty string.
+func (a *OutputAppearance) TeamNote() string {
+	if a == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.Note)
+}
+
+func isOn(p *bool, fallback bool) bool {
+	if p == nil {
+		return fallback
+	}
+	return *p
 }
 
 // OutputSections toggles deterministic review body sections. Omitted fields
@@ -234,7 +300,8 @@ func (o *OutputPolicy) Validate() error {
 	return nil
 }
 
-// Validate checks the optional hero artwork base URL. It accepts an empty
+// Validate checks the look, the finding settings, the team's note and the
+// optional image base URL. The base URL check accepts an empty
 // value (no image) or a bounded http(s) base without credentials, query string,
 // fragment, whitespace, or traversal segments. Public deployment requires HTTPS;
 // plain http is accepted only on loopback for local self-hosted previews.
@@ -242,14 +309,33 @@ func (a *OutputAppearance) Validate() error {
 	if a == nil {
 		return nil
 	}
-	if a.HeroImageBaseURL == "" {
-		return nil
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	if _, ok := BuiltInLook(a.Look); a.Look != "" && !ok {
+		add("output.appearance.look %q is unknown (use %s)", a.Look, lookIDs())
 	}
-	if strings.TrimSpace(a.HeroImageBaseURL) == "" {
-		return &ValidationError{Problems: []string{"output.appearance.heroImageBaseUrl must not be whitespace only"}}
+	if a.Findings != "" && a.Findings != FindingsFull && a.Findings != FindingsShort {
+		add("output.appearance.findings %q must be %q or %q", a.Findings, FindingsFull, FindingsShort)
 	}
-	if err := ValidateHeroImageBaseURL(a.HeroImageBaseURL); err != nil {
-		return &ValidationError{Problems: []string{err.Error()}}
+	if a.FindingsShown < 0 || a.FindingsShown > MaxOutputFindingsShown {
+		add("output.appearance.findingsShown must be between 1 and %d", MaxOutputFindingsShown)
+	}
+	if len(a.Note) > MaxOutputNoteBytes {
+		add("output.appearance.note exceeds %d bytes", MaxOutputNoteBytes)
+	}
+	if strings.ContainsFunc(a.Note, unicode.IsControl) {
+		add("output.appearance.note must be one line")
+	}
+	if containsExecutableMarkup(a.Note) {
+		add("output.appearance.note must not contain executable markup")
+	}
+	if a.HeroImageBaseURL != "" && strings.TrimSpace(a.HeroImageBaseURL) == "" {
+		add("output.appearance.heroImageBaseUrl must not be whitespace only")
+	} else if err := ValidateHeroImageBaseURL(a.HeroImageBaseURL); err != nil {
+		add("%v", err)
+	}
+	if len(problems) > 0 {
+		return &ValidationError{Problems: problems}
 	}
 	return nil
 }

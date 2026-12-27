@@ -133,7 +133,7 @@ There is no per-PR path, token, query string, external badge, tracking pixel, or
 
 ### Optional charts
 
-With a hero base URL set, the default layout also draws charts from the 268 small SVG files in [assets/review/charts](../assets/review/charts/). They replace the text bars and the full-coverage line; every number is also written in text.
+With a hero base URL set, the default layout also draws charts from the 282 small SVG files in [assets/review/charts](../assets/review/charts/). They replace the text bars and the full-coverage line; every number is also written in text.
 
 | Chart | Reads as | Where |
 | --- | --- | --- |
@@ -142,6 +142,27 @@ With a hero base URL set, the default layout also draws charts from the 268 smal
 | Scorecard | Round number charts in a table: open findings by severity, risk score, coverage percent, checks passed, and exact fixes ready. The row below each chart states the exact counts | Under the panels |
 | The current | One segment per area, sized by lines changed (an area never shrinks below one cell). Amber with a shape marks the worst open finding, hatching marks files that were not analyzed. Hover for the numbers; click to open that finding | Above the change table |
 | Marks | Severity and check status, in the same amber patches | Finding headings, change table, pre-merge checks |
+
+### Review looks
+
+The **Review look** page (`#/look`) sets how a review looks without writing JSON. A look is a named starting point for `output.appearance`; any field next to it wins over the look.
+
+| Look | What you get |
+| --- | --- |
+| `plain` | One line per finding, no pictures |
+| `standard` | Full findings with code, in text |
+| `otter` | Standard, with one picture that shows the result |
+| `charts` | Risk, coverage and scores as drawings |
+| `everything` | Picture, charts and label frames |
+| `agents` | Short for people, full JSON for a coding agent |
+
+The conclusion, risk, coverage gaps and checks are in every look. Pictures need `heroImageBaseUrl`; without it the text version is used. Label frames (`labels`) are two-part images for severity, area and "fix ready". Only the known areas have a file, so repository text never becomes part of an address, and the severity stays in words.
+
+A saved look applies in this order: repository, workspace, operator policy. The first one that sets `output` wins for the worker, the Publish button, MCP and every preview.
+
+![Review look](design/v3/img/review-look.png)
+
+### Chart rules
 
 - **Scorecard rules.** Every number is one DiffOtter stores; there is no invented quality score. Percentages round down, and coverage reads 100 only when it is full. The risk dial lights one arc per risk level and turns amber from level 3; a score that does not fit its stored level, or is above 31, is plain text. Counts above 10 show "10+" with the exact number below. A column appears only when it has data, and an incomplete run has no scorecard.
 - **Data in URLs.** The renderer picks a file by one small number, such as the risk level or the coverage percent. A file name never holds a repository, pull request, path or commit. Whoever runs the image host can see which pieces GitHub's image proxy asks for, so they could learn that some review had, for example, risk level 4.

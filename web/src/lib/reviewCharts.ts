@@ -10,6 +10,7 @@ const RING = /^ring-(?:100|[1-9][0-9]|[0-9])\.svg$/;
 const SCORE = /^score-(?:3[01]|[12][0-9]|[0-9])\.svg$/;
 const COUNT = /^count-(?:none|(?:error|warning|info)-(?:10|[1-9]|more))\.svg$/;
 const CURRENT = /^current-(?:done|error|warning|info|gap)-(?:1[0-2]|[1-9])\.svg$/;
+const LABEL = /^label-(?:severity-(?:error|warning|info)|fix-ready|area-(?:security|correctness|reliability|maintainability|clarity|database|secret|supply-chain|debug-leftover|merge-conflict))\.svg$/;
 const MARK = /^mark-(?:error|warning|info|pass|gap)\.svg$/;
 
 export const REVIEW_CHART_PREFIX = "/brand/charts/";
@@ -22,7 +23,8 @@ export function isReviewChartFile(file: string): boolean {
     SCORE.test(file) ||
     COUNT.test(file) ||
     CURRENT.test(file) ||
-    MARK.test(file)
+    MARK.test(file) ||
+    LABEL.test(file)
   );
 }
 

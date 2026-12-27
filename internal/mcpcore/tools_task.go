@@ -1328,6 +1328,8 @@ func callPreviewPublish(ctx context.Context, s *Server, args json.RawMessage) (a
 			return nil, invalidParams("invalid policyJson: " + err.Error())
 		}
 		outputPolicy = parsed.Output
+	} else {
+		outputPolicy = publish.StoredOutput(ctx, s.cfg.Store, repo, nil)
 	}
 	findings, err := s.cfg.Store.ListFindings(ctx, run.ID)
 	if err != nil {
@@ -1392,7 +1394,7 @@ func callPublishReview(ctx context.Context, s *Server, args json.RawMessage) (an
 		if err != nil {
 			return nil, storeErr(err)
 		}
-		body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, FinishingTouches: run.FinishingTouches, DashboardURL: s.uiOrigin()})
+		body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{Run: run, Snapshot: snap, Repo: repo, Findings: findings, Output: publish.StoredOutput(ctx, s.cfg.Store, repo, nil), FinishingTouches: run.FinishingTouches, DashboardURL: s.uiOrigin()})
 		return map[string]any{
 			"confirmationRequired": true, "published": false, "mode": in.Mode,
 			"runId": string(run.ID), "snapshotId": string(snap.ID), "headSha": snap.Head,

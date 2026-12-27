@@ -8,6 +8,7 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `DELETE /scim/v2/Users/{userId}` | - | - | SCIM 2.0 identity-provider provisioning protocol (IdP plumbing) |
 | `DELETE /v1/connect/agents/{agentId}` | `diffotter connect revoke --yes` | `diffotter_revoke_agent_token` | - |
 | `DELETE /v1/repos/{owner}/{repo}/data` | `diffotter repos delete-data --confirm owner/repo --yes` | - | - |
+| `DELETE /v1/settings/looks/{lookId}` | - | - | chosen by eye on the Review look page; from the CLI set output.appearance.look with diffotter settings studio set |
 | `DELETE /v1/settings/studio` | `diffotter settings studio delete --yes` | - | - |
 | `DELETE /v1/workspace/queue/views/{viewId}` | `diffotter workspace queue-views delete --yes` | - | - |
 | `GET /scim/v2/Groups` | - | - | SCIM 2.0 identity-provider provisioning protocol (IdP plumbing) |
@@ -47,6 +48,7 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `GET /v1/runs/{runId}/export` | `diffotter runs export` | `diffotter_export_review` | - |
 | `GET /v1/runs/{runId}/findings` | `diffotter runs findings` | `diffotter_search_findings` | - |
 | `GET /v1/runs/{runId}/publish-intents` | `diffotter runs publish-intents` | - | - |
+| `GET /v1/settings/looks` | - | - | chosen by eye on the Review look page; from the CLI set output.appearance.look with diffotter settings studio set |
 | `GET /v1/settings/studio` | `diffotter settings studio show` | - | - |
 | `GET /v1/setup` | `diffotter setup remote get` | `diffotter_get_setup` | - |
 | `GET /v1/snapshots/{snapshotId}` | `diffotter snapshots show` | - | - |
@@ -88,6 +90,7 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `POST /v1/runs/{runId}/checks/{checkId}/ignore` | `diffotter runs ignore-check` | `diffotter_ignore_check` | - |
 | `POST /v1/runs/{runId}/publish` | `diffotter runs publish --yes` | `diffotter_publish_review` | - |
 | `POST /v1/runs/{runId}/publish-preview` | `diffotter runs publish-preview` | `diffotter_preview_publish` | - |
+| `POST /v1/settings/looks` | - | - | chosen by eye on the Review look page; from the CLI set output.appearance.look with diffotter settings studio set |
 | `POST /v1/settings/studio/preview` | `diffotter settings studio preview` | - | - |
 | `POST /v1/setup` | `diffotter setup remote set --yes` | - | - |
 | `POST /v1/setup/verify` | `diffotter setup remote verify` | - | - |
@@ -100,4 +103,4 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `PUT /v1/snapshots/{snapshotId}/file-reviews` | `diffotter snapshots mark` | `diffotter_mark_file_reviewed` | - |
 | `PUT /v1/workspace/retention` | `diffotter workspace retention set --yes` | - | - |
 
-Totals: 95 operations, 77 covered by CLI or MCP, 18 design exclusions, 25 with an MCP tool.
+Totals: 98 operations, 77 covered by CLI or MCP, 21 design exclusions, 25 with an MCP tool.

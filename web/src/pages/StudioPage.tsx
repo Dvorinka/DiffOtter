@@ -231,7 +231,8 @@ export function StudioPage({ workspace, repositories, onNotify, canOperate = tru
   return (
     <div className="flex flex-col gap-6" data-testid="studio-page">
       <PageHead title="Settings studio">
-        Manage review behavior, scoped policy overrides, retention and connected tools with effective-value sources and an exact preview.
+        Manage review behavior, scoped policy overrides, retention and connected tools with effective-value sources and an exact preview. To choose how a review looks, open{" "}
+        <a href="#/look" className="font-medium text-ink underline underline-offset-2" data-testid="studio-look-link">Review look</a>.
       </PageHead>
 
       <div className="flex flex-col gap-2">
