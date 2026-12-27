@@ -458,7 +458,7 @@ func processDeliveries(ctx context.Context, worker *postgresWorker, deliveries [
 				var outcome reviewOutcome
 				var applyErr error
 				switch plan.IssueComment.Command {
-				case forge.CommandExplain, forge.CommandWhy, forge.CommandSummarize:
+				case forge.CommandExplain, forge.CommandWhy, forge.CommandSummarize, forge.CommandHelp:
 					outcome, applyErr = worker.applyQueryCommand(callCtx, d, plan)
 				default:
 					// review and rerun keep their exact existing behavior.

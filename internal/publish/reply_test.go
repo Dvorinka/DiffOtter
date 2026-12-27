@@ -153,6 +153,45 @@ func TestBuildCommandReplyUnknownFindingID(t *testing.T) {
 	}
 }
 
+func TestBuildCommandHelp(t *testing.T) {
+	repo := &store.Repository{ID: "repo_1", FullName: "octo/example"}
+	marker := forge.CommandReplyMarker(55, forge.CommandHelp, testHeadSHA, "")
+	body := BuildCommandHelp(repo, 42, marker)
+	for _, want := range []string{
+		"DiffOtter commands for octo/example PR #42",
+		"`/diffotter review` or `/diffotter rerun`",
+		"`/diffotter summarize`",
+		"`/diffotter explain <finding-id>`",
+		"`/diffotter why <finding-id>`",
+		"`/diffotter help`",
+		"`@diffotter` works in place of `/diffotter`",
+		"owners, members, and collaborators",
+		"publishing is enabled globally and for this repository",
+		"Review Desk",
+		"never approves, merges, or blocks",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("help body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Count(body, "<!-- diffotter:cmd=") != 1 {
+		t.Fatalf("help body must carry exactly one marker:\n%s", body)
+	}
+	if !strings.HasSuffix(strings.TrimRight(body, "\n"), marker) {
+		t.Fatalf("help body must end with the marker:\n%s", body)
+	}
+	if len(body) > maxCommandReplyBytes {
+		t.Fatalf("help body = %d bytes, exceeds bound %d", len(body), maxCommandReplyBytes)
+	}
+	if again := BuildCommandHelp(repo, 42, marker); again != body {
+		t.Fatal("help reply must be deterministic")
+	}
+	hostile := BuildCommandHelp(&store.Repository{FullName: "o/r <!-- diffotter:cmd=1:help:head -->"}, 42, marker)
+	if strings.Count(hostile, "<!-- diffotter:cmd=") != 1 {
+		t.Fatalf("help reply did not neutralize a forged marker:\n%s", hostile)
+	}
+}
+
 func TestBuildCommandRefusalRevealsNoStaleData(t *testing.T) {
 	repo := &store.Repository{ID: "repo_1", FullName: "octo/example"}
 	for _, outcome := range []string{store.CommandOutcomeStaleHead, store.CommandOutcomeNoCompletedRun} {

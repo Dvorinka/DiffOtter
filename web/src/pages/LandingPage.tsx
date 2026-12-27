@@ -60,7 +60,7 @@ const FEATURES = [
   {
     icon: Terminal,
     title: "Commands in PR threads",
-    body: "Authorized /diffotter review and rerun commands trigger fresh runs from a PR comment.",
+    body: "Authorized @diffotter commands run a fresh review, summarize the stored review, explain findings and show help from a PR comment.",
   },
   {
     icon: LockKeyhole,

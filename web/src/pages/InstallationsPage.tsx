@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Alert, Input, Label, SelectField } from "@/components/ui/primitives";
 import { AccessBadge } from "@/components/StatusBadges";
+import { PrCommandsGuide } from "@/components/PrCommandsGuide";
 import { asSentence, cn, formatRelativeTime } from "@/lib/utils";
 import { plural } from "@/lib/verdict";
 
@@ -260,6 +261,8 @@ export function InstallationsPage({
           ))}
         </section>
       )}
+
+      <PrCommandsGuide publishGloballyEnabled={publishGloballyEnabled} />
 
       <section className="panel overflow-hidden">
         <PanelHead title="Repositories">

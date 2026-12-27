@@ -126,6 +126,18 @@ export function AskDrawer({
           Grounded to head {shortSha(headSha)} (base {shortSha(baseSha)}), run {runId}
         </p>
 
+        <p className="m-0 text-[12px] leading-relaxed text-ink-subtle" data-testid="ask-github-hint">
+          On GitHub, comment{" "}
+          <code className="break-words rounded border border-line bg-surface-inset px-1 py-0.5 font-mono text-[11.5px] text-ink">
+            /diffotter help
+          </code>{" "}
+          on the pull request for the command list, or{" "}
+          <code className="break-words rounded border border-line bg-surface-inset px-1 py-0.5 font-mono text-[11.5px] text-ink">
+            /diffotter summarize
+          </code>{" "}
+          for the stored review summary.
+        </p>
+
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Suggested questions" data-testid="ask-chips">
           {suggestions.map((s) => (
             <Button

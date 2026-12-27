@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store"
@@ -285,6 +286,40 @@ func (f *commandFixture) listReplies() []*store.CommandReply {
 		f.t.Fatalf("list command replies: %v", err)
 	}
 	return replies
+}
+
+func TestWorkerCommandHelpAnswersWithoutStoredReview(t *testing.T) {
+	f := newCommandFixture(t)
+	// No snapshot or run exists for this PR/head: help is static and must
+	// answer without requiring a prior review.
+	f.recordComment(fmt.Sprintf("cmd-help-%d", f.nano), 73, "@diffotter help", "MEMBER", "User", "")
+
+	code, out, errOut := f.runWorker()
+	if code != 0 {
+		t.Fatalf("worker exit %d: stdout=%q stderr=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, "reply=help:previewed") {
+		t.Fatalf("output missing previewed help reply:\n%s", out)
+	}
+	if f.postCount() != 0 {
+		t.Fatalf("gates disabled must write zero comments, got %d", f.postCount())
+	}
+	replies := f.listReplies()
+	if len(replies) != 1 {
+		t.Fatalf("replies = %d, want 1", len(replies))
+	}
+	r := replies[0]
+	if r.State != store.CommandReplyStatePreviewed || r.Outcome != store.CommandOutcomeHelp || r.Command != forge.CommandHelp {
+		t.Fatalf("help reply state=%q outcome=%q command=%q", r.State, r.Outcome, r.Command)
+	}
+	for _, want := range []string{"DiffOtter commands for", "/diffotter review", "/diffotter help", "Review Desk"} {
+		if !strings.Contains(r.ReplyBody, want) {
+			t.Fatalf("help reply missing %q:\n%s", want, r.ReplyBody)
+		}
+	}
+	if !strings.Contains(r.ReplyBody, "<!-- diffotter:cmd=73:help:") {
+		t.Fatalf("help reply missing idempotency marker:\n%s", r.ReplyBody)
+	}
 }
 
 func TestWorkerCommandExplainAnswersFromStoredEvidence(t *testing.T) {

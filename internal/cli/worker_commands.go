@@ -273,12 +273,14 @@ func (w *postgresWorker) commandReplyGateError(repo *store.Repository, inst *sto
 	return ""
 }
 
-// applyQueryCommand handles an authorized /diffotter explain|why|summarize PR
-// comment. It answers strictly from the stored run, snapshot, policy revision
-// and finding evidence for the exact current live head, deterministically and
-// without any provider call. The reply is delivered through the same
-// publication gates as reviews; when the gates are closed it is recorded as a
-// local preview outcome instead of an external write.
+// applyQueryCommand handles an authorized /diffotter explain|why|summarize|help
+// PR comment. Explain/why/summarize answer strictly from the stored run,
+// snapshot, policy revision and finding evidence for the exact current live
+// head, deterministically and without any provider call. Help answers with the
+// static command guide for any open non-draft pull request. Every reply is
+// delivered through the same publication gates as reviews; when the gates are
+// closed it is recorded as a local preview outcome instead of an external
+// write.
 func (w *postgresWorker) applyQueryCommand(ctx context.Context, delivery *forge.Delivery, plan *forge.Plan) (reviewOutcome, error) {
 	event := plan.IssueComment
 	f := w.forgeFor(store.ForgeFromContext(ctx))
@@ -305,13 +307,25 @@ func (w *postgresWorker) applyQueryCommand(ctx context.Context, delivery *forge.
 		return w.reviewSkipped(ctx, inst, repo, "command_"+event.Command, delivery.DeliveryID, " current=draft")
 	}
 
+	forgeName := store.ForgeFromContext(ctx)
+	marker := forge.CommandReplyMarker(event.CommentID, event.Command, pull.HeadSHA, event.CommandArg)
+	if event.Command == forge.CommandHelp {
+		body := publish.BuildCommandHelp(repo, int64(event.IssueNumber), marker)
+		replySuffix, replyErr := w.deliverCommandReply(ctx, event, repo, inst, f, forgeName, pull.HeadSHA, marker, body, store.CommandOutcomeHelp)
+		if replyErr != nil {
+			return reviewOutcome{}, replyErr
+		}
+		if err := w.recordReviewSuccess(ctx, inst, repo, "command_"+event.Command, delivery.DeliveryID); err != nil {
+			return reviewOutcome{}, err
+		}
+		return reviewOutcome{suffix: replySuffix}, nil
+	}
+
 	snap, run, refusalOutcome, err := w.findExactHeadReview(ctx, repo.ID, int64(event.IssueNumber), pull.HeadSHA)
 	if err != nil {
 		return reviewOutcome{}, err
 	}
 
-	forgeName := store.ForgeFromContext(ctx)
-	marker := forge.CommandReplyMarker(event.CommentID, event.Command, pull.HeadSHA, event.CommandArg)
 	var body, outcome string
 	if run != nil {
 		findings, listErr := w.store.ListFindings(ctx, run.ID)
