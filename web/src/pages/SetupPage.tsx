@@ -501,7 +501,7 @@ export function SetupPage({
         </section>
 
         <section className="panel flex flex-col" data-testid="setup-github-panel">
-          <PanelHead title="GitHub App" hint="Least privilege: read-only for shadow mode. Add checks/pull_requests write before publishing.">
+          <PanelHead title="GitHub App" hint="Least privilege: read-only for shadow mode. Add checks/pull_requests write before publishing, and issues or pull_requests write for PR command replies.">
             <ShieldCheck className="size-4 shrink-0 text-ink-subtle" aria-hidden />
           </PanelHead>
           <div className="flex flex-col gap-3 p-4">

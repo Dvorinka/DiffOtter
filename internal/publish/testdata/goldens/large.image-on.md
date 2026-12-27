@@ -168,6 +168,8 @@ Synthetic finding 5: verify error handling before merging. (`f_large_5`)
 - Policy: `local-review-v1` (built-in)
 </details>
 
+Commands: comment `/diffotter help` on this pull request.
+
 <details>
 <summary>Agent view (JSON)</summary>
 

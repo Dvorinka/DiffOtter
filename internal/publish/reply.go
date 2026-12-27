@@ -106,6 +106,22 @@ func BuildCommandRefusal(repo *store.Repository, pullNumber int64, command, outc
 	return finishCommandReply(body, marker)
 }
 
+// BuildCommandHelp renders the deterministic /diffotter help reply. It works
+// without a stored review for the head: the list is static, the repository
+// and pull number are escaped, and the marker is appended last so repeated
+// deliveries reconcile instead of duplicating.
+func BuildCommandHelp(repo *store.Repository, pullNumber int64, marker string) string {
+	body := fmt.Sprintf("DiffOtter commands for %s PR #%d\n\n", review.MDEscape(repo.FullName), pullNumber) +
+		"- `/diffotter review` or `/diffotter rerun`: run a fresh review of the current head.\n" +
+		"- `/diffotter summarize`: summarize the stored review for the exact current head.\n" +
+		"- `/diffotter explain <finding-id>`: show the stored evidence for one finding.\n" +
+		"- `/diffotter why <finding-id>`: explain why DiffOtter raised one finding.\n" +
+		"- `/diffotter help`: show this command list.\n\n" +
+		"`@diffotter` works in place of `/diffotter`. A command must start a plain-text line outside code fences. Repository owners, members, and collaborators can run commands; bots and edited comments are ignored.\n\n" +
+		"Replies post only when publishing is enabled globally and for this repository and the GitHub App has issues or pull_requests write permission. In shadow mode, open the DiffOtter Review Desk and use Ask for grounded Q&A. DiffOtter is advisory and never approves, merges, or blocks a pull request."
+	return finishCommandReply(body, marker)
+}
+
 // finishCommandReply bounds the body and appends the marker last, preserving
 // it through truncation exactly like the review body renderer.
 func finishCommandReply(body, marker string) string {

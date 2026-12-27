@@ -102,6 +102,7 @@ const (
 	CommandExplain   = "explain"
 	CommandWhy       = "why"
 	CommandSummarize = "summarize"
+	CommandHelp      = "help"
 )
 
 // IssueCommentEvent is the normalized subset of an issue_comment delivery on

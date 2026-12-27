@@ -6,12 +6,14 @@ import (
 	"time"
 )
 
-// Command reply outcomes record what a /diffotter explain/why/summarize
-// command deterministically produced from stored evidence.
+// Command reply outcomes record what a /diffotter explain/why/summarize/help
+// command deterministically produced.
 const (
 	// CommandOutcomeAnswered means the reply answers from the stored run,
 	// snapshot, policy and finding evidence for the exact current head.
 	CommandOutcomeAnswered = "answered"
+	// CommandOutcomeHelp means the reply is the deterministic command guide.
+	CommandOutcomeHelp = "help"
 	// CommandOutcomeFindingNotFound means the requested finding ID does not
 	// exist in the completed run for the current head.
 	CommandOutcomeFindingNotFound = "finding_not_found"

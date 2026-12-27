@@ -399,6 +399,7 @@ func BuildReviewBody(in ReviewBodyInput) (string, []forge.PullReviewComment) {
 	if link := dashboardLink(in.DashboardURL); link != "" {
 		blocks.add("Review details (sign-in required): " + link)
 	}
+	blocks.add("Commands: comment `/diffotter help` on this pull request.")
 
 	// Inline comments follow the same sorted order as the active findings.
 	var comments []forge.PullReviewComment

@@ -37,7 +37,8 @@ var findingIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 //
 //   - review, rerun: no argument; any trailing text is ignored (unchanged
 //     legacy behavior).
-//   - summarize: no argument; trailing garbage makes the line unrecognized.
+//   - summarize, help: no argument; trailing garbage makes the line
+//     unrecognized.
 //   - explain, why: exactly one bounded finding ID argument; a missing,
 //     malformed or extra argument makes the line unrecognized.
 //
@@ -67,7 +68,7 @@ func ParseDiffOtterCommand(body string) (name, arg string) {
 			switch token {
 			case forge.CommandReview, forge.CommandRerun:
 				return token, ""
-			case forge.CommandSummarize:
+			case forge.CommandSummarize, forge.CommandHelp:
 				if strings.TrimSpace(remainder) == "" {
 					return token, ""
 				}
