@@ -1418,7 +1418,9 @@ paths:
         when an accessible completed run is selected renders the exact PR
         review body through the shared deterministic publish renderer
         (byte-identical to a publish preview for the same run and effective
-        output policy). Without a runId, or when the run is not completed,
+        output policy). With example instead of runId it renders an invented
+        review through the same renderer, for choosing a look before any pull
+        request was reviewed. Without either, or when the run is not completed,
         returns previewAvailable=false with an explicit reason and never
         fabricates a body. Team scoping matches GET /v1/settings/studio.
       requestBody:
@@ -1434,6 +1436,104 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StudioPreviewResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/settings/looks:
+    get:
+      summary: List the built-in review looks and the ones this workspace saved
+      tags: [settings]
+      description: |
+        Read-capability route. A look is a named starting point for
+        output.appearance. To use one, save it as output.appearance with
+        PUT /v1/settings/studio. imageBaseUrl is the public folder with this
+        release's review images; it is only a suggestion and is never used
+        until somebody saves it.
+      parameters:
+        - name: workspace
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Built-in and saved looks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewLooksResponse'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      summary: Save a review look under a name
+      tags: [settings]
+      description: |
+        Operate capability, workspace-wide membership in team mode. Saving
+        under an existing name replaces that look. The image address is not
+        stored with a look. A workspace holds up to 50 looks. Records a
+        settings.look.save audit event.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewLookSaveRequest'
+      responses:
+        '200':
+          description: The saved look
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewLookInfo'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/settings/looks/{lookId}:
+    delete:
+      summary: Delete a saved review look
+      tags: [settings]
+      description: |
+        Operate capability. Pull requests keep the look they use, because it
+        is stored in the policy override. Records a settings.look.delete audit
+        event.
+      parameters:
+        - name: lookId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workspace
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The look was deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewLookDeleteResponse'
         '400':
           $ref: '#/components/responses/InvalidInput'
         '401':
@@ -6464,6 +6564,101 @@ components:
         charts:
           type: boolean
           description: Draw risk, coverage and change size from the static chart images under heroImageBaseUrl. Omitted means true; without a base URL the text bars stay.
+        look:
+          type: string
+          enum: [plain, standard, otter, charts, everything, agents]
+          description: Built-in look that fills every field left out here.
+        artwork:
+          type: boolean
+          description: Show the picture at the top. Omitted means true; needs heroImageBaseUrl.
+        scorecard:
+          type: boolean
+          description: Show the table of round number charts. Omitted means true; needs charts.
+        labels:
+          type: boolean
+          description: Add small severity, area and fix frames to findings and inline comments. Omitted means false; needs heroImageBaseUrl.
+        changeMap:
+          type: boolean
+          description: Show the "What changed" table and file list. Omitted means true.
+        findings:
+          type: string
+          enum: [full, short]
+          description: Show findings in full (default) or as one line each.
+        findingsShown:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: Findings shown before "More findings". Omitted means 5.
+        note:
+          type: string
+          maxLength: 200
+          description: One line of the team's own text under the conclusion.
+
+    ReviewLook:
+      type: object
+      required: [id, name, about, appearance]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        about:
+          type: string
+        appearance:
+          $ref: '#/components/schemas/StudioOutputAppearance'
+
+    ReviewLookInfo:
+      type: object
+      required: [id, name, appearance, createdBy, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        appearance:
+          $ref: '#/components/schemas/StudioOutputAppearance'
+        createdBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+
+    ReviewLooksResponse:
+      type: object
+      required: [builtIn, saved, imageBaseUrl]
+      properties:
+        builtIn:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewLook'
+        saved:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewLookInfo'
+        imageBaseUrl:
+          type: string
+
+    ReviewLookSaveRequest:
+      type: object
+      required: [name, appearance]
+      properties:
+        workspace:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        appearance:
+          $ref: '#/components/schemas/StudioOutputAppearance'
+
+    ReviewLookDeleteResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted:
+          type: boolean
+        id:
+          type: string
 
     StudioOutputPolicy:
       type: object
@@ -6781,6 +6976,10 @@ components:
         runId:
           type: string
           description: Optional accessible completed run to render the exact review body for.
+        example:
+          type: string
+          enum: [findings, clean, partial]
+          description: Render an invented review when no runId is given.
 
     StudioPreviewResponse:
       type: object
@@ -6795,7 +6994,10 @@ components:
           type: string
         body:
           type: string
-          description: The exact PR review body rendered by the shared deterministic publish renderer; never fabricated.
+          description: The exact PR review body rendered by the shared deterministic publish renderer.
+        inlineComment:
+          type: string
+          description: The first comment on a code line, when the review has one.
         policyRevision:
           type: string
         effective:

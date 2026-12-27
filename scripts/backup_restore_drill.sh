@@ -81,6 +81,8 @@ INSERT INTO publish_intents (id, run_id, snapshot_id, head_sha, mode, state, sum
 VALUES ('pi_fix_drill', 'run_drill', 's_drill', repeat('2', 40), 'fix_pr', 'published', 'diffotter fix PR drill', 1, 'worker', 'run_drill:head:fix_pr', 1, now(), now());
 INSERT INTO queue_saved_views (id, workspace_id, name, filters, created_by, actor_id)
 VALUES ('qv_drill', 'w_drill', 'drill-view', '{"state":"attention","minRiskLevel":3}'::jsonb, 'alice', 'p_drill');
+INSERT INTO review_looks (id, workspace_id, name, appearance, created_by, actor_id)
+VALUES ('look_drill', 'w_drill', 'drill-look', '{"look":"charts","labels":true}'::jsonb, 'alice', 'p_drill');
 SQL
 
 # Dump and restore into second disposable database.

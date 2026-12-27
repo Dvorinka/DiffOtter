@@ -1,6 +1,6 @@
 # DiffOtter 3 plan
 
-Examined 2026-12-27 on v2.1.0 (`b008824`), with a copy of a working instance: 104 reviews, 47 pull requests, 111 repositories. This document holds the evidence, the target and the acceptance checks for roadmap rows R50-01 to R50-18. No application code was changed while writing it.
+Examined 2026-12-27 on v2.1.0 (`b008824`), with a copy of a working instance: 104 reviews, 47 pull requests, 111 repositories. This document holds the evidence, the target and the acceptance checks for roadmap rows R50-01 to R50-19. No application code was changed while writing it; R50-19 and the label frames of R50-13 were built afterwards.
 
 Read in this order: the short version, the screens, then the row you are taking.
 
@@ -9,7 +9,7 @@ Read in this order: the short version, the screens, then the row you are taking.
 1. **DiffOtter should be a place to look, not a place to work.** The owner lets agents write and fix code and opens DiffOtter to see what happened everywhere. Accept, dismiss and resolve become an option that is off by default.
 2. **Any provider, any order.** Today one instance has one chain, one wire protocol, two key slots, a hard-coded list of free models, and needs a restart after a change.
 3. **Show what reviews cost and let a budget act.** Token data is thrown away before it is stored, and the usage endpoint has no page.
-4. **Twelve destinations become five.** Overview, Reviews, Quality, Usage, Settings.
+4. **Thirteen destinations become six.** Overview, Reviews, Review look, Quality, Usage, Settings.
 5. **Prove that reviews finish.** In the copied data 14 of 104 completed. Almost all of those runs predate the batching fix in v2.1.0. Measure it before anything else is called reliable.
 
 ## Screens
@@ -41,6 +41,7 @@ What the pictures decide:
 | Review Desk | Review | Reading first. Decide appears only in Triage mode |
 | Digest, Posture | Quality | They repeat run, verdict, disposition and coverage counts over the same dates |
 | - | Usage | New |
+| Review look | Review look | New and already built (R50-19). Choosing what a review looks like is the heart of the product, so it stays in the main menu and never moves into Settings |
 | Policy, Studio | Settings, What to review | Two editors for the same rules |
 | Installations | Settings, Projects | Long list whose main visible action is Delete |
 | Setup | Settings, AI providers and This server | |
@@ -102,9 +103,9 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 - **Why it wins.** Kodus's spend limit only sends alerts. CodeRabbit has a cap, but for its own credits.
 - **Accept.** A test with eight parallel workers stays within the limit plus one call. A run reviewed without AI says so in the app and on GitHub.
 
-### R50-08 Shell with five destinations
+### R50-08 Shell with six destinations
 
-- **Do.** Apply the page map. Labels always visible on desktop; a bottom bar with five items on phones. Find (Ctrl K) reaches every project, pull request and setting. Remove the header project switcher, whose change handler also throws the person back to the inbox (`AppShell.tsx:436-439`).
+- **Do.** Apply the page map. Labels always visible on desktop; a bottom bar on phones with Overview, Reviews, Review look, Usage and More. Find (Ctrl K) reaches every project, pull request and setting. Remove the header project switcher, whose change handler also throws the person back to the inbox (`AppShell.tsx:436-439`).
 - **Accept.** Old addresses redirect. Filtering by project survives reload and Back. No page needs a selected project to load.
 
 ### R50-09 Overview
@@ -134,6 +135,7 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-13 Label frames in GitHub comments
 
+- **State.** Built with R50-19 for severity, area and "fix ready". Off unless a look turns them on. Still open: a confidence frame, and a check on a real GitHub comment after the files are in a release.
 - **Do.** Add small two-part labels above the finding: `diffotter | review`, `area | reliability`, `severity | error`, `confidence | high`. They are **added**; the current text, order and evidence stay, and severity is also written in words. Static SVG files served by the instance or the existing public asset address, with alt text. No shields.io or other third party. Setting: labels on (default), off.
 - **Accept.** Golden files for GitHub light and dark, e-mail and a broken-image view. The comment is complete without the pictures.
 
@@ -141,11 +143,12 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-14 Settings
 
-- **Do.** Seven sections: AI providers, Projects, What to review, Comments, Budget, Agents, This server. Search inside settings. Each row has a sentence and its real current value, plus "Set by the server" when an environment value wins. Bring in what has no page: other forges, sign-in with OpenID Connect, webhooks out, Parcelot, route timeout, prices. Save on change with Undo, except keys and destructive actions.
+- **Do.** Six sections: AI providers, Projects, What to review, Budget, Agents, This server. How comments look has its own page (R50-19). Search inside settings. Each row has a sentence and its real current value, plus "Set by the server" when an environment value wins. Bring in what has no page: other forges, sign-in with OpenID Connect, webhooks out, Parcelot, route timeout, prices. Save on change with Undo, except keys and destructive actions.
 - **Accept.** Every key in the config store has a page, or a written reason why it is for the server only. GitHub App setup is one press through the manifest flow and returns to the app connected.
 
 ### R50-15 Own controls
 
+- **State.** The switch exists (`web/src/components/ui/switch.tsx`). The rest is open.
 - **Evidence.** One native select primitive used 25 times (`web/src/components/ui/primitives.tsx` (line 53)), 13 plain checkboxes, 4 date fields, about 40 `title` tooltips, default scrollbars.
 - **Do.** Select with search, checkbox, switch, date range, tooltip, menu, toast. Build on Radix where it exists, one style file, keyboard and touch first. File selection may still open the system window.
 - **Accept.** A lint rule fails on `<select>`, `type="date"`, unstyled `type="checkbox"` and `title=` on elements outside `components/ui`.
@@ -166,6 +169,15 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 - **Do.** Track per rule how often the finding was fixed. A rule that is almost never acted on in 30 findings is suggested for pausing; the owner can allow automatic pausing. New rules can start in a "tell only DiffOtter" state. Import `AGENTS.md`, Claude rule files and Cursor rules as suggestions that a person approves. Open an issue for findings merged while open, if turned on.
 - **Accept.** Pausing always names the rule, the numbers and the way back. Imported text is treated as untrusted data.
+
+### R50-19 Review look
+
+![Review look](design/v3/img/review-look.png)
+
+- **Evidence.** The options existed but had no page: they were typed as JSON in Studio. Worse, settings saved in Studio never reached a pull request. The worker and the Publish button read only the operator's policy file.
+- **Built.** One page in the main menu. Six looks shown as small real previews: Plain, Standard, Otter, Charts, Everything, For agents. Every picture and section has its own switch, next to a live preview from the same renderer that publishes. A person can save their own looks, use one everywhere or for one repository, and copy or paste a look as JSON. Saved settings now reach published reviews from the worker, the Publish button and MCP.
+- **Left.** Reorder sections by dragging. Own pictures by upload, once the instance can serve them publicly. Compare two looks side by side. A look per kind of pull request, for example shorter for dependency updates.
+- **Accept.** The preview and the published comment are the same bytes. A clean install shows a complete review with every picture off.
 
 ## Against the others
 

@@ -137,7 +137,7 @@ func (s *Server) mcpCoreServer(r *http.Request, workspace string) (*mcpcore.Serv
 			return nil, &mcpcore.Error{Code: mcpcore.CodeToolError, Message: "configured store does not support publishing", Data: mcpcore.ErrData{Reason: "publish_unavailable"}}
 		}
 		req := r.WithContext(ctx)
-		run, snap, _, prob := s.authorizeRun(req, runID, workspaceFromContext(ctx))
+		run, snap, repo, prob := s.authorizeRun(req, runID, workspaceFromContext(ctx))
 		if prob != nil {
 			return nil, &mcpcore.Error{Code: mcpcore.CodeNotFound, Message: "run not found", Data: mcpcore.ErrData{Reason: "not_found"}}
 		}
@@ -151,7 +151,7 @@ func (s *Server) mcpCoreServer(r *http.Request, workspace string) (*mcpcore.Serv
 		coordinator := publish.New(ws, forgeClient)
 		intent, err := coordinator.Publish(ctx, publish.Request{
 			RunID: run.ID, Mode: mode, Actor: s.actorName(req, actor),
-			GlobalEnabled: globalEnabled, ConfirmHeadSHA: confirmHeadSHA, DashboardURL: s.dashboardURL(),
+			GlobalEnabled: globalEnabled, ConfirmHeadSHA: confirmHeadSHA, Output: publish.StoredOutput(ctx, s.store, repo, nil), DashboardURL: s.dashboardURL(),
 		})
 		if err != nil {
 			reason := "publish_failed"

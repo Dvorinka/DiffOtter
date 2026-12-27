@@ -158,6 +158,13 @@ func TestWorkerAutoPublishShadowAndIdempotentReconcile(t *testing.T) {
 	if err := pgStore.CreateRun(ctx, run2); err != nil {
 		t.Fatal(err)
 	}
+	// A look saved in the dashboard must reach the published review.
+	if _, err := pgStore.SetPolicyOverride(ctx, &store.PolicyOverride{
+		WorkspaceID: ws.ID, UpdatedBy: "test",
+		Policy: []byte(`{"schemaVersion":1,"output":{"appearance":{"look":"plain","note":"Saved in the dashboard"}}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	pubWorker := &postgresWorker{
 		store: pgStore, forge: ghClient, policySource: "built-in",
 		publishGloballyEnabled: true, autoPublishMode: "both",
@@ -171,6 +178,9 @@ func TestWorkerAutoPublishShadowAndIdempotentReconcile(t *testing.T) {
 	}
 	if len(checkRuns) != 1 || len(pullReviews) != 1 {
 		t.Fatalf("expected 1 check run and 1 pull review, got checks=%d reviews=%d", len(checkRuns), len(pullReviews))
+	}
+	if body := pullReviews[0].Body; !strings.Contains(body, "Saved in the dashboard") || strings.Contains(body, "## What changed") {
+		t.Fatalf("published review ignores the saved look\n%s", body)
 	}
 	intents, err := pgStore.ListPublishIntents(ctx, run2.ID)
 	if err != nil || len(intents) != 2 {

@@ -246,6 +246,7 @@ installations|installations|[data-testid="installations-page"]
 pilot|pilot|[data-testid="pilot-page"]
 setup|setup|[data-testid="setup-page"]
 studio|studio|[data-testid="studio-page"]
+look|look|[data-testid="look-page"]
 EOF
   $AB set viewport 1440 900 >/dev/null
 }

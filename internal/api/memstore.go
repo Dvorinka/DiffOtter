@@ -36,6 +36,7 @@ type MemStore struct {
 	checkIgnores      map[store.ID]map[string]*store.PreMergeCheckIgnore
 	policyOverrides   map[string]*store.PolicyOverride
 	queueViews        map[store.ID]*store.QueueSavedView
+	reviewLooks       map[store.ID]*store.ReviewLook
 	localEnabled      bool
 	localOpts         snapshot.Options
 	localPolicyPath   string
@@ -69,6 +70,7 @@ func NewMemStore() *MemStore {
 		checkIgnores:    map[store.ID]map[string]*store.PreMergeCheckIgnore{},
 		policyOverrides: map[string]*store.PolicyOverride{},
 		queueViews:      map[store.ID]*store.QueueSavedView{},
+		reviewLooks:     map[store.ID]*store.ReviewLook{},
 	}
 }
 

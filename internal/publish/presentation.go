@@ -686,7 +686,7 @@ func heroImageBlock(baseURL string, state heroState) string {
 }
 
 func heroBlockFromOutput(out *policy.OutputPolicy, state heroState) string {
-	if out == nil || out.Appearance == nil {
+	if out == nil || !out.Appearance.ShowArtwork() {
 		return ""
 	}
 	return heroImageBlock(out.Appearance.SafeBaseURL(), state)

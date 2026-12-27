@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 119 24" width="119" height="24" role="img"><title>severity: info</title>
+<rect x=".5" y=".5" width="118" height="23" rx="5.5" fill="#fcfaf1" stroke="#7c8073"/>
+<path d="M6 .5H63V23.5H6A5.5 5.5 0 0 1 .5 18V6A5.5 5.5 0 0 1 6 .5Z" fill="#171914" stroke="#7c8073"/>
+<text x="8" y="16" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#fcfaf1" textLength="47" lengthAdjust="spacingAndGlyphs">severity</text>
+<path transform="translate(71 5)" d="M7 2A5 5 0 1 1 7 12A5 5 0 1 1 7 2Z" fill="#171914"/>
+<text x="89" y="16" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif" font-size="12" font-weight="650" fill="#171914" textLength="22" lengthAdjust="spacingAndGlyphs">info</text>
+</svg>

@@ -375,3 +375,59 @@ func (m *MemStore) UpdateLearnedRuleStatus(ctx context.Context, id store.ID, sta
 	cp := *lr
 	return &cp, nil
 }
+
+// ListReviewLooks returns the in-memory saved looks of one workspace by name.
+func (m *MemStore) ListReviewLooks(_ context.Context, workspaceID store.ID) ([]*store.ReviewLook, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*store.ReviewLook
+	for _, l := range m.reviewLooks {
+		if l.WorkspaceID == workspaceID {
+			cp := *l
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// SaveReviewLook stores a look in memory, replacing the one with its name.
+func (m *MemStore) SaveReviewLook(ctx context.Context, look *store.ReviewLook) (*store.ReviewLook, error) {
+	if err := look.Validate(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *look
+	count, replaces := 0, false
+	for _, l := range m.reviewLooks {
+		if l.WorkspaceID != look.WorkspaceID {
+			continue
+		}
+		count++
+		if l.Name == look.Name {
+			cp.ID, replaces = l.ID, true
+		}
+	}
+	if !replaces && count >= store.MaxReviewLooksPerWorkspace {
+		return nil, store.ErrInvalidInput
+	}
+	cp.ActorID = store.ActorIDFromContext(ctx)
+	cp.UpdatedAt = time.Now().UTC()
+	m.reviewLooks[cp.ID] = &cp
+	m.persistLocalStateLocked()
+	out := cp
+	return &out, nil
+}
+
+// DeleteReviewLook removes one in-memory look owned by the workspace.
+func (m *MemStore) DeleteReviewLook(_ context.Context, workspaceID, lookID store.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if l, ok := m.reviewLooks[lookID]; !ok || l.WorkspaceID != workspaceID {
+		return store.ErrNotFound
+	}
+	delete(m.reviewLooks, lookID)
+	m.persistLocalStateLocked()
+	return nil
+}

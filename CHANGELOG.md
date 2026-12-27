@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Review look
+
+- Added the Review look page: six ready looks (Plain, Standard, Otter, Charts, Everything, For agents), a switch for every picture and section, a live preview from the publishing renderer, own saved looks, one look for everything or per repository, and copy and paste as JSON. Migration `0033_review_looks.sql` stores saved looks.
+- Added `output.appearance` options `look`, `artwork`, `scorecard`, `labels`, `changeMap`, `findings`, `findingsShown` and `note`. Reviews without them render exactly as before.
+- Added optional label frames for severity, area and "fix ready" (14 fixed SVG files, off by default). Operators who host the artwork need to publish `charts/label-*.svg`.
+- Fixed output settings saved in Studio never reaching a pull request. The worker, the Publish button and MCP now use the repository's saved output, then the workspace's, then the operator's policy.
+
 ### GitHub review presentation
 
 - Added functional charts to reviews with operator-hosted artwork: a river gauge for merge risk, stones for coverage, a scorecard of round number charts (open findings, risk score, coverage percent, checks passed, exact fixes ready), a clickable ribbon of areas sized by lines changed, and severity marks. They are fixed SVG files under `assets/review/charts/`, so no repository or pull request data reaches the image host. Publish that folder next to the hero files, or set `output.appearance.charts: false`.

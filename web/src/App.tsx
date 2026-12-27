@@ -36,6 +36,7 @@ const SecurityPosturePage = lazy(() => import("@/pages/SecurityPosturePage").the
 const InstallationsPage = lazy(() => import("@/pages/InstallationsPage").then((m) => ({ default: m.InstallationsPage })));
 const PolicyPage = lazy(() => import("@/pages/PolicyPage").then((m) => ({ default: m.PolicyPage })));
 const StudioPage = lazy(() => import("@/pages/StudioPage").then((m) => ({ default: m.StudioPage })));
+const ReviewLookPage = lazy(() => import("@/pages/ReviewLookPage").then((m) => ({ default: m.ReviewLookPage })));
 const PilotPage = lazy(() => import("@/pages/PilotPage").then((m) => ({ default: m.PilotPage })));
 const SetupPage = lazy(() => import("@/pages/SetupPage").then((m) => ({ default: m.SetupPage })));
 const ConnectPage = lazy(() => import("@/pages/ConnectPage").then((m) => ({ default: m.ConnectPage })));
@@ -58,6 +59,7 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
   switch (raw) {
     case "workbench":
     case "queue":
+    case "look":
     case "digest":
     case "posture":
     case "installations":
@@ -626,6 +628,17 @@ export function App(): React.ReactElement {
 
         {route === "policy" ? (
           <PolicyPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} canOperate={canOperate} />
+        ) : null}
+
+        {route === "look" ? (
+          <ReviewLookPage
+            workspace={workspace || meta?.workspace || "shadow"}
+            repositories={repositories}
+            latestRunId={revisions.find((r) => r.latestRun?.state === "completed")?.latestRun?.id}
+            dark={dark}
+            onNotify={notify}
+            canOperate={canOperate}
+          />
         ) : null}
 
         {route === "studio" ? (

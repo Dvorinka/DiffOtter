@@ -88,6 +88,8 @@ func (s *Server) handleCreatePublishPreview(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		outputPolicy = parsedPolicy.Output
+	} else {
+		outputPolicy = publish.StoredOutput(r.Context(), s.store, repo, nil)
 	}
 	findings, err := s.store.ListFindings(r.Context(), run.ID)
 	if err != nil {
@@ -577,7 +579,7 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), "configured store does not support publishing"))
 		return
 	}
-	run, _, _, prob := s.authorizeRun(r, pathValue(r, "runId"), workspace)
+	run, _, repo, prob := s.authorizeRun(r, pathValue(r, "runId"), workspace)
 	if prob != nil {
 		writeProblem(w, prob)
 		return
@@ -604,6 +606,8 @@ func (s *Server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		outputPolicy = parsedPolicy.Output
+	} else {
+		outputPolicy = publish.StoredOutput(r.Context(), s.store, repo, nil)
 	}
 	coordinator := publish.New(ws, ghClient)
 	intent, err := coordinator.Publish(r.Context(), publish.Request{

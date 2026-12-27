@@ -143,6 +143,9 @@ func (s *Server) routeTable() []apiRoute {
 		{"PUT /v1/settings/studio", capabilityOperate, false, s.handlePutStudio},
 		{"DELETE /v1/settings/studio", capabilityOperate, false, s.handleDeleteStudio},
 		{"POST /v1/settings/studio/preview", capabilityRead, false, s.handleStudioPreview},
+		{"GET /v1/settings/looks", capabilityRead, false, s.handleListLooks},
+		{"POST /v1/settings/looks", capabilityOperate, false, s.handleSaveLook},
+		{"DELETE /v1/settings/looks/{lookId}", capabilityOperate, false, s.handleDeleteLook},
 		{"POST /v1/pilot/compare", capabilityRead, false, s.handlePilotCompare},
 
 		// Review mutation routes.

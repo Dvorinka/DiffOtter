@@ -102,7 +102,7 @@ func buildCustomReviewBody(in ReviewBodyInput) (string, []forge.PullReviewCommen
 			}
 			var commentBody string
 			if strings.TrimSpace(out.InlineCommentTemplate) == "" {
-				commentBody = defaultInlineComment(repo, snap, f, inlineFix(in, parsed, f))
+				commentBody = defaultInlineComment(repo, snap, f, inlineFix(in, parsed, f), labelsFromOutput(out).prefix(in, parsed, f, ""))
 			} else {
 				commentBody = formatInlineComment(out.InlineCommentTemplate, f, ev, side)
 			}

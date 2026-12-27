@@ -1,11 +1,16 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
+/* .light re-lights one area inside the dark theme, for the review preview. */
+@custom-variant dark (&:where(.dark, .dark *):not(:where(.light, .light *)));
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
 
+}
+
+/* inline: a nested .light or .dark area must resolve its own tokens. */
+@theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-surface-elevated: var(--surface-elevated);
@@ -44,7 +49,8 @@
 
 /* Riverbed. Amber means "a human is needed here" and nothing else.
    Rules and grammar: docs/DESIGN.md */
-:root {
+:root,
+.light {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --code-font-size: 12.5px;
   --code-line-height: 21px;
@@ -1232,4 +1238,29 @@
     width: 32px !important;
     height: auto !important;
   }
+}
+
+/* The review preview uses GitHub's own colors, so a look is judged as it will be seen. */
+.gh-preview.light {
+  --surface: #ffffff;
+  --surface-inset: #f6f8fa;
+  --surface-hover: #f6f8fa;
+  --code-bg: #f6f8fa;
+  --ink: #1f2328;
+  --ink-muted: #1f2328;
+  --ink-subtle: #59636e;
+  --line: #d1d9e0;
+  --line-strong: #d1d9e0;
+}
+
+.gh-preview.dark {
+  --surface: #0d1117;
+  --surface-inset: #151b23;
+  --surface-hover: #151b23;
+  --code-bg: #151b23;
+  --ink: #f0f6fc;
+  --ink-muted: #f0f6fc;
+  --ink-subtle: #9198a1;
+  --line: #3d444d;
+  --line-strong: #3d444d;
 }

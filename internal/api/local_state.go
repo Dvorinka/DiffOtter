@@ -40,6 +40,7 @@ type localStateFile struct {
 	Notes           []*store.ReviewNote     `json:"notes,omitempty"`
 	LearnedRules    []*store.LearnedRule    `json:"learnedRules,omitempty"`
 	QueueViews      []*store.QueueSavedView `json:"queueViews,omitempty"`
+	ReviewLooks     []*store.ReviewLook     `json:"reviewLooks,omitempty"`
 	PolicyOverrides []*store.PolicyOverride `json:"policyOverrides,omitempty"`
 }
 
@@ -213,6 +214,13 @@ func (m *MemStore) loadLocalStateLocked(path string) error {
 		cp := *v
 		m.queueViews[cp.ID] = &cp
 	}
+	for _, l := range state.ReviewLooks {
+		if l.Validate() != nil {
+			continue
+		}
+		cp := *l
+		m.reviewLooks[cp.ID] = &cp
+	}
 	for _, o := range state.PolicyOverrides {
 		if o == nil || o.WorkspaceID == "" {
 			continue
@@ -372,6 +380,13 @@ func (m *MemStore) persistLocalStateLocked() {
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].ID < views[j].ID })
 
+	looks := make([]*store.ReviewLook, 0, len(m.reviewLooks))
+	for _, l := range m.reviewLooks {
+		cp := *l
+		looks = append(looks, &cp)
+	}
+	sort.Slice(looks, func(i, j int) bool { return looks[i].ID < looks[j].ID })
+
 	overrides := make([]*store.PolicyOverride, 0, len(m.policyOverrides))
 	for _, o := range m.policyOverrides {
 		overrides = append(overrides, clonePolicyOverride(o))
@@ -389,6 +404,7 @@ func (m *MemStore) persistLocalStateLocked() {
 		Notes:           notes,
 		LearnedRules:    rules,
 		QueueViews:      views,
+		ReviewLooks:     looks,
 		PolicyOverrides: overrides,
 	}, "", "  ")
 	if err != nil {

@@ -176,6 +176,9 @@ type StudioPreviewRequest struct {
 	Repository string `json:"repository,omitempty"`
 	PolicyJson string `json:"policyJson"`
 	RunID      string `json:"runId,omitempty"`
+	// Example renders an invented review (findings, clean or partial) when no
+	// run is selected.
+	Example string `json:"example,omitempty"`
 }
 
 // StudioPreviewResponse is returned by POST /v1/settings/studio/preview. The
@@ -188,6 +191,7 @@ type StudioPreviewResponse struct {
 	Reason           string                  `json:"reason,omitempty"`
 	RunID            string                  `json:"runId,omitempty"`
 	Body             string                  `json:"body,omitempty"`
+	InlineComment    string                  `json:"inlineComment,omitempty"`
 	PolicyRevision   string                  `json:"policyRevision"`
 	Effective        StudioEffectiveSettings `json:"effective"`
 	Layers           []StudioLayerSummary    `json:"layers"`
@@ -689,6 +693,21 @@ func (s *Server) handleStudioPreview(w http.ResponseWriter, r *http.Request) {
 		Layers:           toStudioLayers(expl.Layers),
 	}
 	runID := strings.TrimSpace(req.RunID)
+	if example := strings.TrimSpace(req.Example); runID == "" && example != "" {
+		in, ok := publish.ExampleInput(example)
+		if !ok {
+			writeProblem(w, InvalidInput(routeOf(r), "example must be findings, clean or partial"))
+			return
+		}
+		in.Output, in.DashboardURL = expl.EffectivePolicy.Output, s.dashboardURL()
+		body, comments := publish.BuildReviewBody(in)
+		resp.PreviewAvailable, resp.Body = true, body
+		if len(comments) > 0 {
+			resp.InlineComment = comments[0].Body
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
 	if runID == "" {
 		resp.Reason = "no_review_selected"
 		writeJSON(w, http.StatusOK, resp)
@@ -728,7 +747,7 @@ func (s *Server) handleStudioPreview(w http.ResponseWriter, r *http.Request) {
 	// The same shared deterministic renderer the publish coordinator and the
 	// publish preview handler use, so the body is byte-identical to a publish
 	// preview for the same run and effective output policy.
-	body, _ := publish.BuildReviewBody(publish.ReviewBodyInput{
+	body, comments := publish.BuildReviewBody(publish.ReviewBodyInput{
 		Run:              run,
 		Snapshot:         snap,
 		Repo:             repo,
@@ -739,5 +758,8 @@ func (s *Server) handleStudioPreview(w http.ResponseWriter, r *http.Request) {
 	})
 	resp.PreviewAvailable = true
 	resp.Body = body
+	if len(comments) > 0 {
+		resp.InlineComment = comments[0].Body
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
