@@ -264,6 +264,21 @@ ensure_theme() {
   fi
 }
 
+pick_select() {
+  local testid="$1" value="$2"
+  $AB eval "document.querySelector('[data-testid=\"${testid}\"]')?.click()" >/dev/null
+  $AB wait --fn "!!document.querySelector('[data-select-popover=\"${testid}\"]')" >/dev/null
+  $AB eval "(() => { const target = Array.from(document.querySelectorAll('[data-select-value]')).find((el) => el.getAttribute('data-select-value') === '${value}'); if (!target) throw new Error('option not found: ${value}'); target.click(); return ''; })()" >/dev/null
+  $AB wait --fn "!document.querySelector('[data-select-popover=\"${testid}\"]')" >/dev/null
+}
+pick_select_index() {
+  local testid="$1" idx="$2"
+  $AB eval "document.querySelector('[data-testid=\"${testid}\"]')?.click()" >/dev/null
+  $AB wait --fn "!!document.querySelector('[data-select-popover=\"${testid}\"]')" >/dev/null
+  $AB eval "(() => { const options = Array.from(document.querySelectorAll('[data-select-value]')); if (!options[${idx}]) throw new Error('option index missing: ${idx}'); options[${idx}].click(); return ''; })()" >/dev/null
+  $AB wait --fn "!document.querySelector('[data-select-popover=\"${testid}\"]')" >/dev/null
+}
+
 tab_to_testid() {
   local prefix="$1"
   local max="${2:-220}"
@@ -429,7 +444,7 @@ if [[ "${HL_COUNT:-0}" -lt 1 ]]; then
   exit 1
 fi
 
-$AB select '[data-testid="disposition-select"]' accepted >/dev/null
+pick_select disposition-select accepted
 $AB fill '[data-testid="disposition-note"]' 'Confirmed via browser visual QA.' >/dev/null
 # The evidence pane is a nested sticky scroll region; make sure the save control is on screen before clicking.
 $AB eval "document.querySelector('[data-testid=\"disposition-save-btn\"]').scrollIntoView({ behavior: 'instant', block: 'center' })" >/dev/null
@@ -1356,11 +1371,11 @@ if [[ "$STUDIO_NO_RUN" != *"No review selected"* ]]; then
   echo "FAIL: studio no-run reason = $STUDIO_NO_RUN" >&2
   exit 1
 fi
-$AB select '[data-testid="studio-preview-repo-select"]' 'octo/payments-api' >/dev/null
+pick_select studio-preview-repo-select octo/payments-api
 $AB wait 400 >/dev/null
-$AB eval "(() => { const el = document.querySelector('[data-testid=\"studio-preview-revision-select\"]'); if (!el || el.options.length < 2) throw new Error('no revisions loaded'); el.selectedIndex = 1; el.dispatchEvent(new Event('change', { bubbles: true })); return 'OK'; })()" >/dev/null
+pick_select_index studio-preview-revision-select 1
 $AB wait 400 >/dev/null
-$AB eval "(() => { const el = document.querySelector('[data-testid=\"studio-preview-run-select\"]'); if (!el || el.options.length < 2) throw new Error('no runs loaded'); el.selectedIndex = 1; el.dispatchEvent(new Event('change', { bubbles: true })); return 'OK'; })()" >/dev/null
+pick_select_index studio-preview-run-select 1
 $AB click '[data-testid="studio-preview-button"]' >/dev/null
 $AB wait '[data-testid="studio-preview-body"]' >/dev/null
 STUDIO_BODY_LEN="$($AB eval "(document.querySelector('[data-testid=\"studio-preview-body\"]')?.textContent || '').length")"
@@ -1682,7 +1697,7 @@ fi
 $AB eval "document.querySelector('[data-testid=\"queue-why-toggle\"]').click()" >/dev/null
 
 # State filter through the UI.
-$AB select '[data-testid="queue-filter-state"]' 'blocked' >/dev/null
+pick_select queue-filter-state blocked
 $AB click '[data-testid="queue-apply-filters"]' >/dev/null
 $AB wait --fn "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); return items.length >= 1 && items.every((el) => el.getAttribute('data-state') === 'blocked'); })()" >/dev/null
 echo "queue_ui_filter_state: OK"
@@ -1690,7 +1705,7 @@ $AB click '[data-testid="queue-clear-filters"]' >/dev/null
 $AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
 
 # Saved view apply through the UI (seeded demo view).
-$AB select '[data-testid="queue-view-select"]' 'qview_demo_attention' >/dev/null
+pick_select queue-view-select qview_demo_attention
 $AB wait --fn "(() => { const items = Array.from(document.querySelectorAll('[data-testid=\"queue-item\"]')); return items.length >= 1 && items.every((el) => el.getAttribute('data-state') === 'attention'); })()" >/dev/null
 echo "queue_ui_view_apply: OK"
 
@@ -1699,18 +1714,23 @@ $AB click '[data-testid="queue-clear-filters"]' >/dev/null
 $AB wait --fn "document.querySelectorAll('[data-testid=\"queue-item\"]').length >= 5" >/dev/null
 $AB fill '[data-testid="queue-view-name"]' 'QA browser view' >/dev/null
 $AB click '[data-testid="queue-view-save"]' >/dev/null
-$AB wait --fn "Array.from(document.querySelectorAll('[data-testid=\"queue-view-select\"] option')).some((o) => (o.textContent || '') === 'QA browser view')" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"queue-view-select\"]')?.click()" >/dev/null
+$AB wait --fn "!!document.querySelector('[data-select-popover=\"queue-view-select\"]')" >/dev/null
+$AB wait --fn "Array.from(document.querySelectorAll('[data-select-value]')).some((o) => (o.textContent || '').includes('QA browser view'))" >/dev/null
 echo "queue_ui_view_save: OK"
-$AB eval "(() => { const sel = document.querySelector('[data-testid=\"queue-view-select\"]'); const opt = Array.from(sel.options).find((o) => (o.textContent || '') === 'QA browser view'); const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, opt.value); sel.dispatchEvent(new Event('change', { bubbles: true })); return true; })()" >/dev/null
+$AB eval "(() => { const opt = Array.from(document.querySelectorAll('[data-select-value]')).find((o) => (o.textContent || '').includes('QA browser view')); if (!opt) throw new Error('created view option missing'); opt.click(); return ''; })()" >/dev/null
 $AB wait 300 >/dev/null
 $AB click '[data-testid="queue-view-delete"]' >/dev/null
 $AB wait --fn "(document.querySelector('[data-testid=\"queue-view-delete\"]')?.textContent || '').includes('Confirm')" >/dev/null
 $AB click '[data-testid="queue-view-delete"]' >/dev/null
-$AB wait --fn "!Array.from(document.querySelectorAll('[data-testid=\"queue-view-select\"] option')).some((o) => (o.textContent || '') === 'QA browser view')" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"queue-view-select\"]')?.click()" >/dev/null
+$AB wait --fn "!!document.querySelector('[data-select-popover=\"queue-view-select\"]')" >/dev/null
+$AB wait --fn "!Array.from(document.querySelectorAll('[data-select-value]')).some((o) => (o.textContent || '').includes('QA browser view'))" >/dev/null
+$AB press Escape >/dev/null
 echo "queue_ui_view_delete: OK"
 
 # Empty state through the repository filter (octo/empty-service has no snapshots).
-$AB select '[data-testid="queue-filter-repo"]' 'octo/empty-service' >/dev/null
+pick_select queue-filter-repo octo/empty-service
 $AB click '[data-testid="queue-apply-filters"]' >/dev/null
 $AB wait '[data-testid="queue-empty"]' >/dev/null
 echo "queue_ui_empty: OK"
@@ -1830,14 +1850,16 @@ $AB screenshot "$OUT_DIR/setup-support-desktop-dark.png"
 ensure_theme light
 
 # Empty Inbox Light
-$AB select '[data-testid="repo-switcher"]' 'octo/empty-service' >/dev/null
+$AB eval "location.hash='#/inbox'" >/dev/null
+$AB wait '[data-testid="inbox-page"]' >/dev/null
+pick_select project-filter octo/empty-service
 $AB wait '[data-testid="inbox-empty"]' >/dev/null
 $AB wait 250 >/dev/null
 check_no_overflow empty-inbox-desktop-light
 $AB screenshot --full "$OUT_DIR/empty-inbox-desktop-light.png"
 
 # 403 Denied Light + recovery
-$AB select '[data-testid="repo-switcher"]' 'restricted/secret-core' >/dev/null
+pick_select project-filter restricted/secret-core
 $AB wait '[data-testid="inbox-denied"]' >/dev/null
 $AB wait 250 >/dev/null
 check_no_overflow denied-403-desktop-light
@@ -2033,7 +2055,9 @@ if [[ "$PACE_TEXT" != *"min left"* ]]; then
   exit 1
 fi
 CAT_BEFORE="$($AB eval "document.querySelectorAll('[data-testid^=\"finding-card-\"]').length")"
-CAT_APPLIED="$($AB eval "(() => { const sel = document.querySelector('[data-testid=\"finding-category-filter\"]'); if (!sel) return 'missing'; const opt = Array.from(sel.options).find((o) => o.value !== 'all'); if (!opt) return 'noopt'; const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, opt.value); sel.dispatchEvent(new Event('change', { bubbles: true })); return opt.value; })()")"
+$AB eval "document.querySelector('[data-testid=\"finding-category-filter\"]')?.click()" >/dev/null
+$AB wait --fn "!!document.querySelector('[data-select-popover=\"finding-category-filter\"]')" >/dev/null
+CAT_APPLIED="$($AB eval "(() => { const opt = Array.from(document.querySelectorAll('[data-select-value]')).find((o) => o.getAttribute('data-select-value') !== 'all'); if (!opt) return 'noopt'; const value = opt.getAttribute('data-select-value'); opt.click(); return value; })()")"
 echo "r40_category_filter: $CAT_APPLIED (cards $CAT_BEFORE)"
 if [[ "$CAT_APPLIED" == "missing" || "$CAT_APPLIED" == "noopt" ]]; then
   echo "FAIL: finding category filter unavailable" >&2
@@ -2045,7 +2069,9 @@ if [[ "${CAT_AFTER:-0}" -lt 1 || "${CAT_AFTER:-0}" -gt "${CAT_BEFORE:-0}" ]]; th
   echo "FAIL: category filter did not narrow findings: $CAT_BEFORE -> $CAT_AFTER" >&2
   exit 1
 fi
-$AB eval "(() => { const sel = document.querySelector('[data-testid=\"finding-category-filter\"]'); const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, 'all'); sel.dispatchEvent(new Event('change', { bubbles: true })); })()" >/dev/null
+$AB eval "document.querySelector('[data-testid=\"finding-category-filter\"]')?.click()" >/dev/null
+$AB wait --fn "!!document.querySelector('[data-select-popover=\"finding-category-filter\"]')" >/dev/null
+$AB eval "Array.from(document.querySelectorAll('[data-select-value]')).find((o) => o.getAttribute('data-select-value') === 'all')?.click()" >/dev/null
 $AB wait 150 >/dev/null
 echo "r40_category_filter_ok: OK"
 
@@ -2422,7 +2448,7 @@ echo "r41_finding_why_key: OK"
 $AB press a >/dev/null
 $AB wait 150 >/dev/null
 tab_to_testid disposition-select 260
-K_DISP="$($AB eval "document.querySelector('[data-testid=\"disposition-select\"]')?.value === 'accepted'")"
+K_DISP="$($AB eval "document.querySelector('[data-testid=\"disposition-select\"]')?.getAttribute('data-selected-value') === 'accepted'")"
 if [[ "$K_DISP" != "true" ]]; then
   echo "FAIL: keyboard disposition shortcut did not set accepted: $K_DISP" >&2
   exit 1

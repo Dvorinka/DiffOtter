@@ -50,8 +50,7 @@ interface AppShellProps {
   onOpenRevision?: (rev: PullRequestRevision) => void;
   activeFiles?: string[];
   onOpenActiveFile?: (path: string) => void;
-  selectedRepo: string;
-  onSelectRepo: (fullName: string) => void;
+  onFilterProject?: (fullName: string) => void;
   workspace: string;
   onWorkspaceChange: (ws: string) => void;
   dark: boolean;
@@ -68,7 +67,7 @@ interface AppShellProps {
 }
 
 const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { key: "inbox", label: "Inbox", icon: Inbox },
+  { key: "inbox", label: "Overview", icon: Inbox },
   { key: "queue", label: "Queue", icon: ListChecks },
   { key: "look", label: "Review look", icon: Palette },
   { key: "workbench", label: "Workbench", icon: Code2 },
@@ -113,7 +112,7 @@ const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: stri
 
 const SHORTCUTS: Array<{ title: string; keys: Array<[string, string]> }> = [
   { title: "Anywhere", keys: [["/", "Jump to"], ["?", "Show this list"]] },
-  { title: "Inbox", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["Space", "Peek"], ["r", "Refresh"]] },
+  { title: "Overview", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["Space", "Peek"], ["r", "Refresh"]] },
   { title: "Queue", keys: [["j k", "Move down or up"], ["Enter", "Open in Review Desk"]] },
   { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["} {", "Next or previous hunk"], ["g g", "Top of file"], ["G", "Bottom of file"], ["v", "Mark file read"], ["u s", "Unified or split"], ["f", "Focus"]] },
   { title: "Findings", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"], ["w", "Why this finding was raised"]] },
@@ -129,8 +128,7 @@ export function AppShell({
   onOpenRevision,
   activeFiles = [],
   onOpenActiveFile,
-  selectedRepo,
-  onSelectRepo,
+  onFilterProject,
   workspace,
   onWorkspaceChange,
   dark,
@@ -173,8 +171,14 @@ export function AppShell({
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
-      const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+      const typing =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          Boolean(target.closest?.('button[aria-haspopup="listbox"], [data-select-popover]')));
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdIdx(0);
@@ -228,7 +232,7 @@ export function AppShell({
             onNavigate("inbox");
           }}
           className={cn("mb-4 flex h-9 cursor-pointer items-center", labels && "px-2")}
-          aria-label="DiffOtter, go to inbox"
+          aria-label="DiffOtter, go to overview"
         >
           <BrandLogo dark={dark} compact={!labels} />
         </button>
@@ -341,12 +345,9 @@ export function AppShell({
           }))
         : []),
       ...repositories.map((r) => ({
-        label: `Switch to ${r.fullName}`,
-        hint: "Repository",
-        action: () => {
-          onSelectRepo(r.fullName);
-          onNavigate("inbox");
-        },
+        label: `Show only ${r.fullName}`,
+        hint: "Project filter",
+        action: () => onFilterProject?.(r.fullName),
       })),
       {
         label: `Switch to ${prefs.diffMode === "unified" ? "split" : "unified"} diff`,
@@ -376,7 +377,7 @@ export function AppShell({
     ];
     const q = cmdQuery.trim().toLowerCase();
     return q ? list.filter((a) => a.label.toLowerCase().includes(q) || a.hint.toLowerCase().includes(q)) : list;
-  }, [activeFiles, cmdQuery, dark, onNavigate, onOpenActiveFile, onOpenRevision, onSelectRepo, onToggleTheme, prefs.density, prefs.diffMode, prefs.wrapLines, repositories, revisions, route, updatePrefs, visibleNav]);
+  }, [activeFiles, cmdQuery, dark, onNavigate, onFilterProject, onOpenActiveFile, onOpenRevision, onToggleTheme, prefs.density, prefs.diffMode, prefs.wrapLines, repositories, revisions, route, updatePrefs, visibleNav]);
 
   const safeCmdIdx = Math.min(cmdIdx, Math.max(0, cmdActions.length - 1));
 
@@ -400,6 +401,10 @@ export function AppShell({
     setCmdIdx(0);
     setCmdOpen(true);
   };
+
+  const routeTitle =
+    visibleNav.find((item) => item.key === route)?.label ??
+    (route === "desk" ? "Review" : route === "missing" ? "Page not found" : "");
 
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas text-ink">
@@ -427,33 +432,15 @@ export function AppShell({
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <button type="button" aria-label="DiffOtter, go to inbox" className="cursor-pointer md:hidden" onClick={() => onNavigate("inbox")}>
+            <button type="button" aria-label="DiffOtter, go to overview" className="cursor-pointer md:hidden" onClick={() => onNavigate("inbox")}>
               <BrandLogo dark={dark} compact />
             </button>
-
-            <SelectField
-              aria-label="Repository"
-              data-testid="repo-switcher"
-              wrapperClassName="max-w-[190px] sm:max-w-[280px]"
-              value={selectedRepo}
-              onChange={(e) => {
-                onSelectRepo(e.target.value);
-                if (route !== "inbox") onNavigate("inbox");
-              }}
-              className="truncate border-transparent bg-transparent font-medium"
+            <span
+              data-testid="header-page-label"
+              className="hidden text-[13px] font-medium text-ink-subtle md:inline"
             >
-              {repositories.length === 0 && meta?.mode !== "demo" ? (
-                <option value="" disabled>No repositories</option>
-              ) : null}
-              {repositories.map((r) => (
-                <option key={r.id} value={r.fullName}>
-                  {r.fullName}
-                </option>
-              ))}
-              {meta?.mode === "demo" ? (
-                <option value="restricted/secret-core">restricted/secret-core (403 test)</option>
-              ) : null}
-            </SelectField>
+              {routeTitle}
+            </span>
 
             {meta?.mode === "demo" ? (
               <SelectField
@@ -519,7 +506,7 @@ export function AppShell({
               type="button"
               onClick={openPalette}
               data-testid="cmd-palette-btn"
-              aria-label="Jump to a page, pull request or repository"
+              aria-label="Jump to a page, pull request or project filter"
               className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] text-ink-subtle hover:bg-surface-hover hover:text-ink lg:w-44 lg:border lg:border-line-strong lg:bg-surface lg:px-2.5"
             >
               <Search className="size-4 shrink-0" />

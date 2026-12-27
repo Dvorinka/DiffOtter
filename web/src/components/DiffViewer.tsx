@@ -104,6 +104,7 @@ export function DiffViewer({
       ) {
         return;
       }
+      if (target?.closest?.('button[aria-haspopup="listbox"], [data-select-popover]')) return;
       if (document.querySelector("[role=dialog]")) return;
       const root = rootRef.current;
       if (!root || file.hunks.length === 0) return;

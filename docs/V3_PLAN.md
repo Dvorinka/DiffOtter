@@ -58,6 +58,7 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 ### R50-01 Prove that reviews finish
 
 - **Evidence.** 14 of 104 copied runs completed. About 45 stopped at "patch unavailable for a changed file", 31 at the 128 KiB limit, 5 on provider timeouts and 5 expired. `internal/engine/batch.go` and the GitHub recovery path shipped in v2.1.0 after nearly all of these. One run has been made since; it completed in about three minutes. One run proves nothing.
+- **State (2026-12-28).** Live Invico PRs were still stopped because one binary font or oversized XSD fixture made the snapshot incomplete, even though the rest of the patch was available. Binary, generated and too-large files now become explicit skipped coverage ([0034](../internal/store/migrations/0034_snapshot_skipped_files.sql), `PatchResult.Skipped`); only unavailable/unknown gaps block. A very large patch above the provider batch budget (for example Invico #792, 563 files and 4.5 MB of text diff) can still stop as incomplete; the aggregate below must name that cause.
 - **Do.** Add a small "finished / partly read / stopped, and why" aggregate to the workspace API. Read it after 30 real pull requests or 14 days.
 - **Accept.** At least 95% of eligible runs finish and every stopped run names one cause and one action. If it misses, the top cause becomes the next item before R50-08.
 
@@ -105,7 +106,8 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-08 Shell with six destinations
 
-- **Do.** Apply the page map. Labels always visible on desktop; a bottom bar on phones with Overview, Reviews, Review look, Usage and More. Find (Ctrl K) reaches every project, pull request and setting. Remove the header project switcher, whose change handler also throws the person back to the inbox (`AppShell.tsx:436-439`).
+- **State (2026-12-28).** The header project switcher is gone; the route formerly called Inbox is now Overview and loads all projects with pull requests in one feed. A searchable project filter sits in the Overview toolbar, lists every connected project, persists as `?project=`, survives reload and Back, and the command palette offers `Show only <project>`. The 13 destinations have not yet been reduced to six.
+- **Do.** Apply the page map. Labels always visible on desktop; a bottom bar on phones with Overview, Reviews, Review look, Usage and More. Find (Ctrl K) reaches every project, pull request and setting.
 - **Accept.** Old addresses redirect. Filtering by project survives reload and Back. No page needs a selected project to load.
 
 ### R50-09 Overview
@@ -148,7 +150,7 @@ Every item ends with the repository gates: Go tests, web typecheck, lint, tests 
 
 ### R50-15 Own controls
 
-- **State.** The switch exists (`web/src/components/ui/switch.tsx`). The rest is open.
+- **State (2026-12-28).** Native selects are gone: `SelectField` is now a custom listbox with search for long lists, groups, portal positioning, full keyboard navigation and focus return, used by every existing call site. Plain checkboxes, date fields, tooltips and scrollbars remain open.
 - **Evidence.** One native select primitive used 25 times (`web/src/components/ui/primitives.tsx` (line 53)), 13 plain checkboxes, 4 date fields, about 40 `title` tooltips, default scrollbars.
 - **Do.** Select with search, checkbox, switch, date range, tooltip, menu, toast. Build on Radix where it exists, one style file, keyboard and touch first. File selection may still open the system window.
 - **Accept.** A lint rule fails on `<select>`, `type="date"`, unstyled `type="checkbox"` and `title=` on elements outside `components/ui`.

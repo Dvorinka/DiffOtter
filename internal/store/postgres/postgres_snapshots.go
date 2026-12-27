@@ -14,19 +14,19 @@ import (
 
 // Snapshots
 
-const snapshotMetaColumns = `id, repository_id, pull_request_number, pr_title, pr_body, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, complete, incomplete_reasons, created_at`
-const snapshotFullColumns = `id, repository_id, pull_request_number, pr_title, pr_body, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at`
+const snapshotMetaColumns = `id, repository_id, pull_request_number, pr_title, pr_body, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, complete, incomplete_reasons, skipped_files, created_at`
+const snapshotFullColumns = `id, repository_id, pull_request_number, pr_title, pr_body, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, patch, complete, incomplete_reasons, skipped_files, created_at`
 
 func scanSnapshot(scan func(...any) error, withPatch bool) (*store.Snapshot, error) {
 	sn := &store.Snapshot{}
-	var reasons, issueRaw []byte
+	var reasons, skipped, issueRaw []byte
 	var prNumber sql.NullInt64
 	var prBody sql.NullString
 	var err error
 	if withPatch {
-		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &prBody, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &issueRaw, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Patch, &sn.Complete, &reasons, &sn.CreatedAt)
+		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &prBody, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &issueRaw, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Patch, &sn.Complete, &reasons, &skipped, &sn.CreatedAt)
 	} else {
-		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &prBody, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &issueRaw, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &sn.CreatedAt)
+		err = scan(&sn.ID, &sn.RepositoryID, &prNumber, &sn.PRTitle, &prBody, &sn.PRAuthor, &sn.PRURL, &sn.BaseRef, &sn.HeadRef, &issueRaw, &sn.Mode, &sn.Base, &sn.Head, &sn.PatchDigest, &sn.Complete, &reasons, &skipped, &sn.CreatedAt)
 	}
 	if err != nil {
 		return nil, err
@@ -37,6 +37,11 @@ func scanSnapshot(scan func(...any) error, withPatch bool) (*store.Snapshot, err
 	}
 	if err := json.Unmarshal(reasons, &sn.IncompleteReasons); err != nil {
 		return nil, fmt.Errorf("unmarshal incomplete reasons: %w", err)
+	}
+	if len(skipped) > 0 {
+		if err := json.Unmarshal(skipped, &sn.SkippedFiles); err != nil {
+			return nil, fmt.Errorf("unmarshal skipped files: %w", err)
+		}
 	}
 	if len(issueRaw) > 0 {
 		if err := json.Unmarshal(issueRaw, &sn.IssueContext); err != nil {
@@ -63,6 +68,10 @@ func (s *Store) CreateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 	if err != nil {
 		return fmt.Errorf("marshal incomplete reasons: %w", err)
 	}
+	skipped, err := json.Marshal(sn.SkippedFiles)
+	if err != nil {
+		return fmt.Errorf("marshal skipped files: %w", err)
+	}
 	issueJSON, err := marshalIssueContext(sn.IssueContext)
 	if err != nil {
 		return fmt.Errorf("marshal issue context: %w", err)
@@ -72,9 +81,9 @@ func (s *Store) CreateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 		prNumber = sql.NullInt64{Int64: sn.PullRequestNumber, Valid: true}
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_body, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, patch, complete, incomplete_reasons, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-		sn.ID, sn.RepositoryID, prNumber, sn.PRTitle, sn.PRBody, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, issueJSON, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.CreatedAt)
+		`INSERT INTO snapshots (id, repository_id, pull_request_number, pr_title, pr_body, pr_author, pr_url, base_ref, head_ref, issue_context, mode, base, head, patch_digest, patch, complete, incomplete_reasons, skipped_files, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+		sn.ID, sn.RepositoryID, prNumber, sn.PRTitle, sn.PRBody, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, issueJSON, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, skipped, sn.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create snapshot: %w", err)
 	}
@@ -90,6 +99,10 @@ func (s *Store) UpdateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 	if err != nil {
 		return fmt.Errorf("marshal incomplete reasons: %w", err)
 	}
+	skipped, err := json.Marshal(sn.SkippedFiles)
+	if err != nil {
+		return fmt.Errorf("marshal skipped files: %w", err)
+	}
 	issueJSON, err := marshalIssueContext(sn.IssueContext)
 	if err != nil {
 		return fmt.Errorf("marshal issue context: %w", err)
@@ -99,8 +112,8 @@ func (s *Store) UpdateSnapshot(ctx context.Context, sn *store.Snapshot) error {
 		prNumber = sql.NullInt64{Int64: sn.PullRequestNumber, Valid: true}
 	}
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE snapshots SET pull_request_number=$1, pr_title=$2, pr_body=$3, pr_author=$4, pr_url=$5, base_ref=$6, head_ref=$7, issue_context=$8, mode=$9, base=$10, head=$11, patch_digest=$12, patch=$13, complete=$14, incomplete_reasons=$15 WHERE id=$16`,
-		prNumber, sn.PRTitle, sn.PRBody, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, issueJSON, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, sn.ID)
+		`UPDATE snapshots SET pull_request_number=$1, pr_title=$2, pr_body=$3, pr_author=$4, pr_url=$5, base_ref=$6, head_ref=$7, issue_context=$8, mode=$9, base=$10, head=$11, patch_digest=$12, patch=$13, complete=$14, incomplete_reasons=$15, skipped_files=$16 WHERE id=$17`,
+		prNumber, sn.PRTitle, sn.PRBody, sn.PRAuthor, sn.PRURL, sn.BaseRef, sn.HeadRef, issueJSON, sn.Mode, sn.Base, sn.Head, sn.PatchDigest, sn.Patch, sn.Complete, reasons, skipped, sn.ID)
 	if err != nil {
 		return fmt.Errorf("update snapshot: %w", err)
 	}

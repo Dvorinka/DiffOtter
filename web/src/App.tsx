@@ -46,15 +46,23 @@ export interface DeskTarget {
   finding?: string;
 }
 
-function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarget } {
+interface ParsedHash {
+  route: RouteKey;
+  snapshotId?: string;
+  target?: DeskTarget;
+  project: string;
+}
+
+function parseHash(): ParsedHash {
   const [raw = "", query] = window.location.hash.replace(/^#\/?/, "").split("?");
-  if (!raw || raw === "inbox") return { route: "inbox" };
+  const params = new URLSearchParams(query);
+  const project = params.get("project") ?? "";
+  if (!raw || raw === "inbox") return { route: "inbox", project };
   if (raw.startsWith("desk/")) {
     const sid = decodeURIComponent(raw.slice("desk/".length));
-    const params = new URLSearchParams(query);
     const target = { file: params.get("file") ?? undefined, finding: params.get("finding") ?? undefined };
-    if (sid) return { route: "desk", snapshotId: sid, target };
-    return { route: "inbox" };
+    if (sid) return { route: "desk", snapshotId: sid, target, project };
+    return { route: "inbox", project };
   }
   switch (raw) {
     case "workbench":
@@ -68,10 +76,22 @@ function parseHash(): { route: RouteKey; snapshotId?: string; target?: DeskTarge
     case "pilot":
     case "setup":
     case "connect":
-      return { route: raw };
+      return { route: raw, project };
     default:
-      return { route: "missing" };
+      return { route: "missing", project };
   }
+}
+
+function buildHash(route: RouteKey, snapshotId: string | undefined, target: DeskTarget | undefined, project: string): string {
+  const params = new URLSearchParams();
+  if (route === "desk" && target) {
+    if (target.file) params.set("file", target.file);
+    if (target.finding) params.set("finding", target.finding);
+  }
+  if (project) params.set("project", project);
+  const query = params.toString();
+  if (route === "desk" && snapshotId) return `#/desk/${encodeURIComponent(snapshotId)}${query ? `?${query}` : ""}`;
+  return `#/${route}${query ? `?${query}` : ""}`;
 }
 
 function readInitialTheme(): boolean {
@@ -105,7 +125,9 @@ export function App(): React.ReactElement {
   const [installations, setInstallations] = useState<Installation[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [selectedRepo, setSelectedRepo] = useState<string>("");
+  const [projectFilter, setProjectFilter] = useState<string>(initialHash.project);
   const [revisions, setRevisions] = useState<PullRequestRevision[]>([]);
+  const [repoErrors, setRepoErrors] = useState<Record<string, ApiProblemError | Error>>({});
   const [loadingRev, setLoadingRev] = useState<boolean>(true);
   const [revError, setRevError] = useState<ApiProblemError | Error | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>(initialHash.snapshotId ?? "");
@@ -126,26 +148,47 @@ export function App(): React.ReactElement {
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [hasToken, setHasToken] = useState<boolean>(() => Boolean(getStoredToken()));
 
-  const navigate = useCallback((nextRoute: RouteKey, snapshotId?: string, target?: DeskTarget) => {
+  const goTo = useCallback((nextRoute: RouteKey, snapshotId?: string, target?: DeskTarget, project?: string) => {
     setRoute(nextRoute);
     setDeskTarget(target);
     if (nextRoute !== "desk") setActiveFiles([]);
     if (snapshotId !== undefined) {
       setSelectedSnapshotId(snapshotId);
     }
-    const targetHash =
-      nextRoute === "desk" && (snapshotId || selectedSnapshotId)
-        ? `#/desk/${encodeURIComponent(snapshotId || selectedSnapshotId)}${target ? `?${new URLSearchParams(target as Record<string, string>).toString()}` : ""}`
-        : `#/${nextRoute}`;
+    const effectiveSnapshot = nextRoute === "desk" ? snapshotId || selectedSnapshotId : undefined;
+    const effectiveProject = project ?? projectFilter;
+    const targetHash = buildHash(nextRoute, effectiveSnapshot, target, effectiveProject);
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
-  }, [selectedSnapshotId]);
+  }, [projectFilter, selectedSnapshotId]);
+
+  const navigate = useCallback(
+    (nextRoute: RouteKey, snapshotId?: string, target?: DeskTarget) => goTo(nextRoute, snapshotId, target, projectFilter),
+    [goTo, projectFilter],
+  );
+
+  const changeProjectFilter = useCallback(
+    (nextProject: string) => {
+      setProjectFilter(nextProject);
+      goTo(route, route === "desk" ? selectedSnapshotId : undefined, route === "desk" ? deskTarget : undefined, nextProject);
+    },
+    [deskTarget, goTo, route, selectedSnapshotId],
+  );
+
+  const openProjectFilter = useCallback(
+    (fullName: string) => {
+      setProjectFilter(fullName);
+      goTo("inbox", undefined, undefined, fullName);
+    },
+    [goTo],
+  );
 
   useEffect(() => {
     function onHashChange() {
       const parsed = parseHash();
       setRoute(parsed.route);
+      setProjectFilter(parsed.project);
       if (parsed.snapshotId) {
         setSelectedSnapshotId(parsed.snapshotId);
         setDeskTarget(parsed.target);
@@ -192,22 +235,42 @@ export function App(): React.ReactElement {
     };
   }, []);
 
-  const loadMetaLists = useCallback(async (ws: string, caller: MeResponse | null) => {
+  const loadMetaLists = useCallback(async (ws: string, caller: MeResponse | null, sampleData = false) => {
     try {
       const includeInstallations = !caller || !caller.teamMode || caller.operator;
       const [instRes, repoRes] = await Promise.all([
         includeInstallations ? api.listInstallations(ws) : Promise.resolve({ installations: [] as Installation[], count: 0 }),
         api.listRepositories(ws),
       ]);
+      let repositories = repoRes.repositories;
+      if (sampleData && !repositories.some((r) => r.fullName === "restricted/secret-core")) {
+        // Demo mode keeps one repository that answers 403 so the denied state stays testable.
+        repositories = [
+          ...repositories,
+          {
+            id: "repo_restricted_demo",
+            workspaceId: ws,
+            installationId: 99,
+            providerRepositoryId: "900001",
+            owner: "restricted",
+            name: "secret-core",
+            fullName: "restricted/secret-core",
+            repositorySelection: "selected",
+            accessState: "active",
+            publishEnabled: false,
+            createdAt: new Date().toISOString(),
+          } as Repository,
+        ];
+      }
       setNeedsAuth(false);
       setAuthError("");
       setInstallations(instRes.installations);
-      setRepositories(repoRes.repositories);
+      setRepositories(repositories);
       setSelectedRepo((prev) => {
         if (prev === "restricted/secret-core") return prev;
-        if (prev && repoRes.repositories.some((r) => r.fullName === prev)) return prev;
-        const preferred = repoRes.repositories.find((r) => r.fullName === "octo/payments-api");
-        return preferred?.fullName ?? repoRes.repositories[0]?.fullName ?? "";
+        if (prev && repositories.some((r) => r.fullName === prev)) return prev;
+        const preferred = repositories.find((r) => r.fullName === "octo/payments-api");
+        return preferred?.fullName ?? repositories[0]?.fullName ?? "";
       });
     } catch (err) {
       if (err instanceof ApiProblemError && err.status === 401) {
@@ -233,7 +296,7 @@ export function App(): React.ReactElement {
         const caller = await api.me();
         if (!active) return;
         setMe(caller);
-        await loadMetaLists(workspace, caller);
+        await loadMetaLists(workspace, caller, Boolean(meta.sampleData));
       } catch (err) {
         if (!active) return;
         if (err instanceof ApiProblemError && err.status === 401) {
@@ -285,7 +348,7 @@ export function App(): React.ReactElement {
       setMe(caller);
       setNeedsAuth(false);
       setTokenInput("");
-      await loadMetaLists(workspace, caller);
+      await loadMetaLists(workspace, caller, Boolean(meta?.sampleData));
     } catch (err) {
       setStoredToken("");
       setHasToken(false);
@@ -346,10 +409,76 @@ export function App(): React.ReactElement {
     }
   }, []);
 
+  const loadWorkspaceRevisions = useCallback(async (repos: Repository[], ws: string, includeRestricted: boolean, silent = false) => {
+    const targets = repos.filter(
+      (r) => r.accessState === "active" && (r.lastSuccessAt || (includeRestricted && r.fullName === "restricted/secret-core")),
+    );
+    if (targets.length === 0) {
+      setRevisions([]);
+      setRepoErrors({});
+      setLoadingRev(false);
+      return;
+    }
+    if (!silent) {
+      setLoadingRev(true);
+      setRevError(null);
+    }
+    const settled = await Promise.allSettled(
+      targets.map(async (repo) => {
+        const [owner, name] = repo.fullName.split("/");
+        if (!owner || !name) return { fullName: repo.fullName, revisions: [] as PullRequestRevision[] };
+        const res = await api.listPullRevisions(owner, name, { workspace: ws });
+        return { fullName: repo.fullName, revisions: res.revisions };
+      }),
+    );
+    const merged: PullRequestRevision[] = [];
+    const errors: Record<string, ApiProblemError | Error> = {};
+    let succeeded = 0;
+    let unauthorized = false;
+    settled.forEach((result, idx) => {
+      if (result.status === "fulfilled") {
+        succeeded += 1;
+        merged.push(...result.value.revisions);
+      } else {
+        const fullName = targets[idx]?.fullName ?? "";
+        const reason = result.reason instanceof Error ? result.reason : new Error("Failed to fetch revisions");
+        if (reason instanceof ApiProblemError && reason.status === 401) unauthorized = true;
+        if (fullName) errors[fullName] = reason;
+      }
+    });
+    if (unauthorized) {
+      setNeedsAuth(true);
+      setLoadingRev(false);
+      return;
+    }
+    merged.sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
+    setRepoErrors(errors);
+    setRevisions(merged);
+    if (succeeded === 0) {
+      setRevError(Object.values(errors)[0] ?? new Error("Failed to fetch revisions"));
+    } else if (!silent) {
+      setRevError(null);
+    }
+    if (!silent) setLoadingRev(false);
+  }, []);
+
   useEffect(() => {
-    if (!meta || !selectedRepo) return;
+    if (!meta || meta.mode !== "local" || !selectedRepo) return;
     void loadRevisions(selectedRepo, workspace);
   }, [meta, selectedRepo, workspace, loadRevisions]);
+
+  useEffect(() => {
+    if (!meta || meta.mode === "local" || repositories.length === 0) return;
+    void loadWorkspaceRevisions(repositories, workspace, Boolean(meta.sampleData));
+  }, [meta, repositories, workspace, loadWorkspaceRevisions]);
+
+  const refreshWorkspaceRevisions = useCallback(
+    (silent = false) => {
+      if (meta?.mode === "local") return loadRevisions(selectedRepo, workspace, silent);
+      return loadWorkspaceRevisions(repositories, workspace, Boolean(meta?.sampleData), silent);
+    },
+    [loadRevisions, loadWorkspaceRevisions, meta?.mode, meta?.sampleData, repositories, selectedRepo, workspace],
+  );
 
   const refreshSeqRef = useRef(0);
 
@@ -404,20 +533,29 @@ export function App(): React.ReactElement {
   ) {
     if (target.kind === "empty") {
       setWorkspace(meta?.workspace ?? "shadow");
-      setSelectedRepo("octo/empty-service");
-      navigate("inbox");
+      openProjectFilter("octo/empty-service");
       return;
     }
     if (target.kind === "denied") {
       setWorkspace(meta?.workspace ?? "shadow");
-      setSelectedRepo("restricted/secret-core");
-      navigate("inbox");
+      openProjectFilter("restricted/secret-core");
       return;
     }
     setWorkspace(meta?.workspace ?? "shadow");
     setSelectedRepo(target.repo);
     navigate("desk", target.snapshotId);
   }
+
+  const resetToInbox = useCallback(() => {
+    if (window.location.hash !== "#/inbox") window.location.hash = "#/inbox";
+  }, []);
+  const repoNameFor = useCallback(
+    (rev: PullRequestRevision) =>
+      repositories.find((r) => r.id === rev.repositoryId)?.fullName ?? (selectedRepo || ""),
+    [repositories, selectedRepo],
+  );
+  const activeRevision = revisions.find((rev) => rev.snapshotId === selectedSnapshotId);
+  const deskRepo = activeRevision ? repoNameFor(activeRevision) : selectedRepo;
 
   const attentionCount = revisions.filter((rev) => laneOf(rev) === "you").length;
   const capability = me?.capability ?? "operate";
@@ -466,19 +604,17 @@ export function App(): React.ReactElement {
       caller={me}
       repositories={repositories}
       revisions={revisions}
-      onOpenRevision={(rev) => openRevision(rev, selectedRepo)}
+      onOpenRevision={(rev) => openRevision(rev, repoNameFor(rev))}
       activeFiles={activeFiles}
       onOpenActiveFile={(filePath) => {
         if (selectedSnapshotId) navigate("desk", selectedSnapshotId, { file: filePath });
       }}
-      selectedRepo={selectedRepo}
-      onSelectRepo={(fullName) => {
-        setSelectedRepo(fullName);
-      }}
+      onFilterProject={openProjectFilter}
       workspace={workspace}
       onWorkspaceChange={(ws) => {
         setWorkspace(ws);
-        navigate("inbox");
+        setProjectFilter("");
+        resetToInbox();
       }}
       dark={dark}
       onToggleTheme={() => setDark((d) => !d)}
@@ -494,18 +630,19 @@ export function App(): React.ReactElement {
       {route === "inbox" ? (
         <InboxPage
           repositories={repositories}
-          selectedRepo={selectedRepo}
-          onSelectRepo={setSelectedRepo}
+          projectFilter={projectFilter}
+          onProjectFilterChange={changeProjectFilter}
           workspace={workspace}
           defaultWorkspace={meta?.workspace ?? "shadow"}
           onResetWorkspace={() => {
             setWorkspace(meta?.workspace ?? "shadow");
-            setSelectedRepo(repositories.find((r) => r.fullName === "octo/payments-api")?.fullName ?? repositories[0]?.fullName ?? "");
+            setProjectFilter("");
+            resetToInbox();
           }}
           revisions={revisions}
           loading={loadingRev}
-          error={revError}
-          onRefresh={(silent) => void loadRevisions(selectedRepo, workspace, silent)}
+          error={projectFilter && repoErrors[projectFilter] ? repoErrors[projectFilter] : revError}
+          onRefresh={(silent) => void refreshWorkspaceRevisions(silent)}
           onOpenRevision={openRevision}
           onPrefetchDesk={prefetchReviewDesk}
           onNavigate={(next) => navigate(next)}
@@ -520,14 +657,14 @@ export function App(): React.ReactElement {
       {route === "desk" && selectedSnapshotId ? (
         <Suspense fallback={<PageFallback />}>
           <ReviewDeskPage
-            repoFullName={selectedRepo}
+            repoFullName={deskRepo}
             snapshotId={selectedSnapshotId}
             target={deskTarget}
             allRevisions={revisions}
             workspace={workspace}
             onBack={() => {
               navigate("inbox");
-              void loadRevisions(selectedRepo, workspace);
+              void refreshWorkspaceRevisions();
             }}
             onSelectSnapshot={(sid) => navigate("desk", sid)}
             onFilesLoaded={setActiveFiles}
@@ -538,14 +675,14 @@ export function App(): React.ReactElement {
             onSwitchLocalMode={meta?.mode === "local" ? (nextMode) => void handleRefreshLocal(nextMode) : undefined}
             localAutoRefresh={Boolean(meta?.mode === "local" && localAutoRefresh)}
             localStatePersistError={meta?.mode === "local" ? meta.localStatePersistError : undefined}
-            onRefreshRevisions={() => void loadRevisions(selectedRepo, workspace, true)}
+            onRefreshRevisions={() => void refreshWorkspaceRevisions(true)}
             localRoot={meta?.mode === "local" ? meta.localRoot : undefined}
             localStatePersisted={Boolean(meta?.localStatePersisted)}
             publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
-            repoPublishEnabled={Boolean(repositories.find((r) => r.fullName === selectedRepo)?.publishEnabled)}
+            repoPublishEnabled={Boolean(repositories.find((r) => r.fullName === deskRepo)?.publishEnabled)}
             autoPublishMode={meta?.autoPublishMode}
             installations={installations}
-            repoObj={repositories.find((r) => r.fullName === selectedRepo)}
+            repoObj={repositories.find((r) => r.fullName === deskRepo)}
             canReview={canReview}
             canOperate={canOperate}
           />
@@ -613,15 +750,11 @@ export function App(): React.ReactElement {
               setRepositories((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
             }}
             onNotify={notify}
-            onOpenRepo={(fullName) => {
-              setSelectedRepo(fullName);
-              navigate("inbox");
-            }}
+            onOpenRepo={(fullName) => openProjectFilter(fullName)}
             onOpenSetup={() => navigate("setup")}
             onRepositoryDataDeleted={(repo) => {
-              if (selectedRepo === repo.fullName) {
-                void loadRevisions(repo.fullName, workspace);
-              }
+              if (projectFilter === repo.fullName) changeProjectFilter("");
+              void refreshWorkspaceRevisions();
             }}
           />
         ) : null}

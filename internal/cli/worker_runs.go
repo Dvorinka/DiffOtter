@@ -112,23 +112,27 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			SkipReason: map[bool]string{true: "binary", false: ""}[f.Binary],
 		})
 	}
-	for _, missing := range parseMissingPatchReasons(snap.IncompleteReasons) {
-		path := missing.Path
-		if path == "" {
-			continue
+	addSkipped := func(outcomes []forge.PatchFileOutcome) {
+		for _, missing := range outcomes {
+			path := missing.Path
+			if path == "" {
+				continue
+			}
+			if _, exists := seenPaths[path]; exists {
+				continue
+			}
+			seenPaths[path] = struct{}{}
+			engineSnap.Files = append(engineSnap.Files, snapshot.File{
+				Path:       path,
+				Status:     snapshot.FileModified,
+				Binary:     missing.Reason == forge.PatchReasonBinary,
+				Skipped:    true,
+				SkipReason: missingPatchSkipReason(missing),
+			})
 		}
-		if _, exists := seenPaths[path]; exists {
-			continue
-		}
-		seenPaths[path] = struct{}{}
-		engineSnap.Files = append(engineSnap.Files, snapshot.File{
-			Path:       path,
-			Status:     snapshot.FileModified,
-			Binary:     missing.Reason == forge.PatchReasonBinary,
-			Skipped:    true,
-			SkipReason: missingPatchSkipReason(missing),
-		})
 	}
+	addSkipped(parseMissingPatchReasons(snap.IncompleteReasons))
+	addSkipped(parseMissingPatchReasons(snap.SkippedFiles))
 	effPolicy, effSource := effectivePolicyWithLearnedRules(ctx, w.store, repo.WorkspaceID, repo.ID, w.policy, w.policySource)
 	if w.autoFixPR && w.publishGloballyEnabled && repo.PublishEnabled && snap.PullRequestNumber > 0 &&
 		(effPolicy == nil || effPolicy.Suggestions == nil || !effPolicy.Suggestions.Enabled) {

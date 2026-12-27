@@ -124,30 +124,50 @@ func parseMissingPatchReason(raw string) (forge.PatchFileOutcome, bool) {
 	return out, true
 }
 
-func missingPatchReasonsFromResult(result *forge.PatchResult) []string {
-	if result == nil {
-		return nil
-	}
-	reasons := make([]string, 0, len(result.Missing)+1)
+func formatPatchOutcomes(outcomes []forge.PatchFileOutcome) []string {
+	reasons := make([]string, 0, len(outcomes))
 	seen := map[string]struct{}{}
-	appendReason := func(reason string) {
-		if _, exists := seen[reason]; exists {
-			return
-		}
-		seen[reason] = struct{}{}
-		reasons = append(reasons, reason)
-	}
-	for _, out := range result.Missing {
+	for _, out := range outcomes {
 		if len(reasons) >= maxMissingPatchReasons {
 			reasons = append(reasons, fmt.Sprintf("missing patch result truncated after %d files", maxMissingPatchReasons))
 			break
 		}
-		appendReason(formatMissingPatchReason(out))
-	}
-	if result.Reason != "" && len(reasons) < maxMissingPatchReasons {
-		appendReason("missing patch result: " + strings.Join(strings.Fields(result.Reason), " "))
+		reason := formatMissingPatchReason(out)
+		if _, exists := seen[reason]; exists {
+			continue
+		}
+		seen[reason] = struct{}{}
+		reasons = append(reasons, reason)
 	}
 	return reasons
+}
+
+func missingPatchReasonsFromResult(result *forge.PatchResult) []string {
+	if result == nil {
+		return nil
+	}
+	reasons := formatPatchOutcomes(result.Missing)
+	if result.Reason != "" && len(reasons) < maxMissingPatchReasons {
+		reason := "missing patch result: " + strings.Join(strings.Fields(result.Reason), " ")
+		found := false
+		for _, existing := range reasons {
+			if existing == reason {
+				found = true
+				break
+			}
+		}
+		if !found {
+			reasons = append(reasons, reason)
+		}
+	}
+	return reasons
+}
+
+func skippedFilesFromResult(result *forge.PatchResult) []string {
+	if result == nil {
+		return nil
+	}
+	return formatPatchOutcomes(result.Skipped)
 }
 
 func parseMissingPatchReasons(reasons []string) []forge.PatchFileOutcome {
@@ -219,6 +239,36 @@ func fetchPullPatchBounded(ctx context.Context, f forge.Forge, installationID in
 
 func patchResultComplete(result *forge.PatchResult) bool {
 	return result == nil || result.Complete
+}
+
+// patchResultStatus maps a partial patch fetch to snapshot fields. Binary,
+// generated and oversized files are explicit skipped files stored in
+// SkippedFiles and counted as partial coverage; only unavailable or unknown
+// gaps keep the snapshot incomplete. When a blocking gap exists the skipped
+// files are also listed in IncompleteReasons so an incomplete snapshot never
+// hides them from coverage.
+func patchResultStatus(result *forge.PatchResult) (complete bool, incomplete, skipped []string) {
+	if result == nil {
+		return true, nil, nil
+	}
+	complete = result.Complete
+	skipped = skippedFilesFromResult(result)
+	if complete {
+		return true, nil, skipped
+	}
+	incomplete = missingPatchReasonsFromResult(result)
+	seen := make(map[string]struct{}, len(incomplete)+len(skipped))
+	for _, item := range incomplete {
+		seen[item] = struct{}{}
+	}
+	for _, item := range skipped {
+		if _, exists := seen[item]; exists {
+			continue
+		}
+		seen[item] = struct{}{}
+		incomplete = append(incomplete, item)
+	}
+	return false, incomplete, skipped
 }
 
 func patchSnapshotDigest(patchBytes []byte) string {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/github"
 	"github.com/Dvorinka/DiffOtter/internal/publish"
 	"github.com/Dvorinka/DiffOtter/internal/review"
@@ -524,5 +525,110 @@ func TestWorkerFinalizeStalePendingRunsExactlyOnceWithAudit(t *testing.T) {
 	again, _ := pgStore.GetRun(ctx, oldPending.ID)
 	if again.State != review.StateFailed || again.CompletedAt == nil || !again.CompletedAt.Equal(*got.CompletedAt) {
 		t.Fatalf("second cleanup altered terminal run: %+v", again)
+	}
+}
+
+func TestPatchResultStatusSkipsKnownReasonsWithoutBlocking(t *testing.T) {
+	skippedResult := &forge.PatchResult{
+		Complete: true,
+		Skipped: []forge.PatchFileOutcome{
+			{Path: "logo.png", Reason: forge.PatchReasonBinary, Detail: "binary content detected at exact SHA"},
+			{Path: "big.xsd", Reason: forge.PatchReasonTooLarge, Detail: "file exceeds recovery cap 262144 bytes"},
+		},
+	}
+	complete, incomplete, skipped := patchResultStatus(skippedResult)
+	if !complete || len(incomplete) != 0 || len(skipped) != 2 {
+		t.Fatalf("skippable result complete=%t incomplete=%v skipped=%v, want complete with only skipped files", complete, incomplete, skipped)
+	}
+	for _, want := range []string{"logo.png", "big.xsd", "reason=binary", "reason=too_large"} {
+		joined := strings.Join(skipped, " ")
+		if !strings.Contains(joined, want) {
+			t.Fatalf("skipped files %q missing %q", joined, want)
+		}
+	}
+
+	blockedResult := &forge.PatchResult{
+		Complete: false,
+		Missing:  []forge.PatchFileOutcome{{Path: "gone.txt", Reason: forge.PatchReasonUnavailable, Detail: "404"}},
+		Skipped:  skippedResult.Skipped,
+	}
+	complete, incomplete, skipped = patchResultStatus(blockedResult)
+	if complete {
+		t.Fatal("blocking gap reported complete")
+	}
+	joinedIncomplete := strings.Join(incomplete, " ")
+	for _, want := range []string{"gone.txt", "reason=unavailable", "logo.png", "big.xsd"} {
+		if !strings.Contains(joinedIncomplete, want) {
+			t.Fatalf("incomplete reasons %q missing %q", joinedIncomplete, want)
+		}
+	}
+	if len(skipped) != 2 {
+		t.Fatalf("skipped files = %v, want all skipped outcomes preserved", skipped)
+	}
+}
+
+func TestWorkerPostgresSkippableBinaryFilesAllowCompletedReview(t *testing.T) {
+	pgStore, testDSN := openTestPostgres(t)
+	ctx := context.Background()
+	nano := time.Now().UnixNano()
+	repoID := int64(820000000 + nano%10000000)
+	const baseSHA = "1111111111111111111111111111111111111111"
+	const headSHA = "2222222222222222222222222222222222222222"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/octo/example/pulls/43":
+			_, _ = fmt.Fprintf(w, `{"number":43,"title":"binary asset plus code","body":"","state":"open","draft":false,"head":{"sha":%q,"ref":"feature"},"base":{"sha":%q,"ref":"main"},"user":{"login":"alice"},"html_url":"https://github.com/octo/example/pull/43"}`, headSHA, baseSHA)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/octo/example/pulls/43/files":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"filename": "a.go", "status": "added", "patch": "@@ -0,0 +1 @@\n+package a"},
+				{"filename": "logo.png", "status": "modified"},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/octo/example/contents/logo.png":
+			_, _ = w.Write([]byte{0x00, 0x01, 0x02, 'x'})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("DIFFOTTER_GITHUB_TOKEN", "fake-token")
+	t.Setenv("DIFFOTTER_GITHUB_API_URL", srv.URL)
+	recordInstallationEvent(t, pgStore, ctx, fmt.Sprintf("skip-install-%d", nano), 99, "created", "octo-org", "selected", fullInstallationPermissions, []int64{repoID})
+	if out, code := runWorkerCLI(t, testDSN); code != 0 || !strings.Contains(out, "installation") {
+		t.Fatalf("installation pass out=%q code=%d", out, code)
+	}
+	deliveryID := fmt.Sprintf("skip-review-%d", nano)
+	if _, err := pgStore.RecordDelivery(ctx, &store.Delivery{Event: "pull_request", DeliveryID: deliveryID, Body: prPullPayload(99, repoID, 43, baseSHA, headSHA)}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, t.TempDir(), "worker", "--dsn", testDSN)
+	if code != 0 {
+		t.Fatalf("worker exit = %d\nstdout=%s\nstderr=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "delivery "+deliveryID) || !strings.Contains(out, "outcome=completed/clean") {
+		t.Fatalf("skippable snapshot output missing completed outcome:\n%s\nstderr=%s", out, errOut)
+	}
+	snapID, runID := workerIDsForDelivery(t, out, deliveryID)
+	snap, err := pgStore.GetSnapshot(ctx, snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Complete || len(snap.IncompleteReasons) != 0 {
+		t.Fatalf("snapshot complete=%t incomplete=%v, want complete with no blocking reasons", snap.Complete, snap.IncompleteReasons)
+	}
+	if len(snap.SkippedFiles) != 1 || !strings.Contains(snap.SkippedFiles[0], "logo.png") || !strings.Contains(snap.SkippedFiles[0], "reason=binary") {
+		t.Fatalf("snapshot skipped files = %v, want logo.png reason=binary", snap.SkippedFiles)
+	}
+	run, err := pgStore.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.State != review.StateCompleted || run.Verdict != review.VerdictClean {
+		t.Fatalf("run state/verdict = %s/%s, want completed/clean", run.State, run.Verdict)
+	}
+	if run.Coverage == nil || run.Coverage.FilesSeen != 2 || run.Coverage.FilesAnalyzed != 1 || len(run.Coverage.Skipped) != 1 {
+		t.Fatalf("run coverage = %+v, want 2 seen / 1 analyzed / 1 skipped", run.Coverage)
+	}
+	if run.Coverage.Skipped[0].Path != "logo.png" || !strings.Contains(run.Coverage.Skipped[0].Reason, "binary") {
+		t.Fatalf("run coverage skipped = %+v", run.Coverage.Skipped)
 	}
 }

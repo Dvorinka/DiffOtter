@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { AlignJustify, ExternalLink, Eye, RefreshCw, Rows3, Search } from "lucide-react";
+import { AlignJustify, ExternalLink, Eye, FolderGit2, RefreshCw, Rows3, Search } from "lucide-react";
 import {
   api,
   ApiProblemError,
@@ -24,8 +24,8 @@ import { useEventStream } from "@/lib/useEventStream";
 
 interface InboxPageProps {
   repositories: Repository[];
-  selectedRepo: string;
-  onSelectRepo: (fullName: string) => void;
+  projectFilter: string;
+  onProjectFilterChange: (fullName: string) => void;
   workspace: string;
   defaultWorkspace: string;
   onResetWorkspace: () => void;
@@ -109,8 +109,8 @@ interface PeekState {
 
 export function InboxPage({
   repositories,
-  selectedRepo,
-  onSelectRepo,
+  projectFilter,
+  onProjectFilterChange,
   workspace,
   defaultWorkspace,
   onResetWorkspace,
@@ -135,18 +135,74 @@ export function InboxPage({
   const [peek, setPeek] = useState<PeekState | null>(null);
   const [heroDetail, setHeroDetail] = useState<Record<string, RowDetail>>({});
 
+  const repoNameById = useMemo(() => new Map(repositories.map((r) => [r.id, r.fullName])), [repositories]);
+  const repoNameOf = React.useCallback(
+    (rev: PullRequestRevision) => {
+      const stored = repoNameById.get(rev.repositoryId);
+      if (stored) return stored;
+      const fromUrl = rev.prUrl?.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1];
+      return fromUrl ? decodeURIComponent(fromUrl) : "";
+    },
+    [repoNameById],
+  );
+  const scopedRevisions = useMemo(
+    () => (projectFilter ? revisions.filter((rev) => repoNameOf(rev) === projectFilter) : revisions),
+    [projectFilter, repoNameOf, revisions],
+  );
+  const projectCounts = useMemo(() => {
+    const countsByProject = new Map<string, number>();
+    for (const rev of revisions) {
+      const name = repoNameOf(rev);
+      if (name) countsByProject.set(name, (countsByProject.get(name) ?? 0) + 1);
+    }
+    return countsByProject;
+  }, [repoNameOf, revisions]);
+  const uniqueRepositories = useMemo(() => {
+    const seen = new Set<string>();
+    return [...repositories]
+      .sort((a, b) => Number(b.accessState === "active") - Number(a.accessState === "active"))
+      .filter((r) => {
+        if (seen.has(r.fullName)) return false;
+        seen.add(r.fullName);
+        return true;
+      });
+  }, [repositories]);
+  const projectsWithPulls = useMemo(
+    () =>
+      uniqueRepositories
+        .filter((r) => projectCounts.has(r.fullName))
+        .sort(
+          (a, b) =>
+            (projectCounts.get(b.fullName) ?? 0) - (projectCounts.get(a.fullName) ?? 0) ||
+            a.fullName.localeCompare(b.fullName),
+        ),
+    [projectCounts, uniqueRepositories],
+  );
+  const quietProjects = useMemo(
+    () =>
+      uniqueRepositories
+        .filter((r) => !projectCounts.has(r.fullName) && r.accessState === "active")
+        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+    [projectCounts, uniqueRepositories],
+  );
+
+  const prKey = React.useCallback(
+    (rev: PullRequestRevision) => `${rev.repositoryId}:${rev.pullRequestNumber}`,
+    [],
+  );
   const latestByPR = useMemo(() => {
-    const map = new Map<number, string>();
+    const map = new Map<string, string>();
     const sorted = [...revisions].sort(
       (a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""),
     );
     for (const rev of sorted) {
-      if (!map.has(rev.pullRequestNumber)) {
-        map.set(rev.pullRequestNumber, rev.snapshotId);
+      const key = prKey(rev);
+      if (!map.has(key)) {
+        map.set(key, rev.snapshotId);
       }
     }
     return map;
-  }, [revisions]);
+  }, [prKey, revisions]);
 
   const counts = useMemo(() => {
     let attention = 0;
@@ -154,7 +210,7 @@ export function InboxPage({
     let issues = 0;
     let clean = 0;
     let history = 0;
-    for (const rev of revisions) {
+    for (const rev of scopedRevisions) {
       const st = rev.latestRun?.state;
       const v = rev.latestRun?.verdict;
       if (st === "completed" && v === "needs_attention") attention++;
@@ -164,12 +220,12 @@ export function InboxPage({
       else history++;
     }
     return { attention, pending, issues, clean, history };
-  }, [revisions]);
+  }, [scopedRevisions]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const order: Lane[] = ["you", "machine", "settled"];
-    const kept = revisions.filter((rev) => {
+    const kept = scopedRevisions.filter((rev) => {
       const st = rev.latestRun?.state;
       const v = rev.latestRun?.verdict;
       if (tab === "attention" && !(st === "completed" && v === "needs_attention")) return false;
@@ -180,23 +236,23 @@ export function InboxPage({
       if (completeOnly === "complete" && !rev.complete) return false;
       if (completeOnly === "incomplete" && rev.complete) return false;
       if (q) {
-        const hay = `#${rev.pullRequestNumber} ${rev.prTitle ?? ""} ${rev.prAuthor ?? ""} ${rev.headRef ?? ""} ${rev.baseRef ?? ""} ${rev.head} ${rev.base} ${st ?? ""} ${v ?? ""}`.toLowerCase();
+        const hay = `${repoNameOf(rev)} #${rev.pullRequestNumber} ${rev.prTitle ?? ""} ${rev.prAuthor ?? ""} ${rev.headRef ?? ""} ${rev.baseRef ?? ""} ${rev.head} ${rev.base} ${st ?? ""} ${v ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
     // Lane order, so j and k move the way the list reads.
     return order.flatMap((lane) => kept.filter((rev) => laneOf(rev) === lane));
-  }, [revisions, tab, completeOnly, search]);
+  }, [completeOnly, repoNameOf, scopedRevisions, search, tab]);
 
   // Fetch full line positions only for the single hero row in "Needs you" (no N*3 waterfall).
   const heroRevId = useMemo(
-    () => revisions.find((r) => laneOf(r) === "you" && r.complete)?.snapshotId ?? "",
-    [revisions],
+    () => scopedRevisions.find((r) => laneOf(r) === "you" && r.complete)?.snapshotId ?? "",
+    [scopedRevisions],
   );
   const heroRunId = useMemo(
-    () => revisions.find((r) => r.snapshotId === heroRevId)?.latestRun?.id ?? "",
-    [revisions, heroRevId],
+    () => scopedRevisions.find((r) => r.snapshotId === heroRevId)?.latestRun?.id ?? "",
+    [heroRevId, scopedRevisions],
   );
 
   React.useEffect(() => {
@@ -261,10 +317,12 @@ export function InboxPage({
 
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
         return;
       }
+      if (target?.closest?.('button[aria-haspopup="listbox"], [data-select-popover]')) return;
       if (e.key === "j") {
         e.preventDefault();
         setFocusedIdx((prev) => Math.min(filtered.length - 1, prev + 1));
@@ -273,7 +331,7 @@ export function InboxPage({
         setFocusedIdx((prev) => Math.max(0, prev - 1));
       } else if (e.key === "Enter" && !peek && filtered[focusedIdx]) {
         const rev = filtered[focusedIdx];
-        if (rev) onOpenRevision(rev, selectedRepo);
+        if (rev) onOpenRevision(rev, repoNameOf(rev));
       } else if (e.key === " " && !peek && filtered[focusedIdx]) {
         e.preventDefault();
         const rev = filtered[focusedIdx];
@@ -284,27 +342,27 @@ export function InboxPage({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filtered, focusedIdx, onOpenRevision, onRefresh, openPeek, peek, selectedRepo]);
+  }, [filtered, focusedIdx, onOpenRevision, onRefresh, openPeek, peek, repoNameOf]);
 
-  const activeRepo = repositories.find((r) => r.fullName === selectedRepo);
+  const activeRepo = repositories.find((r) => r.fullName === projectFilter);
   const denied = error instanceof ApiProblemError && error.status === 403;
-  const laneCount = (lane: Lane) => revisions.filter((r) => laneOf(r) === lane).length;
+  const laneCount = (lane: Lane) => scopedRevisions.filter((r) => laneOf(r) === lane).length;
   const compact = viewMode === "compact";
   const nameOf = (rev: PullRequestRevision) =>
     localMode ? rev.prTitle || "Local changes" : rev.prTitle || `Pull request #${rev.pullRequestNumber}`;
-  const sampleRepo = repositories.find((r) => r.fullName === "octo/payments-api" && r.fullName !== selectedRepo);
 
   function openFromPeek() {
     if (!peek) return;
     const target = peek.rev;
     setPeek(null);
-    onOpenRevision(target, selectedRepo);
+    onOpenRevision(target, repoNameOf(target));
   }
 
   function resetFilters() {
     setTab("all");
     setSearch("");
     setCompleteOnly("all");
+    if (projectFilter) onProjectFilterChange("");
   }
 
   function lineFor(rev: PullRequestRevision, detail: RowDetail | undefined) {
@@ -324,7 +382,7 @@ export function InboxPage({
     const ribbonData = ribbonToMiniData(rev);
     const line = lineFor(rev, detail);
     const cov = rev.coverage;
-    const older = !localMode && latestByPR.get(rev.pullRequestNumber) !== rev.snapshotId;
+    const older = !localMode && latestByPR.get(prKey(rev)) !== rev.snapshotId;
 
     // The first thing waiting on you opens up: the whole river, ready to step into anywhere.
     if (idx === 0 && !compact && laneOf(rev) === "you" && detail && detail.diff.files.length > 0) {
@@ -334,7 +392,7 @@ export function InboxPage({
           key={rev.snapshotId}
           role="listitem"
           data-testid={`revision-row-${rev.snapshotId}`}
-          onClick={() => onOpenRevision(rev, selectedRepo)}
+          onClick={() => onOpenRevision(rev, repoNameOf(rev))}
           onMouseEnter={() => {
             setFocusedIdx(idx);
             onPrefetchDesk?.();
@@ -347,6 +405,11 @@ export function InboxPage({
           <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
             <div className="min-w-0 max-w-[66ch]">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-ink-subtle">
+                {repoNameOf(rev) ? (
+                  <span className="rounded-md bg-surface-inset px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
+                    {repoNameOf(rev)}
+                  </span>
+                ) : null}
                 <span className="font-medium text-ink-muted">
                   {localMode ? nameOf(rev) : `#${rev.pullRequestNumber} ${rev.prTitle || ""}`.trim()}
                 </span>
@@ -397,8 +460,8 @@ export function InboxPage({
                 files={detail.diff.files}
                 findings={detail.findings}
                 reviewed={read}
-                onSelectFile={(file) => onOpenRevision(rev, selectedRepo, { file })}
-                onSelectFinding={(f) => onOpenRevision(rev, selectedRepo, { finding: f.id })}
+                onSelectFile={(file) => onOpenRevision(rev, repoNameOf(rev), { file })}
+                onSelectFinding={(f) => onOpenRevision(rev, repoNameOf(rev), { finding: f.id })}
               />
             </div>
           </div>
@@ -415,7 +478,7 @@ export function InboxPage({
         key={rev.snapshotId}
         role="listitem"
         data-testid={`revision-row-${rev.snapshotId}`}
-        onClick={() => onOpenRevision(rev, selectedRepo)}
+        onClick={() => onOpenRevision(rev, repoNameOf(rev))}
         onMouseEnter={() => {
           setFocusedIdx(idx);
           onPrefetchDesk?.();
@@ -429,11 +492,16 @@ export function InboxPage({
       >
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
+            {repoNameOf(rev) ? (
+              <span className="shrink-0 rounded-md bg-surface-inset px-1.5 py-0.5 font-mono text-[10.5px] text-ink-subtle">
+                {repoNameOf(rev)}
+              </span>
+            ) : null}
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenRevision(rev, selectedRepo);
+                onOpenRevision(rev, repoNameOf(rev));
               }}
               className="block max-w-full cursor-pointer truncate text-left text-[15px] font-semibold tracking-[-0.01em] text-ink"
               title={nameOf(rev)}
@@ -516,18 +584,18 @@ export function InboxPage({
   return (
     <div className="flex flex-col gap-6" data-testid="inbox-page">
       <PageHead
-        title="Inbox"
+        title="Overview"
         actions={
           <>
             <Button variant="outline" onClick={() => onRefresh()} data-testid="inbox-refresh-btn" className="max-sm:hidden">
               <RefreshCw className="size-3.5" />
               Refresh
             </Button>
-            {localMode && revisions[0] ? (
+            {localMode && scopedRevisions[0] ? (
               <Button
                 onClick={() => {
-                  const first = revisions[0];
-                  if (first) onOpenRevision(first, selectedRepo);
+                  const first = scopedRevisions[0];
+                  if (first) onOpenRevision(first, repoNameOf(first));
                 }}
               >
                 Read local changes
@@ -546,6 +614,12 @@ export function InboxPage({
               {you === 0 ? "Nothing needs you." : `${you} ${you === 1 ? "snapshot needs" : "snapshots need"} you.`}
             </strong>{" "}
             {machine > 0 ? `${machine} ${machine === 1 ? "is" : "are"} still running.` : "Nothing is running."}
+            {" "}
+            <span data-testid="overview-scope">
+              {projectFilter
+                ? `Showing ${projectFilter}.`
+                : `${projectsWithPulls.length} ${projectsWithPulls.length === 1 ? "project has" : "projects have"} pull requests; ${uniqueRepositories.length} connected.`}
+            </span>
             {sampleData ? <span className="lg:hidden"> This is sample data.</span> : null}
           </>
         )}
@@ -572,7 +646,7 @@ export function InboxPage({
             }}
             options={(
               [
-                ["all", "All", revisions.length],
+                ["all", "All", scopedRevisions.length],
                 ["attention", "Needs attention", counts.attention],
                 ["pending", "Pending", counts.pending],
                 ["issues", "Incomplete", counts.issues],
@@ -590,7 +664,39 @@ export function InboxPage({
             }))}
           />
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <div className="relative flex-1 sm:w-48 sm:flex-none">
+            <SelectField
+              aria-label="Filter by project"
+              data-testid="project-filter"
+              searchable
+              icon={<FolderGit2 className="size-3.5" />}
+              wrapperClassName="w-full sm:w-[230px]"
+              value={projectFilter}
+              onChange={(e) => {
+                onProjectFilterChange(e.target.value);
+                setFocusedIdx(0);
+              }}
+            >
+              <option value="">All projects</option>
+              {projectsWithPulls.length > 0 ? (
+                <optgroup label={`With pull requests (${projectsWithPulls.length})`}>
+                  {projectsWithPulls.map((r) => (
+                    <option key={r.id} value={r.fullName}>
+                      {`${r.fullName} (${projectCounts.get(r.fullName) ?? 0})`}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {quietProjects.length > 0 ? (
+                <optgroup label={`Connected, no pull requests yet (${quietProjects.length})`}>
+                  {quietProjects.map((r) => (
+                    <option key={r.id} value={r.fullName}>
+                      {r.fullName}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+            </SelectField>
+            <div className="relative min-w-0 flex-1 sm:w-44 sm:flex-none">
               <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-subtle" />
               <Input
                 value={search}
@@ -670,10 +776,20 @@ export function InboxPage({
           <EmptyState
             dark={dark}
             testId="inbox-empty"
-            title={revisions.length === 0 ? "Nothing to read yet" : tab === "all" ? "No match" : `No ${FILTER_NAMES[tab]} snapshots`}
+            title={
+              revisions.length === 0
+                ? "Nothing to read yet"
+                : scopedRevisions.length === 0
+                  ? projectFilter
+                    ? `No pull requests in ${projectFilter} yet`
+                    : "No pull requests yet"
+                  : tab === "all"
+                    ? "No match"
+                    : `No ${FILTER_NAMES[tab]} snapshots`
+            }
             action={
               <>
-                {revisions.length > 0 ? (
+                {revisions.length > 0 || projectFilter ? (
                   <Button variant="outline" onClick={resetFilters}>
                     Show all
                   </Button>
@@ -686,17 +802,14 @@ export function InboxPage({
                     Open Setup
                   </Button>
                 ) : null}
-                {sampleRepo && sampleData ? (
-                  <Button variant="outline" onClick={() => onSelectRepo(sampleRepo.fullName)}>
-                    Open {sampleRepo.fullName}
-                  </Button>
-                ) : null}
               </>
             }
           >
             {revisions.length === 0
-              ? `No snapshots for ${selectedRepo || "this repository"} yet. They arrive when a pull request opens, or you can check a patch by hand.`
-              : "Clear the filter to see the rest."}
+              ? "No snapshots yet. They arrive when a pull request opens, or you can check a patch by hand."
+              : scopedRevisions.length === 0 && projectFilter
+                ? `${projectFilter} is connected but has no snapshots yet. They arrive when a pull request opens, or you can check a patch by hand.`
+                : "Clear the filter to see the rest."}
           </EmptyState>
         </div>
       ) : (

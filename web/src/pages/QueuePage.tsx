@@ -177,9 +177,10 @@ export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, 
   // focused item opens the Review Desk (handled by the item itself).
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
-      if (typing || items.length === 0) return;
+      if (typing || target?.closest?.('button[aria-haspopup="listbox"], [data-select-popover]') || items.length === 0) return;
       if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();
         setSelected((prev) => {

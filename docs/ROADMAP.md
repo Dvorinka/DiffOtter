@@ -101,14 +101,14 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 81 | [R50-05](V3_PLAN.md#r50-05-store-what-a-review-used) | Queued | R50-02 | Every provider call stored with fresh, cached and output tokens, time and cost |
 | 82 | [R50-06](V3_PLAN.md#r50-06-usage-page) | Queued | R50-05, R50-08 | Cost by day, project, pull request, model and step |
 | 83 | [R50-07](V3_PLAN.md#r50-07-a-budget-that-acts) | Queued | R50-03, R50-05 | Limit that changes provider or stops the AI, safe with parallel workers |
-| 84 | [R50-08](V3_PLAN.md#r50-08-shell-with-six-destinations) | Queued | R50-15 | Overview, Reviews, Review look, Quality, Usage, Settings; no project switcher |
+| 84 | [R50-08](V3_PLAN.md#r50-08-shell-with-six-destinations) | In progress | R50-15 | Project switcher removed; Overview shows all projects with URL-persisted project filter; six-destination page map remains |
 | 85 | [R50-09](V3_PLAN.md#r50-09-overview) | Queued | R50-08 | One lane per project from one API call |
 | 86 | [R50-10](V3_PLAN.md#r50-10-review-page-and-long-pull-requests) | Queued | R50-08 | Grouped changes, folded noise, true totals on a 500-file fixture |
 | 87 | [R50-11](V3_PLAN.md#r50-11-findings-that-follow-the-code) | Queued | R50-10 | Fixed, merged open and outdated set by the machine; triage optional |
 | 88 | [R50-12](V3_PLAN.md#r50-12-lost-projects-leave) | Ready | - | No permanent banner, one row per real repository |
 | 89 | [R50-13](V3_PLAN.md#r50-13-label-frames-in-github-comments) | In progress | R50-01 | Own static labels added above the existing text |
 | 90 | [R50-14](V3_PLAN.md#r50-14-settings) | Queued | R50-08, R50-12 | Seven sections, every owner setting has a page |
-| 91 | [R50-15](V3_PLAN.md#r50-15-own-controls) | Ready | - | No native select, date, checkbox or tooltip left |
+| 91 | [R50-15](V3_PLAN.md#r50-15-own-controls) | In progress | - | Native selects replaced by custom listbox; date, checkbox, tooltip and scrollbar work remains |
 | 92 | [R50-16](V3_PLAN.md#r50-16-speed) | Queued | R50-01 | One boot call, no per-row queries, size and time budgets in CI |
 | 93 | [R50-17](V3_PLAN.md#r50-17-run-again-means-run-again) | Ready | - | The button starts a real review and shows the expected cost |
 | 94 | [R50-18](V3_PLAN.md#r50-18-learn-from-noise) | Queued | R50-11 | Quiet rules paused with reasons, agent instructions imported |
