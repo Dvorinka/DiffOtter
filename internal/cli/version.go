@@ -20,7 +20,7 @@ var BuildSHA = "unknown"
 
 func printVersionUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter version [--format text|json]",
+		"Usage: diffotter version [--format text|json] [--json]",
 		"",
 		"Print the binary version and supported review result schema versions.",
 	)
@@ -32,6 +32,7 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { printVersionUsage(stderr) }
 
 	format := fs.String("format", "text", "")
+	jsonFlag := fs.Bool("json", false, "shorthand for --format json")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -43,7 +44,11 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	switch *format {
+	selectedFormat := *format
+	if *jsonFlag {
+		selectedFormat = "json"
+	}
+	switch selectedFormat {
 	case "text":
 		printf(stdout, "diffotter %s\nresult schema: %d\n", Version, review.SchemaVersion)
 	case "json":

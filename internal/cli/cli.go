@@ -129,7 +129,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runSettings(args[1:], stdout, stderr)
 	case "connect":
 		return runConnect(args[1:], stdout, stderr)
-	case "version":
+	case "version", "--version", "-V":
 		return runVersion(args[1:], stdout, stderr)
 	case "completion":
 		return runCompletion(args[1:], stdout, stderr)
