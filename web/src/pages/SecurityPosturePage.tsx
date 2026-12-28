@@ -3,7 +3,8 @@ import { RefreshCw, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-reac
 import { api, type SecurityPostureResponse } from "@/api/client";
 import { Bars, PageHead, PanelHead } from "@/components/Page";
 import { Button } from "@/components/ui/button";
-import { Alert, Input, Skeleton } from "@/components/ui/primitives";
+import { Alert, Skeleton } from "@/components/ui/primitives";
+import { DateField } from "@/components/ui/date-field";
 import { plural } from "@/lib/verdict";
 
 const COVERAGE_META: Record<string, { name: string; fill: string; icon: React.ComponentType<{ className?: string }> }> = {
@@ -137,23 +138,21 @@ export function SecurityPosturePage({ workspace }: SecurityPosturePageProps): Re
         >
           <label className="flex flex-col gap-1 text-[13px] font-medium text-ink">
             From
-            <Input
-              type="date"
+            <DateField
               aria-label="From date"
               data-testid="posture-from"
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+              onChange={setFromDate}
               className="w-44 font-mono text-[12.5px]"
             />
           </label>
           <label className="flex flex-col gap-1 text-[13px] font-medium text-ink">
             To
-            <Input
-              type="date"
+            <DateField
               aria-label="To date"
               data-testid="posture-to"
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={setToDate}
               className="w-44 font-mono text-[12.5px]"
             />
           </label>
