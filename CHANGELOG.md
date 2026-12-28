@@ -4,6 +4,13 @@ All notable changes to DiffOtter are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its stable CLI outputs and API contracts.
 
+## [2.3.1] - 2026-12-28
+
+### Installers and date controls
+
+- Added checksum-verifying `scripts/install-cli.sh` and `scripts/install-app.sh` installers with OS/arch detection, version override, safe `.env` generation, optional Docker start, and fixture tests; added version aliases and no-workspace version handling in the CLI.
+- Replaced the digest and security posture native date inputs with the custom portal `DateField` calendar picker, preserving `yyyy-mm-dd` range values and the existing Apply/Clear flow.
+
 ## [2.3.0] - 2026-12-28
 
 ### GitHub review reliability
