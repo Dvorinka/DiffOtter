@@ -4,11 +4,11 @@ All notable changes to DiffOtter are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its stable CLI outputs and API contracts.
 
-## [Unreleased]
+## [2.3.0] - 2026-12-28
 
 ### GitHub review reliability
 
-- Changed snapshot ingestion so explicitly skipped files (binary, generated, or too large for bounded recovery) no longer make the whole snapshot incomplete. They are stored separately in the new `snapshots.skipped_files` column (migration [0034](../internal/store/migrations/0034_snapshot_skipped_files.sql)), remain visible as partial coverage in the review, and no longer block the AI review or publication. Only unavailable or unknown changed-file gaps still mark a snapshot incomplete. This unblocks private repositories such as Invico whose pull requests touch font files, XSD fixtures, or large assets.
+- Changed snapshot ingestion so explicitly skipped files (binary, generated, or too large for bounded recovery) no longer make the whole snapshot incomplete. They are stored separately in the new `snapshots.skipped_files` column (migration [0034](../internal/store/migrations/0034_snapshot_skipped_files.sql)), remain visible as partial coverage in the review, and no longer block the AI review or publication. Only unavailable or unknown changed-file gaps still mark a snapshot incomplete. This unblocks private repositories whose pull requests touch font files, XSD fixtures, or large assets.
 - `internal/github.FetchPullPatchDetailed` now reports skippable outcomes in `PatchResult.Skipped` and only blocking gaps in `PatchResult.Missing`; `Complete` means no blocking gap remains.
 
 ### Overview and controls
