@@ -330,6 +330,19 @@ func TestVersion(t *testing.T) {
 	if code != 2 || out != "" || !strings.Contains(errOut, "unexpected argument") {
 		t.Fatalf("extra arg: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
+	for _, alias := range []string{"--version", "-V"} {
+		code, out, errOut = runCLI(t, dir, alias)
+		if code != 0 || errOut != "" || out != want {
+			t.Fatalf("%s: code=%d stdout=%q stderr=%q", alias, code, out, errOut)
+		}
+	}
+	code, out, errOut = runCLI(t, dir, "version", "--json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("version --json: code=%d stderr=%q", code, errOut)
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.Version != Version {
+		t.Fatalf("version --json: %v output=%q got=%+v", err, out, got)
+	}
 }
 
 func TestHelpAndUnknownCommand(t *testing.T) {

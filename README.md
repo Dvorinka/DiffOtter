@@ -166,6 +166,21 @@ The Change stack navigator groups every changed file exactly once into ordered r
 
 ## Quickstart (30 seconds)
 
+Install the release CLI (Linux/macOS, checksum-verified, no root required):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/DiffOtter/main/scripts/install-cli.sh | sh
+diffotter --version
+```
+
+Or start the self-hosted app with Docker Compose (PostgreSQL, API and embedded Review Desk; add `-- --with-webhook` to include the shadow webhook and worker):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/DiffOtter/main/scripts/install-app.sh | bash
+```
+
+Both scripts accept `--dry-run` and `--help`; `scripts/install-app.sh` writes generated secrets to `.env` and prints the local URL. Offline hosts can use `scripts/offline_install.sh`.
+
 Requires Go (see [go.mod](go.mod)) and Git. Build from source:
 
 ```sh
