@@ -125,3 +125,31 @@ Reviewed through agent-browser and GitHub API: CodeRabbit on `pingdotgg/t3code#6
 - **CodeRabbit on T3 Code PRs:** one tall walkthrough comment (merge-risk badge with 1-5 level, per-layer summary table, sequence/Hunk diagrams, test coverage), followed by grouped review-comment digests and inline findings tagged by severity, category ("Functional Correctness", "Stability & Availability") and effort ("Quick win" / "Heavy lift"), each with a plain-language failure scenario and a copyable prompt to hand to a coding agent. It also posts pre-merge checks (e.g. out-of-scope changes) with an explicit resolution. Reviewers rarely need to open the dashboard; everything is in the PR conversation. CodeRabbit does not silently push code; it hands fixes back as prompts.
 - **Mira on our PRs:** a compact walkthrough comment, per-file inline comments with severity headers and short badges, plus an aggregated review comment. When the provider failed, it posted a red "Review failed" walkthrough as its only output; no automatic fix PRs were found in the Dvorinka branches or PR history.
 - **Gap DiffOtter closes:** automatic fix pull requests with deterministic, line-anchored fixes created directly from the reviewed commit, default on when publishing is enabled, idempotent per run/head, linked back to the original PR, with dashboard links only behind the configured `apiBaseUrl` and a `sign-in required` label (no public share pages or per-user visibility preference); no merge or approval rights.
+
+## Side-by-side local benchmark and live comparison (2026-12-29)
+
+Executed on a clean synthetic 3-file Git fixture (`app.go`, `migration.up.sql`, `ui.js`; 26 insertions, 4 deletions) containing planted SQL injection, disabled TLS verification (`InsecureSkipVerify: true`), unchecked `rows.Err()`, unclosed/unchecked `defer f.Close()`, missing HTTP client timeout, multi-line `DELETE ... WHERE`, `TRUNCATE`, `innerHTML` XSS, and `debugger;`:
+
+| Tool | Local command tested | License and paywall | Measured result on fixture | Key strengths / gaps observed |
+| --- | --- | --- | --- | --- |
+| DiffOtter (`2.3.1`, offline) | `diffotter review --base main~1 --format json` | Apache-2.0, 100% free self-hosted | Exit `0`, `completed/needs_attention`, 3/3 files analyzed, **5 deterministic findings** (0 network calls, 0 tokens): `innerHTML` error, `InsecureSkipVerify` warning, multi-line `DELETE` false warning (fixed in Wave 1), `TRUNCATE` warning, `debugger;` warning | Instant offline execution, exact line anchors, zero egress; multi-line SQL `WHERE` bug caught directly by this benchmark |
+| DiffOtter (`2.3.1`, loopback mock AI) | `diffotter review --base main~1 --model mock-review --provider-url http://127.0.0.1:<port>/v1/chat/completions --format json` | Apache-2.0, 100% free self-hosted | Exit `0`, `completed/needs_attention`, **6 findings** (5 deterministic + 1 provider SQLi finding), `usageKnown: true` (`412 in / 68 out / 480 total`) | Same JSON schema and exact-SHA anchor verification for deterministic + AI findings |
+| CodeRabbit CLI (`0.6.4`) | `cr --help` / `cr auth status` (logged in as Free plan, no seat assigned) | Closed SaaS (Free CLI/review limits, paid seats/credits) | Not run on synthetic fixture because CodeRabbit CLI sends source to hosted SaaS (`AGENTS.md` / offline CI posture) and account has no assigned seat | Offers `auth`, `review --plain/--agent`, `stats`, `doctor`; requires hosted account and outbound source egress |
+| Graphite CLI (`gt` on PATH) | `gt --version` (`2.1.0-1-gf748318`) | Note: binary on this workstation is Gitea CLI (`gt`), not Graphite CLI | Not applicable for Graphite Diamond comparison on this host; Graphite Diamond documented from public sources (stacked PRs, PR inbox, AI review, chat) | Confirms Graphite-style stacked branch visibility (`diffotter stack` / PR chain detection) is worth adding natively without a SaaS dependency |
+| Kodus (`kodustech/kodus-ai`) | Repo metadata/README/compose inspected via GitHub API; CLI not installed locally | Dual: AGPL-3.0 core + proprietary `ee/` (`license_ee.md`: Cockpit, Custom Agents, SSO, Activity Logs, Token Usage) | Not executed locally: full stack runs 6+ services (`api`, `worker`, `webhook`, `web`, `pgvector`, `mongo`, plus queue), vs DiffOtter single Go binary + optional Postgres | Strong UX ideas (BYOK provider grid, category toggles, rule library + memories, review cadence, token usage dashboard). **Clean-room rule:** ideas only, zero code copied |
+
+### Competitive target matrix (DiffOtter v3)
+
+| Capability | DiffOtter v3 | CodeRabbit | Graphite Diamond | Kodus (`kodus-ai`) |
+| --- | --- | --- | --- | --- |
+| Full self-hosted license | Apache-2.0 (every feature included) | Enterprise only (closed core) | Hosted SaaS | AGPL-3.0 core + commercial `ee/` |
+| Single-binary local offline mode | Yes (44+ analyzers, zero egress) | No (hosted required) | No (hosted required) | No (Node microservices + PG + Mongo) |
+| Multi-protocol provider registry | Yes (6 protocols, any count, live reload) | Managed vendor models | Managed vendor models | BYOK wide list (commercial extensions for usage/cockpit) |
+| Failover and per-step routing | Unlimited ordered list, per-project & per-step | None exposed | None exposed | Single fallback documented |
+| Hard enforcing spend budgets | Atomic reserve/settle, 80% warn, 100% fallback/stop | Plan/credit caps | Plan/seat caps | Alert only |
+| Token & cost analytics | Full (day/model/project/PR/step, cache/reasoning) | Credits view | Seat-based | Commercial `ee/` |
+| Stack awareness | Local `diffotter stack` + PR chain badge | Basic PR context | Core product (`gt`) | Basic PR context |
+| Rule library, memories, noise pause | Built-in Apache-2.0 library + `AGENTS.md`/`CLAUDE.md`/Cursor import + auto-pause stats | YAML/path instructions + learnings | Custom rules | Kody Rules + library + memories |
+| Machine finding lifecycle | `posted`/`fixed`/`merged_open`/`outdated` + optional Triage | Thread resolve / approve | Thread resolve | Suggestion controls |
+| Automatic fix PRs (opt-in) | Yes (idempotent deterministic hunk PRs) | Prompt / committable suggestions | Suggestions | Suggestions / CLI `--fix` |
+
