@@ -7,22 +7,28 @@ import {
   setStoredToken,
   type Installation,
   type MeResponse,
+  type OverviewPayload,
   type PullRequestRevision,
   type Repository,
   type ServerMeta,
 } from "@/api/client";
 import { AppShell, type RouteKey } from "@/components/AppShell";
-import { InboxPage } from "@/pages/InboxPage";
 import { EmptyState } from "@/components/Page";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/primitives";
+import { OverviewPage } from "@/pages/OverviewPage";
+import type { SettingsSectionKey } from "@/pages/SettingsPage";
 import { cn } from "@/lib/utils";
 import { laneOf } from "@/lib/verdict";
 
 const loadReviewDeskPage = () => import("@/pages/ReviewDeskPage").then((m) => ({ default: m.ReviewDeskPage }));
 const ReviewDeskPage = lazy(loadReviewDeskPage);
 const LandingPage = lazy(() => import("@/pages/LandingPage").then((m) => ({ default: m.LandingPage })));
-const WorkbenchPage = lazy(() => import("@/pages/WorkbenchPage").then((m) => ({ default: m.WorkbenchPage })));
+const ReviewsPage = lazy(() => import("@/pages/ReviewsPage").then((m) => ({ default: m.ReviewsPage })));
+const ReviewLookPage = lazy(() => import("@/pages/ReviewLookPage").then((m) => ({ default: m.ReviewLookPage })));
+const QualityPage = lazy(() => import("@/pages/QualityPage").then((m) => ({ default: m.QualityPage })));
+const UsagePage = lazy(() => import("@/pages/UsagePage").then((m) => ({ default: m.UsagePage })));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 
 let reviewDeskPrefetched = false;
 function prefetchReviewDesk() {
@@ -30,16 +36,6 @@ function prefetchReviewDesk() {
   reviewDeskPrefetched = true;
   void loadReviewDeskPage();
 }
-const QueuePage = lazy(() => import("@/pages/QueuePage").then((m) => ({ default: m.QueuePage })));
-const DigestPage = lazy(() => import("@/pages/DigestPage").then((m) => ({ default: m.DigestPage })));
-const SecurityPosturePage = lazy(() => import("@/pages/SecurityPosturePage").then((m) => ({ default: m.SecurityPosturePage })));
-const InstallationsPage = lazy(() => import("@/pages/InstallationsPage").then((m) => ({ default: m.InstallationsPage })));
-const PolicyPage = lazy(() => import("@/pages/PolicyPage").then((m) => ({ default: m.PolicyPage })));
-const StudioPage = lazy(() => import("@/pages/StudioPage").then((m) => ({ default: m.StudioPage })));
-const ReviewLookPage = lazy(() => import("@/pages/ReviewLookPage").then((m) => ({ default: m.ReviewLookPage })));
-const PilotPage = lazy(() => import("@/pages/PilotPage").then((m) => ({ default: m.PilotPage })));
-const SetupPage = lazy(() => import("@/pages/SetupPage").then((m) => ({ default: m.SetupPage })));
-const ConnectPage = lazy(() => import("@/pages/ConnectPage").then((m) => ({ default: m.ConnectPage })));
 
 export interface DeskTarget {
   file?: string;
@@ -51,46 +47,111 @@ interface ParsedHash {
   snapshotId?: string;
   target?: DeskTarget;
   project: string;
+  settingsSection: SettingsSectionKey;
+  reviewsTab: "queue" | "patch";
+  redirectTo?: string;
+}
+
+function isSettingsSection(s: string): s is SettingsSectionKey {
+  return s === "providers" || s === "review" || s === "budget" || s === "projects" || s === "agents" || s === "server";
 }
 
 function parseHash(): ParsedHash {
   const [raw = "", query] = window.location.hash.replace(/^#\/?/, "").split("?");
   const params = new URLSearchParams(query);
   const project = params.get("project") ?? "";
-  if (!raw || raw === "inbox") return { route: "inbox", project };
-  if (raw.startsWith("desk/")) {
-    const sid = decodeURIComponent(raw.slice("desk/".length));
-    const target = { file: params.get("file") ?? undefined, finding: params.get("finding") ?? undefined };
-    if (sid) return { route: "desk", snapshotId: sid, target, project };
-    return { route: "inbox", project };
+  const qSuffix = project ? `?project=${encodeURIComponent(project)}` : "";
+
+  if (!raw || raw === "overview") return { route: "overview", project, settingsSection: "providers", reviewsTab: "queue" };
+  if (raw === "inbox") return { route: "overview", project, settingsSection: "providers", reviewsTab: "queue", redirectTo: `#/overview${qSuffix}` };
+  if (raw === "reviews" || raw === "queue") {
+    return {
+      route: "reviews",
+      project,
+      settingsSection: "providers",
+      reviewsTab: "queue",
+      redirectTo: raw === "queue" ? `#/reviews${qSuffix}` : undefined,
+    };
   }
+  if (raw === "workbench" || raw === "pilot") {
+    return {
+      route: "reviews",
+      project,
+      settingsSection: "providers",
+      reviewsTab: raw === "workbench" ? "patch" : "queue",
+      redirectTo: `#/reviews${qSuffix}`,
+    };
+  }
+  if (raw.startsWith("review/") || raw.startsWith("desk/")) {
+    const prefix = raw.startsWith("review/") ? "review/" : "desk/";
+    const sid = decodeURIComponent(raw.slice(prefix.length));
+    const target = { file: params.get("file") ?? undefined, finding: params.get("finding") ?? undefined };
+    if (sid) {
+      return {
+        route: "review",
+        snapshotId: sid,
+        target,
+        project,
+        settingsSection: "providers",
+        reviewsTab: "queue",
+        redirectTo: raw.startsWith("desk/") ? `#/review/${encodeURIComponent(sid)}${query ? `?${query}` : ""}` : undefined,
+      };
+    }
+    return { route: "overview", project, settingsSection: "providers", reviewsTab: "queue", redirectTo: `#/overview${qSuffix}` };
+  }
+  if (raw === "look") return { route: "look", project, settingsSection: "providers", reviewsTab: "queue" };
+  if (raw === "quality" || raw === "digest" || raw === "posture") {
+    return {
+      route: "quality",
+      project,
+      settingsSection: "providers",
+      reviewsTab: "queue",
+      redirectTo: raw !== "quality" ? `#/quality${qSuffix}` : undefined,
+    };
+  }
+  if (raw === "usage") return { route: "usage", project, settingsSection: "providers", reviewsTab: "queue" };
+  if (raw === "settings") return { route: "settings", project, settingsSection: "providers", reviewsTab: "queue" };
+  if (raw.startsWith("settings/")) {
+    const sec = raw.slice("settings/".length);
+    return {
+      route: "settings",
+      project,
+      settingsSection: isSettingsSection(sec) ? sec : "providers",
+      reviewsTab: "queue",
+    };
+  }
+  // Legacy settings redirects
   switch (raw) {
-    case "workbench":
-    case "queue":
-    case "look":
-    case "digest":
-    case "posture":
-    case "installations":
+    case "setup":
+      return { route: "settings", project, settingsSection: "providers", reviewsTab: "queue", redirectTo: `#/settings/providers${qSuffix}` };
     case "policy":
     case "studio":
-    case "pilot":
-    case "setup":
+      return { route: "settings", project, settingsSection: "review", reviewsTab: "queue", redirectTo: `#/settings/review${qSuffix}` };
+    case "installations":
+      return { route: "settings", project, settingsSection: "projects", reviewsTab: "queue", redirectTo: `#/settings/projects${qSuffix}` };
     case "connect":
-      return { route: raw, project };
+      return { route: "settings", project, settingsSection: "agents", reviewsTab: "queue", redirectTo: `#/settings/agents${qSuffix}` };
     default:
-      return { route: "missing", project };
+      return { route: "missing", project, settingsSection: "providers", reviewsTab: "queue" };
   }
 }
 
-function buildHash(route: RouteKey, snapshotId: string | undefined, target: DeskTarget | undefined, project: string): string {
+function buildHash(
+  route: RouteKey,
+  snapshotId: string | undefined,
+  target: DeskTarget | undefined,
+  project: string,
+  settingsSection: SettingsSectionKey,
+): string {
   const params = new URLSearchParams();
-  if (route === "desk" && target) {
+  if (route === "review" && target) {
     if (target.file) params.set("file", target.file);
     if (target.finding) params.set("finding", target.finding);
   }
   if (project) params.set("project", project);
   const query = params.toString();
-  if (route === "desk" && snapshotId) return `#/desk/${encodeURIComponent(snapshotId)}${query ? `?${query}` : ""}`;
+  if (route === "review" && snapshotId) return `#/review/${encodeURIComponent(snapshotId)}${query ? `?${query}` : ""}`;
+  if (route === "settings") return `#/settings/${settingsSection}${query ? `?${query}` : ""}`;
   return `#/${route}${query ? `?${query}` : ""}`;
 }
 
@@ -118,18 +179,22 @@ export function App(): React.ReactElement {
   const initialHash = parseHash();
   const [dark, setDark] = useState<boolean>(readInitialTheme);
   const [route, setRoute] = useState<RouteKey>(initialHash.route);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionKey>(initialHash.settingsSection);
+  const [reviewsTab, setReviewsTab] = useState<"queue" | "patch">(initialHash.reviewsTab);
   const [meta, setMeta] = useState<ServerMeta | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [workspace, setWorkspace] = useState<string>("");
+  const [workMode, setWorkMode] = useState<"overview" | "triage">("overview");
   const [localMode, setLocalMode] = useState<"working_tree" | "staged" | "base">("working_tree");
   const [installations, setInstallations] = useState<Installation[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [allRepositories, setAllRepositories] = useState<Repository[]>([]);
+  const [overview, setOverview] = useState<OverviewPayload | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState<boolean>(true);
+  const [overviewError, setOverviewError] = useState<string>("");
   const [selectedRepo, setSelectedRepo] = useState<string>("");
   const [projectFilter, setProjectFilter] = useState<string>(initialHash.project);
   const [revisions, setRevisions] = useState<PullRequestRevision[]>([]);
-  const [repoErrors, setRepoErrors] = useState<Record<string, ApiProblemError | Error>>({});
-  const [loadingRev, setLoadingRev] = useState<boolean>(true);
-  const [revError, setRevError] = useState<ApiProblemError | Error | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>(initialHash.snapshotId ?? "");
   const [deskTarget, setDeskTarget] = useState<DeskTarget | undefined>(initialHash.target);
   const [activeFiles, setActiveFiles] = useState<string[]>([]);
@@ -148,47 +213,64 @@ export function App(): React.ReactElement {
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [hasToken, setHasToken] = useState<boolean>(() => Boolean(getStoredToken()));
 
-  const goTo = useCallback((nextRoute: RouteKey, snapshotId?: string, target?: DeskTarget, project?: string) => {
-    setRoute(nextRoute);
-    setDeskTarget(target);
-    if (nextRoute !== "desk") setActiveFiles([]);
-    if (snapshotId !== undefined) {
-      setSelectedSnapshotId(snapshotId);
+  // Apply legacy hash redirect once on mount.
+  useEffect(() => {
+    if (initialHash.redirectTo && window.location.hash !== initialHash.redirectTo) {
+      window.history.replaceState(null, "", initialHash.redirectTo);
     }
-    const effectiveSnapshot = nextRoute === "desk" ? snapshotId || selectedSnapshotId : undefined;
-    const effectiveProject = project ?? projectFilter;
-    const targetHash = buildHash(nextRoute, effectiveSnapshot, target, effectiveProject);
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
-    }
-  }, [projectFilter, selectedSnapshotId]);
+  }, []);
+
+  const goTo = useCallback(
+    (
+      nextRoute: RouteKey,
+      snapshotId?: string,
+      target?: DeskTarget,
+      project?: string,
+      nextSection?: SettingsSectionKey,
+    ) => {
+      const effSection = nextSection ?? settingsSection;
+      setRoute(nextRoute);
+      if (nextSection) setSettingsSection(nextSection);
+      setDeskTarget(target);
+      if (nextRoute !== "review") setActiveFiles([]);
+      if (snapshotId !== undefined) setSelectedSnapshotId(snapshotId);
+      const effectiveSnapshot = nextRoute === "review" ? snapshotId || selectedSnapshotId : undefined;
+      const effectiveProject = project ?? projectFilter;
+      const targetHash = buildHash(nextRoute, effectiveSnapshot, target, effectiveProject, effSection);
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
+    },
+    [projectFilter, selectedSnapshotId, settingsSection],
+  );
 
   const navigate = useCallback(
-    (nextRoute: RouteKey, snapshotId?: string, target?: DeskTarget) => goTo(nextRoute, snapshotId, target, projectFilter),
+    (nextRoute: RouteKey, opts?: { settingsSection?: string; reviewsTab?: "queue" | "patch" }) => {
+      if (opts?.reviewsTab) setReviewsTab(opts.reviewsTab);
+      const sec = opts?.settingsSection && isSettingsSection(opts.settingsSection) ? opts.settingsSection : undefined;
+      goTo(nextRoute, undefined, undefined, projectFilter, sec);
+    },
     [goTo, projectFilter],
   );
 
   const changeProjectFilter = useCallback(
     (nextProject: string) => {
       setProjectFilter(nextProject);
-      goTo(route, route === "desk" ? selectedSnapshotId : undefined, route === "desk" ? deskTarget : undefined, nextProject);
+      goTo(route, route === "review" ? selectedSnapshotId : undefined, route === "review" ? deskTarget : undefined, nextProject);
     },
     [deskTarget, goTo, route, selectedSnapshotId],
-  );
-
-  const openProjectFilter = useCallback(
-    (fullName: string) => {
-      setProjectFilter(fullName);
-      goTo("inbox", undefined, undefined, fullName);
-    },
-    [goTo],
   );
 
   useEffect(() => {
     function onHashChange() {
       const parsed = parseHash();
+      if (parsed.redirectTo && window.location.hash !== parsed.redirectTo) {
+        window.history.replaceState(null, "", parsed.redirectTo);
+      }
       setRoute(parsed.route);
       setProjectFilter(parsed.project);
+      setSettingsSection(parsed.settingsSection);
+      setReviewsTab(parsed.reviewsTab);
       if (parsed.snapshotId) {
         setSelectedSnapshotId(parsed.snapshotId);
         setDeskTarget(parsed.target);
@@ -212,9 +294,52 @@ export function App(): React.ReactElement {
     setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3600);
   }, []);
 
+  const refreshOverview = useCallback(
+    async (ws = workspace, proj = projectFilter) => {
+      setOverviewLoading(true);
+      setOverviewError("");
+      try {
+        const ov = await api.getOverview({ workspace: ws || undefined, project: proj || undefined });
+        setOverview(ov);
+      } catch (err) {
+        setOverviewError(err instanceof ApiProblemError ? err.detail : err instanceof Error ? err.message : "Failed to load overview");
+      } finally {
+        setOverviewLoading(false);
+      }
+    },
+    [workspace, projectFilter],
+  );
+
+  const loadAuxLists = useCallback(async (ws: string, caller: MeResponse | null) => {
+    try {
+      const includeInstallations = !caller || !caller.teamMode || caller.operator;
+      const [instRes, repoRes, allRepoRes] = await Promise.all([
+        includeInstallations ? api.listInstallations(ws) : Promise.resolve({ installations: [] as Installation[], count: 0 }),
+        api.listRepositories(ws),
+        api.listRepositories(ws, { includeInactive: true }),
+      ]);
+      setInstallations(instRes.installations);
+      setRepositories(repoRes.repositories);
+      setAllRepositories(allRepoRes.repositories);
+      setSelectedRepo((prev) => {
+        if (prev && repoRes.repositories.some((r) => r.fullName === prev)) return prev;
+        return repoRes.repositories[0]?.fullName ?? "";
+      });
+      if (caller?.operator || !caller?.teamMode) {
+        void api.getRuntimeSettings().then((rt) => {
+          const wm = rt.fields.find((f) => f.key === "workMode")?.value;
+          if (wm === "overview" || wm === "triage") setWorkMode(wm);
+        }).catch(() => {});
+      }
+    } catch {
+      // Handled by boot/auth listeners.
+    }
+  }, []);
+
+  // Single startup boot call (R50-16)
   useEffect(() => {
     let active = true;
-    async function boot() {
+    async function startup() {
       try {
         const m = await api.meta();
         if (!active) return;
@@ -223,95 +348,65 @@ export function App(): React.ReactElement {
         if (m.localMode === "working_tree" || m.localMode === "staged" || m.localMode === "base") {
           setLocalMode(m.localMode);
         }
-      } catch (err) {
-        if (!active) return;
-        setRevError(err instanceof Error ? err : new Error("Failed to connect to DiffOtter API"));
-        setLoadingRev(false);
-      }
-    }
-    void boot();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const loadMetaLists = useCallback(async (ws: string, caller: MeResponse | null, sampleData = false) => {
-    try {
-      const includeInstallations = !caller || !caller.teamMode || caller.operator;
-      const [instRes, repoRes] = await Promise.all([
-        includeInstallations ? api.listInstallations(ws) : Promise.resolve({ installations: [] as Installation[], count: 0 }),
-        api.listRepositories(ws),
-      ]);
-      let repositories = repoRes.repositories;
-      if (sampleData && !repositories.some((r) => r.fullName === "restricted/secret-core")) {
-        // Demo mode keeps one repository that answers 403 so the denied state stays testable.
-        repositories = [
-          ...repositories,
-          {
-            id: "repo_restricted_demo",
-            workspaceId: ws,
-            installationId: 99,
-            providerRepositoryId: "900001",
-            owner: "restricted",
-            name: "secret-core",
-            fullName: "restricted/secret-core",
-            repositorySelection: "selected",
-            accessState: "active",
-            publishEnabled: false,
-            createdAt: new Date().toISOString(),
-          } as Repository,
-        ];
-      }
-      setNeedsAuth(false);
-      setAuthError("");
-      setInstallations(instRes.installations);
-      setRepositories(repositories);
-      setSelectedRepo((prev) => {
-        if (prev === "restricted/secret-core") return prev;
-        if (prev && repositories.some((r) => r.fullName === prev)) return prev;
-        const preferred = repositories.find((r) => r.fullName === "octo/payments-api");
-        return preferred?.fullName ?? repositories[0]?.fullName ?? "";
-      });
-    } catch (err) {
-      if (err instanceof ApiProblemError && err.status === 401) {
-        setMe(null);
-        setNeedsAuth(true);
-        setLoadingRev(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!meta) return;
-    // Only probe /v1/me without a bearer token when OIDC session cookies may
-    // be active; otherwise show the sign-in screen without a spurious 401.
-    if (meta.authRequired && !getStoredToken() && !meta.oidcEnabled) {
-      setNeedsAuth(true);
-      setLoadingRev(false);
-      return;
-    }
-    let active = true;
-    void (async () => {
-      try {
-        const caller = await api.me();
+        if (m.authRequired && !getStoredToken() && !m.oidcEnabled) {
+          setNeedsAuth(true);
+          setOverviewLoading(false);
+          return;
+        }
+        const [boot, caller] = await Promise.all([
+          api.boot(),
+          api.me(),
+        ]);
         if (!active) return;
         setMe(caller);
-        await loadMetaLists(workspace, caller, Boolean(meta.sampleData));
+        setNeedsAuth(false);
+        if (boot.overview && !initialHash.project) {
+          setOverview(boot.overview);
+          setOverviewLoading(false);
+        } else {
+          await refreshOverview(m.workspace, initialHash.project);
+        }
+        await loadAuxLists(m.workspace, caller);
       } catch (err) {
         if (!active) return;
         if (err instanceof ApiProblemError && err.status === 401) {
           setNeedsAuth(true);
-          setLoadingRev(false);
+          setOverviewLoading(false);
           return;
         }
-        setRevError(err instanceof Error ? err : new Error("Failed to connect to DiffOtter API"));
-        setLoadingRev(false);
+        setOverviewError(err instanceof Error ? err.message : "Failed to connect to DiffOtter API");
+        setOverviewLoading(false);
       }
-    })();
+    }
+    void startup();
     return () => {
       active = false;
     };
-  }, [meta, workspace, loadMetaLists]);
+  }, []);
+
+  // Refresh overview whenever project filter changes after initial boot.
+  useEffect(() => {
+    if (!meta || needsAuth) return;
+    void refreshOverview(workspace, projectFilter);
+  }, [projectFilter, workspace, meta, needsAuth, refreshOverview]);
+
+  // Keep revisions populated when entering Review Desk or local mode.
+  const loadRevisions = useCallback(async (repoFullName: string, ws: string) => {
+    if (!repoFullName) return;
+    const [owner, repo] = repoFullName.split("/");
+    if (!owner || !repo) return;
+    try {
+      const res = await api.listPullRevisions(owner, repo, { workspace: ws });
+      setRevisions(res.revisions);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!meta || needsAuth || !selectedRepo) return;
+    void loadRevisions(selectedRepo, workspace);
+  }, [meta, needsAuth, selectedRepo, workspace, loadRevisions]);
 
   useEffect(() => {
     function onUnauthorized() {
@@ -320,13 +415,12 @@ export function App(): React.ReactElement {
       setHasToken(false);
       setMe(null);
       setRepositories([]);
+      setAllRepositories([]);
       setInstallations([]);
       setRevisions([]);
       setNeedsAuth(true);
-      setLoadingRev(false);
-      if (hadToken) {
-        setAuthError("Session expired or access revoked. Sign in again.");
-      }
+      setOverviewLoading(false);
+      if (hadToken) setAuthError("Session expired or access revoked. Sign in again.");
     }
     window.addEventListener("diffotter:unauthorized", onUnauthorized);
     return () => window.removeEventListener("diffotter:unauthorized", onUnauthorized);
@@ -344,20 +438,22 @@ export function App(): React.ReactElement {
     setHasToken(true);
     setAuthError("");
     try {
-      const caller = await api.me();
+      const [caller, boot] = await Promise.all([api.me(), api.boot()]);
       setMe(caller);
       setNeedsAuth(false);
       setTokenInput("");
-      await loadMetaLists(workspace, caller, Boolean(meta?.sampleData));
+      if (boot.overview) setOverview(boot.overview);
+      setOverviewLoading(false);
+      await loadAuxLists(workspace, caller);
     } catch (err) {
       setStoredToken("");
       setHasToken(false);
       setMe(null);
-      if (err instanceof ApiProblemError && err.status === 401) {
-        setAuthError("Token rejected by server. Check your bearer token.");
-      } else {
-        setAuthError(err instanceof Error ? err.message : "Could not connect.");
-      }
+      setAuthError(
+        err instanceof ApiProblemError && err.status === 401
+          ? "Token rejected by server. Check your bearer token."
+          : err instanceof Error ? err.message : "Could not connect.",
+      );
     } finally {
       setAuthBusy(false);
     }
@@ -368,136 +464,33 @@ export function App(): React.ReactElement {
       try {
         await api.oidcLogout();
       } catch {
-        // Clear local state regardless; the session cookie may already be gone.
+        // ignore
       }
     }
     setStoredToken("");
     setHasToken(false);
     setMe(null);
     setRepositories([]);
+    setAllRepositories([]);
     setInstallations([]);
     setRevisions([]);
     setNeedsAuth(true);
   }
 
-  const loadRevisions = useCallback(async (repoFullName: string, ws: string, silent = false) => {
-    if (!repoFullName) {
-      setRevisions([]);
-      setLoadingRev(false);
-      return;
-    }
-    const [owner, repo] = repoFullName.split("/");
-    if (!owner || !repo) return;
-    if (!silent) {
-      setLoadingRev(true);
-      setRevError(null);
-    }
-    try {
-      const res = await api.listPullRevisions(owner, repo, { workspace: ws });
-      setRevisions(res.revisions);
-    } catch (err) {
-      if (!silent) {
-        setRevisions([]);
-        setRevError(err instanceof Error ? err : new Error("Failed to fetch revisions"));
-      }
-      if (err instanceof ApiProblemError && err.status === 401) {
-        setNeedsAuth(true);
-        return;
-      }
-    } finally {
-      if (!silent) setLoadingRev(false);
-    }
-  }, []);
-
-  const loadWorkspaceRevisions = useCallback(async (repos: Repository[], ws: string, includeRestricted: boolean, silent = false) => {
-    const targets = repos.filter(
-      (r) => r.accessState === "active" && (r.lastSuccessAt || (includeRestricted && r.fullName === "restricted/secret-core")),
-    );
-    if (targets.length === 0) {
-      setRevisions([]);
-      setRepoErrors({});
-      setLoadingRev(false);
-      return;
-    }
-    if (!silent) {
-      setLoadingRev(true);
-      setRevError(null);
-    }
-    const settled = await Promise.allSettled(
-      targets.map(async (repo) => {
-        const [owner, name] = repo.fullName.split("/");
-        if (!owner || !name) return { fullName: repo.fullName, revisions: [] as PullRequestRevision[] };
-        const res = await api.listPullRevisions(owner, name, { workspace: ws });
-        return { fullName: repo.fullName, revisions: res.revisions };
-      }),
-    );
-    const merged: PullRequestRevision[] = [];
-    const errors: Record<string, ApiProblemError | Error> = {};
-    let succeeded = 0;
-    let unauthorized = false;
-    settled.forEach((result, idx) => {
-      if (result.status === "fulfilled") {
-        succeeded += 1;
-        merged.push(...result.value.revisions);
-      } else {
-        const fullName = targets[idx]?.fullName ?? "";
-        const reason = result.reason instanceof Error ? result.reason : new Error("Failed to fetch revisions");
-        if (reason instanceof ApiProblemError && reason.status === 401) unauthorized = true;
-        if (fullName) errors[fullName] = reason;
-      }
-    });
-    if (unauthorized) {
-      setNeedsAuth(true);
-      setLoadingRev(false);
-      return;
-    }
-    merged.sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
-    setRepoErrors(errors);
-    setRevisions(merged);
-    if (succeeded === 0) {
-      setRevError(Object.values(errors)[0] ?? new Error("Failed to fetch revisions"));
-    } else if (!silent) {
-      setRevError(null);
-    }
-    if (!silent) setLoadingRev(false);
-  }, []);
-
-  useEffect(() => {
-    if (!meta || meta.mode !== "local" || !selectedRepo) return;
-    void loadRevisions(selectedRepo, workspace);
-  }, [meta, selectedRepo, workspace, loadRevisions]);
-
-  useEffect(() => {
-    if (!meta || meta.mode === "local" || repositories.length === 0) return;
-    void loadWorkspaceRevisions(repositories, workspace, Boolean(meta.sampleData));
-  }, [meta, repositories, workspace, loadWorkspaceRevisions]);
-
-  const refreshWorkspaceRevisions = useCallback(
-    (silent = false) => {
-      if (meta?.mode === "local") return loadRevisions(selectedRepo, workspace, silent);
-      return loadWorkspaceRevisions(repositories, workspace, Boolean(meta?.sampleData), silent);
-    },
-    [loadRevisions, loadWorkspaceRevisions, meta?.mode, meta?.sampleData, repositories, selectedRepo, workspace],
-  );
-
   const refreshSeqRef = useRef(0);
-
   async function handleRefreshLocal(nextMode?: "working_tree" | "staged" | "base") {
     const modeToUse = nextMode ?? localMode;
     const seq = ++refreshSeqRef.current;
-    const startHash = window.location.hash;
     setRefreshingLocal(true);
     try {
       const res = await api.refreshLocal({
         mode: modeToUse,
-        baseRef: modeToUse === "base" ? (meta?.localBaseRef || "main") : undefined,
+        baseRef: modeToUse === "base" ? meta?.localBaseRef || "main" : undefined,
       });
-      // A newer capture or a manual route change owns the screen now.
-      if (seq !== refreshSeqRef.current || window.location.hash !== startHash) return;
+      if (seq !== refreshSeqRef.current) return;
       setLocalMode(modeToUse);
-      await loadRevisions(selectedRepo, workspace);
-      if (seq !== refreshSeqRef.current || window.location.hash !== startHash) return;
-      navigate("desk", res.snapshotId);
+      await Promise.all([loadRevisions(selectedRepo, workspace), refreshOverview(workspace, projectFilter)]);
+      goTo("review", res.snapshotId);
       notify(`Captured ${modeToUse.replace("_", " ")} (${res.snapshotId})`, "ok");
     } catch (err) {
       if (seq === refreshSeqRef.current) {
@@ -514,67 +507,25 @@ export function App(): React.ReactElement {
       try {
         localStorage.setItem("diffotter-local-auto-refresh", next ? "1" : "0");
       } catch {
-        // ignore storage errors
+        // ignore
       }
       return next;
     });
   }, []);
 
-  function openRevision(rev: PullRequestRevision, repoFullName: string, target?: DeskTarget) {
-    setSelectedRepo(repoFullName);
-    navigate("desk", rev.snapshotId, target);
-  }
-
-  function handleJumpToState(
-    target:
-      | { kind: "snapshot"; repo: string; snapshotId: string }
-      | { kind: "empty" }
-      | { kind: "denied" },
-  ) {
-    if (target.kind === "empty") {
-      setWorkspace(meta?.workspace ?? "shadow");
-      openProjectFilter("octo/empty-service");
-      return;
-    }
-    if (target.kind === "denied") {
-      setWorkspace(meta?.workspace ?? "shadow");
-      openProjectFilter("restricted/secret-core");
-      return;
-    }
-    setWorkspace(meta?.workspace ?? "shadow");
-    setSelectedRepo(target.repo);
-    navigate("desk", target.snapshotId);
-  }
-
-  const resetToInbox = useCallback(() => {
-    if (window.location.hash !== "#/inbox") window.location.hash = "#/inbox";
-  }, []);
   const repoNameFor = useCallback(
-    (rev: PullRequestRevision) =>
-      repositories.find((r) => r.id === rev.repositoryId)?.fullName ?? (selectedRepo || ""),
+    (rev: PullRequestRevision) => repositories.find((r) => r.id === rev.repositoryId)?.fullName ?? (selectedRepo || ""),
     [repositories, selectedRepo],
   );
   const activeRevision = revisions.find((rev) => rev.snapshotId === selectedSnapshotId);
   const deskRepo = activeRevision ? repoNameFor(activeRevision) : selectedRepo;
-
-  const attentionCount = revisions.filter((rev) => laneOf(rev) === "you").length;
+  const attentionCount = overview?.prs.filter((p) => p.verdict === "needs_attention").length ?? revisions.filter((rev) => laneOf(rev) === "you").length;
   const capability = me?.capability ?? "operate";
   const canReview = capability !== "read";
   const canOperate = Boolean(me ? me.operator : true) && capability === "operate";
-  const routeDenied =
-    ((route === "installations" || route === "setup" || route === "connect") && !canOperate) ||
-    (route === "workbench" && !canReview);
 
   useEffect(() => {
-    if (!meta || needsAuth || route === "desk") return;
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === "function") {
-      const id = w.requestIdleCallback(() => prefetchReviewDesk(), { timeout: 1800 });
-      return () => w.cancelIdleCallback?.(id);
-    }
+    if (!meta || needsAuth || route === "review") return;
     const timer = window.setTimeout(prefetchReviewDesk, 1200);
     return () => window.clearTimeout(timer);
   }, [meta, needsAuth, route]);
@@ -599,22 +550,25 @@ export function App(): React.ReactElement {
   return (
     <AppShell
       route={route}
-      onNavigate={(next) => navigate(next)}
+      onNavigate={navigate}
       meta={meta}
       caller={me}
       repositories={repositories}
       revisions={revisions}
-      onOpenRevision={(rev) => openRevision(rev, repoNameFor(rev))}
+      onOpenRevision={(rev) => {
+        setSelectedRepo(repoNameFor(rev));
+        goTo("review", rev.snapshotId);
+      }}
       activeFiles={activeFiles}
       onOpenActiveFile={(filePath) => {
-        if (selectedSnapshotId) navigate("desk", selectedSnapshotId, { file: filePath });
+        if (selectedSnapshotId) goTo("review", selectedSnapshotId, { file: filePath });
       }}
-      onFilterProject={openProjectFilter}
+      onFilterProject={changeProjectFilter}
       workspace={workspace}
       onWorkspaceChange={(ws) => {
         setWorkspace(ws);
         setProjectFilter("");
-        resetToInbox();
+        goTo("overview", undefined, undefined, "");
       }}
       dark={dark}
       onToggleTheme={() => setDark((d) => !d)}
@@ -627,34 +581,29 @@ export function App(): React.ReactElement {
       attentionCount={attentionCount}
       onSignOut={meta?.authRequired && (hasToken || Boolean(me)) ? () => void handleSignOut() : undefined}
     >
-      {route === "inbox" ? (
-        <InboxPage
+      {route === "overview" ? (
+        <OverviewPage
+          overview={overview}
           repositories={repositories}
           projectFilter={projectFilter}
           onProjectFilterChange={changeProjectFilter}
-          workspace={workspace}
-          defaultWorkspace={meta?.workspace ?? "shadow"}
-          onResetWorkspace={() => {
-            setWorkspace(meta?.workspace ?? "shadow");
-            setProjectFilter("");
-            resetToInbox();
+          loading={overviewLoading}
+          error={overviewError}
+          onRefresh={() => void refreshOverview(workspace, projectFilter)}
+          onOpenSnapshot={(sid, fullName) => {
+            setSelectedRepo(fullName);
+            goTo("review", sid);
           }}
-          revisions={revisions}
-          loading={loadingRev}
-          error={projectFilter && repoErrors[projectFilter] ? repoErrors[projectFilter] : revError}
-          onRefresh={(silent) => void refreshWorkspaceRevisions(silent)}
-          onOpenRevision={openRevision}
-          onPrefetchDesk={prefetchReviewDesk}
-          onNavigate={(next) => navigate(next)}
-          onOpenSetup={() => navigate("setup")}
-          dark={dark}
-          sampleData={Boolean(meta?.sampleData)}
+          onOpenSettings={(sec) => navigate("settings", { settingsSection: sec ?? "providers" })}
+          onDismissNotice={async (owner, repo) => {
+            await api.dismissRepoNotice(owner, repo);
+            await refreshOverview(workspace, projectFilter);
+          }}
           localMode={meta?.mode === "local"}
-          localAutoRefresh={Boolean(meta?.mode === "local" && localAutoRefresh)}
         />
       ) : null}
 
-      {route === "desk" && selectedSnapshotId ? (
+      {route === "review" && selectedSnapshotId ? (
         <Suspense fallback={<PageFallback />}>
           <ReviewDeskPage
             repoFullName={deskRepo}
@@ -663,19 +612,19 @@ export function App(): React.ReactElement {
             allRevisions={revisions}
             workspace={workspace}
             onBack={() => {
-              navigate("inbox");
-              void refreshWorkspaceRevisions();
+              goTo("overview");
+              void refreshOverview(workspace, projectFilter);
             }}
-            onSelectSnapshot={(sid) => navigate("desk", sid)}
+            onSelectSnapshot={(sid) => goTo("review", sid)}
             onFilesLoaded={setActiveFiles}
             onNotify={notify}
-            onOpenPolicy={() => navigate("policy")}
+            onOpenPolicy={() => navigate("settings", { settingsSection: "review" })}
             localMode={meta?.mode === "local"}
             localCaptureMode={localMode}
             onSwitchLocalMode={meta?.mode === "local" ? (nextMode) => void handleRefreshLocal(nextMode) : undefined}
             localAutoRefresh={Boolean(meta?.mode === "local" && localAutoRefresh)}
             localStatePersistError={meta?.mode === "local" ? meta.localStatePersistError : undefined}
-            onRefreshRevisions={() => void refreshWorkspaceRevisions(true)}
+            onRefreshRevisions={() => void refreshOverview(workspace, projectFilter)}
             localRoot={meta?.mode === "local" ? meta.localRoot : undefined}
             localStatePersisted={Boolean(meta?.localStatePersisted)}
             publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
@@ -685,6 +634,7 @@ export function App(): React.ReactElement {
             repoObj={repositories.find((r) => r.fullName === deskRepo)}
             canReview={canReview}
             canOperate={canOperate}
+            workMode={workMode}
           />
         </Suspense>
       ) : null}
@@ -694,73 +644,27 @@ export function App(): React.ReactElement {
           <EmptyState
             dark={dark}
             title="There is no page here"
-            action={<Button onClick={() => navigate("inbox")}>Go to inbox</Button>}
+            action={<Button onClick={() => goTo("overview")}>Go to overview</Button>}
           >
-            Nothing in DiffOtter lives at <span className="break-all font-mono text-xs">{window.location.hash}</span>. The link may be cut
-            short or from an older version.
-          </EmptyState>
-        </div>
-      ) : null}
-
-      {routeDenied ? (
-        <div className="panel" data-testid="route-denied">
-          <EmptyState
-            title="This page needs more access"
-            action={<Button onClick={() => navigate("inbox")}>Go to inbox</Button>}
-          >
-            Your verified role does not include this page. Ask an operator for the required capability.
+            Nothing in DiffOtter lives at <span className="break-all font-mono text-xs">{window.location.hash}</span>.
           </EmptyState>
         </div>
       ) : null}
 
       <Suspense fallback={<PageFallback />}>
-        {route === "workbench" && canReview ? (
-          <WorkbenchPage onNotify={notify} />
-        ) : null}
-
-        {route === "queue" ? (
-          <QueuePage
+        {route === "reviews" ? (
+          <ReviewsPage
             workspace={workspace || meta?.workspace || "shadow"}
             repositories={repositories}
             canReview={canReview}
-            onOpenSnapshot={(snapshotId, repoFullName) => {
-              setSelectedRepo(repoFullName);
-              navigate("desk", snapshotId);
+            initialTab={reviewsTab}
+            onOpenSnapshot={(sid, fullName) => {
+              setSelectedRepo(fullName);
+              goTo("review", sid);
             }}
             onPrefetchDesk={prefetchReviewDesk}
             onNotify={notify}
           />
-        ) : null}
-
-        {route === "digest" ? (
-          <DigestPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} onOpenInbox={() => navigate("inbox")} />
-        ) : null}
-
-        {route === "posture" ? (
-          <SecurityPosturePage workspace={workspace || meta?.workspace || "shadow"} />
-        ) : null}
-
-        {route === "installations" && canOperate ? (
-          <InstallationsPage
-            installations={installations}
-            repositories={repositories}
-            workspace={workspace || meta?.workspace || "shadow"}
-            publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
-            onRepositoryUpdated={(updated) => {
-              setRepositories((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-            }}
-            onNotify={notify}
-            onOpenRepo={(fullName) => openProjectFilter(fullName)}
-            onOpenSetup={() => navigate("setup")}
-            onRepositoryDataDeleted={(repo) => {
-              if (projectFilter === repo.fullName) changeProjectFilter("");
-              void refreshWorkspaceRevisions();
-            }}
-          />
-        ) : null}
-
-        {route === "policy" ? (
-          <PolicyPage workspace={workspace || meta?.workspace || "shadow"} onNotify={notify} canOperate={canOperate} />
         ) : null}
 
         {route === "look" ? (
@@ -774,21 +678,51 @@ export function App(): React.ReactElement {
           />
         ) : null}
 
-        {route === "studio" ? (
-          <StudioPage
+        {route === "quality" ? (
+          <QualityPage
             workspace={workspace || meta?.workspace || "shadow"}
-            repositories={repositories}
+            onNotify={notify}
+            onOpenOverview={() => goTo("overview")}
+            canOperate={canOperate}
+          />
+        ) : null}
+
+        {route === "usage" ? (
+          <UsagePage
+            workspace={workspace || meta?.workspace || "shadow"}
+            projectFilter={projectFilter}
             onNotify={notify}
             canOperate={canOperate}
           />
         ) : null}
 
-        {route === "pilot" ? (
-          <PilotPage demo={meta?.mode === "demo"} onJumpToState={handleJumpToState} />
+        {route === "settings" ? (
+          <SettingsPage
+            section={settingsSection}
+            onSectionChange={(sec) => goTo("settings", undefined, undefined, projectFilter, sec)}
+            workspace={workspace || meta?.workspace || "shadow"}
+            installations={installations}
+            repositories={repositories}
+            allRepositories={allRepositories}
+            publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
+            onRepositoryUpdated={(updated) => {
+              setRepositories((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+              setAllRepositories((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+            }}
+            onRepositoryDataDeleted={(repo) => {
+              setRepositories((prev) => prev.filter((r) => r.id !== repo.id));
+              setAllRepositories((prev) => prev.filter((r) => r.id !== repo.id));
+              if (projectFilter === repo.fullName) changeProjectFilter("");
+              void refreshOverview(workspace, projectFilter);
+            }}
+            onOpenRepo={(fullName) => {
+              setProjectFilter(fullName);
+              goTo("overview", undefined, undefined, fullName);
+            }}
+            onNotify={notify}
+            canOperate={canOperate}
+          />
         ) : null}
-
-        {route === "setup" && canOperate ? <SetupPage mode={meta?.mode} onNotify={notify} /> : null}
-        {route === "connect" && canOperate ? <ConnectPage workspace={workspace} onNotify={notify} /> : null}
       </Suspense>
 
       {toast ? (
@@ -808,7 +742,7 @@ export function App(): React.ReactElement {
             aria-label="Dismiss notification"
             data-testid="toast-dismiss"
             onClick={() => setToast(null)}
-            className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            className="shrink-0 cursor-pointer opacity-70 hover:opacity-100"
           >
             <X className="size-3.5" />
           </button>

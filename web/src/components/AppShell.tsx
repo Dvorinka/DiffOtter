@@ -1,23 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   BarChart3,
-  Code2,
   Cog,
   Ellipsis,
-  FlaskConical,
-  Inbox,
   Keyboard,
+  LayoutGrid,
   ListChecks,
   Moon,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
-  Plug,
   RefreshCw,
   Search,
-  Server,
-  ShieldCheck,
-  ShieldAlert,
   SlidersHorizontal,
   Sun,
 } from "lucide-react";
@@ -32,17 +27,26 @@ import {
   SheetContent,
 } from "@/components/ui/dialog";
 import { Input, SelectField } from "@/components/ui/primitives";
+import { Tooltip } from "@/components/ui/tooltip";
 import { Segmented } from "@/components/Page";
 import { BrandLogo } from "@/components/StatusBadges";
 import { validateEditorTemplate, type EditorPreset } from "@/lib/editorLinks";
 import { useDisplayPrefs, type CodeSizePref, type DensityPref, type DiffModePref } from "@/lib/prefs";
 import { cn, stateLabel } from "@/lib/utils";
 
-export type RouteKey = "inbox" | "queue" | "look" | "desk" | "workbench" | "digest" | "posture" | "installations" | "policy" | "studio" | "pilot" | "setup" | "connect" | "missing";
+export type RouteKey =
+  | "overview"
+  | "reviews"
+  | "review"
+  | "look"
+  | "quality"
+  | "usage"
+  | "settings"
+  | "missing";
 
 interface AppShellProps {
   route: RouteKey;
-  onNavigate: (route: RouteKey) => void;
+  onNavigate: (route: RouteKey, opts?: { settingsSection?: string; reviewsTab?: "queue" | "patch" }) => void;
   meta: ServerMeta | null;
   caller?: MeResponse | null;
   repositories: Repository[];
@@ -67,40 +71,38 @@ interface AppShellProps {
 }
 
 const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { key: "inbox", label: "Overview", icon: Inbox },
-  { key: "queue", label: "Queue", icon: ListChecks },
+  { key: "overview", label: "Overview", icon: LayoutGrid },
+  { key: "reviews", label: "Reviews", icon: ListChecks },
   { key: "look", label: "Review look", icon: Palette },
-  { key: "workbench", label: "Workbench", icon: Code2 },
-  { key: "digest", label: "Digest", icon: BarChart3 },
-  { key: "policy", label: "Policy", icon: ShieldCheck },
-  { key: "studio", label: "Studio", icon: SlidersHorizontal },
-  { key: "posture", label: "Posture", icon: ShieldAlert },
-  { key: "installations", label: "Installations", icon: Server },
-  { key: "pilot", label: "Pilot lab", icon: FlaskConical },
-  { key: "setup", label: "Setup", icon: Cog },
-  { key: "connect", label: "Connect", icon: Plug },
+  { key: "quality", label: "Quality", icon: Activity },
+  { key: "usage", label: "Usage", icon: BarChart3 },
+  { key: "settings", label: "Settings", icon: Cog },
 ];
 
-/** Four pages fit a phone's tab bar. The rest sit behind More. */
-const MORE = [
-  { key: "digest", label: "Digest", icon: BarChart3, about: "What was reviewed, found and fixed" },
-  { key: "policy", label: "Policy", icon: ShieldCheck, about: "Review behavior, analyzers and learned rules" },
-  { key: "posture", label: "Posture", icon: ShieldAlert, about: "Security posture, scan coverage and aging findings" },
-  { key: "studio", label: "Studio", icon: SlidersHorizontal, about: "Review behavior, scoped overrides, retention and connected tools" },
-  { key: "installations", label: "Installations", icon: Server, about: "What DiffOtter may read, and whether it still can" },
-  { key: "pilot", label: "Pilot lab", icon: FlaskConical, about: "Compare two review engines on the same patches" },
-  { key: "setup", label: "Setup", icon: Cog, about: "Provider, GitHub App, database and publishing without env vars" },
-  { key: "connect", label: "Connect", icon: Plug, about: "Scoped agent tokens, client config snippets and last-connected agents" },
-] as const;
-const TAB = "flex cursor-pointer flex-col items-center gap-0.5 rounded-lg py-1 text-[11px] font-medium";
+const MOBILE_TABS: RouteKey[] = ["overview", "reviews", "look", "usage"];
 
+const MOBILE_MORE = [
+  { key: "quality" as const, label: "Quality", icon: Activity, about: "Trends, security posture, completion health, and rule noise" },
+  { key: "settings" as const, label: "Settings", icon: Cog, about: "AI providers, rules, budgets, projects, agents, and server" },
+];
+
+const SETTINGS_PALETTE_ITEMS = [
+  { section: "providers", label: "Settings: AI providers" },
+  { section: "review", label: "Settings: What to review" },
+  { section: "budget", label: "Settings: Budget" },
+  { section: "projects", label: "Settings: Projects" },
+  { section: "agents", label: "Settings: Agents & integrations" },
+  { section: "server", label: "Settings: This server" },
+];
+
+const TAB = "flex cursor-pointer flex-col items-center gap-0.5 rounded-lg py-1 text-[11px] font-medium";
 const RAIL_KEY = "diffotter-rail";
 
 function readRailOpen(): boolean {
   try {
-    return localStorage.getItem(RAIL_KEY) === "open";
+    return localStorage.getItem(RAIL_KEY) !== "closed";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -112,10 +114,10 @@ const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: stri
 
 const SHORTCUTS: Array<{ title: string; keys: Array<[string, string]> }> = [
   { title: "Anywhere", keys: [["/", "Jump to"], ["?", "Show this list"]] },
-  { title: "Overview", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["Space", "Peek"], ["r", "Refresh"]] },
-  { title: "Queue", keys: [["j k", "Move down or up"], ["Enter", "Open in Review Desk"]] },
+  { title: "Overview", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["r", "Refresh"]] },
+  { title: "Reviews", keys: [["j k", "Move down or up"], ["Enter", "Open review"]] },
   { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["} {", "Next or previous hunk"], ["g g", "Top of file"], ["G", "Bottom of file"], ["v", "Mark file read"], ["u s", "Unified or split"], ["f", "Focus"]] },
-  { title: "Findings", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"], ["w", "Why this finding was raised"]] },
+  { title: "Findings (Triage mode)", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"], ["w", "Why this finding was raised"]] },
 ];
 
 export function AppShell({
@@ -156,18 +158,16 @@ export function AppShell({
   const [helpOpen, setHelpOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
   const [cmdIdx, setCmdIdx] = useState(0);
+
   const canSee = useCallback(
-    (key: RouteKey): boolean => {
-      if (!caller) return true;
-      if (key === "installations" || key === "setup" || key === "connect") return caller.operator && caller.capability === "operate";
-      if (key === "workbench") return caller.capability !== "read";
-      return true;
-    },
-    [caller],
+    (_key: RouteKey): boolean => true,
+    [],
   );
   const visibleNav = useMemo(() => NAV.filter((item) => canSee(item.key)), [canSee]);
-  const visibleTabs = useMemo(() => visibleNav.slice(0, 4), [visibleNav]);
-  const visibleMore = useMemo(() => MORE.filter((item) => canSee(item.key)), [canSee]);
+  const visibleTabs = useMemo(
+    () => MOBILE_TABS.map((k) => NAV.find((item) => item.key === k)!).filter(Boolean),
+    [],
+  );
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -217,7 +217,7 @@ export function AppShell({
       try {
         localStorage.setItem(RAIL_KEY, open ? "closed" : "open");
       } catch {
-        // The choice just lasts for this visit.
+        // Session only.
       }
       return !open;
     });
@@ -228,9 +228,7 @@ export function AppShell({
       <div className={cn("flex h-full flex-col py-3.5", labels ? "px-3" : "items-center")}>
         <button
           type="button"
-          onClick={() => {
-            onNavigate("inbox");
-          }}
+          onClick={() => onNavigate("overview")}
           className={cn("mb-4 flex h-9 cursor-pointer items-center", labels && "px-2")}
           aria-label="DiffOtter, go to overview"
         >
@@ -240,15 +238,15 @@ export function AppShell({
         <nav className="flex w-full flex-col gap-1" aria-label="Primary">
           {visibleNav.map((item) => {
             const Icon = item.icon;
-            const active = route === item.key || (route === "desk" && item.key === "inbox");
-            const count = item.key === "inbox" ? attentionCount : 0;
+            const active = route === item.key || (route === "review" && item.key === "overview");
+            const count = item.key === "overview" ? attentionCount : 0;
             return (
               <button
                 key={item.key}
                 type="button"
                 data-testid={`nav-${item.key}`}
                 aria-current={active ? "page" : undefined}
-                aria-label={count > 0 ? `${item.label}, ${count} need you` : item.label}
+                aria-label={count > 0 ? `${item.label}, ${count} need attention` : item.label}
                 onClick={() => onNavigate(item.key)}
                 className={cn(
                   "group/nav relative flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium transition-colors duration-150",
@@ -287,35 +285,37 @@ export function AppShell({
               Version <span className="font-mono">{meta?.version ?? "-"}</span>
             </p>
           ) : null}
-          <button
-            type="button"
-            onClick={() => setHelpOpen(true)}
-            title="Keyboard shortcuts (?)"
-            aria-label="Keyboard shortcuts"
-            data-testid="open-shortcuts-btn"
-            className={cn(
-              "flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium text-ink-subtle hover:bg-surface-hover hover:text-ink",
-              labels ? "gap-3 px-3" : "w-10 justify-center",
-            )}
-          >
-            <Keyboard className="size-[18px]" />
-            {labels ? "Shortcuts" : null}
-          </button>
-          <button
-            type="button"
-            data-testid="sidebar-collapse-btn"
-            aria-label={labels ? "Collapse sidebar" : "Expand sidebar"}
-            aria-expanded={labels}
-            title={labels ? "Collapse sidebar" : "Expand sidebar"}
-            onClick={toggleRail}
-            className={cn(
-              "flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium text-ink-subtle hover:bg-surface-hover hover:text-ink",
-              labels ? "gap-3 px-3" : "w-10 justify-center",
-            )}
-          >
-            {labels ? <PanelLeftClose className="size-[18px]" /> : <PanelLeftOpen className="size-[18px]" />}
-            {labels ? "Collapse" : null}
-          </button>
+          <Tooltip content="Keyboard shortcuts (?)" side="right">
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              aria-label="Keyboard shortcuts"
+              data-testid="open-shortcuts-btn"
+              className={cn(
+                "flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium text-ink-subtle hover:bg-surface-hover hover:text-ink",
+                labels ? "w-full gap-3 px-3" : "w-10 justify-center",
+              )}
+            >
+              <Keyboard className="size-[18px]" />
+              {labels ? "Shortcuts" : null}
+            </button>
+          </Tooltip>
+          <Tooltip content={labels ? "Collapse sidebar" : "Expand sidebar"} side="right">
+            <button
+              type="button"
+              data-testid="sidebar-collapse-btn"
+              aria-label={labels ? "Collapse sidebar" : "Expand sidebar"}
+              aria-expanded={labels}
+              onClick={toggleRail}
+              className={cn(
+                "flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium text-ink-subtle hover:bg-surface-hover hover:text-ink",
+                labels ? "w-full gap-3 px-3" : "w-10 justify-center",
+              )}
+            >
+              {labels ? <PanelLeftClose className="size-[18px]" /> : <PanelLeftOpen className="size-[18px]" />}
+              {labels ? "Collapse" : null}
+            </button>
+          </Tooltip>
         </div>
       </div>
     );
@@ -328,6 +328,16 @@ export function AppShell({
         hint: "Page",
         action: () => onNavigate(i.key),
       })),
+      ...SETTINGS_PALETTE_ITEMS.map((s) => ({
+        label: s.label,
+        hint: "Settings",
+        action: () => onNavigate("settings", { settingsSection: s.section }),
+      })),
+      {
+        label: "Try a patch (Reviews)",
+        hint: "Tool",
+        action: () => onNavigate("reviews", { reviewsTab: "patch" }),
+      },
       ...(onOpenRevision
         ? revisions.map((rev) => ({
             label: rev.prTitle
@@ -337,18 +347,20 @@ export function AppShell({
             action: () => onOpenRevision(rev),
           }))
         : []),
-      ...(route === "desk" && onOpenActiveFile && activeFiles.length > 0
+      ...(route === "review" && onOpenActiveFile && activeFiles.length > 0
         ? activeFiles.map((filePath) => ({
             label: filePath.split("/").pop() || filePath,
             hint: filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")) : "File in snapshot",
             action: () => onOpenActiveFile(filePath),
           }))
         : []),
-      ...repositories.map((r) => ({
-        label: `Show only ${r.fullName}`,
-        hint: "Project filter",
-        action: () => onFilterProject?.(r.fullName),
-      })),
+      ...repositories
+        .filter((r) => r.accessState === "active")
+        .map((r) => ({
+          label: `Show only ${r.fullName}`,
+          hint: "Project filter",
+          action: () => onFilterProject?.(r.fullName),
+        })),
       {
         label: `Switch to ${prefs.diffMode === "unified" ? "split" : "unified"} diff`,
         hint: "Display",
@@ -397,14 +409,9 @@ export function AppShell({
     }
   }
 
-  const openPalette = () => {
-    setCmdIdx(0);
-    setCmdOpen(true);
-  };
-
   const routeTitle =
     visibleNav.find((item) => item.key === route)?.label ??
-    (route === "desk" ? "Review" : route === "missing" ? "Page not found" : "");
+    (route === "review" ? "Review" : route === "missing" ? "Page not found" : "");
 
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas text-ink">
@@ -419,29 +426,24 @@ export function AppShell({
         Skip to content
       </a>
 
-      <aside className={cn("hidden h-full shrink-0 border-r border-line md:block", railOpen ? "w-56" : "relative z-40 w-[60px]")}>
+      <aside className={cn("hidden h-full shrink-0 border-r border-line md:block", railOpen ? "w-52" : "relative z-40 w-[60px]")}>
         {renderNav(railOpen)}
       </aside>
 
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <header
           className={cn(
-            // On a phone the desk brings its own header.
-            route === "desk" && meta?.mode !== "local" && "max-md:hidden",
+            route === "review" && meta?.mode !== "local" && "max-md:hidden",
             "flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line px-3 sm:px-6",
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <button type="button" aria-label="DiffOtter, go to overview" className="cursor-pointer md:hidden" onClick={() => onNavigate("inbox")}>
+            <button type="button" aria-label="DiffOtter, go to overview" className="cursor-pointer md:hidden" onClick={() => onNavigate("overview")}>
               <BrandLogo dark={dark} compact />
             </button>
-            <span
-              data-testid="header-page-label"
-              className="hidden text-[13px] font-medium text-ink-subtle md:inline"
-            >
+            <span data-testid="header-page-label" className="hidden text-[13px] font-medium text-ink-subtle md:inline">
               {routeTitle}
             </span>
-
             {meta?.mode === "demo" ? (
               <SelectField
                 aria-label="Workspace"
@@ -469,19 +471,20 @@ export function AppShell({
               </div>
             ) : null}
             {meta?.mode === "local" && onToggleLocalAutoRefresh ? (
-              <Button
-                size="sm"
-                variant="outline"
-                data-testid="local-auto-refresh-toggle"
-                aria-label={`Auto-refresh ${localAutoRefresh ? "on" : "off"}`}
-                aria-pressed={localAutoRefresh}
-                className={cn(localAutoRefresh && "bg-surface-hover")}
-                onClick={onToggleLocalAutoRefresh}
-                title="Watch checkout changes and refresh automatically"
-              >
-                <RefreshCw className="size-3.5" />
-                <span className="hidden md:inline">Auto-refresh</span>
-              </Button>
+              <Tooltip content="Watch checkout changes and refresh automatically">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="local-auto-refresh-toggle"
+                  aria-label={`Auto-refresh ${localAutoRefresh ? "on" : "off"}`}
+                  aria-pressed={localAutoRefresh}
+                  className={cn(localAutoRefresh && "bg-surface-hover")}
+                  onClick={onToggleLocalAutoRefresh}
+                >
+                  <RefreshCw className="size-3.5" />
+                  <span className="hidden md:inline">Auto-refresh</span>
+                </Button>
+              </Tooltip>
             ) : null}
             {meta?.mode === "local" && onRefreshLocal ? (
               <Button
@@ -498,15 +501,18 @@ export function AppShell({
             {meta && meta.mode !== "local" ? (
               <span className="hidden text-[13px] text-ink-subtle lg:inline">
                 {meta.sampleData ? "Sample data. " : ""}
-                {meta.shadowOnly ? "Shadow mode, nothing is posted to GitHub." : ""}
+                {meta.shadowOnly ? "Shadow mode." : ""}
               </span>
             ) : null}
 
             <button
               type="button"
-              onClick={openPalette}
+              onClick={() => {
+                setCmdIdx(0);
+                setCmdOpen(true);
+              }}
               data-testid="cmd-palette-btn"
-              aria-label="Jump to a page, pull request or project filter"
+              aria-label="Jump to a page, pull request, setting or project filter"
               className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] text-ink-subtle hover:bg-surface-hover hover:text-ink lg:w-44 lg:border lg:border-line-strong lg:bg-surface lg:px-2.5"
             >
               <Search className="size-4 shrink-0" />
@@ -515,19 +521,20 @@ export function AppShell({
             </button>
 
             <div className="relative" ref={prefsRef}>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={cn("size-8", prefsOpen && "bg-surface-hover text-ink")}
-                data-testid="display-prefs-btn"
-                aria-label="Display preferences"
-                aria-expanded={prefsOpen}
-                aria-controls="display-prefs-popover"
-                title="Display preferences"
-                onClick={() => setPrefsOpen((o) => !o)}
-              >
-                <SlidersHorizontal className="size-4" />
-              </Button>
+              <Tooltip content="Display preferences">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={cn("size-8", prefsOpen && "bg-surface-hover text-ink")}
+                  data-testid="display-prefs-btn"
+                  aria-label="Display preferences"
+                  aria-expanded={prefsOpen}
+                  aria-controls="display-prefs-popover"
+                  onClick={() => setPrefsOpen((o) => !o)}
+                >
+                  <SlidersHorizontal className="size-4" />
+                </Button>
+              </Tooltip>
               {prefsOpen ? (
                 <div
                   id="display-prefs-popover"
@@ -637,17 +644,8 @@ export function AppShell({
                             placeholder="vscode://file{path}:{line}:{column}"
                             className="h-8 w-full rounded-md border border-line-strong bg-surface px-2 font-mono text-[12px] text-ink"
                           />
-                          <p className="text-[11px] leading-snug text-ink-subtle">
-                            Placeholders: {"{path}"} absolute file path, {"{relPath}"} repository-relative path,{" "}
-                            {"{root}"} checkout root, {"{line}"} and {"{column}"}. Schemes: vscode, jetbrains, http,
-                            https. Invalid templates fall back to VS Code links.
-                          </p>
                           {editorTemplateError ? (
-                            <p
-                              role="alert"
-                              data-testid="prefs-editor-template-error"
-                              className="text-[11px] leading-snug text-danger"
-                            >
+                            <p role="alert" data-testid="prefs-editor-template-error" className="text-[11px] text-danger">
                               {editorTemplateError}
                             </p>
                           ) : null}
@@ -659,21 +657,21 @@ export function AppShell({
               ) : null}
             </div>
 
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              data-testid="theme-toggle"
-              aria-label={dark ? "Use light theme" : "Use dark theme"}
-              title={dark ? "Use light theme" : "Use dark theme"}
-              onClick={onToggleTheme}
-            >
-              {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            </Button>
+            <Tooltip content={dark ? "Use light theme" : "Use dark theme"}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                data-testid="theme-toggle"
+                aria-label={dark ? "Use light theme" : "Use dark theme"}
+                onClick={onToggleTheme}
+              >
+                {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              </Button>
+            </Tooltip>
             {caller ? (
               <span
                 data-testid="caller-name"
-                title={caller.teamMode ? `Verified ${caller.capability} principal` : "Operator"}
                 className="hidden max-w-[140px] truncate text-[13px] font-medium text-ink-muted sm:inline"
               >
                 {caller.name}
@@ -689,14 +687,13 @@ export function AppShell({
         </header>
 
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto overflow-x-clip outline-none">
-          <div className={cn("mx-auto w-full px-4 pb-10 pt-5 max-sm:pt-3 sm:px-6", route === "desk" ? "max-w-[1760px]" : "max-w-[1320px]")}>
+          <div className={cn("mx-auto w-full px-4 pb-10 pt-5 max-sm:pt-3 sm:px-6", route === "review" ? "max-w-[1760px]" : "max-w-[1320px]")}>
             {children}
           </div>
         </main>
 
-        {/* The desk puts its own controls here. Everywhere else a phone gets tabs. */}
         <div id="dock" className="shrink-0 lg:hidden" />
-        {route === "desk" ? null : (
+        {route === "review" ? null : (
           <nav
             aria-label="Primary"
             className="grid shrink-0 grid-cols-5 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 md:hidden"
@@ -704,14 +701,14 @@ export function AppShell({
             {visibleTabs.map((item) => {
               const Icon = item.icon;
               const active = route === item.key;
-              const count = item.key === "inbox" ? attentionCount : 0;
+              const count = item.key === "overview" ? attentionCount : 0;
               return (
                 <button
                   key={item.key}
                   type="button"
                   data-testid={`tab-${item.key}`}
                   aria-current={active ? "page" : undefined}
-                  aria-label={count > 0 ? `${item.label}, ${count} need you` : undefined}
+                  aria-label={count > 0 ? `${item.label}, ${count} need attention` : undefined}
                   onClick={() => onNavigate(item.key)}
                   className={cn(TAB, active ? "text-ink" : "text-ink-subtle")}
                 >
@@ -723,7 +720,7 @@ export function AppShell({
                       </span>
                     ) : null}
                   </span>
-                  {item.label}
+                  {item.label === "Review look" ? "Look" : item.label}
                 </button>
               );
             })}
@@ -731,9 +728,9 @@ export function AppShell({
               type="button"
               data-testid="tab-more"
               onClick={() => setMoreOpen(true)}
-              className={cn(TAB, visibleMore.some((m) => m.key === route) ? "text-ink" : "text-ink-subtle")}
+              className={cn(TAB, MOBILE_MORE.some((m) => m.key === route) ? "text-ink" : "text-ink-subtle")}
             >
-              <span className={cn("rounded-full px-3.5 py-1", visibleMore.some((m) => m.key === route) && "bg-surface-hover")}>
+              <span className={cn("rounded-full px-3.5 py-1", MOBILE_MORE.some((m) => m.key === route) && "bg-surface-hover")}>
                 <Ellipsis className="size-5" />
               </span>
               More
@@ -746,10 +743,10 @@ export function AppShell({
         <SheetContent className="gap-4" data-testid="more-sheet">
           <DialogHeader className="pb-0 pt-2">
             <DialogTitle>More</DialogTitle>
-            <DialogDescription className="sr-only">Other pages and settings</DialogDescription>
+            <DialogDescription className="sr-only">Quality and Settings</DialogDescription>
           </DialogHeader>
           <ul className="flex flex-col">
-            {visibleMore.map((item) => {
+            {MOBILE_MORE.map((item) => {
               const Icon = item.icon;
               return (
                 <li key={item.key}>
@@ -772,58 +769,12 @@ export function AppShell({
               );
             })}
           </ul>
-          {meta?.mode === "demo" ? (
-            <label className="flex items-center justify-between gap-4 border-t border-line pt-4 text-sm text-ink">
-              Workspace
-              <SelectField
-                value={workspace}
-                onChange={(e) => {
-                  onWorkspaceChange(e.target.value);
-                  setMoreOpen(false);
-                }}
-              >
-                <option value={meta.workspace}>{meta.workspace}</option>
-                <option value="other-ws">other-ws</option>
-              </SelectField>
-            </label>
-          ) : null}
-          {meta?.mode === "local" && onLocalModeChange ? (
-            <div className="flex flex-col gap-2 border-t border-line pt-4 text-sm text-ink">
-              What to capture
-              <Segmented
-                className="flex"
-                label="What to capture"
-                value={localMode}
-                onChange={(m) => {
-                  onLocalModeChange(m);
-                  setMoreOpen(false);
-                }}
-                options={LOCAL_SCOPES.map((sc) => ({ value: sc.key, label: sc.label }))}
-              />
-              {onToggleLocalAutoRefresh ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  data-testid="local-auto-refresh-toggle-mobile"
-                  aria-pressed={localAutoRefresh}
-                  className={cn("min-h-10 w-full", localAutoRefresh && "bg-surface-hover")}
-                  onClick={onToggleLocalAutoRefresh}
-                >
-                  <RefreshCw className="size-3.5" />
-                  Auto-refresh {localAutoRefresh ? "on" : "off"}
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
           <p className="text-[13px] text-ink-subtle">
-            {meta?.sampleData ? "Sample data. " : ""}
-            {meta?.shadowOnly ? "Shadow mode, nothing is posted to GitHub. " : ""}
             Version <span className="font-mono text-xs">{meta?.version ?? "-"}</span>
           </p>
         </SheetContent>
       </Dialog>
 
-      {/* No animation here: it opens from the keyboard, many times a day. */}
       <Dialog open={cmdOpen} onOpenChange={setCmdOpen}>
         <DialogContent data-testid="cmd-palette-dialog" className="top-[14vh] translate-y-0 gap-0 p-0">
           <DialogTitle className="sr-only">Jump to</DialogTitle>
@@ -839,7 +790,7 @@ export function AppShell({
                 setCmdIdx(0);
               }}
               onKeyDown={handleCmdKeyDown}
-              placeholder="Page, pull request number or repository"
+              placeholder="Page, setting, pull request, or repository"
               aria-label="Jump to"
               role="combobox"
               aria-expanded="true"
@@ -883,12 +834,11 @@ export function AppShell({
         </DialogContent>
       </Dialog>
 
-      {/* Keyboard Shortcuts Dialog */}
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent data-testid="shortcuts-dialog">
           <DialogHeader>
             <DialogTitle>Keyboard shortcuts</DialogTitle>
-            <DialogDescription>They pause while you are typing in a field.</DialogDescription>
+            <DialogDescription>Paused while typing in a field.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
             {SHORTCUTS.map((group) => (

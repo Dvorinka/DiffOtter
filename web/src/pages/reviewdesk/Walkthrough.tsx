@@ -152,7 +152,7 @@ export function LinkedIssues({ issueContext }: LinkedIssuesProps): React.ReactEl
             ) : (
               <span className="font-mono font-medium">#{issue.number}</span>
             )}
-            <span className="max-w-[28ch] truncate text-ink-muted" title={issue.title}>
+            <span className="max-w-[28ch] truncate text-ink-muted">
               {issue.title}
             </span>
             <span className="rounded bg-surface-inset px-1.5 py-0.5 text-[11px] text-ink-subtle">

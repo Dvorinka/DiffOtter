@@ -73,7 +73,7 @@ export function DiffToolbar({
     <>
       <div className={cn("flex items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2.5 sm:flex-wrap", stickyHeaderClass)}>
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-[13px] text-ink" title={file.path}>
+          <span className="truncate font-mono text-[13px] text-ink">
             {narrow ? file.path.split("/").pop() : file.path}
           </span>
           <button
@@ -90,7 +90,6 @@ export function DiffToolbar({
               href={editorUrl}
               data-testid="open-in-editor"
               aria-label={`Open ${file.path} in editor`}
-              title="Open in editor"
               className="inline-flex size-6 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-surface-hover hover:text-ink"
             >
               <ExternalLink className="size-3.5" />

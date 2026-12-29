@@ -307,8 +307,10 @@ export const api = {
   oidcLogout: () => request<void>("/v1/auth/oidc/logout", { method: "POST" }),
   listInstallations: (workspace?: string) =>
     request<InstallationList>(withQuery("/v1/installations", { workspace })),
-  listRepositories: (workspace?: string) =>
-    request<RepositoryPage>(withQuery("/v1/repos", { workspace })),
+  listRepositories: (workspace?: string, opts?: { includeInactive?: boolean }) =>
+    request<RepositoryPage>(
+      withQuery("/v1/repos", { workspace, includeInactive: opts?.includeInactive ? true : undefined }),
+    ),
   listPullRevisions: (
     owner: string,
     repo: string,
@@ -336,9 +338,10 @@ export const api = {
     request<RunPage>(
       withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/runs`, { workspace, limit: 50 }),
     ),
-  createRun: (snapshotId: string, workspace?: string) =>
+  createRun: (snapshotId: string, workspace?: string, opts?: { mode?: "full" | "quick_checks" }) =>
     request<Run>(withQuery(`/v1/snapshots/${encodeURIComponent(snapshotId)}/runs`, { workspace }), {
       method: "POST",
+      body: opts?.mode ? JSON.stringify({ mode: opts.mode }) : undefined,
     }),
   listFindings: (
     runId: string,
@@ -647,4 +650,492 @@ export const api = {
       withQuery(`/v1/connect/agents/${encodeURIComponent(agentId)}`, { confirm, workspace }),
       { method: "DELETE" },
     ),
+
+  // V3 consolidated Boot / Overview / Completion health
+  boot: () => request<BootPayload>("/v1/boot"),
+  getOverview: (opts?: { workspace?: string; project?: string; includeInactive?: boolean }) =>
+    request<OverviewPayload>(
+      withQuery("/v1/overview", {
+        workspace: opts?.workspace,
+        project: opts?.project,
+        includeInactive: opts?.includeInactive ? true : undefined,
+      }),
+    ),
+  getCompletionHealth: (opts?: { workspace?: string; from?: string; to?: string }) =>
+    request<CompletionHealth>(
+      withQuery("/v1/workspace/completion-health", {
+        workspace: opts?.workspace,
+        from: opts?.from,
+        to: opts?.to,
+      }),
+    ),
+  dismissRepoNotice: (owner: string, repo: string) =>
+    request<{ dismissed: boolean; repository: string }>(
+      `/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/dismiss-notice`,
+      { method: "POST" },
+    ),
+
+  // V3 Provider registry, routing, usage, budgets
+  listProviders: (workspace?: string) =>
+    request<{ providers: ProviderRecord[]; count: number }>(withQuery("/v1/providers", { workspace })),
+  saveProvider: (body: SaveProviderInput, workspace?: string) =>
+    request<ProviderRecord>(withQuery("/v1/providers", { workspace }), {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteProvider: (providerId: string) =>
+    request<void>(`/v1/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" }),
+  reorderProviders: (orderedIds: string[], workspace?: string) =>
+    request<{ orderedIds: string[] }>(withQuery("/v1/providers/order", { workspace }), {
+      method: "PUT",
+      body: JSON.stringify({ orderedIds }),
+    }),
+  detectProvider: (body: { key?: string; url?: string }) =>
+    request<{ name: string; protocol: string; baseUrl: string; offline: boolean }>("/v1/providers/detect", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  testProvider: (body: {
+    protocol: string;
+    baseUrl: string;
+    apiKey?: string;
+    model?: string;
+    allowPrivateHttp?: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      durationMs?: number;
+      error?: string;
+      models?: Array<{ id: string; displayName?: string; contextWindow?: number }>;
+      count?: number;
+    }>("/v1/providers/test", { method: "POST", body: JSON.stringify(body) }),
+  localDetectProviders: () =>
+    request<{
+      detected: Array<{ name: string; protocol: string; baseUrl: string; models: string[] }>;
+      count: number;
+    }>("/v1/providers/local-detect"),
+  listProviderModels: (providerId: string) =>
+    request<{ models: ProviderModelRecord[]; count: number }>(
+      `/v1/providers/${encodeURIComponent(providerId)}/models`,
+    ),
+  updateModelPrice: (
+    providerId: string,
+    modelId: string,
+    body: {
+      displayName?: string;
+      contextWindow?: number;
+      inputPricePer1m?: number | null;
+      cachedInputPricePer1m?: number | null;
+      outputPricePer1m?: number | null;
+    },
+  ) =>
+    request<ProviderModelRecord>(
+      `/v1/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}/price`,
+      { method: "PUT", body: JSON.stringify(body) },
+    ),
+  listProviderRouting: (workspace?: string) =>
+    request<{ rules: ProviderRoutingRule[]; count: number }>(
+      withQuery("/v1/providers/routing", { workspace }),
+    ),
+  saveProviderRouting: (body: Partial<ProviderRoutingRule> & { step: string; providerIds: string[] }, workspace?: string) =>
+    request<ProviderRoutingRule>(withQuery("/v1/providers/routing", { workspace }), {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  getUsageSummary: (opts?: { workspace?: string; from?: string; to?: string; project?: string }) =>
+    request<UsageSummary>(
+      withQuery("/v1/usage/summary", {
+        workspace: opts?.workspace,
+        from: opts?.from,
+        to: opts?.to,
+        project: opts?.project,
+      }),
+    ),
+  listBudgets: (workspace?: string) =>
+    request<{ budgets: BudgetConfig[]; count: number }>(withQuery("/v1/budgets", { workspace })),
+  saveBudget: (body: Partial<BudgetConfig>, workspace?: string) =>
+    request<BudgetConfig>(withQuery("/v1/budgets", { workspace }), {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  // V3 Runtime settings registry
+  getSettingsSchema: () =>
+    request<{ fields: SettingFieldSchema[]; count: number }>("/v1/settings/schema"),
+  getRuntimeSettings: () => request<RuntimeSettingsResponse>("/v1/settings/runtime"),
+  patchRuntimeSettings: (values: Record<string, string>, dryRun = false) =>
+    request<{
+      fields?: EffectiveSettingField[];
+      envSync?: EnvSyncStatus;
+      restartRequired?: string[];
+      dryRun?: boolean;
+      keys?: string[];
+      valid?: boolean;
+    }>("/v1/settings/runtime", { method: "PATCH", body: JSON.stringify({ values, dryRun }) }),
+  deleteRuntimeSetting: (key: string) =>
+    request<{ unset: string; envSync: EnvSyncStatus; fields: EffectiveSettingField[] }>(
+      `/v1/settings/runtime/${encodeURIComponent(key)}`,
+      { method: "DELETE" },
+    ),
+  syncRuntimeSettings: () =>
+    request<{ envSync: EnvSyncStatus; envFile: string }>("/v1/settings/runtime/sync", {
+      method: "POST",
+    }),
+  diffRuntimeSettings: () =>
+    request<{ drift: EnvDriftEntry[]; envSync: EnvSyncStatus; envFile: string; count: number }>(
+      "/v1/settings/runtime/diff",
+    ),
+
+  // V3 Custom rules, library, guideline importer, rule noise stats
+  listRules: (workspace?: string) =>
+    request<{ rules: CustomRule[]; library: LibraryRule[]; stats: RuleStat[] }>(
+      withQuery("/v1/rules", { workspace }),
+    ),
+  createRule: (body: Partial<CustomRule>, workspace?: string) =>
+    request<CustomRule>(withQuery("/v1/rules", { workspace }), {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateRule: (ruleId: string, body: Partial<CustomRule>, workspace?: string) =>
+    request<CustomRule>(withQuery(`/v1/rules/${encodeURIComponent(ruleId)}`, { workspace }), {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteRule: (ruleId: string) =>
+    request<void>(`/v1/rules/${encodeURIComponent(ruleId)}`, { method: "DELETE" }),
+  importGuidelineRules: (files: Array<{ path: string; content: string }>) =>
+    request<{ candidates: ImportedRuleCandidate[]; count: number; notice: string }>(
+      "/v1/rules/import-guidelines",
+      { method: "POST", body: JSON.stringify({ files }) },
+    ),
 };
+
+// V3 client interfaces
+export interface CompletionCause {
+  cause: string;
+  count: number;
+  action: string;
+}
+
+export interface CompletionHealth {
+  total: number;
+  completed: number;
+  completedClean: number;
+  needsAttention: number;
+  partial: number;
+  incomplete: number;
+  failed: number;
+  pending: number;
+  superseded: number;
+  completionRate: number;
+  topCauses: CompletionCause[];
+  healthyTargetOk: boolean;
+}
+
+export interface StackInfo {
+  chainId: string;
+  index: number;
+  total: number;
+  parentPr?: number;
+  childPrs?: number[];
+}
+
+export interface ProjectLane {
+  repositoryId: string;
+  fullName: string;
+  owner: string;
+  name: string;
+  accessState: string;
+  noticeDismissed: boolean;
+  lastError?: string;
+  openPrs: number;
+  attentionPrs: number;
+  cleanPrs: number;
+  incompletePrs: number;
+  failedPrs: number;
+  openFindings: number;
+  fixedFindings: number;
+  lastActivityAt?: string;
+  active: boolean;
+}
+
+export interface OverviewPRRow {
+  repositoryId: string;
+  fullName: string;
+  owner: string;
+  repo: string;
+  pullNumber: number;
+  title: string;
+  author?: string;
+  snapshotId: string;
+  runId?: string;
+  state: string;
+  verdict: string;
+  riskLevel?: number;
+  riskName?: string;
+  openFindings: number;
+  fixedFindings: number;
+  stack?: StackInfo;
+  updatedAt: string;
+}
+
+export interface OverviewPayload {
+  workspace: string;
+  project?: string;
+  lanes: ProjectLane[];
+  quietLanes: number;
+  disconnectedRepos: ProjectLane[];
+  prs: OverviewPRRow[];
+  health?: CompletionHealth;
+  openFindings: number;
+  fixedFindings: number;
+  noisyRuleAlerts: number;
+  monthSpendUsd: number;
+  monthBudgetUsd?: number;
+}
+
+export interface BootPayload {
+  version: string;
+  mode: string;
+  sampleData: boolean;
+  shadowOnly: boolean;
+  authRequired: boolean;
+  workspace: string;
+  publishGloballyEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcLoginUrl?: string;
+  operator: boolean;
+  capabilities: string[];
+  activeReposCount: number;
+  inactiveReposCount: number;
+  providersCount: number;
+  noisyRuleAlerts: number;
+  monthSpendUsd: number;
+  monthBudgetUsd?: number;
+  overview?: OverviewPayload;
+}
+
+export interface ProviderRecord {
+  id: string;
+  workspaceId: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  keySet: boolean;
+  keyHint?: string;
+  enabled: boolean;
+  position: number;
+  freeOnly: boolean;
+  timeoutSeconds: number;
+  maxRetries: number;
+  cooldownUntil?: string;
+  lastCheckAt?: string;
+  lastCheckMs?: number;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveProviderInput {
+  id?: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  apiKey?: string;
+  allowPrivateHttp?: boolean;
+  enabled?: boolean;
+  position?: number;
+  freeOnly?: boolean;
+  timeoutSeconds?: number;
+  maxRetries?: number;
+}
+
+export interface ProviderModelRecord {
+  providerId: string;
+  modelId: string;
+  displayName?: string;
+  contextWindow?: number;
+  inputPricePer1m?: number;
+  cachedInputPricePer1m?: number;
+  outputPricePer1m?: number;
+  priceSource?: string;
+  priceUpdatedAt?: string;
+}
+
+export interface FailoverConditions {
+  timeout: boolean;
+  rateLimit: boolean;
+  serverError: boolean;
+  authRefused: boolean;
+  invalidResponse: boolean;
+  contextTooSmall: boolean;
+  budgetSpent: boolean;
+}
+
+export interface ProviderRoutingRule {
+  id: string;
+  workspaceId: string;
+  repositoryId?: string;
+  step: string;
+  providerIds: string[];
+  failoverConditions: FailoverConditions;
+  updatedAt: string;
+}
+
+export interface UsageDailyBucket {
+  day: string;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  costUsd: number;
+  calls: number;
+}
+
+export interface UsageBreakdownRow {
+  key: string;
+  calls: number;
+  failedCalls: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  unknownPriceCalls: number;
+}
+
+export interface UsageExpensivePR {
+  repository: string;
+  snapshotId?: string;
+  calls: number;
+  costUsd: number;
+  tokens: number;
+  reason: string;
+}
+
+export interface UsageSummary {
+  from: string;
+  to: string;
+  totalCostUsd: number;
+  projectedMonthUsd: number;
+  avgCostPerPrUsd: number;
+  totalCalls: number;
+  unknownPriceCalls: number;
+  totalInputTokens: number;
+  totalCachedTokens: number;
+  totalCacheWriteTokens: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  cacheHitRate: number;
+  budgetLimitUsd?: number;
+  budgetPercentUsed: number;
+  daily: UsageDailyBucket[];
+  byModel: UsageBreakdownRow[];
+  byProject: UsageBreakdownRow[];
+  byStep: UsageBreakdownRow[];
+  expensivePrs: UsageExpensivePR[];
+}
+
+export interface BudgetConfig {
+  id: string;
+  workspaceId: string;
+  repositoryId?: string;
+  monthlyLimitUsd?: number | null;
+  perPrLimitUsd?: number | null;
+  warnPercent: number;
+  exceededAction: "free_or_local" | "deterministic_only" | "alert_only";
+  enabled: boolean;
+  updatedAt?: string;
+}
+
+export interface SettingFieldSchema {
+  key: string;
+  group: string;
+  label: string;
+  description: string;
+  type: "string" | "bool" | "int" | "enum" | "secret" | "url" | "duration";
+  envVar: string;
+  default: string;
+  options?: string[];
+  secret?: boolean;
+  hotReload: boolean;
+  bootstrapOnly?: boolean;
+}
+
+export interface EffectiveSettingField extends SettingFieldSchema {
+  value?: string;
+  keySet?: boolean;
+  source: "override" | "environment" | "default" | "bootstrap_only";
+  drifted?: boolean;
+  envValue?: string;
+  hasOverride: boolean;
+  restartRequired?: boolean;
+}
+
+export interface EnvSyncStatus {
+  state: "synced" | "drifted" | "pending" | "disabled" | "error";
+  path?: string;
+  reason?: string;
+}
+
+export interface EnvDriftEntry {
+  key: string;
+  envVar: string;
+  secret?: boolean;
+  overrideValue?: string;
+  managedValue?: string;
+  kind: "missing" | "mismatch" | "unmanaged_removed";
+}
+
+export interface RuntimeSettingsResponse {
+  fields: EffectiveSettingField[];
+  envSync: EnvSyncStatus;
+  envFile: string;
+  count: number;
+}
+
+export interface CustomRule {
+  id: string;
+  workspaceId: string;
+  repositoryId?: string;
+  ruleKey?: string;
+  title: string;
+  category: string;
+  severity: "info" | "warning" | "error";
+  pathPattern?: string;
+  instruction: string;
+  mode: "active" | "shadow_only" | "paused";
+  source: string;
+  pausedReason?: string;
+  enabled: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LibraryRule {
+  key: string;
+  title: string;
+  category: string;
+  severity: "info" | "warning" | "error";
+  pathPattern?: string;
+  instruction: string;
+}
+
+export interface RuleStat {
+  workspaceId: string;
+  ruleKey: string;
+  totalFindings: number;
+  fixedCount: number;
+  dismissedCount: number;
+  mergedOpenCount: number;
+  suggestedPause: boolean;
+  updatedAt?: string;
+}
+
+export interface ImportedRuleCandidate {
+  source: string;
+  file: string;
+  title: string;
+  instruction: string;
+  category: string;
+  severity: "info" | "warning" | "error";
+}

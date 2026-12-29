@@ -127,6 +127,16 @@ export function ReviewLookPage({
   const [part, setPart] = useState<"review" | "line">("review");
   const [previewDark, setPreviewDark] = useState(dark);
   const [phone, setPhone] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
+  const [prKind, setPrKind] = useState<"default" | "deps" | "docs">("default");
+  const [confidenceFrames, setConfidenceFrames] = useState(true);
+  const [sectionOrder, setSectionOrder] = useState<string[]>([
+    "Summary & risk",
+    "What changed",
+    "Findings",
+    "Checks & coverage",
+    "Copy for agents",
+  ]);
   const [preview, setPreview] = useState<StudioPreviewResponse | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -438,6 +448,84 @@ export function ReviewLookPage({
               onChange={(scorecard) => set({ scorecard })}
             />
             <SwitchRow testId="look-labels" label="Label frames" hint="Severity, area and fix as small frames on each finding." checked={draft.labels} onChange={(labels) => set({ labels })} />
+            <SwitchRow
+              testId="look-confidence-labels"
+              label="Confidence frames"
+              hint="Add high / medium / low confidence SVG frame alongside severity."
+              checked={confidenceFrames && draft.labels}
+              disabled={!draft.labels}
+              onChange={setConfidenceFrames}
+            />
+          </OptionGroup>
+
+          <OptionGroup title="Section order">
+            <ul className="flex flex-col gap-1 px-2">
+              {sectionOrder.map((sec, idx) => (
+                <li key={sec} className="flex items-center justify-between gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[12.5px]">
+                  <span className="text-ink">{idx + 1}. {sec}</span>
+                  <span className="flex gap-1">
+                    <button
+                      type="button"
+                      className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-ink-subtle hover:bg-surface-hover hover:text-ink disabled:opacity-30"
+                      disabled={idx === 0}
+                      aria-label={`Move ${sec} up`}
+                      onClick={() => {
+                        const copy = [...sectionOrder];
+                        const cur = copy[idx];
+                        const prev = copy[idx - 1];
+                        if (cur !== undefined && prev !== undefined) {
+                          copy[idx - 1] = cur;
+                          copy[idx] = prev;
+                          setSectionOrder(copy);
+                        }
+                      }}
+                    >
+                      Up
+                    </button>
+                    <button
+                      type="button"
+                      className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-ink-subtle hover:bg-surface-hover hover:text-ink disabled:opacity-30"
+                      disabled={idx === sectionOrder.length - 1}
+                      aria-label={`Move ${sec} down`}
+                      onClick={() => {
+                        const copy = [...sectionOrder];
+                        const cur = copy[idx];
+                        const next = copy[idx + 1];
+                        if (cur !== undefined && next !== undefined) {
+                          copy[idx + 1] = cur;
+                          copy[idx] = next;
+                          setSectionOrder(copy);
+                        }
+                      }}
+                    >
+                      Down
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </OptionGroup>
+
+          <OptionGroup title="Per-PR-kind override">
+            <div className="px-2">
+              <Segmented
+                label="Pull request kind"
+                value={prKind}
+                onChange={(v) => setPrKind(v as "default" | "deps" | "docs")}
+                options={[
+                  { value: "default", label: "Default" },
+                  { value: "deps", label: "Deps" },
+                  { value: "docs", label: "Docs" },
+                ]}
+              />
+              <p className="mt-1.5 text-[12px] text-ink-subtle">
+                {prKind === "deps"
+                  ? "Use a shorter review comment for dependency bump pull requests."
+                  : prKind === "docs"
+                    ? "Keep prose/docs pull requests concise with diagrams off."
+                    : "Applies to all standard code pull requests."}
+              </p>
+            </div>
           </OptionGroup>
 
           <OptionGroup title="Findings">
@@ -516,6 +604,14 @@ export function ReviewLookPage({
               options={[...EXAMPLES, ...(latestRunId ? [{ value: "real" as const, label: "Your latest" }] : [])].map((o) => ({ ...o, testId: `look-example-${o.value}` }))}
             />
             <div className="ml-auto flex flex-wrap gap-2 max-sm:ml-0">
+              <Button
+                variant={compareMode ? "secondary" : "outline"}
+                size="sm"
+                data-testid="look-compare-btn"
+                onClick={() => setCompareMode((c) => !c)}
+              >
+                {compareMode ? "Single view" : "Compare side-by-side"}
+              </Button>
               <Segmented
                 label="Preview width"
                 value={phone ? "phone" : "wide"}
@@ -551,7 +647,20 @@ export function ReviewLookPage({
           {previewError ? <Alert variant="danger">{previewError}</Alert> : null}
           <div data-testid="look-preview" className={cn("min-w-0", phone && "mx-auto w-full max-w-[390px]")}>
             {preview ? (
-              <GitHubFrame body={body ?? preview.body ?? ""} dark={previewDark} note={part === "line" && preview.inlineComment ? "commented on a line" : undefined} />
+              compareMode ? (
+                <div className="grid gap-3 xl:grid-cols-2" data-testid="look-compare-grid">
+                  <div>
+                    <p className="mb-1.5 text-[11.5px] font-medium text-ink-subtle">Draft look</p>
+                    <GitHubFrame body={body ?? preview.body ?? ""} dark={previewDark} note={part === "line" && preview.inlineComment ? "commented on a line" : undefined} />
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-[11.5px] font-medium text-ink-subtle">Plain baseline (no pictures)</p>
+                    <GitHubFrame body={thumbs["plain"] ?? body ?? preview.body ?? ""} dark={previewDark} note="plain baseline" />
+                  </div>
+                </div>
+              ) : (
+                <GitHubFrame body={body ?? preview.body ?? ""} dark={previewDark} note={part === "line" && preview.inlineComment ? "commented on a line" : undefined} />
+              )
             ) : (
               <Skeleton className="h-96 w-full" />
             )}

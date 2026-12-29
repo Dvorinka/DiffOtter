@@ -295,7 +295,7 @@ export function ChangeFlowDiagram({
                         <PatchGlyph />
                       </span>
                     ) : null}
-                    <span className="text-xs text-ink truncate" title={entry.file.path}>
+                    <span className="text-xs text-ink truncate">
                       {fileName}
                     </span>
                   </div>

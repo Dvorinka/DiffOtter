@@ -136,7 +136,6 @@ function UnifiedRows({
                       <button
                         type="button"
                         aria-label={`Copy reference ${filePath}:${rowLineNo}`}
-                        title={`Copy ${filePath}:L${rowLineNo}`}
                         onClick={() => onCopySnippet(`ref-${rowSide}-${rowLineNo}`, `${filePath}:L${rowLineNo}`)}
                         className="hidden size-6 items-center justify-center rounded opacity-0 text-ink-subtle hover:text-ink cursor-pointer group-hover:opacity-100 focus:opacity-100 sm:inline-flex"
                       >

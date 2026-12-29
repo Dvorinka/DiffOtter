@@ -504,7 +504,7 @@ function QueueItemRow({ item, selected, expanded, itemRef, onSelect, onToggleWhy
           <span
             className="inline-flex items-center rounded-full border border-line-strong px-2.5 py-0.5 text-xs font-medium text-ink"
             data-testid="queue-item-risk"
-            title={`Merge risk level ${item.riskLevel} (${item.riskSource})`}
+            aria-label={`Merge risk level ${item.riskLevel} (${item.riskSource})`}
           >
             Risk {item.riskLevel} {item.riskLevelName}
           </span>

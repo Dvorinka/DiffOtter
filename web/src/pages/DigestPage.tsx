@@ -275,7 +275,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
                         <div
                           className="w-full rounded-t-[3px] bg-ink-muted opacity-80"
                           style={{ height: `${height}%` }}
-                          title={`${t.day}: ${t.runs} run(s), ${t.findings} finding(s)`}
+                          aria-label={`${t.day}: ${t.runs} run(s), ${t.findings} finding(s)`}
                         />
                       </div>
                     );

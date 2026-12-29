@@ -520,16 +520,21 @@ export function useReviewDeskController({
     setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
   }
 
-  async function handleRerun() {
+  async function handleRerun(mode: "full" | "quick_checks" = "full") {
     if (!canReview) return;
     setRerunning(true);
     try {
-      const run = await api.createRun(snapshotId, workspace);
+      const run = await api.createRun(snapshotId, workspace, { mode });
       setRuns((prev) => [run, ...prev]);
       setSelectedRunId(run.id);
-      onNotify("Run started", "ok");
+      onNotify(
+        mode === "full"
+          ? "Full review started with current providers"
+          : "Quick deterministic checks started",
+        "ok",
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to trigger rerun", "error");
+      onNotify(err instanceof Error ? err.message : "Failed to trigger review", "error");
     } finally {
       setRerunning(false);
     }

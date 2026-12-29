@@ -62,6 +62,7 @@ interface ReviewDeskPageProps {
   repoObj?: Repository;
   canReview?: boolean;
   canOperate?: boolean;
+  workMode?: "overview" | "triage";
 }
 
 export function ReviewDeskPage({
@@ -90,6 +91,7 @@ export function ReviewDeskPage({
   repoObj,
   canReview = true,
   canOperate = true,
+  workMode = "overview",
 }: ReviewDeskPageProps): React.ReactElement {
   const narrow = useNarrow();
   const [prefs, updatePrefs] = useDisplayPrefs();
@@ -504,6 +506,22 @@ export function ReviewDeskPage({
         canPreviewPublish={canPreviewPublish}
         rerunning={rerunning}
         onRerun={handleRerun}
+        workMode={workMode}
+        onCopyForAgent={() => {
+          const text = findings
+            .filter((f) => !f.suppressed && (f.disposition === "open" || !f.disposition))
+            .map((f) => {
+              const ev = f.evidence?.[0];
+              const loc = ev ? `${ev.path}:${ev.startLine}` : "unanchored";
+              return `[${f.severity.toUpperCase()}] ${f.category} (${loc})\n${f.message}`;
+            })
+            .join("\n\n");
+          const bundle = `# DiffOtter Findings (${repoFullName} / ${snapshotId})\n\n${text || "No open findings."}`;
+          void navigator.clipboard?.writeText(bundle).then(
+            () => onNotify("Copied open findings for your coding agent.", "ok"),
+            () => onNotify("Clipboard unavailable in this browser.", "error"),
+          );
+        }}
         openCount={open.length}
         onOpenPreview={() => setPreviewOpen(true)}
         onOpenDeck={() => setDeckOpen(true)}
@@ -523,6 +541,25 @@ export function ReviewDeskPage({
       />
 
       <SinceLastLook since={since} onSelectFile={selectFile} />
+
+      {(() => {
+        const fixedList = findings.filter((f) => (f as { lifecycleState?: string }).lifecycleState === "fixed");
+        if (fixedList.length === 0) return null;
+        return (
+          <details className="panel mt-3 px-4 py-2.5 text-[13px]" data-testid="desk-fixed-on-the-way">
+            <summary className="cursor-pointer font-medium text-ok">
+              Fixed on the way ({fixedList.length})
+            </summary>
+            <ul className="mt-2 divide-y divide-line">
+              {fixedList.map((f) => (
+                <li key={f.id} className="py-1.5 text-ink-muted">
+                  <span className="font-mono text-xs text-ink-subtle">{f.category}</span>: {f.message}
+                </li>
+              ))}
+            </ul>
+          </details>
+        );
+      })()}
 
       {/* The river stays in view while the diff scrolls under it */}
       <RiverSection

@@ -122,7 +122,7 @@ export function AskDrawer({
           </DialogDescription>
         </DialogHeader>
 
-        <p className="rounded-[10px] border border-line bg-surface-inset px-3 py-2 font-mono text-[12px] text-ink-muted" data-testid="ask-sha" title={`head ${headSha} base ${baseSha}`}>
+        <p className="rounded-[10px] border border-line bg-surface-inset px-3 py-2 font-mono text-[12px] text-ink-muted" data-testid="ask-sha" aria-label={`head ${headSha} base ${baseSha}`}>
           Grounded to head {shortSha(headSha)} (base {shortSha(baseSha)}), run {runId}
         </p>
 

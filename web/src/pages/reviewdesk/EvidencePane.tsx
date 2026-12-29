@@ -238,7 +238,7 @@ export function EvidencePane({
                       <span className={cn("text-[13.5px] leading-snug", isSettled(f) ? "text-ink-subtle" : "text-ink")}>
                         {f.message}
                       </span>
-                      <span className="max-w-full truncate font-mono text-xs text-ink-subtle" title={ev?.path}>
+                      <span className="max-w-full truncate font-mono text-xs text-ink-subtle">
                         {ev?.path.split("/").pop()}:{ev?.startLine}
                       </span>
                     </button>

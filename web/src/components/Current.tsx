@@ -256,7 +256,6 @@ export function Current({
               type="button"
               tabIndex={-1}
               data-testid={`minimap-tick-${m.findings[0]?.id}`}
-              title={label}
               aria-label={label}
               className={cn("patch", patchTone(m.findings), (at >= 0 || (scrub?.mark && m.findings.includes(scrub.mark))) && "patch-on")}
               style={{ left: m.x, "--i": Math.min(m.i, 14) } as React.CSSProperties}

@@ -656,16 +656,19 @@ func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project 
 		}
 		laneMap[lane.RepositoryID] = lane
 	}
-	// Latest snapshot per (repo, PR).
+	// Latest snapshot per (repo, PR), plus local-mode captures (PullRequestNumber == 0).
 	latestSnaps := map[string]*store.Snapshot{}
 	for _, sn := range m.snapshots {
-		if sn.PullRequestNumber <= 0 {
+		if sn.PullRequestNumber <= 0 && !m.localEnabled {
 			continue
 		}
 		if _, ok := laneMap[string(sn.RepositoryID)]; !ok {
 			continue
 		}
 		key := string(sn.RepositoryID) + "#" + strconv.FormatInt(sn.PullRequestNumber, 10)
+		if sn.PullRequestNumber <= 0 {
+			key = string(sn.RepositoryID) + "#local"
+		}
 		if cur, exists := latestSnaps[key]; !exists || sn.CreatedAt.After(cur.CreatedAt) {
 			latestSnaps[key] = sn
 		}
@@ -685,13 +688,17 @@ func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project 
 	var allPRs []rawPR
 	for _, sn := range latestSnaps {
 		lane := laneMap[string(sn.RepositoryID)]
+		title := sn.PRTitle
+		if title == "" && sn.PullRequestNumber <= 0 {
+			title = "Local " + string(sn.Mode) + " diff"
+		}
 		row := store.OverviewPRRow{
 			RepositoryID: string(sn.RepositoryID),
 			FullName:     lane.FullName,
 			Owner:        lane.Owner,
 			Repo:         lane.Name,
 			PullNumber:   sn.PullRequestNumber,
-			Title:        sn.PRTitle,
+			Title:        title,
 			Author:       sn.PRAuthor,
 			SnapshotID:   string(sn.ID),
 			State:        "pending",
