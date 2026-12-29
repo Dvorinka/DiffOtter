@@ -187,7 +187,7 @@ function verdictMeta(row: OverviewPRRow): {
   };
 }
 
-const AUTHOR_TINTS = ["#ffb24e", "#7fc4ae", "#c9a8f2", "#ff8ca1", "#8fd0df", "#d7c46b"];
+const AUTHOR_TINTS = ["#ffb24e", "#74cf9b", "#ff8ca1", "#c3c6b7"];
 
 function AuthorMark({ name }: { name: string }): React.ReactElement {
   const initials = name
@@ -280,22 +280,22 @@ function StatPlate({
       <div className="flex min-w-0 flex-col gap-1">
         <span
           className={cn(
-            "font-serif text-[38px] leading-[0.84] tabular-nums sm:text-[46px]",
+            "text-[30px] font-semibold leading-none tracking-[-0.02em] tabular-nums sm:text-[32px]",
             tone === "attn" ? "text-amber-ink" : tone === "ok" ? "text-ok" : "text-ink",
           )}
         >
           {value}
         </span>
-        <span className="text-[11.5px] leading-snug text-ink-subtle">{hint}</span>
+        <span className="text-[12px] leading-snug text-ink-subtle">{hint}</span>
       </div>
     </>
   );
   const plateClass = cn(
-    "plate flex min-w-0 flex-col justify-between gap-4 p-3.5 text-left sm:p-5",
+    "plate flex min-w-0 flex-col justify-between gap-3 p-3.5 text-left sm:p-4",
     tone === "attn" && "plate-attn",
     tone === "ok" && "plate-ok",
     onClick && "plate-interactive",
-    active && "ring-2 ring-ink ring-offset-2 ring-offset-[var(--canvas)]",
+    active && "ring-1 ring-ink",
   );
   if (onClick) {
     return (
@@ -314,7 +314,7 @@ function StatPlate({
 function SourceMark({ row }: { row: OverviewPRRow }): React.ReactElement {
   const isCli = row.source === "cli" || row.pullNumber === 0;
   return isCli ? (
-    <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] text-ink-subtle">
+    <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-subtle">
       <Terminal className="size-3" aria-hidden="true" /> CLI
     </span>
   ) : (
@@ -384,7 +384,7 @@ function ReviewRow({
               <span className="font-mono text-[10px] tabular-nums text-ink-subtle">{row.linesChanged} lines</span>
             ) : null}
           </div>
-          <p className="mt-1.5 text-[15px] font-medium leading-snug tracking-[-0.012em] text-ink decoration-amber-brand/80 underline-offset-4 group-hover:underline sm:text-[15.5px]">
+          <p className="mt-1.5 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ink underline-offset-4 group-hover:underline">
             {row.title}
           </p>
           {row.author ? (
@@ -486,9 +486,9 @@ function ProjectLanesRail({
     <section className="panel overflow-hidden" aria-label="Project lanes" data-testid="overview-river">
       <div className="flex items-start justify-between gap-2 px-4 pb-3 pt-4">
         <div>
-          <h2 className="font-serif text-[25px] leading-none text-ink">River lanes</h2>
-          <p className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-subtle">
-            {activeLanes.length} active / {quietLanes} quiet
+          <h2 className="text-[14px] font-semibold leading-none text-ink">Project lanes</h2>
+          <p className="mt-1 text-[11.5px] text-ink-subtle">
+            {activeLanes.length} active, {quietLanes} quiet
           </p>
         </div>
         <button
@@ -505,15 +505,15 @@ function ProjectLanesRail({
       <div className="grid grid-cols-3 divide-x divide-line border-y border-line bg-surface-inset/35">
         <div className="min-w-0 px-3 py-2.5">
           <div className="eyebrow">Open</div>
-          <div className="mt-1 font-serif text-[25px] leading-none tabular-nums text-ink">{openFindings}</div>
+          <div className="mt-1 text-[18px] font-semibold leading-none tracking-[-0.01em] tabular-nums text-ink">{openFindings}</div>
         </div>
         <div className="min-w-0 px-3 py-2.5">
           <div className="eyebrow">Fixed</div>
-          <div className="mt-1 font-serif text-[25px] leading-none tabular-nums text-ok">{fixedFindings}</div>
+          <div className="mt-1 text-[18px] font-semibold leading-none tracking-[-0.01em] tabular-nums text-ok">{fixedFindings}</div>
         </div>
         <div className="min-w-0 px-3 py-2.5">
           <div className="eyebrow">Done</div>
-          <div className="mt-1 font-serif text-[25px] leading-none tabular-nums text-ink">
+          <div className="mt-1 text-[18px] font-semibold leading-none tracking-[-0.01em] tabular-nums text-ink">
             {typeof completionRate === "number" ? `${Math.round(completionRate)}%` : "-"}
           </div>
         </div>
@@ -708,7 +708,7 @@ function DeskIndexRail({
   return (
     <section className="panel overflow-hidden" aria-label="Desk index">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="font-serif text-[22px] leading-none text-ink">Desk index</h2>
+        <h2 className="text-[14px] font-semibold leading-none text-ink">Desk index</h2>
       </div>
       <div className="flex flex-col p-1.5">
         {links.map((link) => {
@@ -751,11 +751,11 @@ function TerminalDeck({
   return (
     <div className="terminal-card" data-testid="cli-terminal-deck">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-        <span className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.12em] text-[#cfccb9]">
+        <span className="flex items-center gap-2 font-mono text-[11px] text-[#cfccb9]">
           <span className="size-2 rounded-full bg-[#ffb24e]" aria-hidden="true" />
           diffotter / local terminal
         </span>
-        <span className="font-mono text-[10px] text-[#9a9e89]">offline / 44 analyzers</span>
+        <span className="font-mono text-[10.5px] text-[#9a9e89]">offline / 44 analyzers</span>
       </div>
       <div>
         {snippets.map((sn) => (
@@ -788,7 +788,7 @@ function TerminalDeck({
           </div>
         ))}
       </div>
-      <div className="terminal-line flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[#9a9e89]">
+      <div className="terminal-line flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 font-mono text-[10.5px] text-[#9a9e89]">
         <span>zero outbound calls</span>
         <span>Apache-2.0</span>
         <span>no account needed</span>
@@ -1279,7 +1279,7 @@ export function OverviewPage({
                     <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface-inset text-amber-ink">
                       <Terminal className="size-5" aria-hidden="true" />
                     </span>
-                    <h2 className="font-serif text-[30px] leading-tight text-ink">
+                    <h2 className="text-[16px] font-semibold leading-snug text-ink">
                       {hasFilters ? "No CLI reviews match your filters" : "Review locally from your terminal"}
                     </h2>
                     <p className="max-w-[54ch] text-[13.5px] leading-relaxed text-ink-muted">

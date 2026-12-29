@@ -3,6 +3,7 @@ import {
   BarChart3,
   Cog,
   Eye,
+  FolderGit2,
   GitPullRequest,
   ListChecks,
   Moon,
@@ -20,7 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input, SelectField } from "@/components/ui/primitives";
+import { Input } from "@/components/ui/primitives";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Segmented } from "@/components/Page";
 import { BrandLogo } from "@/components/StatusBadges";
@@ -30,6 +31,7 @@ import { cn, stateLabel } from "@/lib/utils";
 
 export type RouteKey =
   | "overview"
+  | "worktrees"
   | "review"
   | "stats"
   | "settings"
@@ -67,8 +69,6 @@ interface AppShellProps {
   activeFiles?: string[];
   onOpenActiveFile?: (path: string) => void;
   onFilterProject?: (fullName: string) => void;
-  workspace: string;
-  onWorkspaceChange: (ws: string) => void;
   dark: boolean;
   onToggleTheme: () => void;
   localMode?: "working_tree" | "staged" | "base";
@@ -84,6 +84,7 @@ interface AppShellProps {
 
 const NAV: Array<{ key: RouteKey; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: "overview", label: "Reviews", shortLabel: "Reviews", icon: GitPullRequest },
+  { key: "worktrees", label: "Worktrees", shortLabel: "Worktrees", icon: FolderGit2 },
   { key: "stats", label: "Dashboard", shortLabel: "Dashboard", icon: BarChart3 },
   { key: "settings", label: "Settings", shortLabel: "Settings", icon: Cog },
 ];
@@ -98,15 +99,6 @@ const SETTINGS_PALETTE_ITEMS = [
   { section: "server", label: "Settings: System" },
 ];
 
-
-function NavPatch(): React.ReactElement {
-  return (
-    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0">
-      <rect width="10" height="10" rx="2.5" fill="var(--amber-brand)" />
-      <path d="M2.2 5h2.1M5.7 5h2.1M6.75 3.95v2.1" stroke="#171914" strokeWidth="1.05" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: string }> = [
   { key: "working_tree", label: "Working tree" },
@@ -134,8 +126,6 @@ export function AppShell({
   activeFiles = [],
   onOpenActiveFile,
   onFilterProject,
-  workspace,
-  onWorkspaceChange,
   dark,
   onToggleTheme,
   localMode = "working_tree",
@@ -352,47 +342,33 @@ export function AppShell({
         Skip to content
       </a>
 
-      {/* Masthead: brand, serif destination index, instrument cluster */}
+      {/* Top navigation: flat brand header with GitHub-style tabs */}
       <header
         className={cn(
-          route === "review" && meta?.mode !== "local" && "max-md:hidden",
-          "sticky top-0 z-30 shrink-0 border-b border-line bg-canvas/80 backdrop-blur-xl",
+          route === "review" && meta?.mode !== "local" && "max-lg:hidden",
+          "sticky top-0 z-30 shrink-0 border-b border-line bg-canvas",
         )}
       >
-        <div className="mx-auto flex h-[64px] w-full max-w-[1480px] items-center justify-between gap-2 px-2 sm:gap-3 sm:px-5 lg:px-8">
-          {/* Left: Brand + Workspace */}
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigate("overview")}
-              className="group flex shrink-0 cursor-pointer items-center rounded-lg px-1 py-1 transition-opacity hover:opacity-85"
-              aria-label="DiffOtter, go to reviews"
-            >
-              <span className="hidden sm:inline-flex">
-                <BrandLogo dark={dark} />
-              </span>
-              <span className="inline-flex sm:hidden">
-                <BrandLogo dark={dark} compact />
-              </span>
-            </button>
-            {meta?.mode === "demo" ? (
-              <SelectField
-                aria-label="Workspace"
-                data-testid="workspace-switcher"
-                wrapperClassName="hidden xl:inline-flex"
-                value={workspace}
-                onChange={(e) => onWorkspaceChange(e.target.value)}
-                className="h-8 border-transparent bg-transparent font-mono text-[11.5px] text-ink-muted hover:border-line hover:bg-surface-inset/70"
-              >
-                <option value={meta.workspace}>{meta.workspace} workspace</option>
-                <option value="other-ws">other-ws workspace</option>
-              </SelectField>
-            ) : null}
-          </div>
+        <div className="mx-auto flex h-[52px] w-full max-w-[1440px] items-center gap-2 px-2 sm:gap-3 sm:px-5 lg:px-6">
+          <button
+            type="button"
+            onClick={() => onNavigate("overview")}
+            className="flex shrink-0 cursor-pointer items-center rounded-md px-0.5 py-1 transition-opacity hover:opacity-80"
+            aria-label="DiffOtter, go to reviews"
+          >
+            <span className="hidden sm:inline-flex">
+              <BrandLogo dark={dark} />
+            </span>
+            <span className="inline-flex sm:hidden">
+              <BrandLogo dark={dark} compact />
+            </span>
+          </button>
 
-          {/* Center: editorial destination index (no pill chrome) */}
-          <nav aria-label="Primary" className="mx-auto hidden h-full items-stretch gap-1 md:flex">
+          <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-line lg:block" />
+
+          <nav aria-label="Primary" className="hidden h-full items-stretch gap-0.5 lg:flex">
             {NAV.map((item) => {
+              const Icon = item.icon;
               const active = route === item.key || (route === "review" && item.key === "overview");
               const count = item.key === "overview" ? attentionCount : 0;
               return (
@@ -404,58 +380,47 @@ export function AppShell({
                   aria-label={count > 0 ? `${item.label}, ${count} need attention` : item.label}
                   onClick={() => onNavigate(item.key)}
                   className={cn(
-                    "group relative flex h-full cursor-pointer items-center gap-2 px-2.5 transition-colors duration-150 ease-[var(--ease-out)] lg:px-3.5",
-                    active ? "text-ink" : "text-ink-subtle hover:text-ink",
+                    "relative inline-flex h-full cursor-pointer items-center gap-1.5 border-b-2 px-3 text-[13px] font-medium transition-colors duration-100",
+                    active
+                      ? "border-ink text-ink"
+                      : "border-transparent text-ink-subtle hover:border-line-strong hover:text-ink",
                   )}
                 >
-                  <span className="flex size-2.5 shrink-0 items-center justify-center" aria-hidden="true">
-                    {active ? (
-                      <NavPatch />
-                    ) : (
-                      <span className="size-[7px] rounded-[2px] border border-line-strong transition-colors group-hover:border-ink-subtle" />
-                    )}
-                  </span>
-                  <span className="font-serif text-[21px] leading-none lg:text-[23px]">{item.label}</span>
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
                   {count > 0 ? (
-                    <span className="self-start pt-[14px] font-mono text-[10.5px] font-semibold leading-none text-amber-ink tabular-nums">
+                    <span className="rounded bg-amber-soft px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none text-amber-ink tabular-nums">
                       {count}
                     </span>
                   ) : null}
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute inset-x-2.5 bottom-0 h-[2px] rounded-full transition-all duration-200 lg:inset-x-3.5",
-                      active ? "bg-ink opacity-100" : "bg-ink opacity-0 group-hover:opacity-20",
-                    )}
-                  />
                 </button>
               );
             })}
           </nav>
 
-          {/* Right: Global Watch | Act lens switch + Utilities */}
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {/* Right: Watch | Act lens + utilities */}
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
             <div
               role="group"
               aria-label="Review lens"
-              className="relative grid grid-cols-2 items-center rounded-full border border-line-strong bg-surface-inset/80 p-[3px]"
+              className="relative grid grid-cols-2 items-center rounded-lg border border-line bg-surface-inset p-[2px]"
             >
               <span
                 aria-hidden="true"
                 className={cn(
-                  "pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/2)] rounded-full bg-ink shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-300 ease-[var(--ease-out)]",
+                  "pointer-events-none absolute inset-y-[2px] left-[2px] w-[calc((100%-4px)/2)] rounded-md bg-surface shadow-[inset_0_0_0_1px_var(--line-strong)] transition-transform duration-200 ease-[var(--ease-out)]",
                   workMode === "triage" && "translate-x-full",
                 )}
               />
-              <Tooltip content="Watch mode: calm read-only overview and stats" side="bottom">
+              <Tooltip content="Watch mode: calmer read-only overview and stats" side="bottom">
                 <button
                   type="button"
                   data-testid="mode-watch"
                   aria-pressed={workMode === "overview"}
                   onClick={() => onWorkModeChange("overview")}
                   className={cn(
-                    "relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-200 max-sm:gap-1 max-sm:px-2 max-sm:text-[11.5px]",
-                    workMode === "overview" ? "text-surface" : "text-ink-muted hover:text-ink",
+                    "relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md px-2.5 text-[12px] font-medium transition-colors duration-150 max-sm:gap-1 max-sm:px-2 max-sm:text-[11.5px]",
+                    workMode === "overview" ? "text-ink" : "text-ink-subtle hover:text-ink",
                   )}
                 >
                   <Eye className="size-3.5 shrink-0" />
@@ -469,8 +434,8 @@ export function AppShell({
                   aria-pressed={workMode === "triage"}
                   onClick={() => onWorkModeChange("triage")}
                   className={cn(
-                    "relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-200 max-sm:gap-1 max-sm:px-2 max-sm:text-[11.5px]",
-                    workMode === "triage" ? "text-surface" : "text-ink-muted hover:text-ink",
+                    "relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md px-2.5 text-[12px] font-medium transition-colors duration-150 max-sm:gap-1 max-sm:px-2 max-sm:text-[11.5px]",
+                    workMode === "triage" ? "text-ink" : "text-ink-subtle hover:text-ink",
                   )}
                 >
                   <ListChecks className="size-3.5 shrink-0" />
@@ -487,11 +452,11 @@ export function AppShell({
               }}
               data-testid="cmd-palette-btn"
               aria-label="Jump to a page, pull request, setting or project filter"
-              className="ml-0.5 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] border border-line-strong bg-surface/70 px-1.5 text-[12px] text-ink-muted transition-colors hover:border-ink-subtle hover:bg-surface hover:text-ink sm:ml-1 sm:px-2 xl:w-[148px] xl:px-2.5"
+              className="ml-0.5 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-1.5 text-[12.5px] text-ink-subtle transition-colors hover:border-ink-subtle hover:text-ink sm:ml-1 sm:px-2 xl:w-[190px] xl:px-2.5"
             >
               <Search className="size-3.5 shrink-0" />
-              <span className="hidden flex-1 text-left xl:inline">Jump to</span>
-              <kbd className="hidden min-w-5 rounded-[5px] border border-line-strong bg-surface-inset px-1.5 py-0.5 text-center font-mono text-[10px] leading-none xl:inline">
+              <span className="hidden flex-1 text-left md:inline">Jump to</span>
+              <kbd className="hidden rounded border border-line-strong bg-surface-inset px-1.5 py-0.5 font-mono text-[10px] leading-none md:inline">
                 /
               </kbd>
             </button>
@@ -518,7 +483,7 @@ export function AppShell({
                   aria-label="Display preferences"
                   data-testid="display-prefs-popover"
                   style={{ boxShadow: "var(--shadow-pop)" }}
-                  className="absolute right-0 top-10 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-[16px] border border-line-strong bg-surface p-4 text-[13px]"
+                  className="absolute right-0 top-10 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-line-strong bg-surface p-4 text-[13px]"
                 >
                   <div className="mb-3 flex items-center justify-between">
                     <span className="font-semibold text-ink">Display preferences</span>
@@ -666,10 +631,10 @@ export function AppShell({
 
         {/* Dedicated slim local-checkout capture bar when running in local mode */}
         {meta?.mode === "local" && onLocalModeChange ? (
-          <div className="border-t border-line bg-surface-inset/60">
-            <div className="mx-auto flex w-full max-w-[1480px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-5 lg:px-8">
+          <div className="border-t border-line bg-surface">
+            <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-5 lg:px-6">
               <div className="flex items-center gap-2" data-testid="local-scope-select">
-                <span className="hidden text-[12px] font-medium text-ink-subtle sm:inline">Local capture</span>
+                <span className="hidden text-[12px] font-medium text-ink-subtle sm:inline">Local worktree</span>
                 <Segmented
                   label="What to capture"
                   value={localMode}
@@ -716,23 +681,23 @@ export function AppShell({
       <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto overflow-x-clip outline-none">
         <div
           className={cn(
-            "page-enter mx-auto w-full pb-12 pt-7 max-sm:pb-4 max-sm:pt-5",
-            route === "review" ? "max-w-[1480px] px-3 sm:px-5 lg:px-8" : "max-w-[1360px] px-4 sm:px-6 lg:px-8",
+            "mx-auto w-full pb-10 pt-5 max-sm:pb-4 max-sm:pt-4",
+            route === "review" ? "max-w-[1440px] px-3 sm:px-5 lg:px-6" : "max-w-[1360px] px-4 sm:px-6 lg:px-8",
           )}
         >
           {children}
         </div>
-        <footer className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 pb-6 pt-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-subtle sm:px-6 lg:px-8 max-md:hidden">
+        <footer className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 pb-5 pt-2 text-[12px] text-ink-subtle sm:px-6 lg:px-8 max-md:hidden">
           <span>
-            DiffOtter <span>{meta?.version ?? "-"}</span>
-            {meta?.sampleData ? " - Sample data" : ""}
-            {meta?.shadowOnly ? " - Shadow mode" : ""}
+            DiffOtter <span className="font-mono">{meta?.version ?? "-"}</span>
+            {meta?.sampleData ? " / Sample data" : ""}
+            {meta?.shadowOnly ? " / Shadow mode" : ""}
           </span>
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
             data-testid="open-shortcuts-btn"
-            className="cursor-pointer rounded px-2 py-0.5 tracking-[0.08em] text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
+            className="cursor-pointer rounded px-2 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink"
           >
             Keyboard shortcuts (?)
           </button>
@@ -741,11 +706,11 @@ export function AppShell({
 
       <div id="dock" className="shrink-0 lg:hidden" />
 
-      {/* Mobile floating dock: 3 destinations, no overflow sheet */}
+      {/* Mobile bottom navigation */}
       {route === "review" ? null : (
         <nav
           aria-label="Primary"
-          className="relative z-30 mx-3 mb-[max(0.5rem,env(safe-area-inset-bottom))] grid shrink-0 grid-cols-3 items-center gap-1 rounded-[18px] border border-line-strong bg-surface/95 p-1.5 shadow-[var(--shadow-pop)] backdrop-blur-xl md:hidden"
+          className="grid shrink-0 grid-cols-4 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 lg:hidden"
         >
           {NAV.map((item) => {
             const Icon = item.icon;
@@ -760,10 +725,13 @@ export function AppShell({
                 aria-label={count > 0 ? `${item.label}, ${count} need attention` : undefined}
                 onClick={() => onNavigate(item.key)}
                 className={cn(
-                  "relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[13px] py-2 text-[11px] font-medium transition-colors duration-150",
-                  active ? "bg-surface-inset text-ink" : "text-ink-subtle",
+                  "relative flex cursor-pointer flex-col items-center gap-0.5 rounded-md py-1.5 text-[10.5px] font-medium transition-colors duration-150",
+                  active ? "text-ink" : "text-ink-subtle",
                 )}
               >
+                {active ? (
+                  <span aria-hidden="true" className="absolute inset-x-4 top-0 h-[2px] rounded-full bg-ink" />
+                ) : null}
                 <span className="relative">
                   <Icon className="size-[19px]" />
                   {count > 0 ? (
@@ -772,10 +740,7 @@ export function AppShell({
                     </span>
                   ) : null}
                 </span>
-                <span className="font-serif text-[15px] leading-none">{item.shortLabel}</span>
-                {active ? (
-                  <span aria-hidden="true" className="absolute bottom-0.5 h-[2px] w-5 rounded-full bg-amber-brand" />
-                ) : null}
+                <span>{item.shortLabel}</span>
               </button>
             );
           })}

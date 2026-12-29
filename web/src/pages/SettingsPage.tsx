@@ -76,7 +76,7 @@ const SECTIONS: SectionItem[] = [
     key: "repositories",
     group: "workspace",
     label: "Repositories",
-    hint: "Forges, discovery, authors",
+    hint: "Forges, worktree sources, authors",
     icon: FolderGit2,
     keywords: "repositories installations github gitlab forgejo bitbucket azure author filter bots dependabot renovate disconnected reconnect",
   },
@@ -168,18 +168,18 @@ export function SettingsPage({
         aria-current={active ? "page" : undefined}
         onClick={() => onSectionChange(item.key)}
         className={cn(
-          "group flex cursor-pointer items-start gap-2.5 rounded-[12px] border px-2 py-2 text-left transition-all duration-150 max-lg:shrink-0 max-lg:items-center",
+          "group flex cursor-pointer items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors duration-100 max-lg:shrink-0 max-lg:items-center",
           active
-            ? "border-line-strong bg-surface text-ink shadow-[var(--panel-shadow)]"
-            : "border-transparent text-ink-muted hover:bg-surface/70 hover:text-ink",
+            ? "border-line-strong bg-surface text-ink"
+            : "border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink",
         )}
       >
         <span
           className={cn(
-            "mt-0.5 grid size-7 shrink-0 place-items-center rounded-[8px] border transition-colors duration-150",
+            "mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border transition-colors duration-100",
             active
-              ? "border-ink bg-ink text-surface"
-              : "border-line bg-surface-inset/60 text-ink-subtle group-hover:border-line-strong group-hover:text-ink",
+              ? "border-line-strong bg-surface-inset text-ink"
+              : "border-transparent bg-transparent text-ink-subtle group-hover:text-ink",
           )}
         >
           <Icon className="size-3.5" />
@@ -205,7 +205,7 @@ export function SettingsPage({
               placeholder="Search settings"
               aria-label="Search settings"
               data-testid="settings-search"
-              className="h-9 rounded-full pl-8 text-[12.5px]"
+              className="h-9 pl-8 text-[12.5px]"
             />
           </div>
         }
@@ -214,7 +214,7 @@ export function SettingsPage({
       </PageHead>
 
       <div className="grid gap-6 lg:grid-cols-[252px_minmax(0,1fr)]">
-        <aside className="flex flex-col gap-4 lg:sticky lg:top-[84px] lg:self-start">
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-[68px] lg:self-start">
           {activeRepos.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               <span className="eyebrow px-1">Scope</span>

@@ -15,28 +15,21 @@ export function PageHead({
 }): React.ReactElement {
   const Heading = level === 2 ? "h2" : "h1";
   return (
-    <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
-      <div className="flex min-w-0 items-start gap-3">
-        {level === 1 ? (
-          <span aria-hidden="true" className="mt-[13px] hidden h-7 w-[3px] shrink-0 rounded-full bg-amber-brand sm:block" />
+    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div className="flex min-w-0 flex-col gap-1">
+        <Heading
+          className={cn(
+            "font-semibold leading-tight tracking-[-0.02em] text-ink",
+            level === 2 ? "text-[18px]" : "text-[22px] sm:text-[26px]",
+          )}
+        >
+          {title}
+        </Heading>
+        {children ? (
+          <p className={cn("max-w-[76ch] leading-normal text-ink-muted", level === 2 ? "text-[13px]" : "text-[13.5px]")}>
+            {children}
+          </p>
         ) : null}
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Heading
-            className={cn(
-              "font-serif font-normal text-ink",
-              level === 2
-                ? "text-[24px] leading-none tracking-[-0.005em]"
-                : "text-[40px] leading-[0.88] tracking-[-0.015em] sm:text-[48px]",
-            )}
-          >
-            {title}
-          </Heading>
-          {children ? (
-            <p className={cn("max-w-[72ch] leading-normal text-ink-muted", level === 2 ? "text-[13px]" : "text-[14px]")}>
-              {children}
-            </p>
-          ) : null}
-        </div>
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
@@ -53,10 +46,10 @@ export function PanelHead({
   children?: React.ReactNode;
 }): React.ReactElement {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line px-5 py-3.5">
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3">
       <div className="min-w-0 flex-1">
-        <h2 className="font-serif text-[22px] font-normal leading-none tracking-[-0.005em] text-ink">{title}</h2>
-        {hint ? <p className="mt-1.5 text-[12.5px] leading-normal text-ink-subtle">{hint}</p> : null}
+        <h2 className="text-[15px] font-semibold leading-snug tracking-[-0.01em] text-ink">{title}</h2>
+        {hint ? <p className="mt-0.5 text-[12.5px] leading-normal text-ink-subtle">{hint}</p> : null}
       </div>
       {children}
     </div>
@@ -80,7 +73,7 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className={cn("inline-flex max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-[11px] border border-line bg-surface-inset/70 p-[3px]", className)}
+      className={cn("inline-flex max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-lg border border-line bg-surface-inset p-[2px]", className)}
     >
       {options.map((o) => (
         <button
@@ -91,10 +84,10 @@ export function Segmented<T extends string>({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 py-1 max-sm:min-h-9 text-[12px] font-medium cursor-pointer transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-out)]",
+            "inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 max-sm:min-h-9 text-[12px] font-medium cursor-pointer transition-colors duration-150",
             value === o.value
-              ? "bg-ink text-surface shadow-[0_1px_2px_rgba(0,0,0,0.28)]"
-              : "text-ink-subtle hover:bg-surface/60 hover:text-ink",
+              ? "bg-surface text-ink shadow-[inset_0_0_0_1px_var(--line-strong)]"
+              : "text-ink-subtle hover:text-ink",
           )}
         >
           {o.label}
@@ -122,7 +115,7 @@ export function UnderlineTabs<T extends string>({
       role="tablist"
       aria-label={label}
       className={cn(
-        "flex w-full items-center gap-0.5 overflow-x-auto border-b border-line no-scrollbar",
+        "flex w-full items-center gap-1 overflow-x-auto border-b border-line no-scrollbar",
         className,
       )}
     >
@@ -137,30 +130,22 @@ export function UnderlineTabs<T extends string>({
             data-testid={o.testId}
             onClick={() => onChange(o.value)}
             className={cn(
-              "group relative -mb-px inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap px-3 pb-3 pt-1.5 text-[13.5px] transition-colors duration-150",
-              active ? "font-semibold text-ink" : "font-medium text-ink-subtle hover:text-ink",
+              "relative -mb-px inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-t-md px-3 pb-2.5 pt-2 text-[13px] transition-colors duration-150",
+              active ? "font-semibold text-ink" : "font-medium text-ink-subtle hover:bg-surface-hover hover:text-ink",
             )}
           >
-            <span
-              aria-hidden="true"
-              className={cn(
-                "size-[6px] shrink-0 rounded-[1.5px] transition-colors duration-150",
-                active ? "bg-amber-brand" : "bg-line-strong/70 group-hover:bg-ink-subtle",
-              )}
-            />
             <span>{o.label}</span>
             {typeof o.count === "number" ? (
               <span
                 className={cn(
-                  "ml-0.5 font-mono text-[10.5px] leading-none tabular-nums",
-                  active ? "text-ink-muted" : "text-ink-subtle",
+                  "rounded bg-surface-inset px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-ink-subtle",
                 )}
               >
                 {o.count}
               </span>
             ) : null}
             {active ? (
-              <span aria-hidden="true" className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-ink" />
+              <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-ink" />
             ) : null}
           </button>
         );
@@ -187,7 +172,7 @@ export function ChartEmptyState({
         <rect x="48" y="4" width="10" height="34" rx="2" fill="currentColor" />
       </svg>
       <div className="flex flex-col gap-0.5">
-        <p className="font-serif text-[20px] leading-tight text-ink-muted">{title}</p>
+        <p className="text-[13px] font-medium text-ink-muted">{title}</p>
         {detail ? <p className="text-[12px] text-ink-subtle">{detail}</p> : null}
       </div>
     </div>
@@ -241,7 +226,7 @@ export function EmptyState({
     <div className="flex flex-col items-center gap-4 px-6 py-16 text-center" data-testid={testId}>
       <img src={dark ? "/brand/diffotter-mark-dark.svg" : "/brand/diffotter-mark.svg"} alt="" className="size-16 drop-shadow-sm" />
       <div className="flex max-w-[48ch] flex-col gap-1.5">
-        <h2 className="font-serif text-[28px] font-normal leading-tight text-ink">{title}</h2>
+        <h2 className="text-[17px] font-semibold leading-snug text-ink">{title}</h2>
         {children ? <div className="text-[13.5px] leading-relaxed text-ink-muted">{children}</div> : null}
       </div>
       {action ? <div className="flex flex-wrap justify-center gap-2">{action}</div> : null}

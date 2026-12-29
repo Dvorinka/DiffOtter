@@ -187,7 +187,7 @@ export function RepositoriesSection({
     <div className="flex flex-col gap-5" data-testid="settings-repositories">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-serif text-[30px] font-normal leading-none tracking-[-0.005em] text-ink">Repositories</h2>
+          <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">Repositories</h2>
           <p className="mt-0.5 text-[13px] text-ink-muted">
             Choose which repositories DiffOtter reviews and which pull request authors it includes or skips.
           </p>

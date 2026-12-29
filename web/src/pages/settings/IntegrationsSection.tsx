@@ -129,7 +129,7 @@ export function IntegrationsSection({
   return (
     <div className="flex flex-col gap-5" data-testid="settings-integrations">
       <div>
-        <h2 className="font-serif text-[30px] font-normal leading-none tracking-[-0.005em] text-ink">Integrations</h2>
+        <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">Integrations</h2>
         <p className="mt-0.5 text-[13px] text-ink-muted">
           Connect issue trackers, error context, and MCP coding agents. Every connector stays off with zero outbound calls until enabled.
         </p>

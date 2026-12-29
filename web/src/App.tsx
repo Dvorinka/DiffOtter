@@ -28,6 +28,7 @@ const ReviewDeskPage = lazy(loadReviewDeskPage);
 const LandingPage = lazy(() => import("@/pages/LandingPage").then((m) => ({ default: m.LandingPage })));
 const StatsPage = lazy(() => import("@/pages/StatsPage").then((m) => ({ default: m.StatsPage })));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const WorktreesPage = lazy(() => import("@/pages/WorktreesPage").then((m) => ({ default: m.WorktreesPage })));
 
 let reviewDeskPrefetched = false;
 function prefetchReviewDesk() {
@@ -95,6 +96,7 @@ function parseHash(): ParsedHash {
   };
 
   if (!raw || raw === "overview") return base;
+  if (raw === "worktrees" || raw === "worktree") return { ...base, route: "worktrees" };
   if (raw === "inbox") return { ...base, redirectTo: `#/overview${qSuffix}` };
   if (raw === "reviews" || raw === "queue" || raw === "pilot") {
     return { ...base, forceWorkMode: "triage", actTab: "queue", redirectTo: `#/overview${qSuffix}` };
@@ -677,12 +679,6 @@ export function App(): React.ReactElement {
         if (selectedSnapshotId) goTo("review", selectedSnapshotId, { file: filePath });
       }}
       onFilterProject={changeProjectFilter}
-      workspace={workspace}
-      onWorkspaceChange={(ws) => {
-        setWorkspace(ws);
-        setProjectFilter("");
-        goTo("overview", undefined, undefined, "");
-      }}
       dark={dark}
       onToggleTheme={() => setDark((d) => !d)}
       localMode={localMode}
@@ -779,6 +775,37 @@ export function App(): React.ReactElement {
       ) : null}
 
       <Suspense fallback={<PageFallback />}>
+        {route === "worktrees" ? (
+          <WorktreesPage
+            meta={meta}
+            overview={overview}
+            repositories={repositories}
+            allRepositories={allRepositories}
+            installations={installations}
+            localScope={localMode}
+            localRoot={meta?.mode === "local" ? meta.localRoot : undefined}
+            localAutoRefresh={localAutoRefresh}
+            refreshingLocal={refreshingLocal}
+            loading={overviewLoading}
+            onLocalScopeChange={
+              meta?.mode === "local" ? (mode) => void handleRefreshLocal(mode) : undefined
+            }
+            onRefreshLocal={meta?.mode === "local" ? () => void handleRefreshLocal() : undefined}
+            onToggleLocalAutoRefresh={meta?.mode === "local" ? toggleLocalAutoRefresh : undefined}
+            onOpenRepo={(fullName) => {
+              setProjectFilter(fullName);
+              goTo("overview", undefined, undefined, fullName);
+            }}
+            onOpenSnapshot={(sid, fullName) => {
+              setSelectedRepo(fullName);
+              goTo("review", sid);
+            }}
+            onOpenSettings={(sec) => navigate("settings", { settingsSection: sec ?? "repositories" })}
+            onRefresh={() => void refreshOverview(workspace, projectFilter)}
+            onNotify={notify}
+          />
+        ) : null}
+
         {route === "stats" ? (
           <StatsPage
             workspace={workspace || meta?.workspace || "shadow"}

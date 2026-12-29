@@ -181,7 +181,20 @@ if [[ "${BOOT_HITS:-0}" -lt 1 || "${OVERVIEW_HITS:-0}" -gt 0 ]]; then
   exit 1
 fi
 
-# Verify legacy hash redirects land on the 3-destination shell (Review look inside Settings).
+# Verify Worktrees destination is reachable from primary navigation.
+$AB click '[data-testid="nav-worktrees"]' >/dev/null
+$AB wait '[data-testid="worktrees-page"]' >/dev/null
+$AB wait '[data-testid="worktrees-connections"]' >/dev/null
+$AB wait '[data-testid="worktrees-local"]' >/dev/null
+check_a11y "worktrees-desktop"
+check_no_overflow "worktrees-desktop"
+check_axe "worktrees-desktop"
+echo "worktrees_nav: OK"
+$AB click '[data-testid="nav-overview"]' >/dev/null
+$AB wait '[data-testid="overview-page"]' >/dev/null
+echo "worktrees_back_to_overview: OK"
+
+# Verify legacy hash redirects land on the 4-destination shell (Review look inside Settings).
 check_redirect() {
   local from="$1" want="$2" sel="$3"
   $AB open "${BASE_URL}/#/${from}" >/dev/null
@@ -259,6 +272,8 @@ echo "review_watch_readonly: OK"
 # Verify provider preset connect modal opens cleanly.
 $AB open "${BASE_URL}/#/settings/providers" >/dev/null
 $AB wait '[data-testid="provider-preset-catalog"]' >/dev/null
+$AB wait '[data-testid="providers-connected"]' >/dev/null
+$AB wait 200 >/dev/null
 $AB click '[data-testid="preset-anthropic"]' >/dev/null
 $AB wait '[data-testid="provider-connect-dialog"]' >/dev/null
 check_axe "provider-connect-dialog"
@@ -302,6 +317,7 @@ scan_v5_matrix() {
     done
   done <<'EOF'
 reviews|overview|[data-testid="overview-pr-list"]|1
+worktrees|worktrees|[data-testid="worktrees-page"]|1
 review|review/snap_pr42_head|[data-testid="review-desk"]|1
 dashboard|stats|[data-testid="stats-daily-chart"]|1
 dashboard-delivered|stats/delivered|[data-testid="stats-page"]|1

@@ -293,7 +293,7 @@ export function ReviewRulesSection({
   return (
     <div className="flex flex-col gap-5" data-testid="settings-review">
       <div>
-        <h2 className="font-serif text-[30px] font-normal leading-none tracking-[-0.005em] text-ink">Review &amp; rules</h2>
+        <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">Review &amp; rules</h2>
         <p className="mt-0.5 text-[13px] text-ink-muted">
           Set your review lens, teach DiffOtter your team standards, enable learning from past PRs, and manage rules
           {scopedRepo ? ` (scope: ${scopedRepo}).` : "."}
@@ -512,7 +512,7 @@ export function ReviewRulesSection({
       {/* Card 4: Custom rules & library */}
       <section className="panel p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-serif text-[23px] font-normal leading-none text-ink">Custom rules &amp; library</h3>
+          <h3 className="text-[15px] font-semibold leading-none text-ink">Custom rules &amp; library</h3>
           <SwitchRow
             label="Auto-pause noisy rules"
             checked={autoPause}

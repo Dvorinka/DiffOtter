@@ -23,35 +23,41 @@ Never add a channel without retiring one. If a new state can't be expressed this
 
 ## Tokens
 
-The values live in `web/src/index.css`. Read them there, and use the Tailwind names below instead of raw hex. Light is "Daylight shoal", dark is "Night river".
+The values live in `web/src/index.css`. Read them there, and use the Tailwind names below instead of raw hex. Light is "Daylight shoal", dark is "Night river". Surfaces are flat: solid fills, 1px hairlines, no gradients, glows, or background patterns.
 
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
-| `canvas` | `#E6E7DA` | `#0A0C08` | Page background. Warm stone with a faint survey contour overlay |
-| `surface` | `#F8F5E8` | `#13160E` | Panels (`.panel`) and plates (`.plate`) |
-| `surface-elevated` | `#FDFBF2` | `#1A1D13` | Lit top edge of plates and popovers |
-| `surface-inset` | `#EDEADD` | `#191C13` | Wells, tab tracks, hunk headers |
+| `canvas` | `#ECEEE6` | `#0E100C` | Page background |
+| `surface` | `#FCFAF1` | `#171914` | Panels (`.panel`) and plates (`.plate`) |
+| `surface-inset` | `#F3F3EA` | `#1D2019` | Wells, tab tracks, hunk headers |
+| `surface-hover` | `#EFEFE5` | `#22261E` | Hover fill |
 | `ink` / `ink-muted` / `ink-subtle` | | | Three text tiers, all at least 4.5:1 on canvas and surface |
 | `line` / `line-strong` | | | Borders and hairlines |
 | `amber-brand` / `amber-ink` / `amber-soft` | `#FFB24E` | `#FFB24E` | A human is needed here |
-| `river` / `river-soft` / `river-border` | `#2F6B5F` | `#7FC4AE` | Data curves, secondary instrument accent |
-| `add-ink`, `ok` | `#1F6340` | | Additions, clean |
-| `del-ink`, `danger` | `#982239` | | Deletions, errors |
+| `add-ink`, `ok` | `#1F6340` | `#74CF9B` | Additions, clean |
+| `del-ink`, `danger` | `#982239` | `#FF8CA1` | Deletions, errors |
 | `--seg-done`, `--hatch` | | | Read fill, not checked |
 
 The light greens and roses are darker than the prototype's because they must stay readable on the diff gutters. Recheck contrast on `add-gutter` and `del-gutter` before changing them.
 
 - Amber never decorates. If nothing needs a person, there is no amber on screen.
 - The primary button is River Ink, not amber. Amber belongs to attention, not to commerce.
-- Radii follow depth: 16px panels/plates, 10px controls, 4-5px marks and segments. Panels carry a top-lit gradient and a soft ambient shadow; floating layers (dialogs, tooltips, toasts, mobile dock) use `--shadow-pop`.
-- `.plate`, `.plate-attn`, `.plate-ok`, `.plate-danger` style metric/readout surfaces. `.stamp` + `.stamp-{ok,attn,danger,neutral,muted}` style compact ledger states. `.signal-banner` carries a striped amber edge. `.terminal-card` is the dark terminal deck. `.filter-console` is the unified filter bar.
+- Radii: 10px panels/plates, 8px controls, 4px marks and segments. Shadows are reserved for floating layers (dialogs, tooltips, toasts) via `--shadow-pop`; panels, plates, and the terminal deck have no shadow or gradient.
+- `.plate`, `.plate-attn`, `.plate-ok`, `.plate-danger` style metric/readout surfaces with flat semantic fills. `.stamp` + `.stamp-{ok,attn,danger,neutral,muted}` style compact ledger states. `.signal-banner` uses an amber left rule. `.terminal-card` is the dark terminal deck. `.filter-console` is the unified filter bar.
 
 ## Type
 
-- Self-hosted fonts in `web/public/fonts` (OFL): **Instrument Serif** for page titles, panel heads, dialog titles, and hero numerals; **Instrument Sans** variable for UI text; **JetBrains Mono** variable for code, data, and `.eyebrow` field labels. No external font fetch or CDN.
-- `.eyebrow` is a 10px mono uppercase micro-label with wide tracking for readout fields and group headings; page titles never use eyebrow text above them.
-- Scale: page title 48/400 serif (mobile 40), section title 24-30 serif, panel title 22 serif, body 13-14, meta 12, code 12.5 mono.
+- Self-hosted fonts in `web/public/fonts` (OFL): **Geist** variable for UI text and headings; **Geist Mono** variable for code, paths, SHAs, and numeric readouts. Geist matches the outlined wordmark. No external font fetch or CDN.
+- `.eyebrow` is a 11.5px medium sans field label in `ink-subtle` (sentence case, no uppercase tracking).
+- Scale: page title 26/600 desktop (22 mobile), section title 18/600, panel title 15/600, body 13-14, meta 12, code 12-12.5 mono.
 - Use sentence case for prose and actions. No middle-dot meta strings, no arrows appended to buttons unless provided by an icon.
+
+## Shell and navigation
+
+- Four primary destinations in a flat 52px top bar: **Reviews**, **Worktrees**, **Dashboard**, **Settings**. GitHub-style text tabs with icon, ink underline for the active tab, and no pill or amber chrome. Under `lg`, a flat four-item bottom bar replaces the top nav.
+- `Worktrees` is the connection overview: the local worktree (or copyable local commands in server mode), connected repositories with their forge connection and review counts, recent CLI captures, and forge connection status.
+- A compact `Watch | Act` lens sits on the right of the top bar. There is no workspace switcher; the active workspace is implicit for the connected instance.
+- Clicking the wordmark returns to Reviews. Settings keeps its own sidebar for configuration sections (`AI providers`, `Repositories`, `Integrations`, `Review & rules`, `Approval & policies`, `Review look`, `System`).
 
 ## Severity and state
 

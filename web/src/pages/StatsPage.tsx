@@ -151,7 +151,7 @@ function Gauge({
         x={cx}
         y={cy - 8}
         textAnchor="middle"
-        className="fill-[var(--ink)] font-serif text-[34px] tabular-nums"
+        className="fill-[var(--ink)] text-[26px] font-semibold tabular-nums"
       >
         {Math.round(clamped)}%
       </text>
@@ -184,13 +184,13 @@ function MetricPlate({
       <span className={cn("eyebrow", tone === "danger" && "text-danger")}>{label}</span>
       <span
         className={cn(
-          "font-serif text-[34px] leading-[0.86] tabular-nums",
+          "text-[26px] font-semibold leading-none tracking-[-0.02em] tabular-nums",
           tone === "danger" ? "text-danger" : "text-ink",
         )}
       >
         {value}
       </span>
-      <span className="flex items-center gap-1 text-[11.5px] leading-snug text-ink-subtle">{hint}</span>
+      <span className="flex items-center gap-1 text-[12px] leading-snug text-ink-subtle">{hint}</span>
     </>
   );
   if (onClick) {
@@ -345,7 +345,7 @@ function DashboardTrendChart({
   const barW = Math.max(8, Math.min(22, step * 0.32));
   const ticks = [0, 0.25, 0.5, 0.75, 1];
   const accent =
-    metric === "rate" ? "var(--ok)" : metric === "usd" ? "var(--amber-brand)" : "var(--river)";
+    metric === "rate" ? "var(--ok)" : metric === "usd" ? "var(--amber-brand)" : "var(--ink)";
 
   function fmtTick(v: number): string {
     if (metric === "rate") return `${Math.round(v)}%`;
@@ -770,7 +770,8 @@ export function StatsPage({
           </div>
         }
       >
-        Review impact, delivery velocity, hotspots, debt, and spend{projectFilter ? ` for ${projectFilter}` : ` across workspace ${workspace}`}.
+        Review impact, delivery velocity, hotspots, debt, and spend
+        {projectFilter ? ` for ${projectFilter}` : " across connected repositories"}.
       </PageHead>
 
       <UnderlineTabs
@@ -812,7 +813,7 @@ export function StatsPage({
                 </div>
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div className="flex min-w-0 flex-col gap-1.5">
-                    <span className="font-serif text-[58px] leading-[0.8] tracking-[-0.015em] tabular-nums text-ink">
+                    <span className="text-[40px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[46px]">
                       {suggestionsSent > 0 ? `${implRate.toFixed(1)}%` : "-"}
                     </span>
                     <span className="font-mono text-[11px] tabular-nums text-ink-subtle">
@@ -873,9 +874,8 @@ export function StatsPage({
             <section className="panel overflow-hidden" data-testid="stats-daily-chart">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
                 <div>
-                  <span className="eyebrow">Daily signal</span>
-                  <h2 className="mt-1 font-serif text-[25px] leading-none text-ink">{trendTitle}</h2>
-                  <p className="mt-1.5 text-[12px] text-ink-subtle">
+                  <h2 className="text-[15px] font-semibold leading-none tracking-[-0.01em] text-ink">{trendTitle}</h2>
+                  <p className="mt-1.5 text-[12.5px] text-ink-subtle">
                     Hover, click, or use the arrow keys on the chart to inspect exact daily metrics.
                   </p>
                 </div>
@@ -900,7 +900,7 @@ export function StatsPage({
                   <div className="bento-well flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3.5 py-2.5">
                     <div className="flex items-baseline gap-3">
                       <span className="font-mono text-[11px] tabular-nums text-ink-subtle">{activeTrendPoint.day}</span>
-                      <span className="font-serif text-[26px] leading-none tabular-nums text-ink">{activeTrendPoint.label}</span>
+                      <span className="text-[18px] font-semibold leading-none tabular-nums text-ink">{activeTrendPoint.label}</span>
                     </div>
                     <span className="font-mono text-[11px] tabular-nums text-ink-muted">{activeTrendPoint.detail}</span>
                   </div>
@@ -922,7 +922,7 @@ export function StatsPage({
               <section className="panel p-5">
                 <div className="mb-4 flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-serif text-[23px] leading-none text-ink">Fixed by category</h2>
+                    <h2 className="text-[14px] font-semibold leading-none text-ink">Fixed by category</h2>
                     <p className="mt-1.5 text-[12px] text-ink-subtle">Sent vs fixed findings across review scopes.</p>
                   </div>
                   <span className="stamp stamp-neutral">scopes</span>
@@ -933,7 +933,7 @@ export function StatsPage({
               <section className="panel p-5">
                 <div className="mb-4 flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-serif text-[23px] leading-none text-ink">Fixed by severity</h2>
+                    <h2 className="text-[14px] font-semibold leading-none text-ink">Fixed by severity</h2>
                     <p className="mt-1.5 text-[12px] text-ink-subtle">Expected descending gradient: error &gt; warning &gt; info.</p>
                   </div>
                   <span className="stamp stamp-neutral">severity</span>
@@ -947,7 +947,7 @@ export function StatsPage({
               <section className="panel p-5">
                 <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="font-serif text-[23px] leading-none text-ink">Custom rules &amp; learning</h2>
+                    <h2 className="text-[14px] font-semibold leading-none text-ink">Custom rules &amp; learning</h2>
                     <p className="mt-1.5 text-[12px] text-ink-subtle">
                       {cockpit?.learningStatus.enabled
                         ? `Weekly learning active (${cockpit.learningStatus.windowDays}d window, ${cockpit.learningStatus.draftedCount} drafted).`
@@ -1009,7 +1009,7 @@ export function StatsPage({
               <section className="panel p-5">
                 <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="font-serif text-[23px] leading-none text-ink">Negative feedback</h2>
+                    <h2 className="text-[14px] font-semibold leading-none text-ink">Negative feedback</h2>
                     <p className="mt-1.5 text-[12px] text-ink-subtle">Where reviewers dismissed DiffOtter suggestions.</p>
                   </div>
                   <Segmented
@@ -1039,7 +1039,7 @@ export function StatsPage({
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 tabular-nums">
                 <div className="flex flex-col gap-1">
                   <span className="eyebrow">Period spend</span>
-                  <span className="font-serif text-[26px] leading-none text-ink">
+                  <span className="text-[20px] font-semibold leading-none tabular-nums text-ink">
                     {usage ? fmtUSD(usage.totalCostUsd) : "-"}
                   </span>
                 </div>
@@ -1082,11 +1082,11 @@ export function StatsPage({
               <table className="w-full min-w-[680px] text-left text-[13px]">
                 <thead className="border-b border-line text-ink-subtle">
                   <tr>
-                    <th className="px-5 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Pull request</th>
-                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Issue</th>
-                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Checks</th>
-                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Status</th>
-                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Summary</th>
+                    <th className="px-5 py-3 text-[12px] font-medium">Pull request</th>
+                    <th className="px-4 py-3 text-[12px] font-medium">Issue</th>
+                    <th className="px-4 py-3 text-[12px] font-medium">Checks</th>
+                    <th className="px-4 py-3 text-[12px] font-medium">Status</th>
+                    <th className="px-4 py-3 text-[12px] font-medium">Summary</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -1161,7 +1161,7 @@ export function StatsPage({
                   <span className="eyebrow">{m.label}</span>
                 </div>
                 <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="font-serif text-[38px] leading-[0.85] text-ink">{m.value}</span>
+                  <span className="text-[28px] font-semibold leading-none tracking-[-0.02em] text-ink">{m.value}</span>
                   {m.unit ? <span className="font-mono text-[11px] text-ink-subtle">{m.unit}</span> : null}
                 </div>
                 <div>
@@ -1175,7 +1175,7 @@ export function StatsPage({
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <span className="eyebrow">Reliability</span>
-                <h2 className="mt-1 font-serif text-[25px] leading-none text-ink">Review completion</h2>
+                <h2 className="text-[15px] font-semibold leading-none tracking-[-0.01em] text-ink">Review completion</h2>
                 <p className="mt-2 flex items-center gap-1.5 text-[13px] text-ink-muted">
                   {health?.healthyTargetOk ? (
                     <CheckCircle2 className="size-4 text-ok" aria-hidden="true" />
@@ -1243,12 +1243,12 @@ export function StatsPage({
               <table className="w-full min-w-[640px] text-left text-[13px]">
                 <thead className="border-b border-line text-ink-subtle">
                   <tr>
-                    <th className="px-5 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">File</th>
-                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Repository</th>
-                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Findings</th>
-                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Errors</th>
-                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Warnings</th>
-                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Last seen</th>
+                    <th className="px-5 py-3 text-[12px] font-medium">File</th>
+                    <th className="px-4 py-3 text-[12px] font-medium">Repository</th>
+                    <th className="px-4 py-3 text-right text-[12px] font-medium">Findings</th>
+                    <th className="px-4 py-3 text-right text-[12px] font-medium">Errors</th>
+                    <th className="px-4 py-3 text-right text-[12px] font-medium">Warnings</th>
+                    <th className="px-4 py-3 text-right text-[12px] font-medium">Last seen</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line tabular-nums">
@@ -1264,7 +1264,7 @@ export function StatsPage({
                         </div>
                       </td>
                       <td className="px-4 py-3.5 font-mono text-[11.5px] text-ink-muted">{h.repository}</td>
-                      <td className="px-4 py-3.5 text-right font-serif text-[22px] leading-none text-ink">{h.findings}</td>
+                      <td className="px-4 py-3.5 text-right text-[15px] font-semibold tabular-nums leading-none text-ink">{h.findings}</td>
                       <td className="px-4 py-3.5 text-right font-mono text-danger">{h.errors}</td>
                       <td className="px-4 py-3.5 text-right font-mono text-amber-ink">{h.warnings}</td>
                       <td className="px-4 py-3.5 text-right font-mono text-[11px] text-ink-subtle">{formatRelativeTime(h.lastSeenAt)}</td>
@@ -1367,7 +1367,7 @@ export function StatsPage({
           <div className="flex flex-col gap-5">
             <SecurityPosturePage workspace={workspace} />
             <details className="panel group overflow-hidden">
-              <summary className="flex cursor-pointer items-center justify-between px-5 py-4 font-serif text-[22px] leading-none text-ink transition-colors hover:bg-surface-hover">
+              <summary className="flex cursor-pointer items-center justify-between px-4 py-3.5 text-[14px] font-semibold text-ink transition-colors hover:bg-surface-hover">
                 <span>Historical review digest</span>
                 <ChevronRight className="size-4 text-ink-subtle transition-transform group-open:rotate-90" aria-hidden="true" />
               </summary>
