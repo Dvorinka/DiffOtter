@@ -67,10 +67,10 @@
 :root,
 .light {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --code-font-size: 12.5px;
-  --code-line-height: 21px;
-  --code-split-font-size: 12px;
-  --code-split-line-height: 20px;
+  --code-font-size: 13.5px;
+  --code-line-height: 22px;
+  --code-split-font-size: 13px;
+  --code-split-line-height: 21px;
   --seg-done: #a3a796;
   --hatch: #b9bcad;
   --shadow-pop: 0 1px 0 rgba(23, 25, 20, 0.04), 0 12px 32px -8px rgba(23, 25, 20, 0.22);
@@ -202,11 +202,15 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Ink ring with an amber halo: amber alone is too pale on Ivory. */
+  /* Keyboard focus only: pointer clicks keep the selected state clean. */
   :focus-visible {
     outline: 2px solid var(--ink);
     outline-offset: 2px;
     border-radius: 6px;
+  }
+
+  :focus:not(:focus-visible) {
+    outline: none;
   }
 
   * {
@@ -477,6 +481,38 @@
 @media (hover: hover) and (pointer: fine) {
   .row-interactive:hover {
     background-color: var(--surface-hover);
+  }
+}
+
+/* File list rows: full-width selection with a quiet ink edge, keyboard-only focus. */
+.file-row {
+  transition: background-color 130ms ease, box-shadow 150ms ease;
+}
+
+.file-row[data-active="true"] {
+  background-color: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .file-row:not([data-active="true"]):hover {
+    background-color: var(--surface-hover);
+  }
+}
+
+.file-row-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.review-progress-fill {
+  transition: width 300ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-row,
+  .review-progress-fill {
+    transition-duration: 0.01ms;
   }
 }
 

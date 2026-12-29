@@ -78,6 +78,9 @@ qa-browser:
 qa-local:
     bash web/scripts/qa_local_mode.sh
 
+qa-large:
+    bash web/scripts/qa_large_review.sh
+
 backup-drill:
     bash scripts/backup_restore_drill.sh
 

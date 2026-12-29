@@ -25,9 +25,9 @@ export const DEFAULT_PREFS: DisplayPrefs = {
 };
 
 const CODE_METRICS: Record<CodeSizePref, { size: string; lh: string; splitSize: string; splitLh: string }> = {
-  sm: { size: "11.5px", lh: "19px", splitSize: "11px", splitLh: "18px" },
-  md: { size: "12.5px", lh: "21px", splitSize: "12px", splitLh: "20px" },
-  lg: { size: "14px", lh: "24px", splitSize: "13px", splitLh: "22px" },
+  sm: { size: "12px", lh: "20px", splitSize: "11.5px", splitLh: "19px" },
+  md: { size: "13.5px", lh: "22px", splitSize: "13px", splitLh: "21px" },
+  lg: { size: "15px", lh: "26px", splitSize: "14.5px", splitLh: "24px" },
 };
 
 function sanitize(raw: unknown): DisplayPrefs {

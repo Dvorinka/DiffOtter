@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { Finding, SnapshotDiff } from "@/api/client";
+import type { DiffFile, Finding, SnapshotDiff } from "@/api/client";
 import type { DiffMode } from "@/components/diff/model";
 import { isDecided } from "@/lib/verdict";
 import type { FindingDisposition } from "./helpers";
@@ -23,6 +23,7 @@ export interface UseReviewDeskNavigationParams {
   setFocusMode: Dispatch<SetStateAction<boolean>>;
   target?: { file?: string; finding?: string };
   snapshotId: string;
+  orderedFiles?: DiffFile[];
 }
 
 export function useReviewDeskNavigation({
@@ -44,6 +45,7 @@ export function useReviewDeskNavigation({
   setFocusMode,
   target,
   snapshotId,
+  orderedFiles = [],
 }: UseReviewDeskNavigationParams): string {
   const landed = useRef("");
   const [nav, setNav] = useState({ path: "", slide: "" });
@@ -58,14 +60,15 @@ export function useReviewDeskNavigation({
       }
       if (document.querySelector("[role=dialog]")) return;
       if (!diff || diff.files.length === 0) return;
-      const fileIdx = diff.files.findIndex((f) => f.path === selectedFile);
+      const navFiles = orderedFiles.length > 0 ? orderedFiles : diff.files;
+      const fileIdx = navFiles.findIndex((f) => f.path === selectedFile);
       if (e.key === "]") {
         e.preventDefault();
-        const next = diff.files[(fileIdx + 1) % diff.files.length];
+        const next = navFiles[(fileIdx + 1) % navFiles.length];
         if (next) openFile(next.path);
       } else if (e.key === "[") {
         e.preventDefault();
-        const prev = diff.files[(fileIdx - 1 + diff.files.length) % diff.files.length];
+        const prev = navFiles[(fileIdx - 1 + navFiles.length) % navFiles.length];
         if (prev) openFile(prev.path);
       } else if (e.key === "t" && findings.some((f) => !isDecided(f))) {
         e.preventDefault();
@@ -109,7 +112,7 @@ export function useReviewDeskNavigation({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diff, selectedFile, filteredFindings, selectedFindingId, selectedFinding, reviewedMap, showFindingWhy]);
+  }, [diff, orderedFiles, selectedFile, filteredFindings, selectedFindingId, selectedFinding, reviewedMap, showFindingWhy]);
 
   // A deep link lands once per target, after its file or finding has loaded.
   useEffect(() => {
@@ -128,7 +131,8 @@ export function useReviewDeskNavigation({
   }, [diff, findings, target, snapshotId]);
 
   if (diff && selectedFile !== nav.path) {
-    const at = (path: string) => diff.files.findIndex((f) => f.path === path);
+    const navFiles = orderedFiles.length > 0 ? orderedFiles : diff.files;
+    const at = (path: string) => navFiles.findIndex((f) => f.path === path);
     const was = at(nav.path);
     setNav({ path: selectedFile, slide: was < 0 ? "" : at(selectedFile) > was ? "from-right" : "from-left" });
   }

@@ -79,29 +79,41 @@ export function DeskHeader({
 }: DeskHeaderProps): React.ReactElement {
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-      <div className="flex w-full min-w-0 flex-col gap-1 lg:w-auto">
-        <div className="flex items-center gap-x-3 gap-y-1 sm:flex-wrap">
+      <div className="flex w-full min-w-0 flex-1 flex-col gap-2 lg:w-auto">
+        <div className="flex items-start gap-2">
           <Tooltip content="Back to overview" side="bottom">
             <Button
               variant="ghost"
               size="icon"
-              className="-ml-2 size-8"
+              className="-ml-2 mt-0.5 size-9 shrink-0"
               onClick={onBack}
               data-testid="desk-back-btn"
               aria-label="Back to overview"
             >
-              <ArrowLeft className="size-[18px]" />
+              <ArrowLeft className="size-5" />
             </Button>
           </Tooltip>
-          <h1 className="-ml-2 truncate text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink max-sm:text-[17px]">
+          <h1 className="min-w-0 flex-1 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-ink line-clamp-2 max-sm:text-[19px]">
             {!localMode && revisionMeta ? `#${revisionMeta.pullRequestNumber} ` : ""}
             {title}
           </h1>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-mr-2 shrink-0 lg:hidden"
+            data-testid="desk-more-btn"
+            aria-label="About this patch, run again, downloads"
+            onClick={onOpenAboutSheet}
+          >
+            <Ellipsis className="size-5" />
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-ink-subtle">
           {revisionMeta?.prAuthor && !localMode ? (
-            <span className="hidden text-xs text-ink-subtle sm:inline">@{revisionMeta.prAuthor}</span>
+            <span className="hidden sm:inline">@{revisionMeta.prAuthor}</span>
           ) : null}
           {revisionMeta?.headRef && !localMode ? (
-            <span className="hidden font-mono text-xs text-ink-subtle md:inline">
+            <span className="hidden font-mono text-[12.5px] md:inline">
               {revisionMeta.headRef}{revisionMeta.baseRef ? ` -> ${revisionMeta.baseRef}` : ""}
             </span>
           ) : null}
@@ -113,7 +125,7 @@ export function DeskHeader({
               aria-label="Open pull request on GitHub"
               className="hidden items-center text-ink-subtle hover:text-ink sm:inline-flex"
             >
-              <ExternalLink className="size-3.5" />
+              <ExternalLink className="size-4" />
             </a>
           ) : null}
           {siblingRevisions.length > 1 ? (
@@ -121,8 +133,8 @@ export function DeskHeader({
               aria-label="Commit"
               value={snapshotId}
               onChange={(e) => onSelectSnapshot(e.target.value)}
-              wrapperClassName="max-sm:w-[104px] max-sm:shrink-0"
-              className="h-7 truncate font-mono text-xs"
+              wrapperClassName="max-sm:w-[120px] max-sm:shrink-0"
+              className="h-8 truncate font-mono text-[12.5px]"
             >
               {siblingRevisions.map((r, i) => (
                 <option key={r.snapshotId} value={r.snapshotId}>
@@ -132,21 +144,11 @@ export function DeskHeader({
               ))}
             </SelectField>
           ) : (
-            <span className="font-mono text-xs text-ink-subtle">{shortSha(diffHead).slice(0, 8)}</span>
+            <span className="font-mono text-[12.5px] text-ink-subtle">{shortSha(diffHead).slice(0, 8)}</span>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="-mr-2 ml-auto lg:hidden"
-            data-testid="desk-more-btn"
-            aria-label="About this patch, run again, downloads"
-            onClick={onOpenAboutSheet}
-          >
-            <Ellipsis className="size-5" />
-          </Button>
         </div>
         <p
-          className="max-w-[80ch] text-[15px] leading-normal text-ink-muted max-sm:text-[19px] max-sm:leading-snug max-sm:tracking-[-0.01em]"
+          className="max-w-[82ch] text-[15.5px] leading-relaxed text-ink-muted max-sm:text-[18px] max-sm:leading-snug max-sm:tracking-[-0.01em]"
           data-testid="desk-verdict"
         >
           <strong className="font-semibold text-ink">{line.headline}</strong> {line.detail}

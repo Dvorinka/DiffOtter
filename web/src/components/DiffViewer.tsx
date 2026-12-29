@@ -50,6 +50,8 @@ interface DiffViewerProps {
   editorUrl?: string | null;
   /** Optional sticky offset class for the file header under a sticky river bar. */
   stickyHeaderClass?: string;
+  /** Optional attached footer inside the diff panel (for next-unread navigation). */
+  footer?: React.ReactNode;
 }
 
 export function DiffViewer({
@@ -70,6 +72,7 @@ export function DiffViewer({
   onToggleNoteResolved,
   editorUrl = null,
   stickyHeaderClass,
+  footer,
 }: DiffViewerProps): React.ReactElement {
   const narrow = useNarrow();
   // Two columns of code do not fit a phone.
@@ -419,7 +422,7 @@ export function DiffViewer({
       />
 
       {changedSince || (file.oldPath && file.oldPath !== file.path) || file.status === "added" || file.status === "deleted" ? (
-        <p className={cn("border-b border-line px-4 py-2 text-[13px]", changedSince ? "bg-amber-soft text-ink" : "text-ink-subtle")}>
+        <p className={cn("border-b border-line px-4 py-2.5 text-[13.5px]", changedSince ? "bg-amber-soft text-ink" : "text-ink-subtle")}>
           {changedSince ? "This file changed since you last read it. " : null}
           {file.oldPath && file.oldPath !== file.path ? (
             <>
@@ -447,7 +450,7 @@ export function DiffViewer({
         <div className="w-full max-w-full overflow-hidden">
           {isLargeCollapsed ? (
             <div
-              className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-inset px-4 py-2 text-[13px] text-ink-muted"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-inset px-4 py-2.5 text-[13.5px] text-ink-muted"
               data-testid="large-file-guard"
             >
               <span>
@@ -550,6 +553,11 @@ export function DiffViewer({
         ))}
       {canTapNote && file.hunks.length > 0 ? (
         <p className="border-t border-line px-4 py-3 text-[13px] text-ink-subtle">Tap a line number to leave a note.</p>
+      ) : null}
+      {footer ? (
+        <div className="border-t border-line bg-surface-inset" data-testid="diff-footer">
+          {footer}
+        </div>
       ) : null}
     </div>
   );

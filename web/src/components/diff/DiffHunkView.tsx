@@ -106,7 +106,7 @@ function UnifiedRows({
             >
               <span
                 className={cn(
-                  "hidden w-10 shrink-0 select-none px-1.5 text-right text-ink-subtle tabular-nums bg-code-gutter sm:block",
+                  "hidden w-12 shrink-0 select-none px-2 text-right text-[12px] text-ink-subtle tabular-nums bg-code-gutter sm:block",
                   line.kind === "delete" && "bg-del-gutter text-del-ink",
                   line.kind === "add" && "bg-add-gutter",
                 )}
@@ -122,7 +122,7 @@ function UnifiedRows({
                     }
                   : {})}
                 className={cn(
-                  "min-h-6 w-9 shrink-0 select-none px-1.5 text-right align-top text-ink-subtle tabular-nums bg-code-gutter max-sm:flex max-sm:justify-end sm:w-10",
+                  "min-h-6 w-11 shrink-0 select-none px-2 text-right align-top text-[12px] text-ink-subtle tabular-nums bg-code-gutter max-sm:flex max-sm:justify-end sm:w-12",
                   line.kind === "add" && "bg-add-gutter text-add-ink",
                   line.kind === "delete" && "bg-del-gutter text-del-ink",
                 )}
@@ -162,7 +162,7 @@ function UnifiedRows({
               )}
               <span
                 className={cn(
-                  "w-4 shrink-0 select-none text-center",
+                  "w-5 shrink-0 select-none text-center text-[12.5px]",
                   line.kind === "add" && "text-add-ink font-semibold",
                   line.kind === "delete" && "text-del-ink font-semibold",
                   line.kind === "context" && "text-ink-subtle",
@@ -170,7 +170,7 @@ function UnifiedRows({
               >
                 {marker}
               </span>
-              <pre className={cn("m-0 flex-1 min-w-0 pr-3 text-ink font-mono", codeWrapClass)}>
+              <pre className={cn("m-0 flex-1 min-w-0 pr-4 text-ink font-mono", codeWrapClass)}>
                 <HighlightedCode
                   text={line.text}
                   lang={lang}
@@ -239,7 +239,7 @@ function SplitRows({
                   leftHl && "diff-line-highlight",
                 )}
               >
-                <span className="w-9 shrink-0 select-none px-1 text-right text-ink-subtle tabular-nums bg-code-gutter">
+                <span className="w-11 shrink-0 select-none px-2 text-right text-[12px] text-ink-subtle tabular-nums bg-code-gutter">
                   {pair.left?.oldLine || ""}
                 </span>
                 {!readOnly ? (
@@ -256,7 +256,7 @@ function SplitRows({
                     ) : null}
                   </span>
                 ) : null}
-                <pre className={cn("m-0 flex-1 min-w-0 px-2 text-ink font-mono", codeWrapClass)}>
+                <pre className={cn("m-0 flex-1 min-w-0 px-2.5 text-ink font-mono", codeWrapClass)}>
                   {pair.left ? (
                     <>
                       {pair.left.kind === "delete" ? "- " : "  "}
@@ -285,7 +285,7 @@ function SplitRows({
                   rightHl && "diff-line-highlight",
                 )}
               >
-                <span className="w-9 shrink-0 select-none px-1 text-right text-ink-subtle tabular-nums bg-code-gutter">
+                <span className="w-11 shrink-0 select-none px-2 text-right text-[12px] text-ink-subtle tabular-nums bg-code-gutter">
                   {pair.right?.newLine || ""}
                 </span>
                 {!readOnly ? (
@@ -304,7 +304,7 @@ function SplitRows({
                 ) : (
                   <span className="w-2 shrink-0" />
                 )}
-                <pre className={cn("m-0 flex-1 min-w-0 pr-2 text-ink font-mono", codeWrapClass)}>
+                <pre className={cn("m-0 flex-1 min-w-0 pr-3 text-ink font-mono", codeWrapClass)}>
                   {pair.right ? (
                     <>
                       {pair.right.kind === "add" ? "+ " : "  "}
@@ -364,13 +364,13 @@ export function DiffHunkView({
         data-hunk-header={hunkIdx}
         data-testid={`diff-hunk-${hunkIdx}`}
         onClick={() => onToggleHunk(hunkIdx)}
-        className="w-full flex items-center gap-1.5 border-b border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-ink-subtle hover:text-ink overflow-x-auto [&:not(:first-child)]:border-t whitespace-nowrap text-left cursor-pointer scroll-mt-36"
+        className="w-full flex items-center gap-2 border-b border-line bg-surface-inset px-4 py-2 font-mono text-[12.5px] text-ink-subtle hover:text-ink overflow-x-auto [&:not(:first-child)]:border-t whitespace-nowrap text-left cursor-pointer scroll-mt-40"
       >
-        {collapsed ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}
+        {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
         <span className="truncate">
           {hunk.header || `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`}
         </span>
-        <span className="ml-auto flex items-center gap-2 text-xs tabular-nums shrink-0 pl-3">
+        <span className="ml-auto flex items-center gap-2 text-[12.5px] tabular-nums shrink-0 pl-3">
           {hunkAdds > 0 ? <span className="text-add-ink">+{hunkAdds}</span> : null}
           {hunkDels > 0 ? <span className="text-del-ink">-{hunkDels}</span> : null}
           {collapsed ? (

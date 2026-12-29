@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type Finding,
   type Installation,
   type PullRequestRevision,
   type Repository,
@@ -19,13 +20,21 @@ import { DeskSheet } from "./reviewdesk/DeskSheet";
 import { DetailsPane } from "./reviewdesk/DetailsPane";
 import { DiffPane } from "./reviewdesk/DiffPane";
 import { DispositionEditor } from "./reviewdesk/DispositionEditor";
-import { EvidencePane } from "./reviewdesk/EvidencePane";
+import { EvidencePane, InspectorRail } from "./reviewdesk/EvidencePane";
 import { FilesPane } from "./reviewdesk/FilesPane";
 import { FinishingTouchesPane } from "./reviewdesk/FinishingTouches";
 import { PreReviewPanel } from "./reviewdesk/PreReviewPanel";
 import { PublishPreviewSheet } from "./reviewdesk/PublishPreviewSheet";
 import { RiverSection } from "./reviewdesk/RiverSection";
 import { SinceLastLook } from "./reviewdesk/SinceLastLook";
+import {
+  isLargeReview,
+  nextUnreadInOrder,
+  orderReviewFiles,
+  reviewProgress,
+  type FileCategoryFilter,
+  type FileSortMode,
+} from "./reviewdesk/reviewFiles";
 import { useReviewDeskController } from "./reviewdesk/useReviewDeskController";
 import { useReviewDeskSnapshot } from "./reviewdesk/useReviewDeskSnapshot";
 import {
@@ -109,6 +118,10 @@ export function ReviewDeskPage({
   const [fileQuery, setFileQuery] = useState<string>("");
   const [hideReviewed, setHideReviewed] = useState<boolean>(false);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
+  const [fileSort, setFileSort] = useState<FileSortMode | null>(null);
+  const [fileCategoryFilter, setFileCategoryFilter] = useState<FileCategoryFilter>("all");
+  const [showLowSignal, setShowLowSignal] = useState<boolean | null>(null);
+  const [evidenceCollapsed, setEvidenceCollapsed] = useState<boolean>(false);
 
   const revisionMeta = useMemo(
     () => allRevisions.find((r) => r.snapshotId === snapshotId),
@@ -150,6 +163,7 @@ export function ReviewDeskPage({
     suppressed,
     publishIntents,
     loading,
+    loadedRunId,
     error,
     activeRun,
     checksBusy,
@@ -162,6 +176,25 @@ export function ReviewDeskPage({
     handleRerunChecks,
     handleIgnoreCheck,
   } = snapshot;
+
+  const diffFiles = useMemo(() => diff?.files ?? [], [diff]);
+  const largeReview = useMemo(() => isLargeReview(diffFiles), [diffFiles]);
+  const findingsByFileForOrder = useMemo(() => {
+    const map = new Map<string, Finding[]>();
+    for (const finding of findings) {
+      const path = finding.evidence[0]?.path;
+      if (!path) continue;
+      map.set(path, [...(map.get(path) ?? []), finding]);
+    }
+    return map;
+  }, [findings]);
+  const sortMode: FileSortMode = fileSort ?? (largeReview ? "impact" : "patch");
+  const visibleLowSignal = showLowSignal ?? !largeReview;
+  const orderedInfos = useMemo(
+    () => orderReviewFiles(diffFiles, findingsByFileForOrder, sortMode),
+    [diffFiles, findingsByFileForOrder, sortMode],
+  );
+  const orderedFiles = useMemo(() => orderedInfos.map((info) => info.file), [orderedInfos]);
 
   const currentRevisionIndex = siblingRevisions.findIndex((r) => r.snapshotId === snapshotId);
   const previousHead =
@@ -254,11 +287,30 @@ export function ReviewDeskPage({
     editorPref: prefs.editor,
     setDiffMode,
     setFocusMode,
+    orderedFiles,
   });
 
   useEffect(() => {
     onFilesLoaded?.(diff?.files.map((f) => f.path) ?? []);
   }, [diff, onFilesLoaded]);
+
+  // On a large review, start at the most important file instead of leaving the
+  // patch-order first file selected while the list is sorted by impact.
+  const autoPick = useRef<{ snapshotId: string; path: string }>({ snapshotId: "", path: "" });
+  const runDetailsReady = selectedRunId === loadedRunId;
+  useEffect(() => {
+    if (!largeReview || loading || !runDetailsReady || error || !diff) return;
+    if (target?.file || target?.finding) return;
+    const firstOrdered = orderedFiles[0];
+    if (!firstOrdered || !currentFileObj) return;
+    const prior = autoPick.current.snapshotId === snapshotId ? autoPick.current.path : "";
+    const isDefault = currentFileObj.path === diff.files[0]?.path;
+    const isAuto = Boolean(prior) && currentFileObj.path === prior;
+    if ((isDefault || isAuto) && firstOrdered.path !== currentFileObj.path) {
+      autoPick.current = { snapshotId, path: firstOrdered.path };
+      selectFile(firstOrdered.path);
+    }
+  }, [largeReview, loading, runDetailsReady, error, diff, orderedFiles, currentFileObj, target, selectFile, snapshotId]);
 
   if (loading) {
     return (
@@ -313,42 +365,46 @@ export function ReviewDeskPage({
   const open = findings.filter((f) => !isDecided(f));
   const fileAt = currentFileObj ? diff.files.indexOf(currentFileObj) : -1;
   const isRead = Boolean(currentFileObj && reviewedMap.get(currentFileObj.path));
-  const nextUnread = [...diff.files.slice(fileAt + 1), ...diff.files.slice(0, Math.max(0, fileAt))].find(
-    (f) => !f.binary && !reviewedMap.get(f.path),
-  );
+  const nextUnread =
+    nextUnreadInOrder(orderedFiles, reviewedMap, currentFileObj?.path) ??
+    nextUnreadInOrder(diff.files, reviewedMap, currentFileObj?.path);
+  const progress = reviewProgress(diff.files, reviewedMap);
+  const unreadInfos = orderedInfos.filter((info) => !info.file.binary && !reviewedMap.get(info.file.path));
+  const importantUnread = unreadInfos.filter((info) => !info.lowSignal);
+  const priorityFiles = (importantUnread.length > 0 ? importantUnread : unreadInfos).slice(0, 5);
   const riverClear = textFiles.length > 0 && unread.length === 0 && open.length === 0;
 
   const triageActive = canReview && workMode === "triage";
+  const blockStep = !diff.complete || diff.files.length === 0 || activeRun?.state === "failed";
+  const canMarkCurrent = Boolean(canReview && !blockStep && currentFileObj && !currentFileObj.binary && !isRead);
   /** The one thing to do now. It sits under the thumb on a phone. */
   const step: { label: string; hint?: string; testId?: string; busy?: boolean; action: () => void } =
     isHistorical && latestSibling
       ? { label: "Go to latest", hint: "This is an older commit", action: () => onSelectSnapshot(latestSibling.snapshotId) }
       : activeRun?.state === "pending"
         ? { label: "Check again", hint: "The run has not finished", action: () => void loadSnapshot() }
-        : !triageActive
-          ? !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
-            ? { label: rerunning ? "Starting" : "Review again", busy: rerunning, action: () => void handleRerun() }
-            : diff.files[fileAt + 1]
-              ? { label: "Next file", hint: diff.files[fileAt + 1]?.path.split("/").pop(), action: () => openFile(diff.files[fileAt + 1]!.path) }
-              : { label: "Preview comment", hint: "Watch mode", action: () => setPreviewOpen(true) }
+        : blockStep
+          ? {
+              label: rerunning ? "Starting" : triageActive ? "Run again" : "Review again",
+              busy: rerunning,
+              action: () => void handleRerun(),
+            }
           : !canReview
             ? nextUnread
               ? { label: "Next file", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
               : { label: "Findings", hint: "Read-only access", action: () => setSheet("evidence") }
-            : !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
-              ? { label: rerunning ? "Starting" : "Run again", busy: rerunning, action: () => void handleRerun() }
-              : currentFileObj && !currentFileObj.binary && !isRead
-                ? {
-                    label: "Mark as read",
-                    hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
-                    testId: "dock-mark-read",
-                    action: () => void readAndAdvance(currentFileObj.path),
-                  }
-                : nextUnread
-                  ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
-                  : open.length > 0
-                    ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
-                    : { label: "Preview comment", hint: "All read and decided", action: () => setPreviewOpen(true) };
+            : canMarkCurrent && currentFileObj
+              ? {
+                  label: "Mark as read",
+                  hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
+                  testId: "dock-mark-read",
+                  action: () => void readAndAdvance(currentFileObj.path),
+                }
+              : nextUnread
+                ? { label: "Next unread", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
+                : triageActive && open.length > 0
+                  ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
+                  : { label: "Preview comment", hint: triageActive ? "All read and decided" : "Watch mode", action: () => setPreviewOpen(true) };
 
   const dispositionEditor = selectedFinding && triageActive ? (
     <DispositionEditor
@@ -411,6 +467,11 @@ export function ReviewDeskPage({
       onGoToStep={goToStep}
       diffFilesLength={diff.files.length}
       dispositionEditor={dispositionEditor}
+      onCollapse={() => setEvidenceCollapsed(true)}
+      priorityFiles={priorityFiles}
+      onSelectFile={selectFile}
+      progress={progress}
+      largeReview={largeReview}
     />
   );
 
@@ -584,13 +645,18 @@ export function ReviewDeskPage({
         reviewedCount={reviewedCount}
         textFiles={textFiles}
         unread={unread}
-        unreadLines={unreadLines}
         localStatePersisted={localStatePersisted}
         localStatePersistError={localStatePersistError}
         riverClear={riverClear}
         activeRun={activeRun}
         onPreviewComment={() => setPreviewOpen(true)}
         onDownloadPrompt={() => handleDownloadExport("prompt")}
+        isLarge={largeReview}
+        orderedFiles={orderedInfos}
+        currentFileObj={currentFileObj}
+        isRead={isRead}
+        canReview={canReview}
+        onReadAndAdvance={readAndAdvance}
       />
 
       {summary && diff.files.length > 0 && !focusMode ? (
@@ -599,10 +665,14 @@ export function ReviewDeskPage({
             {walkthroughTabs}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-subtle">
               <RiskMeter score={summary.riskScore} level={summary.riskLevel} />
-              <span className="hidden sm:inline">
-                {plural(summary.codeFilesChanged, "code file")}, {plural(summary.testFilesChanged, "test file")}
-              </span>
-              <Churn added={summary.totalAdded} deleted={summary.totalDeleted} />
+              {!largeReview ? (
+                <>
+                  <span className="hidden sm:inline">
+                    {plural(summary.codeFilesChanged, "code file")}, {plural(summary.testFilesChanged, "test file")}
+                  </span>
+                  <Churn added={summary.totalAdded} deleted={summary.totalDeleted} />
+                </>
+              ) : null}
             </div>
           </div>
 
@@ -614,7 +684,14 @@ export function ReviewDeskPage({
       <div
         className={cn(
           "grid grid-cols-1 items-start gap-3",
-          !focusMode && "lg:grid-cols-[212px_minmax(0,1fr)_284px] xl:grid-cols-[248px_minmax(0,1fr)_336px]",
+          !focusMode &&
+            (evidenceCollapsed
+              ? largeReview
+                ? "lg:grid-cols-[248px_minmax(0,1fr)_52px] xl:grid-cols-[288px_minmax(0,1fr)_52px]"
+                : "lg:grid-cols-[232px_minmax(0,1fr)_52px] xl:grid-cols-[264px_minmax(0,1fr)_52px]"
+              : largeReview
+                ? "lg:grid-cols-[248px_minmax(0,1fr)_308px] xl:grid-cols-[288px_minmax(0,1fr)_336px]"
+                : "lg:grid-cols-[232px_minmax(0,1fr)_292px] xl:grid-cols-[264px_minmax(0,1fr)_320px]"),
           diff.files.length === 0 ? "mt-4" : "max-lg:mt-1",
         )}
       >
@@ -628,7 +705,8 @@ export function ReviewDeskPage({
           )}
         >
           <FilesPane
-            diff={diff}
+            files={orderedInfos}
+            totalFiles={diff.files.length}
             currentFileObj={currentFileObj}
             unchangedPrior={unchangedPrior}
             changedSince={changedSince}
@@ -636,17 +714,21 @@ export function ReviewDeskPage({
             subsystemFilter={subsystemFilter}
             onClearSubsystemFilter={() => setSubsystemFilter("")}
             reviewedMap={reviewedMap}
-            findingsByFile={findingsByFile}
             skipped={skipped}
             onSelectFile={selectFile}
             canReview={canReview}
-            triageActive={triageActive}
             onToggleFileReviewed={toggleFileReviewed}
             onMarkFolderReviewed={markFolderReviewed}
             fileQuery={fileQuery}
             onFileQueryChange={setFileQuery}
             hideReviewed={hideReviewed}
             onHideReviewedChange={setHideReviewed}
+            categoryFilter={fileCategoryFilter}
+            onCategoryFilterChange={setFileCategoryFilter}
+            showLowSignal={visibleLowSignal}
+            onShowLowSignalChange={setShowLowSignal}
+            sortMode={sortMode}
+            onSortModeChange={setFileSort}
             collapsedDirs={collapsedDirs}
             onCollapsedDirsChange={setCollapsedDirs}
           />
@@ -680,7 +762,7 @@ export function ReviewDeskPage({
           nextUnread={nextUnread}
           isRead={isRead}
           onReadAndAdvance={readAndAdvance}
-          onToggleReviewed={triageActive && currentFileObj ? () => void readAndAdvance(currentFileObj.path) : undefined}
+          onToggleReviewed={canReview && currentFileObj ? () => void readAndAdvance(currentFileObj.path) : undefined}
           onQuickDisposition={triageActive ? async (id, to) => void (await decideFinding(id, to)) : undefined}
           onCreateNote={triageActive ? handleCreateNote : undefined}
           onToggleNoteResolved={triageActive ? handleToggleNoteResolved : undefined}
@@ -690,13 +772,25 @@ export function ReviewDeskPage({
         {/* Evidence */}
         <aside
           aria-label="Evidence"
+          data-evidence-collapsed={evidenceCollapsed ? "true" : "false"}
           className={cn(
             "panel min-w-0 flex-col overflow-hidden lg:sticky lg:max-h-[calc(100dvh-180px)]",
             diff.files.length > 0 ? "lg:top-[112px]" : "lg:top-4",
             focusMode ? "hidden" : "hidden lg:flex",
           )}
         >
-          {evidencePane}
+          {evidenceCollapsed ? (
+            <InspectorRail
+              onExpand={() => setEvidenceCollapsed(false)}
+              onSelectTab={(tab) => {
+                setInspectorTab(tab);
+                setEvidenceCollapsed(false);
+              }}
+              findingsCount={findings.length}
+            />
+          ) : (
+            evidencePane
+          )}
         </aside>
       </div>
 

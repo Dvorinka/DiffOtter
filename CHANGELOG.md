@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Large-review workflow on the Review Desk for pull requests with 40+ files or 2,000+ changed lines: a concise factual summary (`97 files`, `7,230 changed lines`), one progress bar weighted by changed lines, a 10-file chunk rail with previous/next chunk, `Next unread`, `Mark read and continue`, and calm read counts. File type/risk filters cover code & config, files with findings, code, tests, docs, config, lockfiles and generated files; `Important first` impact ordering puts open findings and high-churn code first; docs, tests, lockfiles and generated files collapse by default; `Hide read` and the existing focus mode keep large PRs manageable. Reading progress now works in both Watch and Act modes.
+- Collapsible right-hand inspector: `Findings`, `Guide` and `Run` tabs collapse into a 52px icon rail so the diff can use the full width. Runs without findings show a compact status plus the most important unread files instead of a large empty placeholder.
+
+### Changed
+
+- Review overview and header hierarchy: larger PR title and verdict typography, clearer metadata row, and the river progress line no longer shows a reading-time estimate. Small reviews keep the signature `Current` river; large reviews use the chunked progress overview instead of 97 tiny segments.
+- File pane rebuild: full-width selected rows with a subtle fill and 2px inset ink edge, aligned `+added -deleted` counts, consistent two-line rows with directory and full-path portal tooltips, keyboard-only inset focus ring (no clipped outline or thick white border), `Root` directory label, semaphore-style search/type/sort/hide-read controls, and selected-row auto-scroll during chunk navigation.
+- Diff readability: default code size is now 13.5px/22px (split 13px/21px; display preferences 12/13.5/15px), wider gutters, larger toolbar controls including Unified/Split and hunk headers, and the next-unread action is docked as the diff panel footer instead of a detached card.
+- The design-system tooltip can render in a body portal for clipped scroll panels.
+
+### Fixed
+
+- Large PR review header no longer renders an alarming reading-time estimate or an unreadable 97-segment strip.
+- Selected file rows no longer clip text or show a thick pointer-focus outline.
+
 ## [3.0.0] - 2026-12-29
 
 ### Added
