@@ -1,47 +1,51 @@
-import React, { useMemo, useState } from "react";
+import React, { Suspense, lazy, useMemo, useState } from "react";
 import {
-  Bot,
   Cpu,
+  FolderGit2,
+  Palette,
   Plug,
   Search,
   Server,
   ShieldCheck,
-  Wallet,
+  Stamp,
 } from "lucide-react";
-import {
-  api,
-  type Installation,
-  type Repository,
-} from "@/api/client";
-import { EmptyState, PageHead, PanelHead, Segmented } from "@/components/Page";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/primitives";
+import type { Installation, Repository } from "@/api/client";
+import { PageHead } from "@/components/Page";
+import { Input, SelectField, Skeleton } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
-import { ConnectPage } from "@/pages/ConnectPage";
-import { InstallationsPage } from "@/pages/InstallationsPage";
-import { BudgetSection } from "@/pages/settings/BudgetSection";
+import { ApprovalSection } from "@/pages/settings/ApprovalSection";
+import { IntegrationsSection } from "@/pages/settings/IntegrationsSection";
 import { ProvidersSection } from "@/pages/settings/ProvidersSection";
+import { RepositoriesSection } from "@/pages/settings/RepositoriesSection";
 import { ReviewRulesSection } from "@/pages/settings/ReviewRulesSection";
 import { ServerSection } from "@/pages/settings/ServerSection";
 
+const ReviewLookPage = lazy(() => import("@/pages/ReviewLookPage").then((m) => ({ default: m.ReviewLookPage })));
+
 export type SettingsSectionKey =
   | "providers"
+  | "repositories"
+  | "integrations"
   | "review"
-  | "budget"
-  | "connections"
+  | "approval"
+  | "look"
   | "server";
 
 interface SettingsPageProps {
   section: SettingsSectionKey;
   onSectionChange: (section: SettingsSectionKey) => void;
-  connectionsTab: "projects" | "agents";
-  onConnectionsTabChange: (tab: "projects" | "agents") => void;
+  providersSubTab: "providers" | "routing" | "budget";
+  onProvidersSubTabChange: (tab: "providers" | "routing" | "budget") => void;
+  integrationsTab: "issues" | "mcp";
+  onIntegrationsTabChange: (tab: "issues" | "mcp") => void;
   workMode: "overview" | "triage";
   onWorkModeChange: (mode: "overview" | "triage") => void;
   workspace: string;
   installations: Installation[];
   repositories: Repository[];
   allRepositories: Repository[];
+  latestRunId?: string;
+  dark: boolean;
   publishGloballyEnabled: boolean;
   onRepositoryUpdated: (updated: Repository) => void;
   onRepositoryDataDeleted: (repo: Repository) => void;
@@ -50,45 +54,69 @@ interface SettingsPageProps {
   canOperate: boolean;
 }
 
-const SECTIONS: Array<{
+interface SectionItem {
   key: SettingsSectionKey;
+  group: "workspace" | "review";
   label: string;
   hint: string;
   icon: React.ComponentType<{ className?: string }>;
   keywords: string;
-}> = [
+}
+
+const SECTIONS: SectionItem[] = [
   {
     key: "providers",
+    group: "workspace",
     label: "AI providers",
-    hint: "Protocols, failover, models",
+    hint: "Models, failover, budget",
     icon: Cpu,
-    keywords: "openai anthropic gemini ollama local command key model fallback routing",
+    keywords: "openai anthropic gemini ollama local lmstudio groq mistral deepseek xai bedrock vertex azure key model fallback routing budget spend limit",
+  },
+  {
+    key: "repositories",
+    group: "workspace",
+    label: "Repositories",
+    hint: "Forges, discovery, authors",
+    icon: FolderGit2,
+    keywords: "repositories installations github gitlab forgejo bitbucket azure author filter bots dependabot renovate disconnected reconnect",
+  },
+  {
+    key: "integrations",
+    group: "workspace",
+    label: "Integrations",
+    hint: "Issues, errors, MCP agents",
+    icon: Plug,
+    keywords: "git issues linear sentry jira parcelot sarif webhook slack discord mcp connect token cursor codex claude",
   },
   {
     key: "review",
-    label: "Rules & mode",
-    hint: "Watch/Act, rules, import",
+    group: "review",
+    label: "Review & rules",
+    hint: "Lens, standards, learning",
     icon: ShieldCheck,
-    keywords: "rules library agents.md claude.md cursor noise pause overview triage watch act policy",
+    keywords: "rules library agents.md claude.md cursor copilot instructions categories bugs security performance learn weekly authors pause watch act cadence",
   },
   {
-    key: "budget",
-    label: "Budget",
-    hint: "Monthly caps and stop actions",
-    icon: Wallet,
-    keywords: "spend limit cost usd warning free local deterministic",
+    key: "approval",
+    group: "review",
+    label: "Approval & policies",
+    hint: "Auto-approve, labels, debt",
+    icon: Stamp,
+    keywords: "approval auto approve clean protected files human review label debt issues",
   },
   {
-    key: "connections",
-    label: "Connections",
-    hint: "Projects, forges, MCP agents",
-    icon: Plug,
-    keywords: "repositories installations github gitlab forgejo bitbucket azure mcp connect token cursor codex claude reconnect remove inactive parcelot webhook outbox",
+    key: "look",
+    group: "review",
+    label: "Review look",
+    hint: "PR comment style & preview",
+    icon: Palette,
+    keywords: "look theme artwork hero otter charts scorecard labels confidence preview template",
   },
   {
     key: "server",
+    group: "review",
     label: "System",
-    hint: "Grouped runtime settings & ENV",
+    hint: "Runtime settings & ENV",
     icon: Server,
     keywords: "env oidc scim retention sovereignty audit restart bootstrap",
   },
@@ -97,14 +125,18 @@ const SECTIONS: Array<{
 export function SettingsPage({
   section,
   onSectionChange,
-  connectionsTab,
-  onConnectionsTabChange,
+  providersSubTab,
+  onProvidersSubTabChange,
+  integrationsTab,
+  onIntegrationsTabChange,
   workMode,
   onWorkModeChange,
   workspace,
   installations,
   repositories,
   allRepositories,
+  latestRunId,
+  dark,
   publishGloballyEnabled,
   onRepositoryUpdated,
   onRepositoryDataDeleted,
@@ -113,30 +145,42 @@ export function SettingsPage({
   canOperate,
 }: SettingsPageProps): React.ReactElement {
   const [query, setQuery] = useState("");
-  const [confirmRemoveId, setConfirmRemoveId] = useState("");
+  const [scopedRepo, setScopedRepo] = useState("");
 
   const matchingSections = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return SECTIONS;
-    return SECTIONS.filter((s) =>
-      `${s.label} ${s.hint} ${s.keywords}`.toLowerCase().includes(q),
-    );
+    return SECTIONS.filter((s) => `${s.label} ${s.hint} ${s.keywords}`.toLowerCase().includes(q));
   }, [query]);
 
-  const inactiveRepos = useMemo(
-    () => allRepositories.filter((r) => r.accessState !== "active"),
-    [allRepositories],
-  );
+  const workspaceItems = matchingSections.filter((s) => s.group === "workspace");
+  const reviewItems = matchingSections.filter((s) => s.group === "review");
+  const activeRepos = useMemo(() => repositories.filter((r) => r.accessState === "active"), [repositories]);
 
-  async function removeInactive(repo: Repository) {
-    try {
-      await api.deleteRepoData(repo.owner, repo.name, repo.fullName, workspace);
-      setConfirmRemoveId("");
-      onNotify(`Removed history for ${repo.fullName}.`, "ok");
-      onRepositoryDataDeleted(repo);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to remove repository history", "error");
-    }
+  function renderNavItem(item: SectionItem) {
+    const Icon = item.icon;
+    const active = section === item.key;
+    return (
+      <button
+        key={item.key}
+        type="button"
+        data-testid={`settings-nav-${item.key}`}
+        aria-current={active ? "page" : undefined}
+        onClick={() => onSectionChange(item.key)}
+        className={cn(
+          "flex cursor-pointer items-start gap-2.5 rounded-[10px] border px-3 py-2 text-left transition-colors duration-150 max-lg:shrink-0",
+          active
+            ? "border-line-strong bg-surface text-ink shadow-[inset_2px_0_0_var(--amber-brand)] max-lg:shadow-[inset_0_-2px_0_var(--amber-brand)]"
+            : "border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink",
+        )}
+      >
+        <Icon className="mt-0.5 size-4 shrink-0" />
+        <span className="min-w-0">
+          <span className="block text-[13.5px] font-medium">{item.label}</span>
+          <span className="block text-[11.5px] text-ink-subtle max-lg:hidden">{item.hint}</span>
+        </span>
+      </button>
+    );
   }
 
   return (
@@ -157,46 +201,102 @@ export function SettingsPage({
           </div>
         }
       >
-        Configure AI providers, review lens, budgets, connections, and runtime settings without editing ENV files.
+        Configure AI providers, repositories, integrations, review rules, approval guardrails, comment look, and system runtime.
       </PageHead>
 
-      <div className="grid gap-5 lg:grid-cols-[224px_minmax(0,1fr)]">
-        <nav aria-label="Settings sections" tabIndex={0} className="flex flex-col gap-1 max-lg:flex-row max-lg:overflow-x-auto max-lg:pb-1">
-          {matchingSections.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                data-testid={`settings-nav-${item.key}`}
-                aria-current={active ? "page" : undefined}
-                onClick={() => onSectionChange(item.key)}
-                className={cn(
-                  "flex cursor-pointer items-start gap-2.5 rounded-[10px] border px-3 py-2 text-left transition-colors duration-150 max-lg:shrink-0",
-                  active
-                    ? "border-line-strong bg-surface text-ink"
-                    : "border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink",
-                )}
+      <div className="grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <aside className="flex flex-col gap-4">
+          {activeRepos.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <span className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
+                Scope
+              </span>
+              <SelectField
+                aria-label="Settings scope"
+                data-testid="settings-scope-select"
+                value={scopedRepo}
+                onChange={(e) => setScopedRepo(e.target.value)}
+                searchable
+                className="h-9 text-[12.5px]"
               >
-                <Icon className="mt-0.5 size-4 shrink-0" />
-                <span className="min-w-0">
-                  <span className="block text-[13.5px] font-medium">{item.label}</span>
-                  <span className="block text-[11.5px] text-ink-subtle max-lg:hidden">{item.hint}</span>
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+                <option value="">Global (all repositories)</option>
+                {activeRepos.map((r) => (
+                  <option key={r.id} value={r.fullName}>
+                    {r.fullName}
+                  </option>
+                ))}
+              </SelectField>
+            </div>
+          ) : null}
+
+          <nav
+            aria-label="Settings sections"
+            tabIndex={0}
+            className="flex flex-col gap-4 max-lg:flex-row max-lg:gap-1 max-lg:overflow-x-auto max-lg:pb-1"
+          >
+            {workspaceItems.length > 0 ? (
+              <div className="flex flex-col gap-1 max-lg:flex-row">
+                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle max-lg:hidden">
+                  Workspace
+                </p>
+                {workspaceItems.map(renderNavItem)}
+              </div>
+            ) : null}
+
+            {reviewItems.length > 0 ? (
+              <div className="flex flex-col gap-1 max-lg:flex-row">
+                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle max-lg:hidden">
+                  Code review
+                </p>
+                {reviewItems.map(renderNavItem)}
+              </div>
+            ) : null}
+          </nav>
+        </aside>
 
         <div className="min-w-0">
           {section === "providers" ? (
-            <ProvidersSection workspace={workspace} onNotify={onNotify} canOperate={canOperate} />
+            <ProvidersSection
+              workspace={workspace}
+              repositories={repositories}
+              initialSubTab={providersSubTab}
+              onSubTabChange={onProvidersSubTabChange}
+              onNotify={onNotify}
+              canOperate={canOperate}
+            />
+          ) : null}
+
+          {section === "repositories" ? (
+            <RepositoriesSection
+              workspace={workspace}
+              installations={installations}
+              repositories={repositories}
+              allRepositories={allRepositories}
+              publishGloballyEnabled={publishGloballyEnabled}
+              onRepositoryUpdated={onRepositoryUpdated}
+              onRepositoryDataDeleted={onRepositoryDataDeleted}
+              onOpenRepo={onOpenRepo}
+              onOpenProviders={() => onSectionChange("providers")}
+              onNotify={onNotify}
+              canOperate={canOperate}
+            />
+          ) : null}
+
+          {section === "integrations" ? (
+            <IntegrationsSection
+              workspace={workspace}
+              initialTab={integrationsTab}
+              onTabChange={onIntegrationsTabChange}
+              onOpenSystem={() => onSectionChange("server")}
+              onNotify={onNotify}
+              canOperate={canOperate}
+            />
           ) : null}
 
           {section === "review" ? (
             <ReviewRulesSection
               workspace={workspace}
+              scopedRepo={scopedRepo || undefined}
               workMode={workMode}
               onWorkModeChange={onWorkModeChange}
               onNotify={onNotify}
@@ -204,119 +304,27 @@ export function SettingsPage({
             />
           ) : null}
 
-          {section === "budget" ? (
-            <BudgetSection
-              workspace={workspace}
-              repositories={repositories}
-              onNotify={onNotify}
+          {section === "approval" ? (
+            <ApprovalSection
+              publishGloballyEnabled={publishGloballyEnabled}
+              scopedRepo={scopedRepo || undefined}
               canOperate={canOperate}
+              onNotify={onNotify}
             />
           ) : null}
 
-          {section === "connections" ? (
-            <div className="flex flex-col gap-5" data-testid="settings-connections">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <Segmented
-                  label="Connections view"
-                  value={connectionsTab}
-                  onChange={(v) => onConnectionsTabChange(v as "projects" | "agents")}
-                  options={[
-                    { value: "projects", label: "Projects & forges", testId: "connections-tab-projects" },
-                    { value: "agents", label: "MCP agents & tokens", testId: "connections-tab-agents" },
-                  ]}
-                />
-              </div>
-
-              {connectionsTab === "projects" ? (
-                <div className="flex flex-col gap-5" data-testid="settings-projects">
-                  <InstallationsPage
-                    installations={installations}
-                    repositories={repositories}
-                    workspace={workspace}
-                    publishGloballyEnabled={publishGloballyEnabled}
-                    onRepositoryUpdated={onRepositoryUpdated}
-                    onNotify={onNotify}
-                    onOpenRepo={onOpenRepo}
-                    onOpenSetup={() => onSectionChange("providers")}
-                    onRepositoryDataDeleted={onRepositoryDataDeleted}
-                  />
-
-                  <section className="panel p-4" data-testid="settings-disconnected-repos">
-                    <PanelHead
-                      title="No longer connected"
-                      hint="Suspended, archived, or uninstalled repositories stay hidden from active lists. Reconnecting the same forge ID continues their history."
-                    />
-                    {inactiveRepos.length === 0 ? (
-                      <EmptyState title="No disconnected repositories">
-                        All tracked repositories are currently active.
-                      </EmptyState>
-                    ) : (
-                      <ul className="mt-3 divide-y divide-line text-[13px]">
-                        {inactiveRepos.map((repo) => (
-                          <li key={repo.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                            <div className="min-w-0">
-                              <p className="font-mono font-medium text-ink">{repo.fullName}</p>
-                              <p className="text-[12px] text-ink-subtle">
-                                State: {repo.accessState}
-                                {repo.lastError ? ` | ${repo.lastError}` : ""}
-                              </p>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2">
-                              <Button variant="outline" size="sm" onClick={() => onConnectionsTabChange("agents")}>
-                                Reconnect
-                              </Button>
-                              {canOperate ? (
-                                confirmRemoveId === repo.id ? (
-                                  <>
-                                    <Button variant="destructive" size="sm" onClick={() => void removeInactive(repo)}>
-                                      Confirm remove
-                                    </Button>
-                                    <Button variant="ghost" size="sm" onClick={() => setConfirmRemoveId("")}>
-                                      Cancel
-                                    </Button>
-                                  </>
-                                ) : (
-                                  <Button variant="ghost" size="sm" onClick={() => setConfirmRemoveId(repo.id)}>
-                                    Remove
-                                  </Button>
-                                )
-                              ) : null}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-5" data-testid="settings-agents">
-                  <ConnectPage workspace={workspace} onNotify={onNotify} />
-                  <section className="panel p-4">
-                    <PanelHead
-                      title="Supported integrations"
-                      hint="All integrations stay disabled and silent until explicitly configured."
-                    />
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-[13px]">
-                      {[
-                        { name: "GitHub & GHES", note: "Webhook ingress, partial patch recovery, fix PRs" },
-                        { name: "GitLab & Forgejo", note: "Shadow adapter via webhook secret" },
-                        { name: "Bitbucket & Azure DevOps", note: "Shadow adapter via signed payloads" },
-                        { name: "Parcelot bridge", note: "Opt-in dependency SARIF import" },
-                        { name: "Signed webhook outbox", note: "HMAC-SHA256 outbound notifications" },
-                        { name: "MCP stdio & HTTP", note: "Read-only by default, 5 settings tools" },
-                      ].map((item) => (
-                        <div key={item.name} className="rounded-[10px] border border-line bg-surface-inset/70 p-3">
-                          <p className="flex items-center gap-1.5 font-medium text-ink">
-                            <Bot className="size-3.5 text-ink-subtle" /> {item.name}
-                          </p>
-                          <p className="mt-1 text-[12px] text-ink-subtle">{item.note}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                </div>
-              )}
-            </div>
+          {section === "look" ? (
+            <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+              <ReviewLookPage
+                workspace={workspace}
+                repositories={repositories}
+                latestRunId={latestRunId}
+                dark={dark}
+                headingLevel={2}
+                onNotify={onNotify}
+                canOperate={canOperate}
+              />
+            </Suspense>
           ) : null}
 
           {section === "server" ? (

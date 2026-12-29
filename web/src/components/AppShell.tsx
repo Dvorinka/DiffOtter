@@ -3,10 +3,9 @@ import {
   BarChart3,
   Cog,
   Eye,
-  LayoutGrid,
+  GitPullRequest,
   ListChecks,
   Moon,
-  Palette,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -33,9 +32,17 @@ export type RouteKey =
   | "overview"
   | "review"
   | "stats"
-  | "look"
   | "settings"
   | "missing";
+
+export type AppStatsTabKey =
+  | "summary"
+  | "delivered"
+  | "productivity"
+  | "hotspots"
+  | "debt"
+  | "spend"
+  | "security";
 
 interface AppShellProps {
   route: RouteKey;
@@ -43,9 +50,11 @@ interface AppShellProps {
     route: RouteKey,
     opts?: {
       settingsSection?: string;
-      statsTab?: "summary" | "spend" | "security" | "rules";
+      statsTab?: AppStatsTabKey;
       actTab?: "queue" | "patch";
       workMode?: "overview" | "triage";
+      providersSubTab?: "providers" | "routing" | "budget";
+      integrationsTab?: "issues" | "mcp";
     },
   ) => void;
   workMode: "overview" | "triage";
@@ -74,17 +83,18 @@ interface AppShellProps {
 }
 
 const NAV: Array<{ key: RouteKey; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { key: "overview", label: "Overview", shortLabel: "Overview", icon: LayoutGrid },
-  { key: "stats", label: "Stats", shortLabel: "Stats", icon: BarChart3 },
-  { key: "look", label: "Review look", shortLabel: "Look", icon: Palette },
+  { key: "overview", label: "Reviews", shortLabel: "Reviews", icon: GitPullRequest },
+  { key: "stats", label: "Dashboard", shortLabel: "Dashboard", icon: BarChart3 },
   { key: "settings", label: "Settings", shortLabel: "Settings", icon: Cog },
 ];
 
 const SETTINGS_PALETTE_ITEMS = [
-  { section: "providers", label: "Settings: AI providers" },
-  { section: "review", label: "Settings: Rules & mode" },
-  { section: "budget", label: "Settings: Budget" },
-  { section: "connections", label: "Settings: Connections (Projects & Agents)" },
+  { section: "providers", label: "Settings: AI providers & budget" },
+  { section: "repositories", label: "Settings: Repositories & author filters" },
+  { section: "integrations", label: "Settings: Integrations & MCP agents" },
+  { section: "review", label: "Settings: Review & rules" },
+  { section: "approval", label: "Settings: Approval & policies" },
+  { section: "look", label: "Settings: Review look" },
   { section: "server", label: "Settings: System" },
 ];
 
@@ -98,7 +108,7 @@ const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: stri
 
 const SHORTCUTS: Array<{ title: string; keys: Array<[string, string]> }> = [
   { title: "Anywhere", keys: [["/", "Jump to"], ["?", "Show this list"]] },
-  { title: "Overview", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["r", "Refresh"]] },
+  { title: "Reviews", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["r", "Refresh"]] },
   { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["} {", "Next or previous hunk"], ["g g", "Top of file"], ["G", "Bottom of file"], ["u s", "Unified or split"], ["f", "Focus"]] },
   { title: "Act mode (triage)", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["v", "Mark file read"], ["a d x", "Draft accept, dismiss or resolve"], ["w", "Why this finding was raised"]] },
 ];
@@ -203,13 +213,38 @@ export function AppShell({
         action: () => onWorkModeChange("triage"),
       },
       {
-        label: "Open Stats: Spend & tokens",
-        hint: "Stats",
+        label: "Open Dashboard: Reviews",
+        hint: "Dashboard",
+        action: () => onNavigate("stats", { statsTab: "summary" }),
+      },
+      {
+        label: "Open Dashboard: Delivered as asked",
+        hint: "Dashboard",
+        action: () => onNavigate("stats", { statsTab: "delivered" }),
+      },
+      {
+        label: "Open Dashboard: Productivity (DORA)",
+        hint: "Dashboard",
+        action: () => onNavigate("stats", { statsTab: "productivity" }),
+      },
+      {
+        label: "Open Dashboard: Code hotspots",
+        hint: "Dashboard",
+        action: () => onNavigate("stats", { statsTab: "hotspots" }),
+      },
+      {
+        label: "Open Dashboard: Tech debt",
+        hint: "Dashboard",
+        action: () => onNavigate("stats", { statsTab: "debt" }),
+      },
+      {
+        label: "Open Dashboard: Spend & tokens",
+        hint: "Dashboard",
         action: () => onNavigate("stats", { statsTab: "spend" }),
       },
       {
-        label: "Open Stats: Security posture",
-        hint: "Stats",
+        label: "Open Dashboard: Security posture",
+        hint: "Dashboard",
         action: () => onNavigate("stats", { statsTab: "security" }),
       },
       {
@@ -323,7 +358,7 @@ export function AppShell({
               type="button"
               onClick={() => onNavigate("overview")}
               className="flex shrink-0 cursor-pointer items-center rounded-lg px-1 py-1 transition-colors hover:bg-surface-hover"
-              aria-label="DiffOtter, go to overview"
+              aria-label="DiffOtter, go to reviews"
             >
               <span className="hidden sm:inline-flex">
                 <BrandLogo dark={dark} />
@@ -347,10 +382,10 @@ export function AppShell({
             ) : null}
           </div>
 
-          {/* Center: 4-destination pill rail (desktop) */}
+          {/* Center: 3-destination pill rail (desktop) */}
           <nav
             aria-label="Primary"
-            className="hidden items-center gap-0.5 rounded-[12px] border border-line bg-surface p-1 md:flex"
+            className="hidden items-center gap-0.5 rounded-[12px] border border-line bg-surface-inset/80 p-1 md:flex"
           >
             {NAV.map((item) => {
               const Icon = item.icon;
@@ -365,10 +400,10 @@ export function AppShell({
                   aria-label={count > 0 ? `${item.label}, ${count} need attention` : item.label}
                   onClick={() => onNavigate(item.key)}
                   className={cn(
-                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 text-[13px] font-medium transition-colors duration-150 ease-[var(--ease-out)] active:scale-[0.98]",
+                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border px-3.5 text-[13px] font-medium transition-colors duration-150 ease-[var(--ease-out)] active:scale-[0.98]",
                     active
-                      ? "bg-ink text-surface"
-                      : "text-ink-muted hover:bg-surface-hover hover:text-ink",
+                      ? "border-line-strong bg-surface text-ink shadow-[inset_0_-2px_0_var(--amber-brand)] dark:bg-surface-elevated"
+                      : "border-transparent text-ink-muted hover:bg-surface/60 hover:text-ink",
                   )}
                 >
                   <Icon className="size-3.5 shrink-0" />
@@ -690,11 +725,11 @@ export function AppShell({
 
       <div id="dock" className="shrink-0 lg:hidden" />
 
-      {/* Mobile 4-tab bottom bar (no overflow More sheet needed) */}
+      {/* Mobile 3-tab bottom bar (no overflow More sheet needed) */}
       {route === "review" ? null : (
         <nav
           aria-label="Primary"
-          className="grid shrink-0 grid-cols-4 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 md:hidden"
+          className="grid shrink-0 grid-cols-3 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 md:hidden"
         >
           {NAV.map((item) => {
             const Icon = item.icon;

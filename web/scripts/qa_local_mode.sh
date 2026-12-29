@@ -427,7 +427,7 @@ $AB click '[data-testid="mode-watch"]' >/dev/null
 $AB open "${BASE_URL}/#/overview" >/dev/null
 $AB wait '[data-testid="overview-page"]' >/dev/null
 $AB wait '[data-testid="local-auto-refresh-toggle"]' >/dev/null
-$AB wait '[data-testid="overview-pr-list"]' >/dev/null
+$AB wait '[data-testid="overview-cli-list"]' >/dev/null
 sleep 2
 SNAPS_BEFORE="$(curl -sf "${BASE_URL}/v1/repos/${LOCAL_FULL}/pulls?workspace=local" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["count"])')"
 printf '\n// auto-refresh probe edit\n' >> "$TMP_REPO/app.go"

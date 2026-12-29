@@ -29,6 +29,8 @@ export function Tooltip({ content, children, side = "top", className }: TooltipP
         if ((e.target as HTMLElement)?.matches?.(":focus-visible")) setOpen(true);
       }}
       onBlur={() => setOpen(false)}
+      onPointerDown={() => setOpen(false)}
+      onClick={() => setOpen(false)}
       aria-describedby={open ? id : undefined}
     >
       {children}

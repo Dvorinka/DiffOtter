@@ -55,30 +55,66 @@ function DailyStackedChart({
     return m > 0 ? m : 1;
   }, [daily, metric]);
 
-  const width = Math.max(420, daily.length * 36 + 32);
-  const height = 176;
-  const chartBottom = 148;
-  const barW = 20;
+  const width = Math.max(460, daily.length * 40 + 68);
+  const height = 196;
+  const chartTop = 18;
+  const chartBottom = 160;
+  const chartH = chartBottom - chartTop;
+  const padL = 52;
+  const barW = 22;
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
 
   return (
     <div className="overflow-x-auto pb-1" tabIndex={0} role="region" aria-label="Daily usage chart">
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="h-[176px] w-full min-w-[420px]"
+        className="h-[196px] w-full min-w-[460px]"
         role="img"
         aria-label={`Daily ${metric === "usd" ? "spend in USD" : "token usage"} bar chart`}
       >
-        <line x1="16" y1={chartBottom} x2={width - 16} y2={chartBottom} stroke="var(--line-strong)" strokeWidth="1" />
+        {ticks.map((t) => {
+          const y = chartBottom - t * chartH;
+          const val = t * maxVal;
+          const lbl =
+            metric === "usd"
+              ? val === 0
+                ? "$0"
+                : val < 0.1
+                  ? `$${val.toFixed(2)}`
+                  : `$${val.toFixed(val >= 10 ? 0 : 1)}`
+              : fmtTokens(Math.round(val));
+          return (
+            <g key={t}>
+              <line
+                x1={padL}
+                y1={y}
+                x2={width - 16}
+                y2={y}
+                stroke={t === 0 ? "var(--line-strong)" : "var(--line)"}
+                strokeDasharray={t === 0 ? undefined : "4 4"}
+                strokeWidth="1"
+              />
+              <text
+                x={padL - 8}
+                y={y + 4}
+                textAnchor="end"
+                className="fill-[var(--ink-subtle)] font-mono text-[10px] tabular-nums"
+              >
+                {lbl}
+              </text>
+            </g>
+          );
+        })}
         {daily.map((d, idx) => {
-          const x = 22 + idx * 36;
+          const x = padL + 10 + idx * 40;
           if (metric === "usd") {
-            const h = Math.max(d.costUsd > 0 ? 3 : 0, (d.costUsd / maxVal) * 124);
+            const h = Math.max(d.costUsd > 0 ? 3 : 0, (d.costUsd / maxVal) * chartH);
             return (
               <g key={d.day}>
-                <rect x={x} y={chartBottom - h} width={barW} height={h} rx="3" fill="var(--ink)" />
+                <rect x={x} y={chartBottom - h} width={barW} height={h} rx="4" fill="var(--ink)" />
                 <text
                   x={x + barW / 2}
-                  y={height - 10}
+                  y={height - 12}
                   textAnchor="middle"
                   className="fill-[var(--ink-subtle)] font-mono text-[10px]"
                 >
@@ -87,7 +123,7 @@ function DailyStackedChart({
               </g>
             );
           }
-          const scale = 124 / maxVal;
+          const scale = chartH / maxVal;
           const hIn = d.inputTokens * scale;
           const hCache = d.cachedTokens * scale;
           const hOut = d.outputTokens * scale;
@@ -99,7 +135,7 @@ function DailyStackedChart({
           const yReason = (y -= hReason);
           return (
             <g key={d.day}>
-              {hIn > 0 ? <rect x={x} y={yIn} width={barW} height={Math.max(1.5, hIn)} fill="var(--ink)" /> : null}
+              {hIn > 0 ? <rect x={x} y={yIn} width={barW} height={Math.max(1.5, hIn)} rx="2" fill="var(--ink)" /> : null}
               {hCache > 0 ? (
                 <rect x={x} y={yCache} width={barW} height={Math.max(1.5, hCache)} fill="var(--ok)" />
               ) : null}
@@ -107,11 +143,11 @@ function DailyStackedChart({
                 <rect x={x} y={yOut} width={barW} height={Math.max(1.5, hOut)} fill="var(--seg-done)" />
               ) : null}
               {hReason > 0 ? (
-                <rect x={x} y={yReason} width={barW} height={Math.max(1.5, hReason)} fill="var(--amber-brand)" />
+                <rect x={x} y={yReason} width={barW} height={Math.max(1.5, hReason)} rx="2" fill="var(--amber-brand)" />
               ) : null}
               <text
                 x={x + barW / 2}
-                y={height - 10}
+                y={height - 12}
                 textAnchor="middle"
                 className="fill-[var(--ink-subtle)] font-mono text-[10px]"
               >

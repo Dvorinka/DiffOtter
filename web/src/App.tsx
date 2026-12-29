@@ -27,7 +27,6 @@ const loadReviewDeskPage = () => import("@/pages/ReviewDeskPage").then((m) => ({
 const ReviewDeskPage = lazy(loadReviewDeskPage);
 const LandingPage = lazy(() => import("@/pages/LandingPage").then((m) => ({ default: m.LandingPage })));
 const StatsPage = lazy(() => import("@/pages/StatsPage").then((m) => ({ default: m.StatsPage })));
-const ReviewLookPage = lazy(() => import("@/pages/ReviewLookPage").then((m) => ({ default: m.ReviewLookPage })));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 
 let reviewDeskPrefetched = false;
@@ -49,18 +48,35 @@ interface ParsedHash {
   project: string;
   statsTab: StatsTabKey;
   settingsSection: SettingsSectionKey;
-  connectionsTab: "projects" | "agents";
+  providersSubTab: "providers" | "routing" | "budget";
+  integrationsTab: "issues" | "mcp";
   actTab: "queue" | "patch";
   forceWorkMode?: "overview" | "triage";
   redirectTo?: string;
 }
 
 function isSettingsSection(s: string): s is SettingsSectionKey {
-  return s === "providers" || s === "review" || s === "budget" || s === "connections" || s === "server";
+  return (
+    s === "providers" ||
+    s === "repositories" ||
+    s === "integrations" ||
+    s === "review" ||
+    s === "approval" ||
+    s === "look" ||
+    s === "server"
+  );
 }
 
 function isStatsTab(s: string): s is StatsTabKey {
-  return s === "summary" || s === "spend" || s === "security" || s === "rules";
+  return (
+    s === "summary" ||
+    s === "delivered" ||
+    s === "productivity" ||
+    s === "hotspots" ||
+    s === "debt" ||
+    s === "spend" ||
+    s === "security"
+  );
 }
 
 function parseHash(): ParsedHash {
@@ -73,7 +89,8 @@ function parseHash(): ParsedHash {
     project,
     statsTab: "summary",
     settingsSection: "providers",
-    connectionsTab: "projects",
+    providersSubTab: "providers",
+    integrationsTab: "issues",
     actTab: "queue",
   };
 
@@ -103,21 +120,27 @@ function parseHash(): ParsedHash {
   if (raw === "stats") return { ...base, route: "stats", statsTab: "summary" };
   if (raw.startsWith("stats/")) {
     const st = raw.slice("stats/".length);
+    if (st === "rules") {
+      return { ...base, route: "stats", statsTab: "summary", redirectTo: `#/stats${qSuffix}` };
+    }
     return { ...base, route: "stats", statsTab: isStatsTab(st) ? st : "summary" };
   }
   if (raw === "quality") return { ...base, route: "stats", statsTab: "summary", redirectTo: `#/stats${qSuffix}` };
-  if (raw === "digest") return { ...base, route: "stats", statsTab: "rules", redirectTo: `#/stats/rules${qSuffix}` };
+  if (raw === "digest") return { ...base, route: "stats", statsTab: "security", redirectTo: `#/stats/security${qSuffix}` };
   if (raw === "posture") return { ...base, route: "stats", statsTab: "security", redirectTo: `#/stats/security${qSuffix}` };
   if (raw === "usage") return { ...base, route: "stats", statsTab: "spend", redirectTo: `#/stats/spend${qSuffix}` };
-  if (raw === "look") return { ...base, route: "look" };
+  if (raw === "look") return { ...base, route: "settings", settingsSection: "look", redirectTo: `#/settings/look${qSuffix}` };
   if (raw === "settings") return { ...base, route: "settings", settingsSection: "providers" };
   if (raw.startsWith("settings/")) {
     const sec = raw.slice("settings/".length);
-    if (sec === "projects") {
-      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "projects", redirectTo: `#/settings/connections${qSuffix}` };
+    if (sec === "budget") {
+      return { ...base, route: "settings", settingsSection: "providers", providersSubTab: "budget", redirectTo: `#/settings/providers${qSuffix}` };
+    }
+    if (sec === "connections" || sec === "projects") {
+      return { ...base, route: "settings", settingsSection: "repositories", redirectTo: `#/settings/repositories${qSuffix}` };
     }
     if (sec === "agents") {
-      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "agents", redirectTo: `#/settings/connections${qSuffix}` };
+      return { ...base, route: "settings", settingsSection: "integrations", integrationsTab: "mcp", redirectTo: `#/settings/integrations${qSuffix}` };
     }
     return { ...base, route: "settings", settingsSection: isSettingsSection(sec) ? sec : "providers" };
   }
@@ -128,9 +151,9 @@ function parseHash(): ParsedHash {
     case "studio":
       return { ...base, route: "settings", settingsSection: "review", redirectTo: `#/settings/review${qSuffix}` };
     case "installations":
-      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "projects", redirectTo: `#/settings/connections${qSuffix}` };
+      return { ...base, route: "settings", settingsSection: "repositories", redirectTo: `#/settings/repositories${qSuffix}` };
     case "connect":
-      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "agents", redirectTo: `#/settings/connections${qSuffix}` };
+      return { ...base, route: "settings", settingsSection: "integrations", integrationsTab: "mcp", redirectTo: `#/settings/integrations${qSuffix}` };
     default:
       return { ...base, route: "missing" };
   }
@@ -194,7 +217,8 @@ export function App(): React.ReactElement {
   const [route, setRoute] = useState<RouteKey>(initialHash.route);
   const [statsTab, setStatsTab] = useState<StatsTabKey>(initialHash.statsTab);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionKey>(initialHash.settingsSection);
-  const [connectionsTab, setConnectionsTab] = useState<"projects" | "agents">(initialHash.connectionsTab);
+  const [providersSubTab, setProvidersSubTab] = useState<"providers" | "routing" | "budget">(initialHash.providersSubTab);
+  const [integrationsTab, setIntegrationsTab] = useState<"issues" | "mcp">(initialHash.integrationsTab);
   const [actTab, setActTab] = useState<"queue" | "patch">(initialHash.actTab);
   const [meta, setMeta] = useState<ServerMeta | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -302,10 +326,14 @@ export function App(): React.ReactElement {
         statsTab?: StatsTabKey;
         actTab?: "queue" | "patch";
         workMode?: "overview" | "triage";
+        providersSubTab?: "providers" | "routing" | "budget";
+        integrationsTab?: "issues" | "mcp";
       },
     ) => {
       if (opts?.workMode) changeWorkMode(opts.workMode, true);
       if (opts?.actTab) setActTab(opts.actTab);
+      if (opts?.providersSubTab) setProvidersSubTab(opts.providersSubTab);
+      if (opts?.integrationsTab) setIntegrationsTab(opts.integrationsTab);
       const sec = opts?.settingsSection && isSettingsSection(opts.settingsSection) ? opts.settingsSection : undefined;
       goTo(nextRoute, undefined, undefined, projectFilter, sec, opts?.statsTab);
     },
@@ -330,7 +358,8 @@ export function App(): React.ReactElement {
       setProjectFilter(parsed.project);
       setStatsTab(parsed.statsTab);
       setSettingsSection(parsed.settingsSection);
-      setConnectionsTab(parsed.connectionsTab);
+      setProvidersSubTab(parsed.providersSubTab);
+      setIntegrationsTab(parsed.integrationsTab);
       setActTab(parsed.actTab);
       if (parsed.forceWorkMode) {
         setWorkMode(parsed.forceWorkMode);
@@ -684,7 +713,13 @@ export function App(): React.ReactElement {
             goTo("review", sid);
           }}
           onOpenStats={(tab) => navigate("stats", { statsTab: tab ?? "summary" })}
-          onOpenSettings={(sec) => navigate("settings", { settingsSection: sec ?? "providers" })}
+          onOpenSettings={(sec, opts) =>
+            navigate("settings", {
+              settingsSection: sec ?? "providers",
+              providersSubTab: opts?.providersSubTab,
+              integrationsTab: opts?.integrationsTab,
+            })
+          }
           onDismissNotice={async (owner, repo) => {
             await api.dismissRepoNotice(owner, repo);
             await refreshOverview(workspace, projectFilter);
@@ -748,22 +783,24 @@ export function App(): React.ReactElement {
           <StatsPage
             workspace={workspace || meta?.workspace || "shadow"}
             projectFilter={projectFilter}
+            onProjectFilterChange={changeProjectFilter}
+            repositories={repositories}
+            overview={overview}
             tab={statsTab}
             onTabChange={(nextTab) => goTo("stats", undefined, undefined, projectFilter, settingsSection, nextTab)}
             onNotify={notify}
+            onOpenSnapshot={(sid, fullName) => {
+              setSelectedRepo(fullName);
+              goTo("review", sid);
+            }}
             onOpenOverview={() => goTo("overview")}
-            onOpenSettings={(sec) => navigate("settings", { settingsSection: sec ?? "providers" })}
-            canOperate={canOperate}
-          />
-        ) : null}
-
-        {route === "look" ? (
-          <ReviewLookPage
-            workspace={workspace || meta?.workspace || "shadow"}
-            repositories={repositories}
-            latestRunId={revisions.find((r) => r.latestRun?.state === "completed")?.latestRun?.id}
-            dark={dark}
-            onNotify={notify}
+            onOpenSettings={(sec, opts) =>
+              navigate("settings", {
+                settingsSection: sec ?? "providers",
+                providersSubTab: opts?.providersSubTab,
+                integrationsTab: opts?.integrationsTab,
+              })
+            }
             canOperate={canOperate}
           />
         ) : null}
@@ -772,14 +809,21 @@ export function App(): React.ReactElement {
           <SettingsPage
             section={settingsSection}
             onSectionChange={(sec) => goTo("settings", undefined, undefined, projectFilter, sec)}
-            connectionsTab={connectionsTab}
-            onConnectionsTabChange={setConnectionsTab}
+            providersSubTab={providersSubTab}
+            onProvidersSubTabChange={setProvidersSubTab}
+            integrationsTab={integrationsTab}
+            onIntegrationsTabChange={setIntegrationsTab}
             workMode={workMode}
             onWorkModeChange={(m) => changeWorkMode(m)}
             workspace={workspace || meta?.workspace || "shadow"}
             installations={installations}
             repositories={repositories}
             allRepositories={allRepositories}
+            latestRunId={
+              revisions.find((r) => r.latestRun?.state === "completed")?.latestRun?.id ??
+              overview?.prs.find((p) => p.runId)?.runId
+            }
+            dark={dark}
             publishGloballyEnabled={Boolean(meta?.publishGloballyEnabled)}
             onRepositoryUpdated={(updated) => {
               setRepositories((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));

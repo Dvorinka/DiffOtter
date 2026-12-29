@@ -250,6 +250,36 @@
   border-radius: 12px;
 }
 
+.panel-alert-danger {
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface));
+  border: 1px solid var(--danger-border);
+  border-radius: 14px;
+}
+
+.kpi-card {
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.kpi-card:hover {
+  border-color: var(--line-strong);
+}
+
+.provider-tile {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.provider-tile:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface-hover) 65%, var(--surface));
+}
+
+.provider-tile:active {
+  transform: scale(0.99);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .panel-interactive,
   button:active {

@@ -31,6 +31,7 @@ interface ReviewLookPageProps {
   repositories: Repository[];
   latestRunId?: string;
   dark: boolean;
+  headingLevel?: 1 | 2;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
   canOperate?: boolean;
 }
@@ -112,6 +113,7 @@ export function ReviewLookPage({
   repositories,
   latestRunId,
   dark,
+  headingLevel = 1,
   onNotify,
   canOperate = true,
 }: ReviewLookPageProps): React.ReactElement {
@@ -362,6 +364,7 @@ export function ReviewLookPage({
   return (
     <div className="flex flex-col gap-7" data-testid="look-page">
       <PageHead
+        level={headingLevel}
         title="Review look"
         actions={
           <SelectField
@@ -389,7 +392,7 @@ export function ReviewLookPage({
         </Alert>
       ) : null}
 
-      <section aria-label="Looks" className="grid grid-cols-[repeat(auto-fit,minmax(164px,1fr))] gap-4 max-sm:-mx-4 max-sm:flex max-sm:snap-x max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-2">
+      <section aria-label="Looks" className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 max-sm:-mx-4 max-sm:flex max-sm:snap-x max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-2">
         {cards.map((card) => {
           const active = shown?.id === card.id;
           return (

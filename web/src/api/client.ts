@@ -808,6 +808,30 @@ export const api = {
       "/v1/rules/import-guidelines",
       { method: "POST", body: JSON.stringify({ files }) },
     ),
+
+  // V4 Cockpit, learning, and provider presets
+  getCockpitSummary: (opts?: { workspace?: string; project?: string; days?: number }) =>
+    request<CockpitSummary>(
+      withQuery("/v1/workspace/cockpit", {
+        workspace: opts?.workspace,
+        project: opts?.project,
+        days: opts?.days ?? 15,
+      }),
+    ),
+  learnFromPastReviews: (workspace?: string, repository?: string) =>
+    request<{
+      draftedCount: number;
+      rules: CustomRule[];
+      windowDays: number;
+      excludedAuthors?: string[];
+      notice?: string;
+    }>(withQuery("/v1/rules/learn-from-reviews", { workspace, repository }), {
+      method: "POST",
+    }),
+  listProviderPresets: () =>
+    request<{ presets: Array<{ id: string; name: string; group: string; protocol: string; baseUrl: string }> }>(
+      "/v1/providers/presets",
+    ),
 };
 
 // V3 client interfaces
@@ -877,6 +901,11 @@ export interface OverviewPRRow {
   fixedFindings: number;
   stack?: StackInfo;
   updatedAt: string;
+  source?: "pr" | "cli";
+  prState?: string;
+  skipped?: boolean;
+  linesChanged?: number;
+  reviewedToday?: boolean;
 }
 
 export interface OverviewPayload {
@@ -886,6 +915,10 @@ export interface OverviewPayload {
   quietLanes: number;
   disconnectedRepos: ProjectLane[];
   prs: OverviewPRRow[];
+  cliRuns?: OverviewPRRow[];
+  reviewedTodayCount?: number;
+  skippedCount?: number;
+  needsAttentionCount?: number;
   health?: CompletionHealth;
   openFindings: number;
   fixedFindings: number;
@@ -1138,4 +1171,95 @@ export interface ImportedRuleCandidate {
   instruction: string;
   category: string;
   severity: "info" | "warning" | "error";
+}
+
+export interface CockpitTrendPoint {
+  day: string;
+  sent: number;
+  implemented: number;
+  rate: number;
+  runs: number;
+  clean: number;
+  attention: number;
+}
+
+export interface CockpitCategoryStat {
+  key: string;
+  label: string;
+  sent: number;
+  implemented: number;
+  rate: number;
+  negativeVotes: number;
+}
+
+export interface CockpitHotspot {
+  path: string;
+  repository: string;
+  findings: number;
+  errors: number;
+  warnings: number;
+  lastSeenAt: string;
+}
+
+export interface CockpitDebtItem {
+  id: string;
+  repository: string;
+  pullNumber: number;
+  snapshotId: string;
+  severity: string;
+  category: string;
+  title: string;
+  path: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface CockpitDeliveredItem {
+  repository: string;
+  pullNumber: number;
+  snapshotId: string;
+  issueKey: string;
+  provider: string;
+  status: string;
+  checked: number;
+  passed: number;
+  summary: string;
+}
+
+export interface CockpitSummary {
+  workspace: string;
+  project?: string;
+  days: number;
+  implementationRate: number;
+  suggestionsSent: number;
+  suggestionsImplemented: number;
+  prsProcessed: number;
+  prevPrsProcessed: number;
+  negativeVoteRate?: number;
+  negativeVotes: number;
+  criticalUnaddressed: number;
+  weeklyTrend: CockpitTrendPoint[];
+  byCategory: CockpitCategoryStat[];
+  bySeverity: CockpitCategoryStat[];
+  negativeByCategory: CockpitCategoryStat[];
+  productivity: {
+    deployFreqPerWeek: number;
+    deployFreqTier: "Elite" | "High" | "Fair" | "Needs data";
+    cycleTimeHoursP75: number;
+    cycleTimeTier: "Elite" | "High" | "Fair" | "Needs data";
+    bugRatio: number;
+    bugRatioTier: "Elite" | "High" | "Fair" | "Needs data";
+    prSizeLinesP75: number;
+    prSizeTier: "Elite" | "High" | "Fair" | "Needs data";
+  };
+  hotspots: CockpitHotspot[];
+  debtItems: CockpitDebtItem[];
+  deliveredAsAsked: CockpitDeliveredItem[];
+  learningStatus: {
+    enabled: boolean;
+    windowDays: number;
+    excludedAuthors: string[];
+    draftedCount: number;
+    lastRunAt?: string;
+  };
 }

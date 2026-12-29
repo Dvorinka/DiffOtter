@@ -6,7 +6,7 @@ export TMPDIR="${TMPDIR:-$HOME/.cache/gotmp}"
 mkdir -p "$TMPDIR"
 OUT_DIR="$ROOT/.cache/visual-qa"
 mkdir -p "$OUT_DIR"
-rm -f "$OUT_DIR"/v4-*.png
+rm -f "$OUT_DIR"/v5-*.png
 
 QA_CFG_DIR="$(mktemp -d)"
 export DIFFOTTER_CONFIG="${QA_CFG_DIR}/.diffotter.config.json"
@@ -158,16 +158,19 @@ ensure_theme() {
     $AB click '[data-testid="theme-toggle"]' >/dev/null
     $AB wait 250 >/dev/null
   fi
+  $AB hover 'h1' >/dev/null 2>&1 || true
 }
 
-# Initial boot check: Watch mode observatory + zero duplicate /v1/overview.
+# Initial boot check: Watch mode Reviews + zero duplicate /v1/overview.
 $AB set viewport 1440 900 >/dev/null
 $AB open "${BASE_URL}/#/overview" >/dev/null
 $AB wait --load networkidle >/dev/null
 $AB wait '[data-testid="overview-page"]' >/dev/null
-$AB wait '[data-testid="overview-bento"]' >/dev/null
+$AB wait '[data-testid="overview-filter-bar"]' >/dev/null
 $AB wait '[data-testid="overview-river"]' >/dev/null
 $AB wait '[data-testid="overview-pr-list"]' >/dev/null
+$AB wait '[data-testid="reviews-tab-prs"]' >/dev/null
+$AB wait '[data-testid="reviews-tab-cli"]' >/dev/null
 OVERVIEW_HITS="$($AB eval "performance.getEntriesByType('resource').filter(e => e.name.includes('/v1/overview')).length")"
 BOOT_HITS="$($AB eval "performance.getEntriesByType('resource').filter(e => e.name.includes('/v1/boot')).length")"
 echo "startup_requests: boot=${BOOT_HITS} overview=${OVERVIEW_HITS}"
@@ -176,7 +179,7 @@ if [[ "${BOOT_HITS:-0}" -lt 1 || "${OVERVIEW_HITS:-0}" -gt 0 ]]; then
   exit 1
 fi
 
-# Verify legacy hash redirects land on the 4-destination shell.
+# Verify legacy hash redirects land on the 3-destination shell (Review look inside Settings).
 check_redirect() {
   local from="$1" want="$2" sel="$3"
   $AB open "${BASE_URL}/#/${from}" >/dev/null
@@ -196,32 +199,44 @@ check_redirect "workbench" "overview" '[data-testid="overview-page"]'
 check_redirect "pilot" "overview" '[data-testid="overview-page"]'
 check_redirect "desk/snap_pr42_head" "review/snap_pr42_head" '[data-testid="review-desk"]'
 check_redirect "quality" "stats" '[data-testid="stats-page"]'
-check_redirect "digest" "stats/rules" '[data-testid="stats-page"]'
+check_redirect "digest" "stats/security" '[data-testid="stats-page"]'
 check_redirect "posture" "stats/security" '[data-testid="stats-page"]'
 check_redirect "usage" "stats/spend" '[data-testid="stats-page"]'
-check_redirect "setup" "settings/providers" '[data-testid="settings-page"]'
-check_redirect "policy" "settings/review" '[data-testid="settings-page"]'
-check_redirect "studio" "settings/review" '[data-testid="settings-page"]'
-check_redirect "installations" "settings/connections" '[data-testid="settings-page"]'
-check_redirect "connect" "settings/connections" '[data-testid="settings-page"]'
+check_redirect "look" "settings/look" '[data-testid="look-page"]'
+check_redirect "setup" "settings/providers" '[data-testid="settings-providers"]'
+check_redirect "policy" "settings/review" '[data-testid="settings-review"]'
+check_redirect "studio" "settings/review" '[data-testid="settings-review"]'
+check_redirect "installations" "settings/repositories" '[data-testid="settings-repositories"]'
+check_redirect "connect" "settings/integrations" '[data-testid="settings-integrations"]'
+check_redirect "settings/budget" "settings/providers" '[data-testid="settings-budget"]'
+check_redirect "settings/projects" "settings/repositories" '[data-testid="settings-repositories"]'
+check_redirect "settings/agents" "settings/integrations" '[data-testid="settings-agents"]'
 
-# Verify Watch <-> Act lens switching on BOTH Overview and Review Desk.
+# Verify Reviews CLI tab and empty terminal snippet view.
 $AB open "${BASE_URL}/#/overview" >/dev/null
 $AB wait '[data-testid="mode-watch"]' >/dev/null
 $AB click '[data-testid="mode-watch"]' >/dev/null
-$AB wait '[data-testid="overview-bento"]' >/dev/null
-echo "overview_watch_bento: OK"
+$AB wait '[data-testid="overview-pr-list"]' >/dev/null
+$AB click '[data-testid="reviews-tab-cli"]' >/dev/null
+$AB wait '[data-testid="overview-cli-list"]' >/dev/null
+$AB screenshot --full "$OUT_DIR/v5-reviews-cli-1440-light.png"
+check_a11y "reviews-cli-light-1440"
+check_no_overflow "reviews-cli-light-1440"
+check_axe "reviews-cli-light-1440"
+$AB click '[data-testid="reviews-tab-prs"]' >/dev/null
+echo "reviews_cli_tab: OK"
 
+# Verify Watch <-> Act lens switching on BOTH Reviews and Review Desk.
 $AB click '[data-testid="mode-act"]' >/dev/null
 $AB wait '[data-testid="act-tab-queue"]' >/dev/null
 $AB wait '[data-testid="act-tab-patch"]' >/dev/null
-$AB screenshot --full "$OUT_DIR/v4-overview-act-1440-light.png"
-check_a11y "overview-act-light-1440"
-check_no_overflow "overview-act-light-1440"
-check_axe "overview-act-light-1440"
+$AB screenshot --full "$OUT_DIR/v5-reviews-act-1440-light.png"
+check_a11y "reviews-act-light-1440"
+check_no_overflow "reviews-act-light-1440"
+check_axe "reviews-act-light-1440"
 $AB click '[data-testid="act-tab-patch"]' >/dev/null
 $AB wait 250 >/dev/null
-check_a11y "overview-patch-light-1440"
+check_a11y "reviews-patch-light-1440"
 $AB click '[data-testid="act-tab-queue"]' >/dev/null
 echo "overview_act_desk: OK"
 
@@ -239,8 +254,18 @@ if [[ "$BATCH_HIDDEN" != "true" ]]; then
 fi
 echo "review_watch_readonly: OK"
 
-# Full 4-destination + Settings matrix across 1440 light/dark, 390 light/dark, 320 light.
-scan_v4_matrix() {
+# Verify provider preset connect modal opens cleanly.
+$AB open "${BASE_URL}/#/settings/providers" >/dev/null
+$AB wait '[data-testid="provider-preset-catalog"]' >/dev/null
+$AB click '[data-testid="preset-anthropic"]' >/dev/null
+$AB wait '[data-testid="provider-connect-dialog"]' >/dev/null
+check_axe "provider-connect-dialog"
+$AB press Escape >/dev/null
+$AB wait 150 >/dev/null
+echo "provider_preset_dialog: OK"
+
+# Full 3-destination + Settings matrix across 1440 light/dark, 390 light/dark, 320 light.
+scan_v5_matrix() {
   local label route sel shot
   while IFS='|' read -r label route sel shot; do
     [[ -z "$label" ]] && continue
@@ -250,11 +275,12 @@ scan_v4_matrix() {
       $AB wait "$sel" >/dev/null
       ensure_theme "$theme"
       $AB wait 300 >/dev/null
+      $AB eval "document.querySelector('h1')?.click?.()" >/dev/null || true
       check_a11y "${label}-${theme}-1440"
       check_no_overflow "${label}-${theme}-1440"
       check_axe "${label}-${theme}-1440"
       if [[ "$shot" == "1" ]]; then
-        $AB screenshot --full "$OUT_DIR/v4-${label}-1440-${theme}.png"
+        $AB screenshot --full "$OUT_DIR/v5-${label}-1440-${theme}.png"
       fi
 
       $AB set viewport 390 844 >/dev/null
@@ -262,7 +288,7 @@ scan_v4_matrix() {
       check_no_overflow "${label}-${theme}-390"
       check_axe "${label}-${theme}-390"
       if [[ "$shot" == "1" && "$theme" == "light" ]]; then
-        $AB screenshot --full "$OUT_DIR/v4-${label}-390-light.png"
+        $AB screenshot --full "$OUT_DIR/v5-${label}-390-light.png"
       fi
 
       if [[ "$theme" == "light" ]]; then
@@ -273,23 +299,27 @@ scan_v4_matrix() {
       fi
     done
   done <<'EOF'
-overview|overview|[data-testid="overview-bento"]|1
+reviews|overview|[data-testid="overview-pr-list"]|1
 review|review/snap_pr42_head|[data-testid="review-desk"]|1
-stats-summary|stats|[data-testid="stats-daily-chart"]|1
-stats-spend|stats/spend|[data-testid="usage-total-spend"]|1
-stats-security|stats/security|[data-testid="stats-page"]|0
-stats-rules|stats/rules|[data-testid="stats-page"]|0
-look|look|[data-testid="look-page"]|1
-settings-providers|settings/providers|[data-testid="settings-page"]|1
-settings-review|settings/review|[data-testid="settings-page"]|0
-settings-budget|settings/budget|[data-testid="settings-page"]|0
-settings-connections|settings/connections|[data-testid="settings-connections"]|0
-settings-server|settings/server|[data-testid="settings-server"]|1
+dashboard|stats|[data-testid="stats-daily-chart"]|1
+dashboard-delivered|stats/delivered|[data-testid="stats-page"]|0
+dashboard-productivity|stats/productivity|[data-testid="stats-page"]|0
+dashboard-hotspots|stats/hotspots|[data-testid="stats-page"]|0
+dashboard-debt|stats/debt|[data-testid="stats-page"]|0
+dashboard-spend|stats/spend|[data-testid="usage-total-spend"]|1
+dashboard-security|stats/security|[data-testid="stats-page"]|0
+settings-providers|settings/providers|[data-testid="provider-preset-catalog"]|1
+settings-repos|settings/repositories|[data-testid="settings-repositories"]|1
+settings-integrations|settings/integrations|[data-testid="settings-integrations"]|1
+settings-review|settings/review|[data-testid="settings-review"]|1
+settings-approval|settings/approval|[data-testid="settings-approval"]|1
+settings-look|settings/look|[data-testid="look-page"]|1
+settings-server|settings/server|[data-testid="settings-server"]|0
 EOF
   $AB set viewport 1440 900 >/dev/null
 }
 
-scan_v4_matrix
+scan_v5_matrix
 
 echo "=== CONSOLE ERRORS ==="
 ERRORS="$($AB errors)"
@@ -298,5 +328,5 @@ if [[ -n "$ERRORS" && "$ERRORS" != "[]" && "$ERRORS" != "No errors" ]]; then
   echo "FAIL: browser console/page errors detected" >&2
   exit 1
 fi
-echo "=== V4 SCREENSHOTS ==="
-ls -lh "$OUT_DIR"/v4-*.png
+echo "=== V5 SCREENSHOTS ==="
+ls -lh "$OUT_DIR"/v5-*.png

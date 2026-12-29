@@ -1,19 +1,40 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, GripVertical, Laptop, Plus, Trash2, Zap } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  GripVertical,
+  Laptop,
+  Plus,
+  Trash2,
+  Zap,
+} from "lucide-react";
 import {
   api,
   type ProviderModelRecord,
   type ProviderRecord,
   type ProviderRoutingRule,
+  type Repository,
 } from "@/api/client";
-import { EmptyState, PanelHead } from "@/components/Page";
+import { EmptyState, PanelHead, UnderlineTabs } from "@/components/Page";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Alert, Input, Label, SelectField, Skeleton } from "@/components/ui/primitives";
+import { PROVIDER_PRESETS, type ProviderPreset } from "@/lib/providerPresets";
 import { cn } from "@/lib/utils";
+import { BudgetSection } from "@/pages/settings/BudgetSection";
 
 interface ProvidersSectionProps {
   workspace: string;
+  repositories: Repository[];
+  initialSubTab?: "providers" | "routing" | "budget";
+  onSubTabChange?: (tab: "providers" | "routing" | "budget") => void;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
   canOperate: boolean;
 }
@@ -27,11 +48,22 @@ const PROTOCOL_OPTIONS = [
   { value: "local_command", label: "Local command" },
 ];
 
+function badgeToneClass(tone: ProviderPreset["accentTone"]): string {
+  if (tone === "ok") return "border-ok-border bg-ok-soft text-ok";
+  if (tone === "amber") return "border-amber-border bg-amber-soft text-amber-ink";
+  if (tone === "info") return "border-line-strong bg-surface-inset text-ink-muted";
+  return "border-line-strong bg-surface text-ink";
+}
+
 export function ProvidersSection({
   workspace,
+  repositories,
+  initialSubTab = "providers",
+  onSubTabChange,
   onNotify,
   canOperate,
 }: ProvidersSectionProps): React.ReactElement {
+  const [subTab, setSubTab] = useState<"providers" | "routing" | "budget">(initialSubTab);
   const [providers, setProviders] = useState<ProviderRecord[]>([]);
   const [routing, setRouting] = useState<ProviderRoutingRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,7 +71,9 @@ export function ProvidersSection({
   const [modelsByProv, setModelsByProv] = useState<Record<string, ProviderModelRecord[]>>({});
   const [expandedProv, setExpandedProv] = useState("");
 
-  // One-paste connect form
+  // Connect modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [activePreset, setActivePreset] = useState<ProviderPreset | null>(null);
   const [pasteInput, setPasteInput] = useState("");
   const [name, setName] = useState("");
   const [protocol, setProtocol] = useState("openai_chat");
@@ -53,6 +87,15 @@ export function ProvidersSection({
   const [localDetected, setLocalDetected] = useState<Array<{ name: string; protocol: string; baseUrl: string; models: string[] }>>([]);
   const [dragId, setDragId] = useState<string | null>(null);
   const [stepPick, setStepPick] = useState("first_read");
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  const handleSubTab = (next: "providers" | "routing" | "budget") => {
+    setSubTab(next);
+    onSubTabChange?.(next);
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,6 +114,20 @@ export function ProvidersSection({
   useEffect(() => {
     void load();
   }, [load]);
+
+  function openPresetModal(preset: ProviderPreset | null) {
+    setActivePreset(preset);
+    setPasteInput("");
+    setName(preset ? preset.name : "");
+    setProtocol(preset ? preset.protocol : "openai_chat");
+    setBaseUrl(preset ? preset.baseUrl : "");
+    setApiKey("");
+    setModelId("");
+    setAllowPrivateHttp(preset ? preset.allowPrivateDefault : false);
+    setFreeOnly(preset?.id === "openrouter");
+    setTestResult(null);
+    setModalOpen(true);
+  }
 
   async function detectPaste(value: string) {
     setPasteInput(value);
@@ -160,12 +217,7 @@ export function ProvidersSection({
       if (modelId.trim()) {
         await api.updateModelPrice(saved.id, modelId.trim(), { displayName: modelId.trim() });
       }
-      setPasteInput("");
-      setName("");
-      setBaseUrl("");
-      setApiKey("");
-      setModelId("");
-      setTestResult(null);
+      setModalOpen(false);
       onNotify(`Saved provider ${saved.name}. Active immediately without restart.`, "ok");
       await load();
     } catch (err) {
@@ -271,125 +323,426 @@ export function ProvidersSection({
   }
 
   const activeStepRule = routing.find((r) => r.step === stepPick && !r.repositoryId);
+  const mainPresets = PROVIDER_PRESETS.filter((p) => p.group === "provider");
+  const customPresets = PROVIDER_PRESETS.filter((p) => p.group === "custom");
 
   return (
     <div className="flex flex-col gap-5" data-testid="settings-providers">
-      {error ? <Alert variant="danger">{error}</Alert> : null}
-
-      {/* One-paste connect */}
-      <section className="panel p-4">
-        <PanelHead
-          title="Connect an AI provider"
-          hint="Paste an API key or base URL. Detection stays offline; your key is only sent to the URL shown below after you press Test or Save."
-        >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">AI providers</h2>
+          <p className="mt-0.5 text-[13px] text-ink-muted">
+            Connect any provider across six protocols, choose failover order per step, and cap monthly spend. Your keys stay sealed on your host.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => void scanLocal()} disabled={busy || !canOperate}>
             <Laptop className="size-3.5" /> Detect local
           </Button>
-        </PanelHead>
+          <Button variant="outline" size="sm" onClick={() => handleSubTab("routing")}>
+            Configure routing
+          </Button>
+        </div>
+      </div>
 
-        {localDetected.length > 0 ? (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {localDetected.map((loc) => (
-              <Button
-                key={loc.baseUrl}
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setName(loc.name);
-                  setProtocol(loc.protocol);
-                  setBaseUrl(loc.baseUrl);
-                  if (loc.models[0]) setModelId(loc.models[0]);
-                }}
-              >
-                Use {loc.name} ({loc.models.length} models)
-              </Button>
-            ))}
-          </div>
-        ) : null}
+      <UnderlineTabs
+        label="AI providers view"
+        value={subTab}
+        onChange={handleSubTab}
+        options={[
+          { value: "providers", label: "Providers", count: providers.length, testId: "providers-tab-list" },
+          { value: "routing", label: "Routing & failover", testId: "providers-tab-routing" },
+          { value: "budget", label: "Budget", testId: "providers-tab-budget" },
+        ]}
+      />
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <Label htmlFor="prov-paste">Quick paste (API key or URL)</Label>
-            <Input
-              id="prov-paste"
-              value={pasteInput}
-              onChange={(e) => void detectPaste(e.target.value)}
-              placeholder="sk-... / sk-ant-... / sk-or-... / AIza... / http://127.0.0.1:11434"
-              className="mt-1 font-mono text-xs"
-              disabled={!canOperate}
-            />
-          </div>
-          <div>
-            <Label htmlFor="prov-name">Display name</Label>
-            <Input
-              id="prov-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Primary OpenAI"
-              className="mt-1"
-              disabled={!canOperate}
-            />
-          </div>
-          <div>
-            <Label htmlFor="prov-protocol">Protocol</Label>
-            <div className="mt-1">
-              <SelectField id="prov-protocol" value={protocol} onChange={(e) => setProtocol(e.target.value)} disabled={!canOperate}>
-                {PROTOCOL_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
+      {error ? <Alert variant="danger">{error}</Alert> : null}
+
+      {subTab === "providers" ? (
+        <div className="flex flex-col gap-5">
+          {localDetected.length > 0 ? (
+            <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <span className="text-[13px] font-medium text-ink">Detected on local loopback:</span>
+              <div className="flex flex-wrap gap-2">
+                {localDetected.map((loc) => (
+                  <Button
+                    key={loc.baseUrl}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setActivePreset(null);
+                      setName(loc.name);
+                      setProtocol(loc.protocol);
+                      setBaseUrl(loc.baseUrl);
+                      setApiKey("");
+                      setModelId(loc.models[0] ?? "");
+                      setAllowPrivateHttp(true);
+                      setTestResult(null);
+                      setModalOpen(true);
+                    }}
+                  >
+                    Connect {loc.name} ({loc.models.length} models)
+                  </Button>
                 ))}
-              </SelectField>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Active connected providers */}
+          {loading && providers.length === 0 ? (
+            <Skeleton className="h-28 w-full" />
+          ) : providers.length > 0 ? (
+            <section className="panel overflow-hidden">
+              <PanelHead
+                title={`Connected providers (${providers.length})`}
+                hint="Tried top to bottom during reviews. Changes take effect immediately without restart."
+              >
+                <Button variant="outline" size="sm" onClick={() => openPresetModal(null)} disabled={!canOperate}>
+                  <Plus className="size-3.5" /> Paste key or URL
+                </Button>
+              </PanelHead>
+              <ul className="flex flex-col gap-2 p-4">
+                {providers.map((p, idx) => (
+                  <li
+                    key={p.id}
+                    draggable={canOperate}
+                    onDragStart={() => setDragId(p.id)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => void handleDrop(p.id)}
+                    className={cn(
+                      "rounded-[10px] border border-line bg-surface p-3 transition-colors",
+                      dragId === p.id && "border-ink opacity-70",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <GripVertical className="size-4 shrink-0 text-ink-subtle" aria-hidden />
+                        <span className="font-mono text-[12px] font-semibold text-ink-subtle">#{idx + 1}</span>
+                        <div className="min-w-0">
+                          <p className="truncate text-[14px] font-semibold text-ink">{p.name}</p>
+                          <p className="truncate font-mono text-[11.5px] text-ink-subtle">
+                            {p.protocol} | {p.baseUrl || "local command"}
+                            {p.keySet ? ` | key ${p.keyHint || "set"}` : ""}
+                            {p.freeOnly ? " | zero-price only" : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button variant="ghost" size="sm" onClick={() => void toggleModels(p.id)}>
+                          Models
+                        </Button>
+                        {canOperate ? (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              aria-label={`Move ${p.name} up`}
+                              disabled={idx === 0}
+                              onClick={() => void moveProvider(idx, -1)}
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              aria-label={`Move ${p.name} down`}
+                              disabled={idx === providers.length - 1}
+                              onClick={() => void moveProvider(idx, 1)}
+                            >
+                              <ArrowDown className="size-3.5" />
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={() => void toggleEnabled(p)}>
+                              {p.enabled ? "Enabled" : "Disabled"}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8 text-danger"
+                              aria-label={`Remove ${p.name}`}
+                              onClick={() => void removeProvider(p)}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                    {expandedProv === p.id ? (
+                      <div className="mt-3 border-t border-line pt-2 text-[12px]">
+                        {(modelsByProv[p.id] ?? []).length === 0 ? (
+                          <p className="text-ink-subtle">No models recorded for this provider yet.</p>
+                        ) : (
+                          <ul className="divide-y divide-line">
+                            {(modelsByProv[p.id] ?? []).map((m) => (
+                              <li key={m.modelId} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                                <span className="font-mono text-ink">{m.modelId}</span>
+                                <span className="font-mono text-ink-subtle">
+                                  {m.inputPricePer1m !== undefined && m.outputPricePer1m !== undefined
+                                    ? `$${m.inputPricePer1m}/$${m.outputPricePer1m} per 1M`
+                                    : "price unknown"}
+                                  {m.priceSource ? ` (${m.priceSource})` : ""}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {/* Predefined Ready-to-Use Provider Catalog */}
+          <section className="panel p-4 sm:p-5" data-testid="provider-preset-catalog">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-[15px] font-semibold text-ink">
+                  {providers.length === 0 ? "Connect your first provider" : "Add another provider"}
+                </h3>
+                <p className="mt-0.5 text-[12.5px] text-ink-muted">
+                  Pick a ready-to-use provider below or paste any API key or endpoint URL. Deterministic checks always work offline.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => openPresetModal(null)} disabled={!canOperate}>
+                <Plus className="size-3.5" /> Quick paste key
+              </Button>
+            </div>
+
+            <div className="mt-5">
+              <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
+                Providers
+              </p>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {mainPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`preset-${preset.id}`}
+                    disabled={!canOperate}
+                    onClick={() => openPresetModal(preset)}
+                    className="provider-tile flex cursor-pointer items-center gap-3 p-3 text-left disabled:opacity-60"
+                  >
+                    <span
+                      className={cn(
+                        "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[11px] font-semibold",
+                        badgeToneClass(preset.accentTone),
+                      )}
+                    >
+                      {preset.badge}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13.5px] font-semibold text-ink">{preset.name}</span>
+                      <span className="block truncate text-[11.5px] text-ink-subtle">{preset.subtitle}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
+                Custom &amp; Enterprise
+              </p>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {customPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`preset-${preset.id}`}
+                    disabled={!canOperate}
+                    onClick={() => openPresetModal(preset)}
+                    className="provider-tile flex cursor-pointer items-center gap-3 p-3 text-left disabled:opacity-60"
+                  >
+                    <span
+                      className={cn(
+                        "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[11px] font-semibold",
+                        badgeToneClass(preset.accentTone),
+                      )}
+                    >
+                      {preset.badge}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13.5px] font-semibold text-ink">{preset.name}</span>
+                      <span className="block truncate text-[11.5px] text-ink-subtle">{preset.subtitle}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {subTab === "routing" ? (
+        <section className="panel overflow-hidden">
+          <PanelHead
+            title="Ordered failover chain"
+            hint="DiffOtter tries providers from top to bottom on timeouts, 429s, 5xx, auth errors, invalid JSON, or context limits. Zero restarts needed."
+          >
+            <SelectField aria-label="Step override" value={stepPick} onChange={(e) => setStepPick(e.target.value)}>
+              <option value="first_read">Step: first read</option>
+              <option value="second_look">Step: second look</option>
+              <option value="summary">Step: summary</option>
+              <option value="comment_reply">Step: comment reply</option>
+            </SelectField>
+          </PanelHead>
+
+          <div className="p-4 sm:p-5">
+            {activeStepRule && activeStepRule.providerIds.length > 0 ? (
+              <p className="mb-3 text-[12px] text-ink-subtle">
+                Custom start for <span className="font-mono">{stepPick}</span>: {activeStepRule.providerIds.join(" -> ")}
+              </p>
+            ) : null}
+
+            {providers.length === 0 ? (
+              <EmptyState
+                title="No providers to route yet"
+                action={
+                  <Button size="sm" onClick={() => handleSubTab("providers")}>
+                    Add provider
+                  </Button>
+                }
+              >
+                Connect two or more providers to enable automatic multi-protocol failover.
+              </EmptyState>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {providers.map((p, idx) => (
+                  <li
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface p-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold text-ink">
+                        <span className="mr-2 font-mono text-ink-subtle">#{idx + 1}</span>
+                        {p.name}
+                      </p>
+                      <p className="font-mono text-[11.5px] text-ink-subtle">
+                        {p.protocol} | {p.enabled ? "active" : "disabled"}
+                      </p>
+                    </div>
+                    {canOperate ? (
+                      <Button variant="outline" size="sm" onClick={() => void promoteFirstForStep(p.id)}>
+                        Start {stepPick}
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {subTab === "budget" ? (
+        <BudgetSection
+          workspace={workspace}
+          repositories={repositories}
+          onNotify={onNotify}
+          canOperate={canOperate}
+        />
+      ) : null}
+
+      {/* Connect Provider Dialog */}
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent className="max-w-lg" data-testid="provider-connect-dialog">
+          <DialogHeader>
+            <DialogTitle>{activePreset ? `Connect ${activePreset.name}` : "Connect an AI provider"}</DialogTitle>
+            <DialogDescription>
+              {activePreset
+                ? activePreset.docHint
+                : "Paste an API key or base URL. Detection stays offline; keys are only sent to the URL below after you press Test or Save."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {!activePreset ? (
+              <div className="sm:col-span-2">
+                <Label htmlFor="prov-paste">Quick paste (API key or URL)</Label>
+                <Input
+                  id="prov-paste"
+                  value={pasteInput}
+                  onChange={(e) => void detectPaste(e.target.value)}
+                  placeholder="sk-... / sk-ant-... / sk-or-... / AIza... / http://127.0.0.1:11434"
+                  className="mt-1 font-mono text-xs"
+                  disabled={!canOperate}
+                />
+              </div>
+            ) : null}
+            <div>
+              <Label htmlFor="prov-name">Display name</Label>
+              <Input
+                id="prov-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Primary OpenAI"
+                className="mt-1"
+                disabled={!canOperate}
+              />
+            </div>
+            <div>
+              <Label htmlFor="prov-protocol">Protocol</Label>
+              <div className="mt-1">
+                <SelectField id="prov-protocol" value={protocol} onChange={(e) => setProtocol(e.target.value)} disabled={!canOperate}>
+                  {PROTOCOL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
+            </div>
+            <div className="sm:col-span-2">
+              <Label htmlFor="prov-url">Endpoint URL</Label>
+              <Input
+                id="prov-url"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1/chat/completions"
+                className="mt-1 font-mono text-xs"
+                disabled={!canOperate}
+              />
+            </div>
+            <div>
+              <Label htmlFor="prov-key">API key (write-only)</Label>
+              <Input
+                id="prov-key"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={activePreset?.keyPlaceholder ?? "Optional for local Ollama"}
+                className="mt-1 font-mono text-xs"
+                disabled={!canOperate}
+              />
+            </div>
+            <div>
+              <Label htmlFor="prov-model">Default model (optional)</Label>
+              <Input
+                id="prov-model"
+                value={modelId}
+                onChange={(e) => setModelId(e.target.value)}
+                placeholder="gpt-4.1-mini or qwen2.5-coder:32b"
+                className="mt-1 font-mono text-xs"
+                disabled={!canOperate}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-4 pt-1 sm:col-span-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink">
+                <Checkbox checked={freeOnly} onCheckedChange={setFreeOnly} disabled={!canOperate} aria-label="Zero-price models only" />
+                Zero-price models only
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink">
+                <Checkbox checked={allowPrivateHttp} onCheckedChange={setAllowPrivateHttp} disabled={!canOperate} aria-label="Allow private-LAN HTTP" />
+                Allow private-LAN HTTP
+              </label>
             </div>
           </div>
-          <div>
-            <Label htmlFor="prov-url">Endpoint URL</Label>
-            <Input
-              id="prov-url"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://api.openai.com/v1/chat/completions"
-              className="mt-1 font-mono text-xs"
-              disabled={!canOperate}
-            />
-          </div>
-          <div>
-            <Label htmlFor="prov-key">API key (write-only)</Label>
-            <Input
-              id="prov-key"
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder="Optional for local Ollama"
-              className="mt-1 font-mono text-xs"
-              disabled={!canOperate}
-            />
-          </div>
-          <div>
-            <Label htmlFor="prov-model">Default model (optional)</Label>
-            <Input
-              id="prov-model"
-              value={modelId}
-              onChange={(e) => setModelId(e.target.value)}
-              placeholder="gpt-4.1-mini or qwen2.5-coder:32b"
-              className="mt-1 font-mono text-xs"
-              disabled={!canOperate}
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-4 pt-5">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink">
-              <Checkbox checked={freeOnly} onCheckedChange={setFreeOnly} disabled={!canOperate} aria-label="Zero-price models only" />
-              Zero-price models only
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink">
-              <Checkbox checked={allowPrivateHttp} onCheckedChange={setAllowPrivateHttp} disabled={!canOperate} aria-label="Allow private-LAN HTTP" />
-              Allow private-LAN HTTP
-            </label>
-          </div>
-        </div>
 
-        {testResult ? (
-          <div className="mt-3">
+          {testResult ? (
             <Alert variant={testResult.ok ? "ok" : "danger"}>
               {testResult.msg}
               {testResult.models && testResult.models.length > 0 ? (
@@ -407,143 +760,21 @@ export function ProvidersSection({
                 </div>
               ) : null}
             </Alert>
+          ) : null}
+
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void testConnection()} disabled={busy || !canOperate}>
+              <Zap className="size-3.5" /> Test connection
+            </Button>
+            <Button size="sm" onClick={() => void saveProvider()} disabled={busy || !canOperate}>
+              <Plus className="size-3.5" /> Save provider
+            </Button>
           </div>
-        ) : null}
-
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void testConnection()} disabled={busy || !canOperate}>
-            <Zap className="size-3.5" /> Test connection
-          </Button>
-          <Button size="sm" onClick={() => void saveProvider()} disabled={busy || !canOperate}>
-            <Plus className="size-3.5" /> Save provider
-          </Button>
-        </div>
-      </section>
-
-      {/* Ordered failover chain */}
-      <section className="panel p-4">
-        <PanelHead
-          title="Ordered failover chain"
-          hint="DiffOtter tries providers from top to bottom on timeouts, 429s, 5xx, auth errors, invalid JSON, or context limits. Changes apply without restart."
-        >
-          <SelectField aria-label="Step override" value={stepPick} onChange={(e) => setStepPick(e.target.value)}>
-            <option value="first_read">Step: first read</option>
-            <option value="second_look">Step: second look</option>
-            <option value="summary">Step: summary</option>
-            <option value="comment_reply">Step: comment reply</option>
-          </SelectField>
-        </PanelHead>
-
-        {activeStepRule && activeStepRule.providerIds.length > 0 ? (
-          <p className="mt-2 text-[12px] text-ink-subtle">
-            Custom start for <span className="font-mono">{stepPick}</span>: {activeStepRule.providerIds.join(" -> ")}
-          </p>
-        ) : null}
-
-        {loading && providers.length === 0 ? (
-          <Skeleton className="mt-3 h-32 w-full" />
-        ) : providers.length === 0 ? (
-          <EmptyState title="No providers configured">
-            Deterministic local analysis always runs offline. Add any provider above to enable AI review passes.
-          </EmptyState>
-        ) : (
-          <ul className="mt-3 flex flex-col gap-2">
-            {providers.map((p, idx) => (
-              <li
-                key={p.id}
-                draggable={canOperate}
-                onDragStart={() => setDragId(p.id)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={() => void handleDrop(p.id)}
-                className={cn(
-                  "rounded-[10px] border border-line bg-surface p-3 transition-colors",
-                  dragId === p.id && "border-ink opacity-70",
-                )}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <GripVertical className="size-4 shrink-0 text-ink-subtle" aria-hidden />
-                    <span className="font-mono text-[12px] font-semibold text-ink-subtle">#{idx + 1}</span>
-                    <div className="min-w-0">
-                      <p className="truncate text-[14px] font-semibold text-ink">{p.name}</p>
-                      <p className="truncate font-mono text-[11.5px] text-ink-subtle">
-                        {p.protocol} | {p.baseUrl || "local command"}
-                        {p.keySet ? ` | key ${p.keyHint || "set"}` : ""}
-                        {p.freeOnly ? " | zero-price only" : ""}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button variant="ghost" size="sm" onClick={() => void toggleModels(p.id)}>
-                      Models
-                    </Button>
-                    {canOperate ? (
-                      <>
-                        <Button variant="ghost" size="sm" onClick={() => void promoteFirstForStep(p.id)}>
-                          Start {stepPick}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8"
-                          aria-label={`Move ${p.name} up`}
-                          disabled={idx === 0}
-                          onClick={() => void moveProvider(idx, -1)}
-                        >
-                          <ArrowUp className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8"
-                          aria-label={`Move ${p.name} down`}
-                          disabled={idx === providers.length - 1}
-                          onClick={() => void moveProvider(idx, 1)}
-                        >
-                          <ArrowDown className="size-3.5" />
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => void toggleEnabled(p)}>
-                          {p.enabled ? "Enabled" : "Disabled"}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8 text-danger"
-                          aria-label={`Remove ${p.name}`}
-                          onClick={() => void removeProvider(p)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-                {expandedProv === p.id ? (
-                  <div className="mt-3 border-t border-line pt-2 text-[12px]">
-                    {(modelsByProv[p.id] ?? []).length === 0 ? (
-                      <p className="text-ink-subtle">No models recorded for this provider yet.</p>
-                    ) : (
-                      <ul className="divide-y divide-line">
-                        {(modelsByProv[p.id] ?? []).map((m) => (
-                          <li key={m.modelId} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                            <span className="font-mono text-ink">{m.modelId}</span>
-                            <span className="font-mono text-ink-subtle">
-                              {m.inputPricePer1m !== undefined && m.outputPricePer1m !== undefined
-                                ? `$${m.inputPricePer1m}/$${m.outputPricePer1m} per 1M`
-                                : "price unknown"}
-                              {m.priceSource ? ` (${m.priceSource})` : ""}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

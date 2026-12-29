@@ -93,6 +93,90 @@ export function Segmented<T extends string>({
   );
 }
 
+export function UnderlineTabs<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  className,
+}: {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: Array<{ value: T; label: React.ReactNode; count?: number; testId?: string }>;
+  className?: string;
+}): React.ReactElement {
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className={cn(
+        "flex w-full items-center gap-1 overflow-x-auto border-b border-line no-scrollbar",
+        className,
+      )}
+    >
+      {options.map((o) => {
+        const active = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            data-testid={o.testId}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              "relative -mb-px inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 px-3 pb-2.5 pt-1 text-[13.5px] transition-colors duration-150",
+              active
+                ? "border-amber-brand font-semibold text-ink"
+                : "border-transparent font-medium text-ink-subtle hover:border-line-strong hover:text-ink",
+            )}
+          >
+            <span>{o.label}</span>
+            {typeof o.count === "number" ? (
+              <span
+                className={cn(
+                  "rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums",
+                  active
+                    ? "bg-surface-inset text-ink"
+                    : "bg-surface-inset/70 text-ink-subtle",
+                )}
+              >
+                {o.count}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ChartEmptyState({
+  title,
+  detail,
+  className,
+}: {
+  title: string;
+  detail?: string;
+  className?: string;
+}): React.ReactElement {
+  return (
+    <div className={cn("flex flex-col items-center justify-center gap-2.5 px-4 py-8 text-center", className)}>
+      <svg viewBox="0 0 64 40" className="h-9 w-14 text-line-strong" aria-hidden="true">
+        <rect x="6" y="26" width="10" height="12" rx="2" fill="currentColor" opacity="0.55" />
+        <rect x="20" y="18" width="10" height="20" rx="2" fill="currentColor" opacity="0.7" />
+        <rect x="34" y="11" width="10" height="27" rx="2" fill="currentColor" opacity="0.85" />
+        <rect x="48" y="4" width="10" height="34" rx="2" fill="currentColor" />
+      </svg>
+      <div className="flex flex-col gap-0.5">
+        <p className="text-[13px] font-medium text-ink-muted">{title}</p>
+        {detail ? <p className="text-[12px] text-ink-subtle">{detail}</p> : null}
+      </div>
+    </div>
+  );
+}
+
 export interface BarRow {
   name: string;
   count: number;
