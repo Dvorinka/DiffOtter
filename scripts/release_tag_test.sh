@@ -63,7 +63,7 @@ expect_ok "numeric ordering" "v1.0.10" "v1.0.9
 v1.0.2" "1.0.10" "true"
 expect_ok "minor compares numerically" "v1.9.0" "v1.10.0" "1.9.0" "false"
 expect_ok "non-stable tags ignored for latest" "v2.0.0" "v1.0.0
-v3.0.0-rc.1
+v3.1.0-rc.1
 v2.1.0-signed" "2.0.0" "true"
 
 expect_reject "signed suffix" "v1.0.0-signed"

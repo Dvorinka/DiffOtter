@@ -3243,7 +3243,7 @@ export interface paths {
                              * @enum {string}
                              */
                             status?: "ok";
-                            /** @example 3.0.0 */
+                            /** @example 3.1.0 */
                             version?: string;
                         };
                     };
@@ -7266,7 +7266,7 @@ export interface components {
         ReadyResponse: {
             /** @enum {string} */
             status: "ready" | "not_ready";
-            /** @example 3.0.0 */
+            /** @example 3.1.0 */
             version: string;
             reason?: string;
             appliedMigrations?: number;

@@ -35,7 +35,7 @@ func providersTestMux(t *testing.T, ms *MemStore) *http.ServeMux {
 	cfgPath := filepath.Join(t.TempDir(), ".diffotter.config.json")
 	envPath := filepath.Join(t.TempDir(), "operator.env")
 	t.Setenv("DIFFOTTER_ENV_FILE", envPath)
-	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", Workspace: "ws1", Version: "3.0.0"}), WithConfigPath(cfgPath))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", Workspace: "ws1", Version: "3.1.0"}), WithConfigPath(cfgPath))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	return mux

@@ -49,7 +49,7 @@ for _ in $(seq 1 80); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_URL}/v1/health" | grep '"version":"3.0.0"' >/dev/null
+curl -sf "${BASE_URL}/v1/health" | grep '"version":"3.1.0"' >/dev/null
 LOCAL_FULL="$(curl -sf "${BASE_URL}/v1/repos?workspace=local" | python3 -c 'import json,sys; print(json.load(sys.stdin)["repositories"][0]["fullName"])')"
 SNAP="$(curl -sf "${BASE_URL}/v1/repos/${LOCAL_FULL}/pulls?workspace=local" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["revisions"][0]["snapshotId"])')"
 if [[ -z "$SNAP" ]]; then
