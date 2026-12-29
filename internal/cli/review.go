@@ -59,6 +59,7 @@ func printReviewUsage(w io.Writer) {
 		"  --max-patch-bytes <n>   provider patch input limit in bytes (default 131072)",
 		"  --max-findings <n>      provider finding limit per run (default 50)",
 		"  -q, --quiet             suppress non-error informational notices on stderr",
+		"  --compact               emit compact text summary lines",
 		"  -h, --help              show this help",
 		"",
 		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY (and optional",
@@ -103,6 +104,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	maxFindings := fs.Int("max-findings", engine.MaxProviderFindings, "")
 	quiet := fs.Bool("quiet", false, "")
 	quietShort := fs.Bool("q", false, "")
+	compact := fs.Bool("compact", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -501,6 +503,12 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	var errOut error
 	if *format == "prompt" {
 		errOut = writeReviewPrompt(stdout, result, snap.Patch)
+	} else if *format == "text" && *compact {
+		if err := review.Validate(result); err != nil {
+			errOut = fmt.Errorf("invalid review result: %w", err)
+		} else {
+			_, errOut = io.WriteString(stdout, renderReviewCompact(result))
+		}
 	} else {
 		errOut = writeReviewOutput(stdout, *format, result)
 	}

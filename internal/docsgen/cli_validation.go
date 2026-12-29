@@ -10,6 +10,7 @@ import (
 // entry cannot cite an invented subcommand.
 var cliKnownPaths = map[string]bool{
 	"audit list": true, "audit export": true,
+	"budget set": true, "budget show": true,
 	"connect list": true, "connect create": true, "connect revoke": true,
 	"deliveries list": true,
 	"events watch":    true,
@@ -21,6 +22,8 @@ var cliKnownPaths = map[string]bool{
 	"policy analyzers":     true, "policy apply-suggestions": true, "policy explain": true,
 	"policy learnings create": true, "policy learnings list": true, "policy learnings update": true,
 	"policy suggestions": true, "policy validate": true,
+	"providers add": true, "providers list": true, "providers models": true,
+	"providers order": true, "providers remove": true, "providers test": true,
 	"repos delete-data": true, "repos export": true, "repos list": true, "repos posture": true,
 	"repos pull": true, "repos pulls": true, "repos set": true, "repos show": true,
 	"retention prune": true,
@@ -29,10 +32,13 @@ var cliKnownPaths = map[string]bool{
 	"runs list": true, "runs publish-intents": true, "runs publish-preview": true, "runs publish": true,
 	"runs recreate": true, "runs rerun-checks": true, "runs show": true,
 	"server health": true, "server meta": true, "server metrics": true, "server readyz": true, "server sovereignty": true,
+	"settings diff": true, "settings get": true, "settings list": true, "settings schema": true,
+	"settings set": true, "settings sync": true, "settings unset": true,
 	"settings studio delete": true, "settings studio preview": true, "settings studio set": true, "settings studio show": true,
 	"setup remote get": true, "setup remote set": true, "setup remote verify": true,
 	"snapshots diff": true, "snapshots file-reviews": true, "snapshots mark": true, "snapshots note": true,
 	"snapshots notes": true, "snapshots show": true, "snapshots since": true, "snapshots summary": true,
+	"stack": true, "stats": true,
 	"whoami":           true,
 	"workspace digest": true, "workspace posture": true, "workspace queue": true,
 	"workspace queue-views create": true, "workspace queue-views delete": true, "workspace queue-views list": true,
@@ -43,8 +49,8 @@ var cliKnownPaths = map[string]bool{
 // cliYesPaths are commands that actually expose the destructive `--yes` flag.
 var cliYesPaths = map[string]bool{
 	"connect revoke": true, "policy apply-suggestions": true, "policy learnings update": true,
-	"repos delete-data": true, "repos set": true, "runs publish": true,
-	"settings studio delete": true, "settings studio set": true, "setup remote set": true,
+	"providers remove": true, "repos delete-data": true, "repos set": true, "runs publish": true,
+	"settings studio delete": true, "settings studio set": true, "settings unset": true, "setup remote set": true,
 	"workspace queue-views delete": true, "workspace retention set": true, "workspace retention prune": true,
 }
 

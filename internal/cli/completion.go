@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help login logout whoami profile server events local repos runs findings notes policy workspace settings connect"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help login logout whoami profile server events local repos runs findings notes policy workspace settings providers budget stats stack connect"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )

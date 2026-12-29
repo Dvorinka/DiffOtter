@@ -1332,14 +1332,6 @@ func runWorkspaceRetention(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func runSettings(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "studio" {
-		write(stderr, "Usage: diffotter settings studio <show|set|delete|preview> [options]")
-		return 2
-	}
-	return runSettingsStudio(args[1:], stdout, stderr)
-}
-
 func runSettingsStudio(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		write(stderr, "Usage: diffotter settings studio <show|set|delete|preview> [options]")

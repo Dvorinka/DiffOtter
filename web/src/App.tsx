@@ -294,8 +294,11 @@ export function App(): React.ReactElement {
     setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3600);
   }, []);
 
+  const lastOverviewKeyRef = useRef<string>("");
+
   const refreshOverview = useCallback(
     async (ws = workspace, proj = projectFilter) => {
+      lastOverviewKeyRef.current = `${ws}|${proj}`;
       setOverviewLoading(true);
       setOverviewError("");
       try {
@@ -361,6 +364,7 @@ export function App(): React.ReactElement {
         setMe(caller);
         setNeedsAuth(false);
         if (boot.overview && !initialHash.project) {
+          lastOverviewKeyRef.current = `${m.workspace}|${initialHash.project}`;
           setOverview(boot.overview);
           setOverviewLoading(false);
         } else {
@@ -387,6 +391,7 @@ export function App(): React.ReactElement {
   // Refresh overview whenever project filter changes after initial boot.
   useEffect(() => {
     if (!meta || needsAuth) return;
+    if (lastOverviewKeyRef.current === `${workspace}|${projectFilter}`) return;
     void refreshOverview(workspace, projectFilter);
   }, [projectFilter, workspace, meta, needsAuth, refreshOverview]);
 

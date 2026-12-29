@@ -10,6 +10,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/handoff"
 	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/settings"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
@@ -50,6 +51,7 @@ func (s *Server) handleResourcesList(ctx context.Context, req jsonRPCRequest) *R
 		{"uri": "diffotter://docs/cli", "name": "DiffOtter CLI reference", "description": "Generated command reference for the DiffOtter CLI.", "mimeType": "text/markdown"},
 		{"uri": "diffotter://docs/mcp", "name": "DiffOtter MCP reference", "description": "Generated MCP tool, resource and prompt reference.", "mimeType": "text/markdown"},
 		{"uri": "diffotter://docs/llms", "name": "DiffOtter llms.txt", "description": "Concise machine-readable project summary and links.", "mimeType": "text/plain"},
+		{"uri": "diffotter://settings/schema", "name": "DiffOtter settings schema", "description": "Canonical typed runtime settings registry schema without secrets.", "mimeType": "application/json"},
 	}
 	// Dynamic review resources (bounded).
 	wsID, err := s.resolveWorkspace(ctx)
@@ -132,6 +134,9 @@ func (s *Server) handleResourcesRead(ctx context.Context, req jsonRPCRequest) *R
 		return resourceDocText(req, uri, "text/markdown", readEmbeddedDoc("mcp.md"))
 	case "diffotter://docs/llms":
 		return resourceDocText(req, uri, "text/plain", readEmbeddedDoc("llms.txt"))
+	case "diffotter://settings/schema":
+		raw, _ := json.MarshalIndent(map[string]any{"fields": settings.Registry(), "count": len(settings.Registry())}, "", "  ")
+		return resourceDocText(req, uri, "application/json", string(raw))
 	}
 	id, kind, ok := parseReviewURI(uri)
 	if !ok {

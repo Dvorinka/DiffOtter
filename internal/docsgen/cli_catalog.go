@@ -58,6 +58,10 @@ var CLICatalog = []CLICommand{
 	{"notes", "diffotter notes update <noteId> [--body <text>] [--resolved true|false] [--json]", "Update an inline review note body or resolved state."},
 	{"policy", "diffotter policy <analyzers|validate|explain|suggestions|apply-suggestions|learnings> [options]", "Inspect policy metadata, validate/explain policy, suggestions and learned rules."},
 	{"workspace", "diffotter workspace <digest|posture|usage|queue|queue-views|retention> [options]", "Workspace analytics, triage queue, saved views and retention (including remote retention prune preview/apply)."},
-	{"settings", "diffotter settings studio <show|set|delete|preview> [options]", "Review Settings Studio effective settings and scoped overrides."},
+	{"settings", "diffotter settings <list|get|set|unset|sync|diff|schema|studio> [options]", "Manage runtime settings registry, managed ENV sync, and Review Settings Studio overrides."},
+	{"providers", "diffotter providers <list|add|test|order|remove|models> [options]", "Manage AI providers, fallback order, connectivity probes, and model prices."},
+	{"budget", "diffotter budget <show|set> [options]", "Show or configure monthly and per-PR spend budgets."},
+	{"stats", "diffotter stats [--demo|--api-url <url>] [--from <date>] [--to <date>] [--project <id>] [--format text|json]", "Show completion health, spend/token usage, and rule signal stats."},
+	{"stack", "diffotter stack [--base <ref>] [--format text|json]", "Detect local Git branch stacks rooted at base."},
 	{"connect", "diffotter connect <list|create|revoke> [options]", "Manage scoped agent tokens; tokens default read-only and are shown once."},
 }

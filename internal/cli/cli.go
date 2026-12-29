@@ -126,7 +126,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "workspace":
 		return runWorkspace(args[1:], stdout, stderr)
 	case "settings":
-		return runSettings(args[1:], stdout, stderr)
+		return runSettingsV3(args[1:], stdout, stderr)
+	case "providers":
+		return runProviders(args[1:], stdout, stderr)
+	case "budget":
+		return runBudget(args[1:], stdout, stderr)
+	case "stats":
+		return runStats(args[1:], stdout, stderr)
+	case "stack":
+		return runStack(args[1:], stdout, stderr)
 	case "connect":
 		return runConnect(args[1:], stdout, stderr)
 	case "version", "--version", "-V":
@@ -201,7 +209,11 @@ func printUsage(w io.Writer) {
 		"  notes     Update an inline review note body or resolved state",
 		"  policy    Analyzers, policy validation/explanation, suggestions and learnings",
 		"  workspace Digest, posture, usage, queue, saved views and retention",
-		"  settings  Review Settings Studio show/set/delete/preview",
+		"  settings  Runtime settings list/get/set/unset/sync/diff/schema and studio",
+		"  providers Manage AI providers, routing order, tests, and models",
+		"  budget    Show or set monthly and per-PR spend budgets",
+		"  stats     Review completion health, usage, spend, and rule alerts",
+		"  stack     Detect local Git branch stacks rooted at --base",
 		"  connect   Manage scoped agent tokens and last-connected agents",
 		"  hook      Install, remove, or inspect managed offline Git hooks",
 		"  quality   Run the offline synthetic review-quality calibration report",
@@ -348,6 +360,18 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 	case "server", "events", "local", "repos", "runs", "findings", "notes", "policy", "workspace", "settings", "connect":
 		// Each noun handler prints its subcommand usage on missing/help arguments.
 		printf(stdout, "Usage: diffotter %s <subcommand> [options]\nRun \"diffotter %s help\" or \"diffotter %s <subcommand> --help\" for options and examples.\n", args[0], args[0], args[0])
+		return 0
+	case "providers":
+		printProvidersUsage(stdout)
+		return 0
+	case "budget":
+		printBudgetUsage(stdout)
+		return 0
+	case "stats":
+		printStatsUsage(stdout)
+		return 0
+	case "stack":
+		printStackUsage(stdout)
 		return 0
 	case "hook":
 		printHookUsage(stdout)

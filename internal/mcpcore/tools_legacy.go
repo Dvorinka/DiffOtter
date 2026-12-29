@@ -140,6 +140,7 @@ func buildTools(cfg Config) []toolDef {
 		tools[i].idempotent = true
 	}
 	tools = append(tools, newTaskTools(cfg)...)
+	tools = append(tools, newSettingsTools()...)
 	return tools
 }
 
