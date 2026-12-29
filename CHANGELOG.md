@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-29
+
 ### Added
 
 - Flat Riverbed UI restyle and Worktrees hub (`16b6599`): restored brand palette (River Ink, Patch Amber, Ivory, shoal) and flat GitHub/GitLab-style surfaces (1px hairlines, no gradients/glows/contours); self-hosted OFL **Geist** + **Geist Mono** fonts replace Instrument/JetBrains; flat 52px tab header with ink underline and compact `Watch | Act` lens, top workspace switcher removed, flat 4-tab mobile nav; new `Worktrees` destination (`#/worktrees`) for local worktree capture/commands, connected repositories, recent CLI captures, and forge connections; flattened Reviews/Dashboard/Settings/Usage/Review Desk primitives; QA adds Worktrees matrix and provider-dialog wait (`134.1 KB` first-load Brotli, `89/89` + `12/12` `AXE_OK`).
