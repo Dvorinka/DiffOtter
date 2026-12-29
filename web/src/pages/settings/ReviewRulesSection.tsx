@@ -171,9 +171,10 @@ export function ReviewRulesSection({
     setLearningBusy(true);
     try {
       const res = await api.learnFromPastReviews(workspace, scopedRepo || undefined);
+      const count = res.drafted?.length ?? res.summary?.draftedCount ?? res.candidates?.length ?? 0;
       onNotify(
-        res.draftedCount > 0
-          ? `Drafted ${res.draftedCount} shadow-only rule candidate${res.draftedCount === 1 ? "" : "s"} from past reviews.`
+        count > 0
+          ? `Drafted ${count} shadow-only rule candidate${count === 1 ? "" : "s"} from past reviews.`
           : "No new rule candidates found in the selected window.",
         "ok",
       );

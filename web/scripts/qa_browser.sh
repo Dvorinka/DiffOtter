@@ -58,6 +58,8 @@ curl -sf "${BASE_URL}/v1/usage/summary" | grep '"totalCalls"' >/dev/null
 curl -sf "${BASE_URL}/v1/budgets" | grep '"budgets"' >/dev/null
 curl -sf "${BASE_URL}/v1/rules" | grep '"rules"' >/dev/null
 curl -sf "${BASE_URL}/v1/workspace/completion-health" | grep '"completionRate"' >/dev/null
+curl -sf "${BASE_URL}/v1/workspace/cockpit" | grep '"implementationRate"' >/dev/null
+curl -sf "${BASE_URL}/v1/providers/presets" | grep '"presets"' >/dev/null
 echo "v3_api_smoke: OK"
 
 check_a11y() {
@@ -302,8 +304,8 @@ scan_v5_matrix() {
 reviews|overview|[data-testid="overview-pr-list"]|1
 review|review/snap_pr42_head|[data-testid="review-desk"]|1
 dashboard|stats|[data-testid="stats-daily-chart"]|1
-dashboard-delivered|stats/delivered|[data-testid="stats-page"]|0
-dashboard-productivity|stats/productivity|[data-testid="stats-page"]|0
+dashboard-delivered|stats/delivered|[data-testid="stats-page"]|1
+dashboard-productivity|stats/productivity|[data-testid="stats-page"]|1
 dashboard-hotspots|stats/hotspots|[data-testid="stats-page"]|0
 dashboard-debt|stats/debt|[data-testid="stats-page"]|0
 dashboard-spend|stats/spend|[data-testid="usage-total-spend"]|1

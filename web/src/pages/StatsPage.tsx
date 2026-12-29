@@ -914,7 +914,7 @@ export function StatsPage({
                         <span
                           className={cn(
                             "inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize",
-                            item.status === "passed"
+                            item.status === "passed" || item.status === "met"
                               ? "border-ok-border bg-ok-soft text-ok"
                               : "border-amber-border bg-amber-soft text-amber-ink",
                           )}

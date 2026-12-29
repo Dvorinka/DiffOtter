@@ -820,11 +820,16 @@ export const api = {
     ),
   learnFromPastReviews: (workspace?: string, repository?: string) =>
     request<{
-      draftedCount: number;
-      rules: CustomRule[];
-      windowDays: number;
-      excludedAuthors?: string[];
-      notice?: string;
+      workspace?: string;
+      repository?: string;
+      dryRun?: boolean;
+      drafted?: CustomRule[];
+      candidates?: unknown[];
+      summary?: {
+        draftedCount?: number;
+        windowDays?: number;
+        excludedAuthors?: string[];
+      };
     }>(withQuery("/v1/rules/learn-from-reviews", { workspace, repository }), {
       method: "POST",
     }),
