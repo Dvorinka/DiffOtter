@@ -65,6 +65,18 @@ The light greens and roses are darker than the prototype's because they must sta
 - Finding states are words (`Open`, `Accepted`, `Dismissed`, `Resolved`), not colored pills.
 - Severity, human progress, CI status and AI coverage each keep their own channel (PRODUCT.md, Visual clarity requirements).
 
+## AI providers
+
+The `Settings -> AI providers` page is an operations center, not a card wall:
+
+- Five compact summary plates show the active setup source (`Managed providers`, `Operator ENV`, or `Not configured`), fallback-chain size and trigger count, this month's spend and token volume, reliability (success rate and average latency, or a dash with no calls), and monthly budget use.
+- If the operator configured the legacy `providerUrl` / `fallbackModels` / `providerRoutes` ENV or config file, an `Operator ENV / config` card shows the detected provider (for example OpenRouter), primary model, endpoint, fallback models/routes, positioned key state and free-only/private-HTTP policy. It is marked `Active` while no managed providers are enabled and `Standby` once managed providers take precedence. `Import to managed providers` copies the effective chain into the managed registry (sealed keys, model records and default fallback rule) without losing order; it never echoes secrets.
+- Provider tiles use local, theme-tinted SVG marks from `web/public/brand/providers/` via CSS masks. No runtime image fetch is made. Marks are monochrome on the Riverbed surface/soft semantic tiles; custom/enterprise prefixes use a neutral geometric mark.
+- Managed provider cards show position, logo, health stamp (`Ready`, `Healthy · 412 ms`, `Cooling down`, or the last error), endpoint, key hint, model list with inline per-million pricing, and reorder/enable/delete controls.
+- The preset catalog has provider logos, search, and `All / Cloud / Local / Custom & enterprise` filters; every preset keeps the existing connect dialog with offline paste detection, connection test, model chips, zero-price-only and private-LAN options.
+- `Fallback chain` edits per-step provider order, shows the ordered chain as connected numbered rows, and exposes all seven failover triggers (timeout, rate limit, server error, auth refused, invalid response, context too small, budget spent). Unknown errors and invalid requests stop immediately; saved rules are enforced by the worker.
+- `Budget & spend` presents month-to-date spend, cap, remaining, utilization and projected spend, then workspace/repository guardrails and saved rules with edit affordance. The Usage page adds reliability metrics and a `By provider` breakdown next to model/project/PR/step breakdowns.
+
 ## Verdicts are sentences
 
 The top of every review is one sentence that says what happened and what it means:
@@ -132,6 +144,8 @@ A phone is not a narrow desktop. Below `lg` the desk changes shape:
 | --- | --- |
 | Ribbon, mini ribbon, patch mark | `Current`, `MiniCurrent`, `RiverBank`, `PatchGlyph`, `patchTone` in `web/src/components/Current.tsx` |
 | Large-review chunks, file types, impact order, progress | `reviewFiles.ts`, `LargeReviewOverview.tsx`, `FilesPane.tsx` in `web/src/pages/reviewdesk/` |
+| Provider marks, branding and cost formatting | `ProviderLogo.tsx` + `lib/providerDisplay.ts` + local SVGs in `web/public/brand/providers/` |
+| Provider operations UI | `ProvidersSection.tsx` (overview plates, operator ENV card, managed cards, searchable presets, fallback rules, failover triggers) + `BudgetSection.tsx` |
 | One finding at a time | `Deck` in `web/src/components/Deck.tsx` |
 | Page title with its sentence, panel head, segmented control, bars, empty state | `web/src/components/Page.tsx` |
 | What a run means, in words | `describeRun` in `web/src/lib/verdict.ts`. Never write a verdict sentence by hand |

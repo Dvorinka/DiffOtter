@@ -213,8 +213,8 @@ export function SettingsPage({
         Configure AI providers, repositories, integrations, review rules, approval guardrails, comment look, and system runtime.
       </PageHead>
 
-      <div className="grid gap-6 lg:grid-cols-[252px_minmax(0,1fr)]">
-        <aside className="flex flex-col gap-4 lg:sticky lg:top-[68px] lg:self-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[252px_minmax(0,1fr)]">
+        <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-[68px] lg:self-start">
           {activeRepos.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               <span className="eyebrow px-1">Scope</span>

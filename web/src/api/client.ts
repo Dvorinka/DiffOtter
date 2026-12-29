@@ -677,12 +677,17 @@ export const api = {
 
   // V3 Provider registry, routing, usage, budgets
   listProviders: (workspace?: string) =>
-    request<{ providers: ProviderRecord[]; count: number }>(withQuery("/v1/providers", { workspace })),
+    request<ProviderListResponse>(withQuery("/v1/providers", { workspace })),
   saveProvider: (body: SaveProviderInput, workspace?: string) =>
     request<ProviderRecord>(withQuery("/v1/providers", { workspace }), {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  importLegacyProviders: (workspace?: string) =>
+    request<{ imported: ProviderRecord[]; count: number; routing: ProviderRoutingRule; activeSource: "registry" }>(
+      withQuery("/v1/providers", { workspace }),
+      { method: "POST", body: JSON.stringify({ importLegacy: true }) },
+    ),
   deleteProvider: (providerId: string) =>
     request<void>(`/v1/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" }),
   reorderProviders: (orderedIds: string[], workspace?: string) =>
@@ -974,6 +979,40 @@ export interface ProviderRecord {
   updatedAt: string;
 }
 
+export interface ProviderLegacyRouteSummary {
+  id: string;
+  model: string;
+  endpoint?: string;
+  credential?: string;
+}
+
+export interface ProviderLegacySummary {
+  configured: boolean;
+  name?: string;
+  protocol?: string;
+  providerUrl?: string;
+  providerModel?: string;
+  models: string[];
+  fallbackModels: string[];
+  fallbackProviderUrl?: string;
+  routes: ProviderLegacyRouteSummary[];
+  routeCount: number;
+  freeOnly: boolean;
+  allowPrivateHttp: boolean;
+  providerApiKeySet: boolean;
+  fallbackApiKeySet: boolean;
+  active: boolean;
+  modelCount: number;
+  validationError?: string;
+}
+
+export interface ProviderListResponse {
+  providers: ProviderRecord[];
+  count: number;
+  activeSource: "registry" | "environment" | "none";
+  legacy: ProviderLegacySummary;
+}
+
 export interface SaveProviderInput {
   id?: string;
   name: string;
@@ -1037,6 +1076,9 @@ export interface UsageBreakdownRow {
   inputTokens: number;
   cachedTokens: number;
   outputTokens: number;
+  reasoningTokens: number;
+  totalDurationMs: number;
+  avgLatencyMs: number;
   costUsd: number;
   unknownPriceCalls: number;
 }
@@ -1057,7 +1099,13 @@ export interface UsageSummary {
   projectedMonthUsd: number;
   avgCostPerPrUsd: number;
   totalCalls: number;
+  failedCalls: number;
+  successRate: number;
+  avgLatencyMs: number;
+  totalDurationMs: number;
+  costKnownCalls: number;
   unknownPriceCalls: number;
+  totalTokens: number;
   totalInputTokens: number;
   totalCachedTokens: number;
   totalCacheWriteTokens: number;
@@ -1066,9 +1114,11 @@ export interface UsageSummary {
   cacheHitRate: number;
   budgetLimitUsd?: number;
   budgetPercentUsed: number;
+  budgetRemainingUsd?: number;
   daily: UsageDailyBucket[];
   byModel: UsageBreakdownRow[];
   byProject: UsageBreakdownRow[];
+  byProvider: UsageBreakdownRow[];
   byStep: UsageBreakdownRow[];
   expensivePrs: UsageExpensivePR[];
 }

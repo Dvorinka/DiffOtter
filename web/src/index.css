@@ -432,6 +432,34 @@
   background: var(--surface-inset);
 }
 
+/* Provider marks are local mask images tinted by currentColor. */
+.provider-logo {
+  display: block;
+  width: 56%;
+  height: 56%;
+  background-color: currentColor;
+  -webkit-mask: var(--provider-logo) center / contain no-repeat;
+  mask: var(--provider-logo) center / contain no-repeat;
+}
+
+.provider-stat-plate {
+  min-height: 92px;
+}
+
+.provider-fallback-step {
+  position: relative;
+}
+
+.provider-fallback-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 25px;
+  bottom: -14px;
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .panel-interactive,
   button:active {

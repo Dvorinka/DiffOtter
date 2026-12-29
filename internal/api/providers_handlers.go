@@ -2,13 +2,19 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/configstore"
+	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/engine/protocols"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -38,6 +44,179 @@ func keyHint(secret string) string {
 	return t[:4] + "..." + t[len(t)-4:]
 }
 
+// ProviderLegacyRouteSummary is a redacted view of one operator-configured
+// fallback route node (no credentials or secrets).
+type ProviderLegacyRouteSummary struct {
+	ID         string `json:"id"`
+	Model      string `json:"model"`
+	Endpoint   string `json:"endpoint,omitempty"`
+	Credential string `json:"credential,omitempty"`
+}
+
+// ProviderLegacySummary describes the effective operator ENV/config provider
+// setup that older DiffOtter deployments used before the managed registry.
+// It lets the Providers page show an active OpenRouter/ENV chain instead of
+// pretending no provider is configured.
+type ProviderLegacySummary struct {
+	Configured          bool                         `json:"configured"`
+	Name                string                       `json:"name,omitempty"`
+	Protocol            string                       `json:"protocol,omitempty"`
+	ProviderURL         string                       `json:"providerUrl,omitempty"`
+	ProviderModel       string                       `json:"providerModel,omitempty"`
+	Models              []string                     `json:"models"`
+	FallbackModels      []string                     `json:"fallbackModels"`
+	FallbackProviderURL string                       `json:"fallbackProviderUrl,omitempty"`
+	Routes              []ProviderLegacyRouteSummary `json:"routes"`
+	RouteCount          int                          `json:"routeCount"`
+	FreeOnly            bool                         `json:"freeOnly"`
+	AllowPrivateHTTP    bool                         `json:"allowPrivateHttp"`
+	ProviderAPIKeySet   bool                         `json:"providerApiKeySet"`
+	FallbackAPIKeySet   bool                         `json:"fallbackApiKeySet"`
+	Active              bool                         `json:"active"`
+	ModelCount          int                          `json:"modelCount"`
+	ValidationError     string                       `json:"validationError,omitempty"`
+}
+
+func providerBrandForEndpoint(endpoint, model string) string {
+	lower := strings.ToLower(strings.TrimSpace(endpoint + " " + model))
+	switch {
+	case strings.Contains(lower, "openrouter.ai"):
+		return "OpenRouter"
+	case strings.Contains(lower, "anthropic.com"):
+		return "Anthropic"
+	case strings.Contains(lower, "generativelanguage.googleapis.com") || strings.Contains(lower, "vertex"):
+		return "Google Gemini"
+	case strings.Contains(lower, "11434") || strings.Contains(lower, "ollama"):
+		return "Ollama"
+	case strings.Contains(lower, "1234") && (strings.Contains(lower, "localhost") || strings.Contains(lower, "127.0.0.1")):
+		return "LM Studio"
+	case strings.Contains(lower, "api.openai.com"):
+		return "OpenAI"
+	case strings.Contains(lower, "groq.com"):
+		return "Groq"
+	case strings.Contains(lower, "mistral.ai"):
+		return "Mistral"
+	case strings.Contains(lower, "deepseek.com"):
+		return "DeepSeek"
+	case strings.Contains(lower, "x.ai"):
+		return "xAI"
+	case strings.Contains(lower, "azure.com") || strings.Contains(lower, "openai.azure"):
+		return "Azure OpenAI"
+	case strings.Contains(lower, "amazonaws") || strings.Contains(lower, "bedrock"):
+		return "Amazon Bedrock"
+	case strings.Contains(lower, "googleapis.com"):
+		return "Google Cloud"
+	default:
+		if host := endpointHost(endpoint); host != "" {
+			return host
+		}
+		return "Custom provider"
+	}
+}
+
+func endpointHost(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return parsed.Host
+}
+
+func endpointOriginKey(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+}
+
+func providerProtocolForEndpoint(endpoint string, freeOnly bool) string {
+	lower := strings.ToLower(strings.TrimSpace(endpoint))
+	switch {
+	case strings.Contains(lower, "11434") || strings.Contains(lower, "ollama"):
+		return protocols.Ollama
+	case strings.Contains(lower, "anthropic.com") || strings.Contains(lower, "/v1/messages"):
+		return protocols.Anthropic
+	case strings.Contains(lower, "generativelanguage.googleapis.com"):
+		return protocols.Gemini
+	case strings.Contains(lower, "/responses") && strings.Contains(lower, "openai"):
+		return protocols.OpenAIResponses
+	default:
+		return protocols.OpenAIChat
+	}
+}
+
+func buildLegacyProviderSummary(eff configstore.Config, registryActive bool) ProviderLegacySummary {
+	summary := ProviderLegacySummary{
+		Models:            []string{},
+		FallbackModels:    append([]string{}, eff.FallbackModels...),
+		Routes:            []ProviderLegacyRouteSummary{},
+		RouteCount:        len(eff.ProviderRoutes),
+		FreeOnly:          eff.ProviderFreeOnly,
+		AllowPrivateHTTP:  eff.ProviderAllowPrivate,
+		ProviderAPIKeySet: strings.TrimSpace(eff.ProviderAPIKey) != "",
+		FallbackAPIKeySet: strings.TrimSpace(eff.FallbackAPIKey) != "",
+	}
+	configured := strings.TrimSpace(eff.ProviderURL) != "" ||
+		strings.TrimSpace(eff.ProviderModel) != "" ||
+		len(eff.FallbackModels) > 0 ||
+		len(eff.ProviderRoutes) > 0
+	summary.Configured = configured
+	if !configured {
+		return summary
+	}
+	summary.Active = !registryActive
+	brandEndpoint := eff.ProviderURL
+	brandModel := eff.ProviderModel
+	summary.ProviderURL = strings.TrimSpace(eff.ProviderURL)
+	summary.ProviderModel = strings.TrimSpace(eff.ProviderModel)
+	summary.FallbackProviderURL = strings.TrimSpace(eff.FallbackURL)
+	if len(eff.ProviderRoutes) > 0 {
+		resolved, err := configstore.ResolveProviderRoutes(eff)
+		if err != nil {
+			// Do not leak secrets from validation text; the message is only
+			// shown as a redacted operator-facing configuration issue.
+			summary.ValidationError = "providerRoutes could not be resolved; check the operator configuration"
+		} else {
+			seenModels := map[string]struct{}{}
+			for _, route := range resolved {
+				summary.Routes = append(summary.Routes, ProviderLegacyRouteSummary{
+					ID:         route.ID,
+					Model:      route.Model,
+					Endpoint:   route.Endpoint,
+					Credential: route.Credential,
+				})
+				if _, ok := seenModels[route.Model]; !ok && route.Model != "" {
+					seenModels[route.Model] = struct{}{}
+					summary.Models = append(summary.Models, route.Model)
+				}
+				if brandEndpoint == "" && route.Endpoint != "" {
+					brandEndpoint = route.Endpoint
+					brandModel = route.Model
+				}
+			}
+		}
+	} else {
+		if summary.ProviderModel != "" {
+			summary.Models = append(summary.Models, summary.ProviderModel)
+		}
+		for _, model := range eff.FallbackModels {
+			model = strings.TrimSpace(model)
+			if model != "" {
+				summary.Models = append(summary.Models, model)
+			}
+		}
+	}
+	summary.ModelCount = len(summary.Models)
+	summary.Name = providerBrandForEndpoint(brandEndpoint, brandModel)
+	summary.Protocol = providerProtocolForEndpoint(brandEndpoint, eff.ProviderFreeOnly)
+	return summary
+}
+
+func (s *Server) effectiveLegacyConfig() (configstore.Config, error) {
+	return configstore.LoadEffective(s.setupConfigPath())
+}
+
 func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {
 	workspace, prob := s.defaultWorkspaceID(r)
 	if prob != nil {
@@ -46,7 +225,7 @@ func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	ps, ok := s.store.(store.ProviderRegistryStore)
 	if !ok {
-		writeJSON(w, http.StatusOK, map[string]any{"providers": []*store.ProviderRecord{}, "count": 0})
+		writeJSON(w, http.StatusOK, map[string]any{"providers": []*store.ProviderRecord{}, "count": 0, "activeSource": "none", "legacy": buildLegacyProviderSummary(configstore.Config{}, false)})
 		return
 	}
 	list, err := ps.ListProviders(r.Context(), workspace)
@@ -54,10 +233,30 @@ func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list providers: %v", err)))
 		return
 	}
+	registryActive := false
+	for _, p := range list {
+		if p.Enabled {
+			registryActive = true
+			break
+		}
+	}
+	eff, _ := s.effectiveLegacyConfig()
+	legacy := buildLegacyProviderSummary(eff, registryActive)
+	activeSource := "none"
+	if registryActive {
+		activeSource = "registry"
+	} else if legacy.Configured {
+		activeSource = "environment"
+	}
 	for _, p := range list {
 		p.SealedKey = ""
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"providers": list, "count": len(list)})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"providers":    list,
+		"count":        len(list),
+		"activeSource": activeSource,
+		"legacy":       legacy,
+	})
 }
 
 func (s *Server) handleSaveProvider(w http.ResponseWriter, r *http.Request) {
@@ -83,9 +282,14 @@ func (s *Server) handleSaveProvider(w http.ResponseWriter, r *http.Request) {
 		FreeOnly         bool   `json:"freeOnly"`
 		TimeoutSeconds   int    `json:"timeoutSeconds"`
 		MaxRetries       int    `json:"maxRetries"`
+		ImportLegacy     bool   `json:"importLegacy"`
 	}
 	if prob := decodeJSONBody(r, &req); prob != nil {
 		writeProblem(w, prob)
+		return
+	}
+	if req.ImportLegacy {
+		s.handleImportLegacyProviders(w, r, workspace, ps)
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -144,6 +348,193 @@ func (s *Server) handleSaveProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	rec.SealedKey = ""
 	writeJSON(w, http.StatusOK, rec)
+}
+
+type legacyProviderCandidate struct {
+	id         string
+	name       string
+	protocol   string
+	endpoint   string
+	model      string
+	apiKey     string
+	credential string
+}
+
+func legacyProviderID(workspace, endpoint, model, credential string) string {
+	sum := sha256.Sum256([]byte(workspace + "|" + endpoint + "|" + model + "|" + credential))
+	return "prov_legacy_" + hex.EncodeToString(sum[:6])
+}
+
+func legacyCandidates(cfg configstore.Config) ([]legacyProviderCandidate, error) {
+	if err := configstore.ValidateProviderConfig(cfg); err != nil {
+		return nil, err
+	}
+	if _, err := engine.BuildProviderChain(engine.ProviderChainConfig{
+		Endpoint:         strings.TrimSpace(cfg.ProviderURL),
+		Model:            strings.TrimSpace(cfg.ProviderModel),
+		APIKey:           cfg.ProviderAPIKey,
+		AllowPrivateHTTP: cfg.ProviderAllowPrivate,
+		FreeOnly:         cfg.ProviderFreeOnly,
+		Routes:           cfg.ProviderRoutes,
+		FallbackModels:   cfg.FallbackModels,
+		FallbackEndpoint: cfg.FallbackURL,
+		FallbackAPIKey:   cfg.FallbackAPIKey,
+	}); err != nil {
+		return nil, err
+	}
+	primaryEndpoint := strings.TrimSpace(cfg.ProviderURL)
+	fallbackEndpoint := strings.TrimSpace(cfg.FallbackURL)
+	if fallbackEndpoint == "" {
+		fallbackEndpoint = primaryEndpoint
+	}
+	primaryKey := strings.TrimSpace(cfg.ProviderAPIKey)
+	fallbackKey := strings.TrimSpace(cfg.FallbackAPIKey)
+	if fallbackKey == "" && endpointOriginKey(fallbackEndpoint) == endpointOriginKey(primaryEndpoint) {
+		fallbackKey = primaryKey
+	}
+	makeCandidate := func(credential, endpoint, model, key string) legacyProviderCandidate {
+		brand := providerBrandForEndpoint(endpoint, model)
+		name := brand
+		if strings.TrimSpace(model) != "" {
+			name = fmt.Sprintf("%s (%s)", brand, model)
+		}
+		return legacyProviderCandidate{
+			id:         legacyProviderID(cfg.ProviderURL, endpoint, model, credential),
+			name:       name,
+			protocol:   providerProtocolForEndpoint(endpoint, cfg.ProviderFreeOnly),
+			endpoint:   endpoint,
+			model:      model,
+			apiKey:     key,
+			credential: credential,
+		}
+	}
+	if len(cfg.ProviderRoutes) > 0 {
+		resolved, err := configstore.ResolveProviderRoutes(cfg)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]legacyProviderCandidate, 0, len(resolved))
+		for _, route := range resolved {
+			key := ""
+			switch route.Credential {
+			case "primary":
+				key = primaryKey
+			case "fallback":
+				key = fallbackKey
+			}
+			out = append(out, makeCandidate(route.ID+":"+route.Credential, route.Endpoint, route.Model, key))
+		}
+		return out, nil
+	}
+	if primaryEndpoint == "" || strings.TrimSpace(cfg.ProviderModel) == "" {
+		return nil, errors.New("operator provider setup needs providerUrl and providerModel (or providerRoutes) to import")
+	}
+	out := []legacyProviderCandidate{makeCandidate("primary", primaryEndpoint, strings.TrimSpace(cfg.ProviderModel), primaryKey)}
+	for _, model := range cfg.FallbackModels {
+		model = strings.TrimSpace(model)
+		if model == "" {
+			continue
+		}
+		out = append(out, makeCandidate("fallback", fallbackEndpoint, model, fallbackKey))
+	}
+	return out, nil
+}
+
+func (s *Server) handleImportLegacyProviders(w http.ResponseWriter, r *http.Request, workspace string, ps store.ProviderRegistryStore) {
+	event := s.newAuditEvent(r, "settings.providers.import_legacy", "settings", "providers", store.AuditOutcomeFailure)
+	event.Detail["interface"] = "http"
+	defer func() { s.recordAudit(r, event) }()
+
+	eff, err := s.effectiveLegacyConfig()
+	if err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("read operator provider setup: %v", err)))
+		return
+	}
+	candidates, err := legacyCandidates(eff)
+	if err != nil {
+		writeProblem(w, InvalidInput(routeOf(r), err.Error()))
+		return
+	}
+	if len(candidates) == 0 {
+		writeProblem(w, InvalidInput(routeOf(r), "no operator provider setup is configured to import"))
+		return
+	}
+	timeoutSeconds := eff.ProviderRouteTimeoutSeconds
+	if timeoutSeconds <= 0 {
+		timeoutSeconds = 90
+	}
+	imported := make([]*store.ProviderRecord, 0, len(candidates))
+	created := make([]string, 0, len(candidates))
+	for idx, cand := range candidates {
+		rec := &store.ProviderRecord{
+			ID:             cand.id,
+			WorkspaceID:    workspace,
+			Name:           cand.name,
+			Protocol:       cand.protocol,
+			BaseURL:        cand.endpoint,
+			Enabled:        true,
+			Position:       idx,
+			FreeOnly:       eff.ProviderFreeOnly,
+			TimeoutSeconds: timeoutSeconds,
+			MaxRetries:     2,
+		}
+		if cand.apiKey != "" {
+			rec.SealedKey = cand.apiKey
+			rec.KeyHint = keyHint(cand.apiKey)
+			rec.KeySet = true
+		}
+		if err := ps.SaveProvider(r.Context(), rec); err != nil {
+			for _, id := range created {
+				_ = ps.DeleteProvider(r.Context(), id)
+			}
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("import provider: %v", err)))
+			return
+		}
+		if cand.model != "" {
+			if err := ps.UpsertProviderModel(r.Context(), &store.ProviderModelRecord{
+				ProviderID:  rec.ID,
+				ModelID:     cand.model,
+				DisplayName: cand.model,
+				PriceSource: "operator_config",
+			}); err != nil {
+				for _, id := range created {
+					_ = ps.DeleteProvider(r.Context(), id)
+				}
+				writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("import provider model: %v", err)))
+				return
+			}
+		}
+		created = append(created, rec.ID)
+		copyRec := *rec
+		copyRec.SealedKey = ""
+		imported = append(imported, &copyRec)
+	}
+	rule := &store.ProviderRoutingRule{
+		WorkspaceID:        workspace,
+		Step:               "default",
+		ProviderIDs:        append([]string{}, created...),
+		FailoverConditions: store.DefaultFailoverConditions(),
+	}
+	if rules, err := ps.ListProviderRouting(r.Context(), workspace); err == nil {
+		for _, existing := range rules {
+			if existing.RepositoryID == "" && existing.Step == "default" {
+				rule.ID = existing.ID
+				break
+			}
+		}
+	}
+	if err := ps.SaveProviderRouting(r.Context(), rule); err != nil {
+		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("import provider routing: %v", err)))
+		return
+	}
+	event.Outcome = store.AuditOutcomeSuccess
+	event.Detail["providerCount"] = strconv.Itoa(len(imported))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"imported":     imported,
+		"count":        len(imported),
+		"routing":      rule,
+		"activeSource": "registry",
+	})
 }
 
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {

@@ -131,14 +131,15 @@ select_option() {
   local trigger="$1"
   local prefix="$2"
   $AB click "$trigger" >/dev/null
-  $AB wait 140 >/dev/null
+  $AB wait --fn "document.querySelectorAll('[role=\"option\"]').length > 0" >/dev/null
+  $AB wait 100 >/dev/null
   local out
   out="$($AB eval "(() => { const opts = [...document.querySelectorAll('[role=\"option\"]')]; const t = opts.find((o) => o.textContent.trim().startsWith('$prefix')); if (!t) throw new Error('missing option $prefix'); t.click(); return 'OK'; })()")"
   if [[ "$out" != *"OK"* ]]; then
     echo "FAIL: select option $prefix: $out" >&2
     exit 1
   fi
-  $AB wait 180 >/dev/null
+  $AB wait 220 >/dev/null
 }
 
 $AB set viewport 1440 900 >/dev/null

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -140,7 +141,13 @@ type UsageSummary struct {
 	ProjectedMonthUSD    float64             `json:"projectedMonthUsd"`
 	AvgCostPerPRUSD      float64             `json:"avgCostPerPrUsd"`
 	TotalCalls           int                 `json:"totalCalls"`
+	FailedCalls          int                 `json:"failedCalls"`
+	SuccessRate          float64             `json:"successRate"`
+	AvgLatencyMs         float64             `json:"avgLatencyMs"`
+	TotalDurationMs      int64               `json:"totalDurationMs"`
+	CostKnownCalls       int                 `json:"costKnownCalls"`
 	UnknownPriceCalls    int                 `json:"unknownPriceCalls"`
+	TotalTokens          int64               `json:"totalTokens"`
 	TotalInputTokens     int64               `json:"totalInputTokens"`
 	TotalCachedTokens    int64               `json:"totalCachedTokens"`
 	TotalCacheWriteToks  int64               `json:"totalCacheWriteTokens"`
@@ -149,9 +156,11 @@ type UsageSummary struct {
 	CacheHitRate         float64             `json:"cacheHitRate"`
 	BudgetLimitUSD       *float64            `json:"budgetLimitUsd,omitempty"`
 	BudgetPercentUsed    float64             `json:"budgetPercentUsed"`
+	BudgetRemainingUSD   *float64            `json:"budgetRemainingUsd,omitempty"`
 	Daily                []UsageDailyBucket  `json:"daily"`
 	ByModel              []UsageBreakdownRow `json:"byModel"`
 	ByProject            []UsageBreakdownRow `json:"byProject"`
+	ByProvider           []UsageBreakdownRow `json:"byProvider"`
 	ByStep               []UsageBreakdownRow `json:"byStep"`
 	ExpensivePRs         []UsageExpensivePR  `json:"expensivePrs"`
 }
@@ -169,14 +178,17 @@ type UsageDailyBucket struct {
 
 // UsageBreakdownRow summarizes tokens/cost for a model, project, or step.
 type UsageBreakdownRow struct {
-	Key          string  `json:"key"`
-	Calls        int     `json:"calls"`
-	FailedCalls  int     `json:"failedCalls"`
-	InputTokens  int64   `json:"inputTokens"`
-	CachedTokens int64   `json:"cachedTokens"`
-	OutputTokens int64   `json:"outputTokens"`
-	CostUSD      float64 `json:"costUsd"`
-	UnknownPrice int     `json:"unknownPriceCalls"`
+	Key             string  `json:"key"`
+	Calls           int     `json:"calls"`
+	FailedCalls     int     `json:"failedCalls"`
+	InputTokens     int64   `json:"inputTokens"`
+	CachedTokens    int64   `json:"cachedTokens"`
+	OutputTokens    int64   `json:"outputTokens"`
+	ReasoningTokens int64   `json:"reasoningTokens"`
+	TotalDurationMs int64   `json:"totalDurationMs"`
+	AvgLatencyMs    float64 `json:"avgLatencyMs"`
+	CostUSD         float64 `json:"costUsd"`
+	UnknownPrice    int     `json:"unknownPriceCalls"`
 }
 
 // UsageExpensivePR highlights a costly PR with plain-English explanation.
@@ -218,12 +230,14 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 		Daily:          []UsageDailyBucket{},
 		ByModel:        []UsageBreakdownRow{},
 		ByProject:      []UsageBreakdownRow{},
+		ByProvider:     []UsageBreakdownRow{},
 		ByStep:         []UsageBreakdownRow{},
 		ExpensivePRs:   []UsageExpensivePR{},
 	}
 	daily := map[string]*UsageDailyBucket{}
 	byModel := map[string]*UsageBreakdownRow{}
 	byProject := map[string]*UsageBreakdownRow{}
+	byProvider := map[string]*UsageBreakdownRow{}
 	byStep := map[string]*UsageBreakdownRow{}
 	type prAgg struct {
 		repo, snapID string
@@ -247,6 +261,8 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 		r.InputTokens += c.InputTokens
 		r.CachedTokens += c.CachedInputTokens
 		r.OutputTokens += c.OutputTokens
+		r.ReasoningTokens += c.ReasoningTokens
+		r.TotalDurationMs += c.DurationMs
 		r.CostUSD += cost
 		if !c.CostKnown && c.Outcome == "ok" {
 			r.UnknownPrice++
@@ -260,6 +276,13 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 		}
 		out.TotalCalls++
 		out.TotalCostUSD += cost
+		out.TotalDurationMs += c.DurationMs
+		if c.Outcome != "ok" {
+			out.FailedCalls++
+		}
+		if c.CostKnown {
+			out.CostKnownCalls++
+		}
 		out.TotalInputTokens += c.InputTokens
 		out.TotalCachedTokens += c.CachedInputTokens
 		out.TotalCacheWriteToks += c.CacheWriteTokens
@@ -288,6 +311,17 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 			projKey = "unscoped"
 		}
 		addRow(byProject, projKey, c, cost)
+		providerKey := strings.TrimSpace(c.ProviderName)
+		if providerKey == "" {
+			providerKey = strings.TrimSpace(c.ProviderID)
+		}
+		if providerKey == "" {
+			providerKey = strings.TrimSpace(c.Protocol)
+		}
+		if providerKey == "" {
+			providerKey = "unknown"
+		}
+		addRow(byProvider, providerKey, c, cost)
 		stepKey := c.Step
 		if stepKey == "" {
 			stepKey = "first_read"
@@ -313,6 +347,11 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 	if totalIn := out.TotalInputTokens + out.TotalCachedTokens; totalIn > 0 {
 		out.CacheHitRate = float64(out.TotalCachedTokens) * 100 / float64(totalIn)
 	}
+	out.TotalTokens = out.TotalInputTokens + out.TotalCachedTokens + out.TotalOutputTokens + out.TotalReasoningTokens
+	if out.TotalCalls > 0 {
+		out.SuccessRate = float64(out.TotalCalls-out.FailedCalls) * 100 / float64(out.TotalCalls)
+		out.AvgLatencyMs = float64(out.TotalDurationMs) / float64(out.TotalCalls)
+	}
 	if len(byPR) > 0 {
 		out.AvgCostPerPRUSD = out.TotalCostUSD / float64(len(byPR))
 	}
@@ -322,6 +361,11 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 	}
 	if budgetLimit != nil && *budgetLimit > 0 {
 		out.BudgetPercentUsed = (out.TotalCostUSD / *budgetLimit) * 100.0
+		remaining := *budgetLimit - out.TotalCostUSD
+		if remaining < 0 {
+			remaining = 0
+		}
+		out.BudgetRemainingUSD = &remaining
 	}
 
 	for _, d := range daily {
@@ -332,6 +376,9 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 	sortRows := func(m map[string]*UsageBreakdownRow) []UsageBreakdownRow {
 		res := make([]UsageBreakdownRow, 0, len(m))
 		for _, r := range m {
+			if r.Calls > 0 {
+				r.AvgLatencyMs = float64(r.TotalDurationMs) / float64(r.Calls)
+			}
 			res = append(res, *r)
 		}
 		sort.Slice(res, func(i, j int) bool {
@@ -347,6 +394,7 @@ func BuildUsageSummary(calls []*ProviderCall, from, to time.Time, budgetLimit *f
 	}
 	out.ByModel = sortRows(byModel)
 	out.ByProject = sortRows(byProject)
+	out.ByProvider = sortRows(byProvider)
 	out.ByStep = sortRows(byStep)
 
 	for _, p := range byPR {
