@@ -21,8 +21,8 @@ func TestMigrateEmptyAndIdempotent(t *testing.T) {
 	if len(applied) < 34 {
 		t.Fatalf("applied = %d migrations, want >= 34: %v", len(applied), applied)
 	}
-	if applied[len(applied)-1] != "0034_snapshot_skipped_files.sql" {
-		t.Fatalf("last applied = %q, want 0034_snapshot_skipped_files.sql", applied[len(applied)-1])
+	if applied[len(applied)-1] != "0036_finding_lifecycle_and_rules.sql" {
+		t.Fatalf("last applied = %q, want 0036_finding_lifecycle_and_rules.sql", applied[len(applied)-1])
 	}
 
 	// Second call is a no-op.
@@ -99,8 +99,8 @@ func TestMigrateBaselinesPreMigratedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate on pre-migrated DB: %v", err)
 	}
-	if len(applied) != 25 || applied[0] != "0010_issue_context.sql" || applied[1] != "0011_delivery_retry.sql" || applied[2] != "0012_publish_claims.sql" || applied[3] != "0013_principals.sql" || applied[4] != "0014_actor_ids.sql" || applied[5] != "0015_forge_columns.sql" || applied[6] != "0016_oidc_principals.sql" || applied[7] != "0017_scim_provisioning.sql" || applied[8] != "0018_audit_events.sql" || applied[9] != "0019_workspace_retention.sql" || applied[10] != "0020_finding_suggestions.sql" || applied[11] != "0021_command_replies.sql" || applied[12] != "0022_run_unanchored.sql" || applied[13] != "0023_run_docstrings.sql" || applied[14] != "0024_run_prereview.sql" || applied[15] != "0025_run_finishing_touches.sql" || applied[16] != "0026_webhook_outbox.sql" || applied[17] != "0027_policy_overrides.sql" || applied[18] != "0028_queue_saved_views.sql" || applied[19] != "0029_delivery_claim_indexes.sql" || applied[20] != "0030_finding_support.sql" || applied[21] != "0031_fix_pr_intents.sql" || applied[22] != "0032_agent_tokens.sql" || applied[23] != "0033_review_looks.sql" || applied[24] != "0034_snapshot_skipped_files.sql" {
-		t.Fatalf("applied = %v, want [0010_issue_context.sql 0011_delivery_retry.sql 0012_publish_claims.sql 0013_principals.sql 0014_actor_ids.sql 0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql 0033_review_looks.sql 0034_snapshot_skipped_files.sql]", applied)
+	if len(applied) != 27 || applied[0] != "0010_issue_context.sql" || applied[1] != "0011_delivery_retry.sql" || applied[2] != "0012_publish_claims.sql" || applied[3] != "0013_principals.sql" || applied[4] != "0014_actor_ids.sql" || applied[5] != "0015_forge_columns.sql" || applied[6] != "0016_oidc_principals.sql" || applied[7] != "0017_scim_provisioning.sql" || applied[8] != "0018_audit_events.sql" || applied[9] != "0019_workspace_retention.sql" || applied[10] != "0020_finding_suggestions.sql" || applied[11] != "0021_command_replies.sql" || applied[12] != "0022_run_unanchored.sql" || applied[13] != "0023_run_docstrings.sql" || applied[14] != "0024_run_prereview.sql" || applied[15] != "0025_run_finishing_touches.sql" || applied[16] != "0026_webhook_outbox.sql" || applied[17] != "0027_policy_overrides.sql" || applied[18] != "0028_queue_saved_views.sql" || applied[19] != "0029_delivery_claim_indexes.sql" || applied[20] != "0030_finding_support.sql" || applied[21] != "0031_fix_pr_intents.sql" || applied[22] != "0032_agent_tokens.sql" || applied[23] != "0033_review_looks.sql" || applied[24] != "0034_snapshot_skipped_files.sql" || applied[25] != "0035_providers_usage_budgets.sql" || applied[26] != "0036_finding_lifecycle_and_rules.sql" {
+		t.Fatalf("applied = %v, want 0010..0036", applied)
 	}
 
 	s, err := Open(dsn)
@@ -135,8 +135,8 @@ func TestMigrateOIDCPrincipalsPreserveRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 19 || applied[0] != "0016_oidc_principals.sql" || applied[1] != "0017_scim_provisioning.sql" || applied[2] != "0018_audit_events.sql" || applied[3] != "0019_workspace_retention.sql" || applied[4] != "0020_finding_suggestions.sql" || applied[5] != "0021_command_replies.sql" || applied[6] != "0022_run_unanchored.sql" || applied[7] != "0023_run_docstrings.sql" || applied[8] != "0024_run_prereview.sql" || applied[9] != "0025_run_finishing_touches.sql" || applied[10] != "0026_webhook_outbox.sql" || applied[11] != "0027_policy_overrides.sql" || applied[12] != "0028_queue_saved_views.sql" || applied[13] != "0029_delivery_claim_indexes.sql" || applied[14] != "0030_finding_support.sql" || applied[15] != "0031_fix_pr_intents.sql" || applied[16] != "0032_agent_tokens.sql" || applied[17] != "0033_review_looks.sql" || applied[18] != "0034_snapshot_skipped_files.sql" {
-		t.Fatalf("upgrade applied = %v, want [0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql 0033_review_looks.sql 0034_snapshot_skipped_files.sql]", applied)
+	if len(applied) != 21 || applied[0] != "0016_oidc_principals.sql" || applied[20] != "0036_finding_lifecycle_and_rules.sql" {
+		t.Fatalf("upgrade applied = %v, want 0016..0036", applied)
 	}
 
 	s, err := Open(dsn)
@@ -221,8 +221,8 @@ func TestMigrateForgeColumnsPreserveRowsAndAllowCrossForgeIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate upgrade: %v", err)
 	}
-	if len(applied) != 20 || applied[0] != "0015_forge_columns.sql" || applied[1] != "0016_oidc_principals.sql" || applied[2] != "0017_scim_provisioning.sql" || applied[3] != "0018_audit_events.sql" || applied[4] != "0019_workspace_retention.sql" || applied[5] != "0020_finding_suggestions.sql" || applied[6] != "0021_command_replies.sql" || applied[7] != "0022_run_unanchored.sql" || applied[8] != "0023_run_docstrings.sql" || applied[9] != "0024_run_prereview.sql" || applied[10] != "0025_run_finishing_touches.sql" || applied[11] != "0026_webhook_outbox.sql" || applied[12] != "0027_policy_overrides.sql" || applied[13] != "0028_queue_saved_views.sql" || applied[14] != "0029_delivery_claim_indexes.sql" || applied[15] != "0030_finding_support.sql" || applied[16] != "0031_fix_pr_intents.sql" || applied[17] != "0032_agent_tokens.sql" || applied[18] != "0033_review_looks.sql" || applied[19] != "0034_snapshot_skipped_files.sql" {
-		t.Fatalf("upgrade applied = %v, want [0015_forge_columns.sql 0016_oidc_principals.sql 0017_scim_provisioning.sql 0018_audit_events.sql 0019_workspace_retention.sql 0020_finding_suggestions.sql 0021_command_replies.sql 0022_run_unanchored.sql 0023_run_docstrings.sql 0024_run_prereview.sql 0025_run_finishing_touches.sql 0026_webhook_outbox.sql 0027_policy_overrides.sql 0028_queue_saved_views.sql 0029_delivery_claim_indexes.sql 0030_finding_support.sql 0031_fix_pr_intents.sql 0032_agent_tokens.sql 0033_review_looks.sql 0034_snapshot_skipped_files.sql]", applied)
+	if len(applied) != 22 || applied[0] != "0015_forge_columns.sql" || applied[21] != "0036_finding_lifecycle_and_rules.sql" {
+		t.Fatalf("upgrade applied = %v, want 0015..0036", applied)
 	}
 
 	s, err := Open(dsn)
@@ -324,8 +324,8 @@ func TestMigrateAgentTokenColumnsDefaultsAndPartialSchema(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Migrate: %v", err)
 		}
-		if len(applied) != 3 || applied[0] != "0032_agent_tokens.sql" || applied[1] != "0033_review_looks.sql" || applied[2] != "0034_snapshot_skipped_files.sql" {
-			t.Fatalf("applied = %v, want 0032_agent_tokens.sql, 0033_review_looks.sql and 0034_snapshot_skipped_files.sql", applied)
+		if len(applied) != 5 || applied[0] != "0032_agent_tokens.sql" || applied[4] != "0036_finding_lifecycle_and_rules.sql" {
+			t.Fatalf("applied = %v, want 0032..0036", applied)
 		}
 		s, err := Open(dsn)
 		if err != nil {
@@ -380,8 +380,8 @@ func TestMigrateAgentTokenColumnsDefaultsAndPartialSchema(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Migrate partial schema missing %s: %v", missing, err)
 			}
-			if len(applied) != 3 || applied[0] != "0032_agent_tokens.sql" || applied[1] != "0033_review_looks.sql" || applied[2] != "0034_snapshot_skipped_files.sql" {
-				t.Fatalf("applied = %v, want 0032 to finish the incomplete schema, then 0033 and 0034", applied)
+			if len(applied) != 5 || applied[0] != "0032_agent_tokens.sql" || applied[4] != "0036_finding_lifecycle_and_rules.sql" {
+				t.Fatalf("applied = %v, want 0032..0036", applied)
 			}
 			s, err := Open(dsn)
 			if err != nil {

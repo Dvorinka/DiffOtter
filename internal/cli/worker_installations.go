@@ -265,33 +265,58 @@ func (w *postgresWorker) applyInstallationRepositories(ctx context.Context, deli
 	return len(repos), nil
 }
 
-// applyRepositoryRename updates owner/name/full_name for an immutable provider
-// repository ID without losing snapshot or run history.
+// applyRepositoryRename updates owner/name/full_name (and reactivates on
+// unarchived or transfer) for an immutable provider repository ID without
+// losing snapshot or run history.
 func (w *postgresWorker) applyRepositoryRename(ctx context.Context, deliveryID string, plan *forge.Plan) error {
 	event := plan.Repository
 	providerID := store.ID(strconv.FormatInt(event.Repository.ID, 10))
 	prior, err := w.store.GetRepositoryByProvider(ctx, event.InstallationID, providerID)
+	if errors.Is(err, store.ErrNotFound) && event.Action == "transferred" {
+		// On a transfer across installations, look up the existing repository row
+		// across all installations by immutable provider repository ID so history
+		// stays intact instead of creating a duplicate row.
+		if ws, wsErr := w.ensureWorkspace(ctx); wsErr == nil {
+			if repos, listErr := w.store.ListRepositories(ctx, ws.ID); listErr == nil {
+				for _, cand := range repos {
+					if cand.ProviderRepository == providerID {
+						prior = cand
+						err = nil
+						break
+					}
+				}
+			}
+		}
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("get renamed repository: %w", err)
+		return fmt.Errorf("get %s repository: %w", event.Action, err)
 	}
 	now := time.Now().UTC()
 	owner, name, _ := strings.Cut(event.Repository.FullName, "/")
 	prior.Owner = owner
 	prior.Name = name
 	prior.FullName = event.Repository.FullName
+	if event.InstallationID > 0 {
+		prior.InstallationID = event.InstallationID
+	}
+	if event.Action == "unarchived" || event.Action == "transferred" {
+		prior.AccessState = store.RepositoryActive
+		prior.LastError = ""
+	}
 	prior.LastEventAt = &now
 	prior.LastEventAction = event.Action
 	prior.LastEventDeliveryID = deliveryID
 	if _, err := w.store.UpsertRepository(ctx, prior); err != nil {
-		return fmt.Errorf("update renamed repository: %w", err)
+		return fmt.Errorf("update %s repository: %w", event.Action, err)
 	}
 	return nil
 }
 
-// applyRepositoryDelete deactivates one repository and cancels its pending runs.
+// applyRepositoryDelete deactivates one repository (deleted or archived) and
+// cancels its pending runs.
 func (w *postgresWorker) applyRepositoryDelete(ctx context.Context, deliveryID string, plan *forge.Plan) (int, error) {
 	event := plan.Repository
 	providerID := store.ID(strconv.FormatInt(event.Repository.ID, 10))
@@ -300,7 +325,7 @@ func (w *postgresWorker) applyRepositoryDelete(ctx context.Context, deliveryID s
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("get deleted repository: %w", err)
+		return 0, fmt.Errorf("get %s repository: %w", event.Action, err)
 	}
 	canceled, err := w.cancelPendingRunsForRepoCount(ctx, prior.ID)
 	if err != nil {
@@ -312,8 +337,11 @@ func (w *postgresWorker) applyRepositoryDelete(ctx context.Context, deliveryID s
 	prior.LastEventAt = &now
 	prior.LastEventAction = event.Action
 	prior.LastEventDeliveryID = deliveryID
+	if event.Action == "archived" {
+		prior.LastError = "repository archived"
+	}
 	if _, err := w.store.UpsertRepository(ctx, prior); err != nil {
-		return canceled, fmt.Errorf("deactivate deleted repository: %w", err)
+		return canceled, fmt.Errorf("deactivate %s repository: %w", event.Action, err)
 	}
 	return canceled, nil
 }

@@ -4,26 +4,7 @@ export const MAX_PROVIDER_ROUTES = 256;
 const PROVIDER_ROUTE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MODEL_ID_MAX = 256;
 const ENDPOINT_MAX = 2048;
-// Ordered by live verification: nemotron-3.5-lightning answered the full
-// review prompt first at zero cost, the recursive/flint pair next. Data
-// collection follows the operator's OpenRouter account privacy settings, so
-// free endpoints the operator allowed are reachable; rate-limited models fail
-// fast and traversal falls through to the next route.
-export const FREE_ONLY_MODELS = [
-  "nvidia/nemotron-3.5-lightning:free",
-  "recursive/flint-v1.1:free",
-  "~recursive/flint-latest:free",
-  "prime-intellect/intellect-4:free",
-  "google/gemma-4-31b-it:free",
-  "google/gemma-4-26b-a4b-it:free",
-  "z-ai/glm-5.3:free",
-  "~z-ai/glm-latest:free",
-  "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "particle-ai/particle-1:free",
-  "nvidia/nemotron-3.5-super-vl:free",
-  "liquid/lfm-3-1.7b:free",
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-] as const;
+export const FREE_ONLY_MODELS: readonly string[] = [];
 
 export type ProviderRouteCredential = "primary" | "fallback" | "none";
 

@@ -551,3 +551,47 @@ func (s *Store) GetSecurityPosture(ctx context.Context, workspaceID store.ID, re
 
 	return store.BuildSecurityPosture(in), nil
 }
+
+// GetCompletionHealth aggregates finished / partial / incomplete / failed /
+// pending run counts and top grouped causes for R50-01.
+func (s *Store) GetCompletionHealth(ctx context.Context, workspaceID store.ID, rng store.DigestRange) (*store.CompletionHealth, error) {
+	var fromParam, toParam any
+	if rng.From != nil {
+		fromParam = rng.From.UTC()
+	}
+	if rng.To != nil {
+		toParam = rng.To.UTC()
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ru.state,
+		       ru.verdict,
+		       CASE WHEN jsonb_typeof(ru.coverage->'skipped') = 'array' THEN jsonb_array_length(ru.coverage->'skipped') ELSE 0 END,
+		       CASE WHEN jsonb_typeof(ru.incomplete_reasons) = 'array' THEN ru.incomplete_reasons ELSE '[]'::jsonb END
+		FROM runs ru
+		JOIN snapshots sn ON sn.id = ru.snapshot_id
+		JOIN repositories r ON r.id = sn.repository_id
+		WHERE ($1 = '' OR r.workspace_id = $1)
+		  AND ($2::timestamptz IS NULL OR ru.created_at >= $2)
+		  AND ($3::timestamptz IS NULL OR ru.created_at <= $3)`,
+		string(workspaceID), fromParam, toParam)
+	if err != nil {
+		return nil, fmt.Errorf("completion health query: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var facts []store.CompletionRunFact
+	for rows.Next() {
+		var f store.CompletionRunFact
+		var reasonsRaw []byte
+		if err := rows.Scan(&f.State, &f.Verdict, &f.SkippedFiles, &reasonsRaw); err != nil {
+			return nil, fmt.Errorf("scan completion health row: %w", err)
+		}
+		if len(reasonsRaw) > 0 {
+			_ = json.Unmarshal(reasonsRaw, &f.IncompleteReasons)
+		}
+		facts = append(facts, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate completion health rows: %w", err)
+	}
+	return store.BuildCompletionHealth(facts), nil
+}

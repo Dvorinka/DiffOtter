@@ -1214,6 +1214,32 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/workspace/completion-health:
+    get:
+      summary: Workspace review completion health (R50-01)
+      tags: [workspace]
+      description: Aggregates finished, partial, incomplete, failed, and pending run counts with grouped causes and remediation actions.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+        - in: query
+          name: to
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Completion health aggregate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompletionHealth'
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /v1/workspace/digest:
     get:
       summary: Get live workspace review digest, trends and exportable Markdown summary
@@ -2441,6 +2467,517 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '405':
           description: Only POST is supported; no server-initiated SSE stream is offered
+
+  /v1/boot:
+    get:
+      summary: Consolidated UI startup payload
+      tags: [workspace]
+      responses:
+        '200':
+          description: Boot metadata and overview summary
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/overview:
+    get:
+      summary: Consolidated Overview river lanes and deduplicated PR feed
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: project
+          schema:
+            type: string
+        - in: query
+          name: includeInactive
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Overview payload
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/settings/schema:
+    get:
+      summary: Canonical typed settings registry schema
+      tags: [settings]
+      responses:
+        '200':
+          description: Settings schema fields
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/settings/runtime:
+    get:
+      summary: Effective runtime settings with source badges and ENV drift
+      tags: [settings]
+      responses:
+        '200':
+          description: Effective runtime settings
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      summary: Persist runtime settings overrides and sync managed ENV file
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Updated settings and ENV sync status
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/settings/runtime/{key}:
+    delete:
+      summary: Unset a runtime setting override
+      tags: [settings]
+      parameters:
+        - in: path
+          name: key
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cleared override and updated effective settings
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/settings/runtime/sync:
+    post:
+      summary: Re-sync managed ENV file from persisted overrides
+      tags: [settings]
+      responses:
+        '200':
+          description: ENV sync result
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/settings/runtime/diff:
+    get:
+      summary: Diff persisted overrides against managed ENV file
+      tags: [settings]
+      responses:
+        '200':
+          description: Drift entries
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers:
+    get:
+      summary: List configured AI providers (secrets redacted)
+      tags: [settings]
+      responses:
+        '200':
+          description: Provider list
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create or update an AI provider
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Saved provider record
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/{providerId}:
+    delete:
+      summary: Delete an AI provider
+      tags: [settings]
+      parameters:
+        - in: path
+          name: providerId
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/providers/order:
+    put:
+      summary: Reorder AI provider fallback chain
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Updated provider order
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/detect:
+    post:
+      summary: Offline heuristic provider protocol detection
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Detected protocol and endpoint hint
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/test:
+    post:
+      summary: Probe supplied AI provider endpoint explicitly
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Probe outcome and discovered models
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/local-detect:
+    get:
+      summary: Probe loopback Ollama and LM Studio services
+      tags: [settings]
+      responses:
+        '200':
+          description: Detected local providers
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/{providerId}/models:
+    get:
+      summary: List known models and prices for a provider
+      tags: [settings]
+      parameters:
+        - in: path
+          name: providerId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Provider model records
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/{providerId}/models/{modelId}/price:
+    put:
+      summary: Set manual per-million-token pricing for a model
+      tags: [settings]
+      parameters:
+        - in: path
+          name: providerId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: modelId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Saved model pricing
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/routing:
+    get:
+      summary: List per-step and per-repository provider routing rules
+      tags: [settings]
+      responses:
+        '200':
+          description: Routing rules
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      summary: Save a provider routing rule
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Saved routing rule
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/usage/summary:
+    get:
+      summary: Detailed provider call token, cache, reasoning, and spend summary
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: from
+          schema:
+            type: string
+        - in: query
+          name: to
+          schema:
+            type: string
+        - in: query
+          name: project
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Usage summary
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/budgets:
+    get:
+      summary: List configured monthly and per-PR spend budgets
+      tags: [settings]
+      responses:
+        '200':
+          description: Budget configurations
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      summary: Save workspace or repository spend budget
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Saved budget config
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/rules:
+    get:
+      summary: List custom rules, built-in library rules, and noise stats
+      tags: [policy]
+      responses:
+        '200':
+          description: Rules, library, and stats
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create a custom or library-based review rule
+      tags: [policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Created rule
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/rules/{ruleId}:
+    patch:
+      summary: Update, shadow, pause, or resume a review rule
+      tags: [policy]
+      parameters:
+        - in: path
+          name: ruleId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Updated rule
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      summary: Delete a custom review rule
+      tags: [policy]
+      parameters:
+        - in: path
+          name: ruleId
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/rules/import-guidelines:
+    post:
+      summary: Parse AGENTS.md, CLAUDE.md, or Cursor rule Markdown into untrusted candidates
+      tags: [policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Parsed rule candidates awaiting approval
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/repos/{owner}/{repo}/dismiss-notice:
+    post:
+      summary: Dismiss a disconnected repository notice on Overview
+      tags: [repositories]
+      parameters:
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repo
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Notice dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
 components:
   securitySchemes:
@@ -4788,6 +5325,46 @@ components:
         coverageUnavailableRuns:
           type: integer
 
+    CompletionCause:
+      type: object
+      required: [cause, count, action]
+      properties:
+        cause:
+          type: string
+        count:
+          type: integer
+        action:
+          type: string
+    CompletionHealth:
+      type: object
+      required: [total, completed, completedClean, needsAttention, partial, incomplete, failed, pending, superseded, completionRate, topCauses, healthyTargetOk]
+      properties:
+        total:
+          type: integer
+        completed:
+          type: integer
+        completedClean:
+          type: integer
+        needsAttention:
+          type: integer
+        partial:
+          type: integer
+        incomplete:
+          type: integer
+        failed:
+          type: integer
+        pending:
+          type: integer
+        superseded:
+          type: integer
+        completionRate:
+          type: number
+        healthyTargetOk:
+          type: boolean
+        topCauses:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompletionCause"
     WorkspaceDigest:
       type: object
       required: [workspace, generatedAt, totalRepositories, totalSnapshots, totalRuns, totalFindings, suppressedFindings, openFindings, acceptedFindings, dismissedFindings, resolvedFindings, learnedRulesProposed, learnedRulesApproved, verdictBreakdown, stateBreakdown, topCategories, coverage, trends, markdownSummary]

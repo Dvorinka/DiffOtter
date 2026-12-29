@@ -19,6 +19,8 @@ var labelAreas = map[string]bool{
 	"secret": true, "supply-chain": true, "debug-leftover": true, "merge-conflict": true,
 }
 
+var labelConfidences = []string{"high", "medium", "low"}
+
 // labelSet draws small two-part frames next to a finding. They come from the
 // same static folder as the charts, and the zero value is off.
 type labelSet struct{ base string }
@@ -72,8 +74,30 @@ func (l labelSet) prefix(in ReviewBodyInput, parsed []patch.File, f *store.Findi
 	if labelAreas[f.Category] {
 		frames = append(frames, l.frame("area", f.Category))
 	}
+	if conf := confidenceLabel(f); conf != "" {
+		frames = append(frames, l.frame("confidence", conf))
+	}
 	if _, ok := exactLineFix(in, parsed, f); ok && f.Evidence[0].Side != review.SideOld {
 		frames = append(frames, l.frame("fix", "ready"))
 	}
 	return strings.Join(frames, " ") + sep
+}
+
+// confidenceLabel returns a bounded confidence frame derived only from stored
+// support verification metadata or deterministic rule provenance.
+func confidenceLabel(f *store.Finding) string {
+	if f.Support != nil && f.Support.Status == "assessed" {
+		switch {
+		case f.Support.Confidence >= 0.85:
+			return "high"
+		case f.Support.Confidence >= 0.65:
+			return "medium"
+		default:
+			return "low"
+		}
+	}
+	if strings.HasPrefix(string(f.ID), "local_") {
+		return "high"
+	}
+	return ""
 }

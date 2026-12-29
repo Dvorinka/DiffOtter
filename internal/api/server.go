@@ -17,6 +17,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/oidc"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -80,6 +81,7 @@ type Server struct {
 	oidcProvider           *oidc.Provider
 	oidcSessions           *oidc.SessionManager
 	oidcStates             *oidc.StateStore
+	rerunProviderFn        func(ctx context.Context, repo *store.Repository, snap *store.Snapshot, run *store.Run, pol *policy.Policy, policySource string) error
 	metaMu                 sync.RWMutex
 	meta                   ServerMeta
 	metrics                httpMetrics
@@ -462,8 +464,12 @@ func (s *Server) handleListRepositories(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	stored = s.filterRepositoriesForCaller(r, stored)
+	includeInactive, _ := strconv.ParseBool(r.URL.Query().Get("includeInactive"))
 	items := make([]*Repository, 0, len(stored))
 	for _, repo := range stored {
+		if !includeInactive && repo.AccessState == store.RepositoryInactive {
+			continue
+		}
 		items = append(items, toAPIRepository(repo))
 	}
 	writeJSON(w, http.StatusOK, RepositoryPage{

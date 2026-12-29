@@ -198,8 +198,10 @@ Use only the visible patch and visible context. Report a finding only when you c
 anchor it to exact repository-relative paths and 1-based line ranges shown in the
 patch hunks. Use the new side for added or context lines and the old side for
 removed or old context lines. Do not report style preferences or speculation.
+Choose category strictly from: correctness, security, reliability, performance,
+database, concurrency, testing, ci, api, maintainability, secret, supply-chain.
 Return one JSON object with this exact shape and no Markdown fences:
-{"findings":[{"severity":"info|warning|error","category":"short-label","message":"concise explanation","evidence":[{"path":"repo/relative/path","side":"new","startLine":1,"endLine":1}]}]}
+{"findings":[{"severity":"info|warning|error","category":"correctness","message":"concise explanation","evidence":[{"path":"repo/relative/path","side":"new","startLine":1,"endLine":1}]}]}
 If there are no actionable findings, return {"findings":[]}.`
 
 // Review sends the bounded snapshot patch to the configured endpoint with
@@ -322,7 +324,23 @@ func (p *OpenAIProvider) Review(ctx context.Context, req Request) (Response, err
 			}
 		}
 	}
-	return Response{Findings: *parsed.Findings, Usage: usage}, nil
+	findings := *parsed.Findings
+	for i := range findings {
+		findings[i].Category = normalizeProviderCategory(findings[i].Category)
+	}
+	return Response{Findings: findings, Usage: usage}, nil
+}
+
+// normalizeProviderCategory replaces placeholder schema labels echoed verbatim
+// by models (such as "short-label") with a concrete category label.
+func normalizeProviderCategory(cat string) string {
+	c := strings.ToLower(strings.TrimSpace(cat))
+	switch c {
+	case "", "short-label", "short_label", "category", "label", "other", "general":
+		return "correctness"
+	default:
+		return c
+	}
 }
 
 // promptMarkerDefuse neutralizes delimiter tokens inside untrusted content so

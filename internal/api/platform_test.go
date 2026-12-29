@@ -627,13 +627,17 @@ func TestReadyMetricsSecurityHeadersAndLogger(t *testing.T) {
 		t.Fatalf("unexpected metrics output:\n%s", text)
 	}
 
-	// Logger writes valid JSON and never leaks query strings or bearer tokens.
+	// Logger writes valid JSON, suppresses 200 probes by default, and never
+	// leaks query strings or bearer tokens.
 	logs := logBuf.String()
 	if strings.Contains(logs, "should-not-log") || strings.Contains(logs, "obs-tok") {
 		t.Fatalf("request log leaked query param or token: %s", logs)
 	}
-	if !strings.Contains(logs, `"path":"/v1/readyz"`) {
-		t.Fatalf("missing readyz JSON log entry: %s", logs)
+	if strings.Contains(logs, `"path":"/v1/readyz"`) {
+		t.Fatalf("expected 200 readyz probe to be suppressed by default: %s", logs)
+	}
+	if !strings.Contains(logs, `"path":"/v1/metrics"`) {
+		t.Fatalf("missing metrics JSON log entry: %s", logs)
 	}
 
 	// Readyz returns 503 on pending migrations or DB error without leaking raw errors.

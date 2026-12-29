@@ -774,5 +774,6 @@ func NewDemoStore() *MemStore {
 		{ID: "d_demo_4", Event: "pull_request", DeliveryID: "demo-dlv-pr42-sync", WorkState: store.WorkDone, Attempts: 1, CreatedAt: now.Add(-4 * time.Minute)},
 	}
 
+	seedV3DemoData(m, now)
 	return m
 }

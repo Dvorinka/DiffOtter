@@ -37,6 +37,15 @@ type MemStore struct {
 	policyOverrides   map[string]*store.PolicyOverride
 	queueViews        map[store.ID]*store.QueueSavedView
 	reviewLooks       map[store.ID]*store.ReviewLook
+	providers         map[string]*store.ProviderRecord
+	providerModels    map[string][]*store.ProviderModelRecord
+	providerRouting   map[string]*store.ProviderRoutingRule
+	providerCalls     []*store.ProviderCall
+	budgets           map[string]*store.BudgetConfig
+	reservations      map[string]*memReservation
+	customRules       map[string]*store.CustomRule
+	ruleStats         map[string]*store.RuleStat
+	runtimeSettings   map[string]*store.RuntimeSetting
 	localEnabled      bool
 	localOpts         snapshot.Options
 	localPolicyPath   string
@@ -71,6 +80,14 @@ func NewMemStore() *MemStore {
 		policyOverrides: map[string]*store.PolicyOverride{},
 		queueViews:      map[store.ID]*store.QueueSavedView{},
 		reviewLooks:     map[store.ID]*store.ReviewLook{},
+		providers:       map[string]*store.ProviderRecord{},
+		providerModels:  map[string][]*store.ProviderModelRecord{},
+		providerRouting: map[string]*store.ProviderRoutingRule{},
+		budgets:         map[string]*store.BudgetConfig{},
+		reservations:    map[string]*memReservation{},
+		customRules:     map[string]*store.CustomRule{},
+		ruleStats:       map[string]*store.RuleStat{},
+		runtimeSettings: map[string]*store.RuntimeSetting{},
 	}
 }
 

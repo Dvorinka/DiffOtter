@@ -64,6 +64,9 @@ func chartAssets(t *testing.T) map[string]string {
 			[]string{"M7 0L14 7L7 14L0 7Z", "M7 1L14 13H0Z", "M7 2A5 5 0 1 1 7 12A5 5 0 1 1 7 2Z"}[i])
 	}
 	files["label-fix-ready.svg"] = labelFrame("fix", "ready", chartIvory, "M1 7L3 5L6 8L12 2L14 4L6 12Z")
+	for _, conf := range labelConfidences {
+		files["label-confidence-"+conf+".svg"] = labelFrame("confidence", conf, chartIvory, "")
+	}
 	for area := range labelAreas {
 		files["label-area-"+area+".svg"] = labelFrame("area", area, chartIvory, "")
 	}

@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/DiffOtter/internal/budget"
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/forge"
 	"github.com/Dvorinka/DiffOtter/internal/outbox"
@@ -168,9 +170,17 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if len(parcelotSARIF) > 0 {
 		sarifInputs = append(sarifInputs, parcelotSARIF)
 	}
+	activeProvider := w.provider
+	dynAdapter, budgetReasons := w.resolveDynamicProvider(ctx, repo, snap, run)
+	if dynAdapter != nil {
+		activeProvider = dynAdapter
+	} else if len(budgetReasons) > 0 {
+		// Budget explicitly blocked paid AI review (deterministic_only).
+		activeProvider = nil
+	}
 	result := engine.Run(ctx, engineSnap, engine.Options{
 		RunID:            string(run.ID),
-		Provider:         w.provider,
+		Provider:         activeProvider,
 		Policy:           effPolicy,
 		PolicySource:     effSource,
 		IssueContext:     toEngineIssueContext(snap.IssueContext),
@@ -183,6 +193,12 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		HasPRMetadata:    snap.PullRequestNumber > 0,
 		SupportVerifier:  w.supportVerifier,
 	})
+	if dynAdapter != nil && dynAdapter.resID != "" {
+		_ = budget.Settle(context.WithoutCancel(ctx), dynAdapter.budgetSt, dynAdapter.resID, dynAdapter.totalCost, result.State != review.StateCompleted && dynAdapter.totalCost == 0)
+	}
+	for _, br := range budgetReasons {
+		result.IncompleteReasons = appendReasonUnique(result.IncompleteReasons, br)
+	}
 	// Record what the policy requested in run coverage: fetched files carry
 	// bytes and digest, skipped files carry the refusal reason. Raw related
 	// source is never persisted.
@@ -238,6 +254,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if err := w.store.CompleteRun(finalizeCtx, run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
 		return "", false, fmt.Errorf("complete run: %w", err)
 	}
+	w.reconcileFindingLifecycle(finalizeCtx, repo, snap, findings)
 	if result.Support != nil {
 		if supportStore, ok := w.store.(store.SupportStore); ok {
 			if err := supportStore.UpdateRunSupport(finalizeCtx, run.ID, result.Support); err != nil {
@@ -249,17 +266,19 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if len(w.outboxDests) > 0 {
 		outboxSuffix = w.enqueueOutboxEvents(finalizeCtx, repo, snap, run, &result, parcelotSARIF)
 	}
-	if result.Usage != nil && w.provider != nil {
+	if result.Usage != nil && activeProvider != nil {
 		costUSD, costKnown, unknownCostReason := 0.0, false, "provider usage not returned"
 		if result.Usage.CostKnown {
 			costUSD, costKnown, unknownCostReason = result.Usage.CostUSD, true, ""
 		} else if result.Usage.UsageKnown {
 			costUSD, costKnown, unknownCostReason = providerCostFromEnv(result.Usage.InputTokens, result.Usage.OutputTokens)
 		}
+		totalTok := result.Usage.InputTokens + result.Usage.OutputTokens
 		usage := &store.RunUsage{
 			Provider:          result.Usage.Provider,
 			InputTokens:       result.Usage.InputTokens,
 			OutputTokens:      result.Usage.OutputTokens,
+			TotalTokens:       totalTok,
 			UsageKnown:        result.Usage.UsageKnown,
 			UnknownReason:     result.Usage.UnknownReason,
 			CostKnown:         costKnown,
@@ -271,7 +290,10 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 			return "", false, fmt.Errorf("update run usage: %w", err)
 		}
 	}
-	suffix := fmt.Sprintf(" outcome=%s/%s", result.State, result.Verdict)
+	suffix := fmt.Sprintf(" outcome=%s/%s findings=%d", result.State, result.Verdict, len(result.Findings))
+	if result.Usage != nil && result.Usage.UsageKnown {
+		suffix += fmt.Sprintf(" tokens=%d/%d", result.Usage.InputTokens, result.Usage.OutputTokens)
+	}
 	if len(related.records) > 0 {
 		suffix += fmt.Sprintf(" related=%d/%d", related.fetched, len(related.records))
 	}
@@ -293,6 +315,54 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		suffix += w.publishIncompleteStatus(finalizeCtx, repo, snap, run, &result)
 	}
 	return suffix, true, nil
+}
+
+type queuedFullRunLister interface {
+	ListQueuedFullRuns(ctx context.Context, limit int) ([]*store.Run, error)
+}
+
+// executeQueuedFullRuns drains pending runs queued via the API "Review again"
+// endpoint (mode="full") so they run through the active provider chain (R50-17).
+func (w *postgresWorker) executeQueuedFullRuns(ctx context.Context, stdout, stderr io.Writer) int {
+	lister, ok := w.store.(queuedFullRunLister)
+	if !ok {
+		return 0
+	}
+	runs, err := lister.ListQueuedFullRuns(ctx, 10)
+	if err != nil {
+		printf(stderr, "diffotter: list queued full runs: %v\n", err)
+		return 0
+	}
+	ran := 0
+	for _, run := range runs {
+		snap, err := w.store.GetSnapshot(ctx, run.SnapshotID)
+		if err != nil {
+			printf(stderr, "diffotter: queued full run %s snapshot: %v\n", run.ID, err)
+			continue
+		}
+		repo, err := w.store.GetRepository(ctx, snap.RepositoryID)
+		if err != nil {
+			printf(stderr, "diffotter: queued full run %s repo: %v\n", run.ID, err)
+			continue
+		}
+		inst, err := w.store.GetInstallation(ctx, repo.InstallationID)
+		if err != nil {
+			inst = nil
+		}
+		rctx := store.WithForge(ctx, repo.Forge)
+		procCtx, cancel := context.WithTimeout(rctx, workerClaimTimeout)
+		suffix, completed, execErr := w.executePendingRun(procCtx, repo, inst, snap, run)
+		cancel()
+		if execErr != nil {
+			printf(stderr, "diffotter: queued full run %s failed: %v\n", run.ID, execErr)
+			continue
+		}
+		if completed {
+			ran++
+			printf(stdout, "rerun snapshot=%s run=%s%s\n", snap.ID, run.ID, suffix)
+		}
+	}
+	return ran
 }
 
 // failRunIncomplete marks a pending run explicitly incomplete with the given

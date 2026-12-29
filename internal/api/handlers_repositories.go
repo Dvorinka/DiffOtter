@@ -237,6 +237,7 @@ func toAPIRepository(repo *store.Repository) *Repository {
 		LastEventDeliveryID:  repo.LastEventDeliveryID,
 		LastSuccessAt:        repo.LastSuccessAt,
 		LastError:            repo.LastError,
+		NoticeDismissedAt:    repo.NoticeDismissedAt,
 		CreatedAt:            repo.CreatedAt,
 	}
 }

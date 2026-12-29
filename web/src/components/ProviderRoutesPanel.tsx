@@ -20,12 +20,10 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, SelectField } from "@/components/ui/primitives";
 import {
   FREE_ONLY_ENDPOINT,
-  FREE_ONLY_MODELS,
   PRIMARY_ROUTE_ID,
   addChildRoute,
   canonicalizeRoutes,
   credentialLabel,
-  freePresetRoutes,
   isProviderRouteCredential,
   nextRouteId,
   removeRouteBranch,
@@ -404,14 +402,14 @@ export function ProviderRoutesPanel({
   const applyFreePreset = () => {
     onFieldsChange({
       providerUrl: FREE_ONLY_ENDPOINT,
-      providerModel: FREE_ONLY_MODELS[0],
+      providerModel: "",
       providerFreeOnly: true,
-      providerRoutes: freePresetRoutes(),
+      providerRoutes: [],
       fallbackProviderUrl: "",
     });
     setConfirmRemoveId(null);
     setAddedId(null);
-    announce("Free-only OpenRouter preset applied to the draft. Save to persist it.");
+    announce("Free-only OpenRouter lock enabled. Enter any current :free model id and save.");
   };
 
   const onFreeLockChange = (checked: boolean) => {
@@ -774,7 +772,7 @@ export function ProviderRoutesPanel({
                   data-testid="setup-provider-model"
                   value={fields.providerModel}
                   onChange={(event) => onFieldsChange({ providerModel: event.target.value })}
-                  placeholder={freeOnly ? FREE_ONLY_MODELS[0] : "qwen2.5-coder:32b"}
+                  placeholder={freeOnly ? "vendor/model:free" : "qwen2.5-coder:32b"}
                   autoComplete="off"
                   spellCheck={false}
                   className="font-mono text-[12.5px] max-sm:text-base"
@@ -977,19 +975,10 @@ export function ProviderRoutesPanel({
                 )}
               </p>
               {freeOnly ? (
-                <>
-                  <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Free preset models">
-                    {FREE_ONLY_MODELS.map((model) => (
-                      <li key={model} className="provider-free-chip">
-                        {model}
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-subtle">
-                    Free models are rate-limited upstream without warning; requests fall through the tree in
-                    order, so keep the verified models first.
-                  </p>
-                </>
+                <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-subtle">
+                  Enter any current <span className="font-mono text-[11px]">:free</span> model id from your provider
+                  catalog. DiffOtter no longer ships a hardcoded free model list.
+                </p>
               ) : null}
             </div>
           </div>
@@ -1013,7 +1002,7 @@ export function ProviderRoutesPanel({
               size="sm"
               onClick={applyFreePreset}
               data-testid="setup-provider-free-preset"
-              aria-label={`Apply free-only OpenRouter preset with ${FREE_ONLY_MODELS.length} :free models`}
+              aria-label="Enable free-only OpenRouter endpoint lock"
             >
               {freeOnly ? (
                 <RotateCcw className="size-3.5" aria-hidden />

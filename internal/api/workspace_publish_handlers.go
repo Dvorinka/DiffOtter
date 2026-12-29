@@ -490,12 +490,16 @@ func (s *Server) handleListDeliveries(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, prob)
 		return
 	}
-	dl, ok := s.store.(deliveryLister)
-	if !ok {
+	var stored []*store.Delivery
+	var err error
+	if rr, ok := s.store.(store.RulesAndRuntimeStore); ok {
+		stored, err = rr.ListDeliveriesMeta(r.Context(), 200)
+	} else if dl, ok := s.store.(deliveryLister); ok {
+		stored, err = dl.ListDeliveries(r.Context())
+	} else {
 		writeJSON(w, http.StatusOK, DeliveryList{Deliveries: []*DeliveryInfo{}, Count: 0})
 		return
 	}
-	stored, err := dl.ListDeliveries(r.Context())
 	if err != nil {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("list deliveries: %v", err)))
 		return
@@ -503,8 +507,10 @@ func (s *Server) handleListDeliveries(w http.ResponseWriter, r *http.Request) {
 	stateFilter := strings.TrimSpace(r.URL.Query().Get("workState"))
 	// Newest first, capped at 50 rows; never expose raw webhook payload bodies.
 	items := make([]*DeliveryInfo, 0, min(len(stored), 50))
-	for i := len(stored) - 1; i >= 0 && len(items) < 50; i-- {
-		d := stored[i]
+	for _, d := range stored {
+		if len(items) >= 50 {
+			break
+		}
 		if stateFilter != "" && string(d.WorkState) != stateFilter {
 			continue
 		}

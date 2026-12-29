@@ -15,6 +15,10 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
+type queuedFullRunCapable interface {
+	ListQueuedFullRuns(ctx context.Context, limit int) ([]*store.Run, error)
+}
+
 func (s *Server) approvedLearnedPolicy(ctx context.Context, workspaceID, repoID store.ID) (*policy.Policy, string) {
 	ws, ok := s.workspaceStore()
 	if !ok {
@@ -63,22 +67,82 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, prob)
 		return
 	}
+	var createReq struct {
+		Mode string `json:"mode"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if prob := decodeJSONBody(r, &createReq); prob != nil {
+			writeProblem(w, prob)
+			return
+		}
+	}
+	runMode := strings.ToLower(strings.TrimSpace(createReq.Mode))
+	if runMode == "" {
+		runMode = "quick_checks"
+	}
+	if runMode != "quick_checks" && runMode != "full" {
+		writeProblem(w, InvalidInput(routeOf(r), "mode must be full or quick_checks"))
+		return
+	}
 	effPolicy, effSource := s.approvedLearnedPolicy(r.Context(), repo.WorkspaceID, repo.ID)
+	basis := "deterministic-local"
+	costReason := "deterministic local rerun: no provider spend; infrastructure cost not attributed"
+	if runMode == "full" {
+		basis = "queued-full-review"
+		costReason = "full review requested; provider spend recorded when the worker executes"
+	}
 	run := &store.Run{
 		SnapshotID:     snap.ID,
 		PolicyRevision: engine.PolicyRevisionFor(effPolicy),
 		PolicySource:   effSource,
 		Usage: &store.RunUsage{
-			Basis:             "deterministic-local",
-			UsageKnown:        true,
+			Basis:             basis,
+			UsageKnown:        runMode == "quick_checks",
 			CostKnown:         false,
-			UnknownCostReason: "deterministic local rerun: no provider spend; infrastructure cost not attributed",
+			UnknownCostReason: costReason,
 		},
 		State:   review.StatePending,
 		Verdict: review.VerdictUnknown,
 	}
 	if err := ws.CreateRun(r.Context(), run); err != nil {
 		writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("create run: %v", err)))
+		return
+	}
+	if runMode == "full" {
+		// In full mode, invoke an inline rerun provider hook when present.
+		// On non-Postgres stores (demo/local) with no background worker, run
+		// deterministic analysis inline so the run never strands as pending.
+		// On Postgres stores, leave the run pending with basis="queued-full-review"
+		// for the worker to execute with the active provider chain.
+		if s.rerunProviderFn != nil && snap.Complete {
+			if err := s.rerunProviderFn(r.Context(), repo, snap, run, effPolicy, effSource); err != nil {
+				writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("full review failed: %v", err)))
+				return
+			}
+			if refreshed, err := ws.GetRun(r.Context(), run.ID); err == nil {
+				run = refreshed
+			}
+		} else if _, isQueuedWorker := s.store.(queuedFullRunCapable); !isQueuedWorker && snap.Complete {
+			result := runDeterministicOnSnapshot(r.Context(), snap, string(run.ID), effPolicy, effSource)
+			findings := resultToStoreFindings(run.ID, result)
+			if err := ws.CompleteRun(r.Context(), run.ID, result.State, result.Verdict, result.Coverage, result.IncompleteReasons, result.Unanchored, result.Docstrings, result.MergeRisk, result.PreMergeChecks, result.FinishingTouches, findings); err != nil {
+				writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("complete full rerun: %v", err)))
+				return
+			}
+			if refreshed, err := ws.GetRun(r.Context(), run.ID); err == nil {
+				run = refreshed
+			}
+		}
+		out, err := runToOutput(r.Context(), s.store, run)
+		if err != nil {
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("build run: %v", err)))
+			return
+		}
+		status := http.StatusAccepted
+		if run.State != review.StatePending {
+			status = http.StatusCreated
+		}
+		writeJSON(w, status, out)
 		return
 	}
 	if snap.Complete {

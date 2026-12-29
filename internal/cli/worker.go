@@ -284,6 +284,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			autoPublishMode:        cfg.AutoPublishMode,
 			autoFixPR:              cfg.AutoFixPR,
 			dashboardURL:           strings.TrimSpace(cfg.OperatorConfig.APIBaseURL),
+			watch:                  cfg.Watch,
 		}
 		if !cfg.Watch {
 			count, failed, err := runWorkerPass(ctx, worker, pgStore, stdout, stderr)
@@ -353,6 +354,7 @@ func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgre
 	}()
 	total = 0
 	worker.finalizeStalePendingRuns(ctx)
+	total += worker.executeQueuedFullRuns(ctx, stdout, stderr)
 	for total < workerClaimBatch {
 		claimed, claimErr := pgStore.ClaimDeliveries(ctx, 1, workerMaxAttempts, workerClaimStaleAfter)
 		if claimErr != nil {
@@ -380,7 +382,9 @@ func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgre
 			}
 		}
 	}
-	write(stdout, counts.summary(total))
+	if total > 0 || !worker.watch {
+		write(stdout, counts.summary(total))
+	}
 	return total, counts.failed, nil
 }
 

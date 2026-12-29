@@ -186,6 +186,8 @@ func baselineExistingSchema(ctx context.Context, db rowQuerier, files []string, 
 		"0033_review_looks.sql":                tableExists(ctx, db, "review_looks"),
 		"0032_agent_tokens.sql":                columnExists(ctx, db, "principals", "last_connected_at") && columnExists(ctx, db, "principals", "last_client") && columnExists(ctx, db, "principals", "description"),
 		"0034_snapshot_skipped_files.sql":      columnExists(ctx, db, "snapshots", "skipped_files"),
+		"0035_providers_usage_budgets.sql":     tableExists(ctx, db, "providers") && tableExists(ctx, db, "provider_models") && tableExists(ctx, db, "provider_routing") && tableExists(ctx, db, "provider_calls") && tableExists(ctx, db, "budgets") && tableExists(ctx, db, "budget_reservations"),
+		"0036_finding_lifecycle_and_rules.sql": columnExists(ctx, db, "findings", "lifecycle_state") && tableExists(ctx, db, "custom_rules") && tableExists(ctx, db, "rule_stats") && tableExists(ctx, db, "runtime_settings") && columnExists(ctx, db, "repositories", "notice_dismissed_at"),
 	}
 	for _, file := range files {
 		if !present[file] {
