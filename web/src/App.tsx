@@ -17,6 +17,7 @@ import { EmptyState } from "@/components/Page";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/primitives";
 import { OverviewPage } from "@/pages/OverviewPage";
+import type { StatsTabKey } from "@/pages/StatsPage";
 import type { SettingsSectionKey } from "@/pages/SettingsPage";
 import { cn } from "@/lib/utils";
 import { useEventStream } from "@/lib/useEventStream";
@@ -25,10 +26,8 @@ import { laneOf } from "@/lib/verdict";
 const loadReviewDeskPage = () => import("@/pages/ReviewDeskPage").then((m) => ({ default: m.ReviewDeskPage }));
 const ReviewDeskPage = lazy(loadReviewDeskPage);
 const LandingPage = lazy(() => import("@/pages/LandingPage").then((m) => ({ default: m.LandingPage })));
-const ReviewsPage = lazy(() => import("@/pages/ReviewsPage").then((m) => ({ default: m.ReviewsPage })));
+const StatsPage = lazy(() => import("@/pages/StatsPage").then((m) => ({ default: m.StatsPage })));
 const ReviewLookPage = lazy(() => import("@/pages/ReviewLookPage").then((m) => ({ default: m.ReviewLookPage })));
-const QualityPage = lazy(() => import("@/pages/QualityPage").then((m) => ({ default: m.QualityPage })));
-const UsagePage = lazy(() => import("@/pages/UsagePage").then((m) => ({ default: m.UsagePage })));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 
 let reviewDeskPrefetched = false;
@@ -48,13 +47,20 @@ interface ParsedHash {
   snapshotId?: string;
   target?: DeskTarget;
   project: string;
+  statsTab: StatsTabKey;
   settingsSection: SettingsSectionKey;
-  reviewsTab: "queue" | "patch";
+  connectionsTab: "projects" | "agents";
+  actTab: "queue" | "patch";
+  forceWorkMode?: "overview" | "triage";
   redirectTo?: string;
 }
 
 function isSettingsSection(s: string): s is SettingsSectionKey {
-  return s === "providers" || s === "review" || s === "budget" || s === "projects" || s === "agents" || s === "server";
+  return s === "providers" || s === "review" || s === "budget" || s === "connections" || s === "server";
+}
+
+function isStatsTab(s: string): s is StatsTabKey {
+  return s === "summary" || s === "spend" || s === "security" || s === "rules";
 }
 
 function parseHash(): ParsedHash {
@@ -62,26 +68,22 @@ function parseHash(): ParsedHash {
   const params = new URLSearchParams(query);
   const project = params.get("project") ?? "";
   const qSuffix = project ? `?project=${encodeURIComponent(project)}` : "";
+  const base: ParsedHash = {
+    route: "overview",
+    project,
+    statsTab: "summary",
+    settingsSection: "providers",
+    connectionsTab: "projects",
+    actTab: "queue",
+  };
 
-  if (!raw || raw === "overview") return { route: "overview", project, settingsSection: "providers", reviewsTab: "queue" };
-  if (raw === "inbox") return { route: "overview", project, settingsSection: "providers", reviewsTab: "queue", redirectTo: `#/overview${qSuffix}` };
-  if (raw === "reviews" || raw === "queue") {
-    return {
-      route: "reviews",
-      project,
-      settingsSection: "providers",
-      reviewsTab: "queue",
-      redirectTo: raw === "queue" ? `#/reviews${qSuffix}` : undefined,
-    };
+  if (!raw || raw === "overview") return base;
+  if (raw === "inbox") return { ...base, redirectTo: `#/overview${qSuffix}` };
+  if (raw === "reviews" || raw === "queue" || raw === "pilot") {
+    return { ...base, forceWorkMode: "triage", actTab: "queue", redirectTo: `#/overview${qSuffix}` };
   }
-  if (raw === "workbench" || raw === "pilot") {
-    return {
-      route: "reviews",
-      project,
-      settingsSection: "providers",
-      reviewsTab: raw === "workbench" ? "patch" : "queue",
-      redirectTo: `#/reviews${qSuffix}`,
-    };
+  if (raw === "workbench") {
+    return { ...base, forceWorkMode: "triage", actTab: "patch", redirectTo: `#/overview${qSuffix}` };
   }
   if (raw.startsWith("review/") || raw.startsWith("desk/")) {
     const prefix = raw.startsWith("review/") ? "review/" : "desk/";
@@ -89,51 +91,48 @@ function parseHash(): ParsedHash {
     const target = { file: params.get("file") ?? undefined, finding: params.get("finding") ?? undefined };
     if (sid) {
       return {
+        ...base,
         route: "review",
         snapshotId: sid,
         target,
-        project,
-        settingsSection: "providers",
-        reviewsTab: "queue",
         redirectTo: raw.startsWith("desk/") ? `#/review/${encodeURIComponent(sid)}${query ? `?${query}` : ""}` : undefined,
       };
     }
-    return { route: "overview", project, settingsSection: "providers", reviewsTab: "queue", redirectTo: `#/overview${qSuffix}` };
+    return { ...base, redirectTo: `#/overview${qSuffix}` };
   }
-  if (raw === "look") return { route: "look", project, settingsSection: "providers", reviewsTab: "queue" };
-  if (raw === "quality" || raw === "digest" || raw === "posture") {
-    return {
-      route: "quality",
-      project,
-      settingsSection: "providers",
-      reviewsTab: "queue",
-      redirectTo: raw !== "quality" ? `#/quality${qSuffix}` : undefined,
-    };
+  if (raw === "stats") return { ...base, route: "stats", statsTab: "summary" };
+  if (raw.startsWith("stats/")) {
+    const st = raw.slice("stats/".length);
+    return { ...base, route: "stats", statsTab: isStatsTab(st) ? st : "summary" };
   }
-  if (raw === "usage") return { route: "usage", project, settingsSection: "providers", reviewsTab: "queue" };
-  if (raw === "settings") return { route: "settings", project, settingsSection: "providers", reviewsTab: "queue" };
+  if (raw === "quality") return { ...base, route: "stats", statsTab: "summary", redirectTo: `#/stats${qSuffix}` };
+  if (raw === "digest") return { ...base, route: "stats", statsTab: "rules", redirectTo: `#/stats/rules${qSuffix}` };
+  if (raw === "posture") return { ...base, route: "stats", statsTab: "security", redirectTo: `#/stats/security${qSuffix}` };
+  if (raw === "usage") return { ...base, route: "stats", statsTab: "spend", redirectTo: `#/stats/spend${qSuffix}` };
+  if (raw === "look") return { ...base, route: "look" };
+  if (raw === "settings") return { ...base, route: "settings", settingsSection: "providers" };
   if (raw.startsWith("settings/")) {
     const sec = raw.slice("settings/".length);
-    return {
-      route: "settings",
-      project,
-      settingsSection: isSettingsSection(sec) ? sec : "providers",
-      reviewsTab: "queue",
-    };
+    if (sec === "projects") {
+      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "projects", redirectTo: `#/settings/connections${qSuffix}` };
+    }
+    if (sec === "agents") {
+      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "agents", redirectTo: `#/settings/connections${qSuffix}` };
+    }
+    return { ...base, route: "settings", settingsSection: isSettingsSection(sec) ? sec : "providers" };
   }
-  // Legacy settings redirects
   switch (raw) {
     case "setup":
-      return { route: "settings", project, settingsSection: "providers", reviewsTab: "queue", redirectTo: `#/settings/providers${qSuffix}` };
+      return { ...base, route: "settings", settingsSection: "providers", redirectTo: `#/settings/providers${qSuffix}` };
     case "policy":
     case "studio":
-      return { route: "settings", project, settingsSection: "review", reviewsTab: "queue", redirectTo: `#/settings/review${qSuffix}` };
+      return { ...base, route: "settings", settingsSection: "review", redirectTo: `#/settings/review${qSuffix}` };
     case "installations":
-      return { route: "settings", project, settingsSection: "projects", reviewsTab: "queue", redirectTo: `#/settings/projects${qSuffix}` };
+      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "projects", redirectTo: `#/settings/connections${qSuffix}` };
     case "connect":
-      return { route: "settings", project, settingsSection: "agents", reviewsTab: "queue", redirectTo: `#/settings/agents${qSuffix}` };
+      return { ...base, route: "settings", settingsSection: "connections", connectionsTab: "agents", redirectTo: `#/settings/connections${qSuffix}` };
     default:
-      return { route: "missing", project, settingsSection: "providers", reviewsTab: "queue" };
+      return { ...base, route: "missing" };
   }
 }
 
@@ -142,6 +141,7 @@ function buildHash(
   snapshotId: string | undefined,
   target: DeskTarget | undefined,
   project: string,
+  statsTab: StatsTabKey,
   settingsSection: SettingsSectionKey,
 ): string {
   const params = new URLSearchParams();
@@ -152,6 +152,7 @@ function buildHash(
   if (project) params.set("project", project);
   const query = params.toString();
   if (route === "review" && snapshotId) return `#/review/${encodeURIComponent(snapshotId)}${query ? `?${query}` : ""}`;
+  if (route === "stats") return statsTab === "summary" ? `#/stats${query ? `?${query}` : ""}` : `#/stats/${statsTab}${query ? `?${query}` : ""}`;
   if (route === "settings") return `#/settings/${settingsSection}${query ? `?${query}` : ""}`;
   return `#/${route}${query ? `?${query}` : ""}`;
 }
@@ -167,6 +168,17 @@ function readInitialTheme(): boolean {
   return document.documentElement.classList.contains("dark");
 }
 
+function readInitialWorkMode(forced?: "overview" | "triage"): "overview" | "triage" {
+  if (forced) return forced;
+  try {
+    const saved = localStorage.getItem("diffotter-work-mode");
+    if (saved === "overview" || saved === "triage") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "overview";
+}
+
 function PageFallback(): React.ReactElement {
   return (
     <div className="flex flex-col gap-4">
@@ -180,12 +192,14 @@ export function App(): React.ReactElement {
   const initialHash = parseHash();
   const [dark, setDark] = useState<boolean>(readInitialTheme);
   const [route, setRoute] = useState<RouteKey>(initialHash.route);
+  const [statsTab, setStatsTab] = useState<StatsTabKey>(initialHash.statsTab);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionKey>(initialHash.settingsSection);
-  const [reviewsTab, setReviewsTab] = useState<"queue" | "patch">(initialHash.reviewsTab);
+  const [connectionsTab, setConnectionsTab] = useState<"projects" | "agents">(initialHash.connectionsTab);
+  const [actTab, setActTab] = useState<"queue" | "patch">(initialHash.actTab);
   const [meta, setMeta] = useState<ServerMeta | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [workspace, setWorkspace] = useState<string>("");
-  const [workMode, setWorkMode] = useState<"overview" | "triage">("overview");
+  const [workMode, setWorkMode] = useState<"overview" | "triage">(() => readInitialWorkMode(initialHash.forceWorkMode));
   const [localMode, setLocalMode] = useState<"working_tree" | "staged" | "base">("working_tree");
   const [installations, setInstallations] = useState<Installation[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -228,30 +242,74 @@ export function App(): React.ReactElement {
       target?: DeskTarget,
       project?: string,
       nextSection?: SettingsSectionKey,
+      nextStatsTab?: StatsTabKey,
     ) => {
       const effSection = nextSection ?? settingsSection;
+      const effStatsTab = nextStatsTab ?? statsTab;
       setRoute(nextRoute);
       if (nextSection) setSettingsSection(nextSection);
+      if (nextStatsTab) setStatsTab(nextStatsTab);
       setDeskTarget(target);
       if (nextRoute !== "review") setActiveFiles([]);
       if (snapshotId !== undefined) setSelectedSnapshotId(snapshotId);
       const effectiveSnapshot = nextRoute === "review" ? snapshotId || selectedSnapshotId : undefined;
       const effectiveProject = project ?? projectFilter;
-      const targetHash = buildHash(nextRoute, effectiveSnapshot, target, effectiveProject, effSection);
+      const targetHash = buildHash(nextRoute, effectiveSnapshot, target, effectiveProject, effStatsTab, effSection);
       if (window.location.hash !== targetHash) {
         window.location.hash = targetHash;
       }
     },
-    [projectFilter, selectedSnapshotId, settingsSection],
+    [projectFilter, selectedSnapshotId, settingsSection, statsTab],
+  );
+
+  const notify = useCallback((msg: string, kind: "ok" | "error" = "ok") => {
+    setToast({ msg, kind });
+    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3600);
+  }, []);
+
+  const capability = me?.capability ?? "operate";
+  const canReview = capability !== "read";
+  const canOperate = Boolean(me ? me.operator : true) && capability === "operate";
+
+  const changeWorkMode = useCallback(
+    (next: "overview" | "triage", silent = false) => {
+      setWorkMode(next);
+      try {
+        localStorage.setItem("diffotter-work-mode", next);
+      } catch {
+        // ignore storage errors
+      }
+      if (canOperate) {
+        void api.patchRuntimeSettings({ workMode: next }).catch(() => {});
+      }
+      if (!silent) {
+        notify(
+          next === "overview"
+            ? "Switched to Watch mode (calm read-only overview)."
+            : "Switched to Act mode (manual triage and patch desk).",
+          "ok",
+        );
+      }
+    },
+    [canOperate, notify],
   );
 
   const navigate = useCallback(
-    (nextRoute: RouteKey, opts?: { settingsSection?: string; reviewsTab?: "queue" | "patch" }) => {
-      if (opts?.reviewsTab) setReviewsTab(opts.reviewsTab);
+    (
+      nextRoute: RouteKey,
+      opts?: {
+        settingsSection?: string;
+        statsTab?: StatsTabKey;
+        actTab?: "queue" | "patch";
+        workMode?: "overview" | "triage";
+      },
+    ) => {
+      if (opts?.workMode) changeWorkMode(opts.workMode, true);
+      if (opts?.actTab) setActTab(opts.actTab);
       const sec = opts?.settingsSection && isSettingsSection(opts.settingsSection) ? opts.settingsSection : undefined;
-      goTo(nextRoute, undefined, undefined, projectFilter, sec);
+      goTo(nextRoute, undefined, undefined, projectFilter, sec, opts?.statsTab);
     },
-    [goTo, projectFilter],
+    [changeWorkMode, goTo, projectFilter],
   );
 
   const changeProjectFilter = useCallback(
@@ -270,8 +328,13 @@ export function App(): React.ReactElement {
       }
       setRoute(parsed.route);
       setProjectFilter(parsed.project);
+      setStatsTab(parsed.statsTab);
       setSettingsSection(parsed.settingsSection);
-      setReviewsTab(parsed.reviewsTab);
+      setConnectionsTab(parsed.connectionsTab);
+      setActTab(parsed.actTab);
+      if (parsed.forceWorkMode) {
+        setWorkMode(parsed.forceWorkMode);
+      }
       if (parsed.snapshotId) {
         setSelectedSnapshotId(parsed.snapshotId);
         setDeskTarget(parsed.target);
@@ -289,11 +352,6 @@ export function App(): React.ReactElement {
       // ignore storage errors
     }
   }, [dark]);
-
-  const notify = useCallback((msg: string, kind: "ok" | "error" = "ok") => {
-    setToast({ msg, kind });
-    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3600);
-  }, []);
 
   const lastOverviewKeyRef = useRef<string>("");
   const bootedRef = useRef<boolean>(false);
@@ -330,16 +388,23 @@ export function App(): React.ReactElement {
         if (prev && repoRes.repositories.some((r) => r.fullName === prev)) return prev;
         return repoRes.repositories[0]?.fullName ?? "";
       });
-      if (caller?.operator || !caller?.teamMode) {
+      if (!initialHash.forceWorkMode && (caller?.operator || !caller?.teamMode)) {
         void api.getRuntimeSettings().then((rt) => {
           const wm = rt.fields.find((f) => f.key === "workMode")?.value;
-          if (wm === "overview" || wm === "triage") setWorkMode(wm);
+          const hasLocal = (() => {
+            try {
+              return Boolean(localStorage.getItem("diffotter-work-mode"));
+            } catch {
+              return false;
+            }
+          })();
+          if (!hasLocal && (wm === "overview" || wm === "triage")) setWorkMode(wm);
         }).catch(() => {});
       }
     } catch {
       // Handled by boot/auth listeners.
     }
-  }, []);
+  }, [initialHash.forceWorkMode]);
 
   // Single startup boot call (R50-16)
   useEffect(() => {
@@ -358,10 +423,7 @@ export function App(): React.ReactElement {
           setOverviewLoading(false);
           return;
         }
-        const [boot, caller] = await Promise.all([
-          api.boot(),
-          api.me(),
-        ]);
+        const [boot, caller] = await Promise.all([api.boot(), api.me()]);
         if (!active) return;
         setMe(caller);
         setNeedsAuth(false);
@@ -398,7 +460,6 @@ export function App(): React.ReactElement {
     void refreshOverview(workspace, projectFilter);
   }, [projectFilter, workspace, meta, needsAuth, refreshOverview]);
 
-  // Keep revisions populated when entering Review Desk or local mode.
   const loadRevisions = useCallback(async (repoFullName: string, ws: string) => {
     if (!repoFullName) return;
     const [owner, repo] = repoFullName.split("/");
@@ -467,6 +528,7 @@ export function App(): React.ReactElement {
       setTokenInput("");
       if (boot.overview) setOverview(boot.overview);
       setOverviewLoading(false);
+      bootedRef.current = true;
       await loadAuxLists(workspace, caller);
     } catch (err) {
       setStoredToken("");
@@ -543,9 +605,6 @@ export function App(): React.ReactElement {
   const activeRevision = revisions.find((rev) => rev.snapshotId === selectedSnapshotId);
   const deskRepo = activeRevision ? repoNameFor(activeRevision) : selectedRepo;
   const attentionCount = overview?.prs.filter((p) => p.verdict === "needs_attention").length ?? revisions.filter((rev) => laneOf(rev) === "you").length;
-  const capability = me?.capability ?? "operate";
-  const canReview = capability !== "read";
-  const canOperate = Boolean(me ? me.operator : true) && capability === "operate";
 
   useEffect(() => {
     if (!meta || needsAuth || route === "review") return;
@@ -574,6 +633,8 @@ export function App(): React.ReactElement {
     <AppShell
       route={route}
       onNavigate={navigate}
+      workMode={workMode}
+      onWorkModeChange={(m) => changeWorkMode(m)}
       meta={meta}
       caller={me}
       repositories={repositories}
@@ -606,6 +667,11 @@ export function App(): React.ReactElement {
     >
       {route === "overview" ? (
         <OverviewPage
+          workMode={workMode}
+          actTab={actTab}
+          onActTabChange={setActTab}
+          workspace={workspace || meta?.workspace || "shadow"}
+          canReview={canReview}
           overview={overview}
           repositories={repositories}
           projectFilter={projectFilter}
@@ -617,11 +683,14 @@ export function App(): React.ReactElement {
             setSelectedRepo(fullName);
             goTo("review", sid);
           }}
+          onOpenStats={(tab) => navigate("stats", { statsTab: tab ?? "summary" })}
           onOpenSettings={(sec) => navigate("settings", { settingsSection: sec ?? "providers" })}
           onDismissNotice={async (owner, repo) => {
             await api.dismissRepoNotice(owner, repo);
             await refreshOverview(workspace, projectFilter);
           }}
+          onPrefetchDesk={prefetchReviewDesk}
+          onNotify={notify}
           localMode={meta?.mode === "local"}
         />
       ) : null}
@@ -675,18 +744,16 @@ export function App(): React.ReactElement {
       ) : null}
 
       <Suspense fallback={<PageFallback />}>
-        {route === "reviews" ? (
-          <ReviewsPage
+        {route === "stats" ? (
+          <StatsPage
             workspace={workspace || meta?.workspace || "shadow"}
-            repositories={repositories}
-            canReview={canReview}
-            initialTab={reviewsTab}
-            onOpenSnapshot={(sid, fullName) => {
-              setSelectedRepo(fullName);
-              goTo("review", sid);
-            }}
-            onPrefetchDesk={prefetchReviewDesk}
+            projectFilter={projectFilter}
+            tab={statsTab}
+            onTabChange={(nextTab) => goTo("stats", undefined, undefined, projectFilter, settingsSection, nextTab)}
             onNotify={notify}
+            onOpenOverview={() => goTo("overview")}
+            onOpenSettings={(sec) => navigate("settings", { settingsSection: sec ?? "providers" })}
+            canOperate={canOperate}
           />
         ) : null}
 
@@ -701,28 +768,14 @@ export function App(): React.ReactElement {
           />
         ) : null}
 
-        {route === "quality" ? (
-          <QualityPage
-            workspace={workspace || meta?.workspace || "shadow"}
-            onNotify={notify}
-            onOpenOverview={() => goTo("overview")}
-            canOperate={canOperate}
-          />
-        ) : null}
-
-        {route === "usage" ? (
-          <UsagePage
-            workspace={workspace || meta?.workspace || "shadow"}
-            projectFilter={projectFilter}
-            onNotify={notify}
-            canOperate={canOperate}
-          />
-        ) : null}
-
         {route === "settings" ? (
           <SettingsPage
             section={settingsSection}
             onSectionChange={(sec) => goTo("settings", undefined, undefined, projectFilter, sec)}
+            connectionsTab={connectionsTab}
+            onConnectionsTabChange={setConnectionsTab}
+            workMode={workMode}
+            onWorkModeChange={(m) => changeWorkMode(m)}
             workspace={workspace || meta?.workspace || "shadow"}
             installations={installations}
             repositories={repositories}

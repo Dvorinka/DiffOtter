@@ -21,6 +21,7 @@ export interface DeskDockProps {
   step: DeskDockStep;
   open: Finding[];
   canReview: boolean;
+  triageActive?: boolean;
   onOpenFiles: () => void;
   onOpenEvidence: () => void;
   onOpenDeck: () => void;
@@ -33,6 +34,7 @@ export function DeskDock({
   step,
   open,
   canReview,
+  triageActive = true,
   onOpenFiles,
   onOpenEvidence,
   onOpenDeck,
@@ -66,15 +68,15 @@ export function DeskDock({
       <button
         type="button"
         data-testid="dock-decide"
-        aria-label={open.length > 0 && canReview ? `Decide ${plural(open.length, "finding")}` : "Findings and run"}
-        onClick={() => (open.length > 0 && canReview ? onOpenDeck() : onOpenEvidence())}
+        aria-label={open.length > 0 && triageActive && canReview ? `Decide ${plural(open.length, "finding")}` : "Findings and run"}
+        onClick={() => (open.length > 0 && triageActive && canReview ? onOpenDeck() : onOpenEvidence())}
         className="flex h-13 w-[68px] shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium text-ink-muted active:bg-surface-hover"
       >
         <span className={cn("patch !h-4", open[0] ? `patch-${[...open].sort(bySeverity)[0]?.severity}` : "patch-settled")}>
           <PatchGlyph />
           {open.length > 0 ? <span className="text-[11px]">{open.length}</span> : null}
         </span>
-        {open.length > 0 ? "Decide" : "Findings"}
+        {open.length > 0 && triageActive ? "Decide" : "Findings"}
       </button>
     </div>,
     dockSlot,

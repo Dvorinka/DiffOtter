@@ -284,7 +284,7 @@ export function ReviewDeskPage({
             Try again
           </Button>
           <Button variant="outline" size="sm" onClick={onBack}>
-            Back to inbox
+            Back to overview
           </Button>
         </div>
       </Alert>
@@ -318,32 +318,39 @@ export function ReviewDeskPage({
   );
   const riverClear = textFiles.length > 0 && unread.length === 0 && open.length === 0;
 
+  const triageActive = canReview && workMode === "triage";
   /** The one thing to do now. It sits under the thumb on a phone. */
   const step: { label: string; hint?: string; testId?: string; busy?: boolean; action: () => void } =
     isHistorical && latestSibling
       ? { label: "Go to latest", hint: "This is an older commit", action: () => onSelectSnapshot(latestSibling.snapshotId) }
       : activeRun?.state === "pending"
         ? { label: "Check again", hint: "The run has not finished", action: () => void loadSnapshot() }
-        : !canReview
-          ? nextUnread
-            ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
-            : { label: "Findings", hint: "Read-only access", action: () => setSheet("evidence") }
-          : !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
-            ? { label: rerunning ? "Starting" : "Run again", busy: rerunning, action: () => void handleRerun() }
-            : currentFileObj && !currentFileObj.binary && !isRead
-              ? {
-                  label: "Mark as read",
-                  hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
-                  testId: "dock-mark-read",
-                  action: () => void readAndAdvance(currentFileObj.path),
-                }
-              : nextUnread
-                ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
-                : open.length > 0
-                  ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
-                  : { label: "Preview comment", hint: "All read and decided", action: () => setPreviewOpen(true) };
+        : !triageActive
+          ? !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
+            ? { label: rerunning ? "Starting" : "Review again", busy: rerunning, action: () => void handleRerun() }
+            : diff.files[fileAt + 1]
+              ? { label: "Next file", hint: diff.files[fileAt + 1]?.path.split("/").pop(), action: () => openFile(diff.files[fileAt + 1]!.path) }
+              : { label: "Preview comment", hint: "Watch mode", action: () => setPreviewOpen(true) }
+          : !canReview
+            ? nextUnread
+              ? { label: "Next file", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
+              : { label: "Findings", hint: "Read-only access", action: () => setSheet("evidence") }
+            : !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
+              ? { label: rerunning ? "Starting" : "Run again", busy: rerunning, action: () => void handleRerun() }
+              : currentFileObj && !currentFileObj.binary && !isRead
+                ? {
+                    label: "Mark as read",
+                    hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
+                    testId: "dock-mark-read",
+                    action: () => void readAndAdvance(currentFileObj.path),
+                  }
+                : nextUnread
+                  ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
+                  : open.length > 0
+                    ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
+                    : { label: "Preview comment", hint: "All read and decided", action: () => setPreviewOpen(true) };
 
-  const dispositionEditor = selectedFinding ? (
+  const dispositionEditor = selectedFinding && triageActive ? (
     <DispositionEditor
       selectedFinding={selectedFinding}
       canReview={canReview}
@@ -379,6 +386,7 @@ export function ReviewDeskPage({
       onBatchScopeChange={setBatchScope}
       currentFileObj={currentFileObj}
       canReview={canReview}
+      triageActive={triageActive}
       batchConfirm={batchConfirm}
       onBatchConfirmChange={setBatchConfirm}
       batchBusy={batchBusy}
@@ -632,6 +640,7 @@ export function ReviewDeskPage({
             skipped={skipped}
             onSelectFile={selectFile}
             canReview={canReview}
+            triageActive={triageActive}
             onToggleFileReviewed={toggleFileReviewed}
             onMarkFolderReviewed={markFolderReviewed}
             fileQuery={fileQuery}
@@ -667,14 +676,14 @@ export function ReviewDeskPage({
           }}
           reviewed={isRead}
           changedSince={currentFileObj ? changedSince.has(currentFileObj.path) : false}
-          canReview={canReview}
+          canReview={triageActive}
           nextUnread={nextUnread}
           isRead={isRead}
           onReadAndAdvance={readAndAdvance}
-          onToggleReviewed={canReview && currentFileObj ? () => void readAndAdvance(currentFileObj.path) : undefined}
-          onQuickDisposition={canReview ? async (id, to) => void (await decideFinding(id, to)) : undefined}
-          onCreateNote={canReview ? handleCreateNote : undefined}
-          onToggleNoteResolved={canReview ? handleToggleNoteResolved : undefined}
+          onToggleReviewed={triageActive && currentFileObj ? () => void readAndAdvance(currentFileObj.path) : undefined}
+          onQuickDisposition={triageActive ? async (id, to) => void (await decideFinding(id, to)) : undefined}
+          onCreateNote={triageActive ? handleCreateNote : undefined}
+          onToggleNoteResolved={triageActive ? handleToggleNoteResolved : undefined}
           editorUrl={editorUrl}
         />
 
@@ -698,12 +707,13 @@ export function ReviewDeskPage({
         step={step}
         open={open}
         canReview={canReview}
+        triageActive={triageActive}
         onOpenFiles={() => setSheet("files")}
         onOpenEvidence={() => setSheet("evidence")}
         onOpenDeck={() => setDeckOpen(true)}
       />
 
-      {canReview ? (
+      {triageActive ? (
         <Deck
           open={deckOpen}
           onOpenChange={setDeckOpen}

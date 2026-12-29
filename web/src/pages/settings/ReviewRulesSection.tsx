@@ -14,16 +14,21 @@ import { SwitchRow } from "@/components/ui/switch";
 
 interface ReviewRulesSectionProps {
   workspace: string;
+  workMode?: "overview" | "triage";
+  onWorkModeChange?: (mode: "overview" | "triage") => void;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
   canOperate: boolean;
 }
 
 export function ReviewRulesSection({
   workspace,
+  workMode: workModeProp,
+  onWorkModeChange,
   onNotify,
   canOperate,
 }: ReviewRulesSectionProps): React.ReactElement {
-  const [workMode, setWorkMode] = useState<"overview" | "triage">("overview");
+  const [localWorkMode, setLocalWorkMode] = useState<"overview" | "triage">(workModeProp ?? "overview");
+  const workMode = workModeProp ?? localWorkMode;
   const [autoPause, setAutoPause] = useState(false);
   const [rules, setRules] = useState<CustomRule[]>([]);
   const [library, setLibrary] = useState<LibraryRule[]>([]);
@@ -48,20 +53,24 @@ export function ReviewRulesSection({
       setStats(r.stats);
       if (rt) {
         const wm = rt.fields.find((f) => f.key === "workMode")?.value;
-        if (wm === "overview" || wm === "triage") setWorkMode(wm);
+        if ((wm === "overview" || wm === "triage") && !workModeProp) setLocalWorkMode(wm);
         setAutoPause(rt.fields.find((f) => f.key === "autoPauseNoisyRules")?.value === "true");
       }
     } catch {
       // Keep current state.
     }
-  }, [workspace, canOperate]);
+  }, [workspace, canOperate, workModeProp]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   async function saveWorkMode(next: "overview" | "triage") {
-    setWorkMode(next);
+    setLocalWorkMode(next);
+    if (onWorkModeChange) {
+      onWorkModeChange(next);
+      return;
+    }
     if (!canOperate) return;
     try {
       await api.patchRuntimeSettings({ workMode: next });
@@ -189,15 +198,15 @@ export function ReviewRulesSection({
   return (
     <div className="flex flex-col gap-5" data-testid="settings-review">
       <section className="panel p-4">
-        <PanelHead title="How do you work?" hint="Overview stays calm and read-first. Triage brings back accept, dismiss, and resolve controls." />
+        <PanelHead title="Default review lens" hint="Watch keeps reading calm and read-only. Act brings back triage queues, checkboxes, and accept/dismiss controls." />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <Segmented
             label="Work mode"
             value={workMode}
             onChange={(v) => void saveWorkMode(v as "overview" | "triage")}
             options={[
-              { value: "overview", label: "Overview (default)", testId: "workmode-overview" },
-              { value: "triage", label: "Triage", testId: "workmode-triage" },
+              { value: "overview", label: "Watch (default)", testId: "workmode-overview" },
+              { value: "triage", label: "Act (triage)", testId: "workmode-triage" },
             ]}
           />
         </div>

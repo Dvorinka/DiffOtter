@@ -21,6 +21,7 @@ export interface FilesPaneProps {
   skipped: Map<string, string>;
   onSelectFile: (path: string) => void;
   canReview: boolean;
+  triageActive?: boolean;
   onToggleFileReviewed: (path: string) => void | Promise<void>;
   onMarkFolderReviewed: (files: DiffFile[], dir: string) => void | Promise<void>;
   fileQuery: string;
@@ -44,6 +45,7 @@ export function FilesPane({
   skipped,
   onSelectFile,
   canReview,
+  triageActive = true,
   onToggleFileReviewed,
   onMarkFolderReviewed,
   fileQuery,
@@ -106,26 +108,28 @@ export function FilesPane({
             </button>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex cursor-pointer select-none items-center gap-2 text-[13px] text-ink-muted">
-            <Checkbox
-              checked={hideReviewed}
-              onCheckedChange={onHideReviewedChange}
-              aria-label="Hide read files"
-            />
-            Only unread
-          </label>
-          {unchangedPrior.size > 0 ? (
-            <button
-              type="button"
-              data-testid="carry-over-reviewed-btn"
-              onClick={() => void onCarryOverUnchanged()}
-              className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-ok hover:bg-surface-hover"
-            >
-              Carry over {unchangedPrior.size} unchanged
-            </button>
-          ) : null}
-        </div>
+        {triageActive ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex cursor-pointer select-none items-center gap-2 text-[13px] text-ink-muted">
+              <Checkbox
+                checked={hideReviewed}
+                onCheckedChange={onHideReviewedChange}
+                aria-label="Hide read files"
+              />
+              Only unread
+            </label>
+            {unchangedPrior.size > 0 ? (
+              <button
+                type="button"
+                data-testid="carry-over-reviewed-btn"
+                onClick={() => void onCarryOverUnchanged()}
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-ok hover:bg-surface-hover"
+              >
+                Carry over {unchangedPrior.size} unchanged
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {subsystemFilter ? (
           <button
             type="button"
@@ -161,7 +165,7 @@ export function FilesPane({
                     {dirCollapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
                     <span className="truncate">{dir}</span>
                   </button>
-                  {canReview && dirUnread > 0 ? (
+                  {triageActive && canReview && dirUnread > 0 ? (
                     <button
                       type="button"
                       data-testid={`mark-folder-read-${dir}`}
@@ -189,14 +193,14 @@ export function FilesPane({
                         >
                           {file.binary ? (
                             <span className="hatched size-3.5 shrink-0 rounded-[3px]" role="img" aria-label="Not checked" />
-                          ) : (
+                          ) : triageActive ? (
                             <Checkbox
                               checked={reviewed}
                               onCheckedChange={() => void onToggleFileReviewed(file.path)}
                               aria-label={`${file.path} is read`}
                               data-testid={`file-reviewed-${file.path}`}
                             />
-                          )}
+                          ) : null}
                           <button
                             type="button"
                             data-testid={`file-select-${file.path}`}

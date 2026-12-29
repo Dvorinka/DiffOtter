@@ -1,16 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   BarChart3,
   Cog,
-  Ellipsis,
-  Keyboard,
+  Eye,
   LayoutGrid,
   ListChecks,
   Moon,
   Palette,
-  PanelLeftClose,
-  PanelLeftOpen,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -24,7 +20,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  SheetContent,
 } from "@/components/ui/dialog";
 import { Input, SelectField } from "@/components/ui/primitives";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -36,17 +31,25 @@ import { cn, stateLabel } from "@/lib/utils";
 
 export type RouteKey =
   | "overview"
-  | "reviews"
   | "review"
+  | "stats"
   | "look"
-  | "quality"
-  | "usage"
   | "settings"
   | "missing";
 
 interface AppShellProps {
   route: RouteKey;
-  onNavigate: (route: RouteKey, opts?: { settingsSection?: string; reviewsTab?: "queue" | "patch" }) => void;
+  onNavigate: (
+    route: RouteKey,
+    opts?: {
+      settingsSection?: string;
+      statsTab?: "summary" | "spend" | "security" | "rules";
+      actTab?: "queue" | "patch";
+      workMode?: "overview" | "triage";
+    },
+  ) => void;
+  workMode: "overview" | "triage";
+  onWorkModeChange: (mode: "overview" | "triage") => void;
   meta: ServerMeta | null;
   caller?: MeResponse | null;
   repositories: Repository[];
@@ -70,41 +73,22 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
-const NAV: Array<{ key: RouteKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { key: "overview", label: "Overview", icon: LayoutGrid },
-  { key: "reviews", label: "Reviews", icon: ListChecks },
-  { key: "look", label: "Review look", icon: Palette },
-  { key: "quality", label: "Quality", icon: Activity },
-  { key: "usage", label: "Usage", icon: BarChart3 },
-  { key: "settings", label: "Settings", icon: Cog },
-];
-
-const MOBILE_TABS: RouteKey[] = ["overview", "reviews", "look", "usage"];
-
-const MOBILE_MORE = [
-  { key: "quality" as const, label: "Quality", icon: Activity, about: "Trends, security posture, completion health, and rule noise" },
-  { key: "settings" as const, label: "Settings", icon: Cog, about: "AI providers, rules, budgets, projects, agents, and server" },
+const NAV: Array<{ key: RouteKey; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { key: "overview", label: "Overview", shortLabel: "Overview", icon: LayoutGrid },
+  { key: "stats", label: "Stats", shortLabel: "Stats", icon: BarChart3 },
+  { key: "look", label: "Review look", shortLabel: "Look", icon: Palette },
+  { key: "settings", label: "Settings", shortLabel: "Settings", icon: Cog },
 ];
 
 const SETTINGS_PALETTE_ITEMS = [
   { section: "providers", label: "Settings: AI providers" },
-  { section: "review", label: "Settings: What to review" },
+  { section: "review", label: "Settings: Rules & mode" },
   { section: "budget", label: "Settings: Budget" },
-  { section: "projects", label: "Settings: Projects" },
-  { section: "agents", label: "Settings: Agents & integrations" },
-  { section: "server", label: "Settings: This server" },
+  { section: "connections", label: "Settings: Connections (Projects & Agents)" },
+  { section: "server", label: "Settings: System" },
 ];
 
-const TAB = "flex cursor-pointer flex-col items-center gap-0.5 rounded-lg py-1 text-[11px] font-medium";
-const RAIL_KEY = "diffotter-rail";
-
-function readRailOpen(): boolean {
-  try {
-    return localStorage.getItem(RAIL_KEY) !== "closed";
-  } catch {
-    return true;
-  }
-}
+const TAB = "flex cursor-pointer flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium transition-colors duration-150";
 
 const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: string }> = [
   { key: "working_tree", label: "Working tree" },
@@ -115,14 +99,15 @@ const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: stri
 const SHORTCUTS: Array<{ title: string; keys: Array<[string, string]> }> = [
   { title: "Anywhere", keys: [["/", "Jump to"], ["?", "Show this list"]] },
   { title: "Overview", keys: [["j k", "Move down or up"], ["Enter", "Open"], ["r", "Refresh"]] },
-  { title: "Reviews", keys: [["j k", "Move down or up"], ["Enter", "Open review"]] },
-  { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["} {", "Next or previous hunk"], ["g g", "Top of file"], ["G", "Bottom of file"], ["v", "Mark file read"], ["u s", "Unified or split"], ["f", "Focus"]] },
-  { title: "Findings (Triage mode)", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["a d x", "Draft accept, dismiss or resolve"], ["w", "Why this finding was raised"]] },
+  { title: "Reading a patch", keys: [["] [", "Next or previous file"], ["} {", "Next or previous hunk"], ["g g", "Top of file"], ["G", "Bottom of file"], ["u s", "Unified or split"], ["f", "Focus"]] },
+  { title: "Act mode (triage)", keys: [["t", "Decide one at a time"], ["n p", "Next or previous"], ["v", "Mark file read"], ["a d x", "Draft accept, dismiss or resolve"], ["w", "Why this finding was raised"]] },
 ];
 
 export function AppShell({
   route,
   onNavigate,
+  workMode,
+  onWorkModeChange,
   meta,
   caller,
   repositories,
@@ -145,7 +130,6 @@ export function AppShell({
   onSignOut,
   children,
 }: AppShellProps): React.ReactElement {
-  const [moreOpen, setMoreOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefs, updatePrefs, resetPrefs] = useDisplayPrefs();
   const editorTemplateError =
@@ -153,21 +137,10 @@ export function AppShell({
       ? (validateEditorTemplate(prefs.editor.customTemplate).error ?? null)
       : null;
   const prefsRef = React.useRef<HTMLDivElement>(null);
-  const [railOpen, setRailOpen] = useState(readRailOpen);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
   const [cmdIdx, setCmdIdx] = useState(0);
-
-  const canSee = useCallback(
-    (_key: RouteKey): boolean => true,
-    [],
-  );
-  const visibleNav = useMemo(() => NAV.filter((item) => canSee(item.key)), [canSee]);
-  const visibleTabs = useMemo(
-    () => MOBILE_TABS.map((k) => NAV.find((item) => item.key === k)!).filter(Boolean),
-    [],
-  );
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -212,132 +185,46 @@ export function AppShell({
     };
   }, [prefsOpen]);
 
-  function toggleRail() {
-    setRailOpen((open) => {
-      try {
-        localStorage.setItem(RAIL_KEY, open ? "closed" : "open");
-      } catch {
-        // Session only.
-      }
-      return !open;
-    });
-  }
-
-  function renderNav(labels: boolean) {
-    return (
-      <div className={cn("flex h-full flex-col py-3.5", labels ? "px-3" : "items-center")}>
-        <button
-          type="button"
-          onClick={() => onNavigate("overview")}
-          className={cn("mb-4 flex h-9 cursor-pointer items-center", labels && "px-2")}
-          aria-label="DiffOtter, go to overview"
-        >
-          <BrandLogo dark={dark} compact={!labels} />
-        </button>
-
-        <nav className="flex w-full flex-col gap-1" aria-label="Primary">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const active = route === item.key || (route === "review" && item.key === "overview");
-            const count = item.key === "overview" ? attentionCount : 0;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                data-testid={`nav-${item.key}`}
-                aria-current={active ? "page" : undefined}
-                aria-label={count > 0 ? `${item.label}, ${count} need attention` : item.label}
-                onClick={() => onNavigate(item.key)}
-                className={cn(
-                  "group/nav relative flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium transition-colors duration-150",
-                  labels ? "w-full gap-3 px-3" : "mx-auto w-10 justify-center",
-                  active
-                    ? "bg-surface text-ink shadow-[inset_0_0_0_1px_var(--line)]"
-                    : "text-ink-subtle hover:bg-surface-hover hover:text-ink",
-                )}
-              >
-                <Icon className="size-[18px] shrink-0" />
-                {labels ? (
-                  <span className="truncate">{item.label}</span>
-                ) : (
-                  <span className="pointer-events-none absolute left-12 z-40 whitespace-nowrap rounded-md bg-ink px-2 py-1 text-xs font-medium text-surface opacity-0 transition-opacity duration-100 group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100">
-                    {item.label}
-                  </span>
-                )}
-                {count > 0 ? (
-                  <span
-                    className={cn(
-                      "min-w-4 rounded-full bg-amber-brand px-1 text-center text-[11px] font-semibold leading-4 text-[#171914] tabular-nums",
-                      labels ? "ml-auto" : "absolute right-0.5 top-0.5",
-                    )}
-                  >
-                    {count}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className={cn("mt-auto flex flex-col gap-1", !labels && "items-center")}>
-          {labels ? (
-            <p className="px-3 pb-2 text-xs text-ink-subtle">
-              Version <span className="font-mono">{meta?.version ?? "-"}</span>
-            </p>
-          ) : null}
-          <Tooltip content="Keyboard shortcuts (?)" side="right">
-            <button
-              type="button"
-              onClick={() => setHelpOpen(true)}
-              aria-label="Keyboard shortcuts"
-              data-testid="open-shortcuts-btn"
-              className={cn(
-                "flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium text-ink-subtle hover:bg-surface-hover hover:text-ink",
-                labels ? "w-full gap-3 px-3" : "w-10 justify-center",
-              )}
-            >
-              <Keyboard className="size-[18px]" />
-              {labels ? "Shortcuts" : null}
-            </button>
-          </Tooltip>
-          <Tooltip content={labels ? "Collapse sidebar" : "Expand sidebar"} side="right">
-            <button
-              type="button"
-              data-testid="sidebar-collapse-btn"
-              aria-label={labels ? "Collapse sidebar" : "Expand sidebar"}
-              aria-expanded={labels}
-              onClick={toggleRail}
-              className={cn(
-                "flex h-10 cursor-pointer items-center rounded-[10px] text-sm font-medium text-ink-subtle hover:bg-surface-hover hover:text-ink",
-                labels ? "w-full gap-3 px-3" : "w-10 justify-center",
-              )}
-            >
-              {labels ? <PanelLeftClose className="size-[18px]" /> : <PanelLeftOpen className="size-[18px]" />}
-              {labels ? "Collapse" : null}
-            </button>
-          </Tooltip>
-        </div>
-      </div>
-    );
-  }
-
   const cmdActions = useMemo(() => {
     const list = [
-      ...visibleNav.map((i) => ({
+      ...NAV.map((i) => ({
         label: `Go to ${i.label}`,
         hint: "Page",
         action: () => onNavigate(i.key),
       })),
+      {
+        label: "Switch to Watch mode (read-only overview)",
+        hint: "Mode",
+        action: () => onWorkModeChange("overview"),
+      },
+      {
+        label: "Switch to Act mode (manual triage & queue)",
+        hint: "Mode",
+        action: () => onWorkModeChange("triage"),
+      },
+      {
+        label: "Open Stats: Spend & tokens",
+        hint: "Stats",
+        action: () => onNavigate("stats", { statsTab: "spend" }),
+      },
+      {
+        label: "Open Stats: Security posture",
+        hint: "Stats",
+        action: () => onNavigate("stats", { statsTab: "security" }),
+      },
+      {
+        label: "Try a patch (Act mode)",
+        hint: "Tool",
+        action: () => {
+          onWorkModeChange("triage");
+          onNavigate("overview", { workMode: "triage", actTab: "patch" });
+        },
+      },
       ...SETTINGS_PALETTE_ITEMS.map((s) => ({
         label: s.label,
         hint: "Settings",
         action: () => onNavigate("settings", { settingsSection: s.section }),
       })),
-      {
-        label: "Try a patch (Reviews)",
-        hint: "Tool",
-        action: () => onNavigate("reviews", { reviewsTab: "patch" }),
-      },
       ...(onOpenRevision
         ? revisions.map((rev) => ({
             label: rev.prTitle
@@ -389,7 +276,7 @@ export function AppShell({
     ];
     const q = cmdQuery.trim().toLowerCase();
     return q ? list.filter((a) => a.label.toLowerCase().includes(q) || a.hint.toLowerCase().includes(q)) : list;
-  }, [activeFiles, cmdQuery, dark, onNavigate, onFilterProject, onOpenActiveFile, onOpenRevision, onToggleTheme, prefs.density, prefs.diffMode, prefs.wrapLines, repositories, revisions, route, updatePrefs, visibleNav]);
+  }, [activeFiles, cmdQuery, dark, onFilterProject, onNavigate, onOpenActiveFile, onOpenRevision, onToggleTheme, onWorkModeChange, prefs.density, prefs.diffMode, prefs.wrapLines, repositories, revisions, route, updatePrefs]);
 
   const safeCmdIdx = Math.min(cmdIdx, Math.max(0, cmdActions.length - 1));
 
@@ -409,12 +296,8 @@ export function AppShell({
     }
   }
 
-  const routeTitle =
-    visibleNav.find((item) => item.key === route)?.label ??
-    (route === "review" ? "Review" : route === "missing" ? "Page not found" : "");
-
   return (
-    <div className="flex h-dvh overflow-hidden bg-canvas text-ink">
+    <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
       <a
         href="#main"
         onClick={(e) => {
@@ -426,32 +309,37 @@ export function AppShell({
         Skip to content
       </a>
 
-      <aside className={cn("hidden h-full shrink-0 border-r border-line md:block", railOpen ? "w-52" : "relative z-40 w-[60px]")}>
-        {renderNav(railOpen)}
-      </aside>
-
-      <div className="flex h-full min-w-0 flex-1 flex-col">
-        <header
-          className={cn(
-            route === "review" && meta?.mode !== "local" && "max-md:hidden",
-            "flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line px-3 sm:px-6",
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <button type="button" aria-label="DiffOtter, go to overview" className="cursor-pointer md:hidden" onClick={() => onNavigate("overview")}>
-              <BrandLogo dark={dark} compact />
+      {/* Sticky 56px Floating Riverbed Top Bar */}
+      <header
+        className={cn(
+          route === "review" && meta?.mode !== "local" && "max-md:hidden",
+          "sticky top-0 z-30 shrink-0 border-b border-line bg-canvas/90 backdrop-blur-md",
+        )}
+      >
+        <div className="mx-auto flex h-[56px] w-full max-w-[1640px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-6">
+          {/* Left: Brand + Workspace */}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate("overview")}
+              className="flex shrink-0 cursor-pointer items-center rounded-lg px-1 py-1 transition-colors hover:bg-surface-hover"
+              aria-label="DiffOtter, go to overview"
+            >
+              <span className="hidden sm:inline-flex">
+                <BrandLogo dark={dark} />
+              </span>
+              <span className="inline-flex sm:hidden">
+                <BrandLogo dark={dark} compact />
+              </span>
             </button>
-            <span data-testid="header-page-label" className="hidden text-[13px] font-medium text-ink-subtle md:inline">
-              {routeTitle}
-            </span>
             {meta?.mode === "demo" ? (
               <SelectField
                 aria-label="Workspace"
                 data-testid="workspace-switcher"
-                wrapperClassName="hidden sm:inline-flex"
+                wrapperClassName="hidden xl:inline-flex"
                 value={workspace}
                 onChange={(e) => onWorkspaceChange(e.target.value)}
-                className="border-transparent bg-transparent text-ink-subtle"
+                className="h-8 border-transparent bg-surface-inset/70 text-xs text-ink-muted hover:border-line"
               >
                 <option value={meta.workspace}>{meta.workspace} workspace</option>
                 <option value="other-ws">other-ws workspace</option>
@@ -459,51 +347,88 @@ export function AppShell({
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {meta?.mode === "local" && onLocalModeChange ? (
-              <div className="hidden sm:block" data-testid="local-scope-select">
-                <Segmented
-                  label="What to capture"
-                  value={localMode}
-                  onChange={onLocalModeChange}
-                  options={LOCAL_SCOPES.map((sc) => ({ value: sc.key, label: sc.label, testId: `local-scope-${sc.key}` }))}
-                />
-              </div>
-            ) : null}
-            {meta?.mode === "local" && onToggleLocalAutoRefresh ? (
-              <Tooltip content="Watch checkout changes and refresh automatically">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  data-testid="local-auto-refresh-toggle"
-                  aria-label={`Auto-refresh ${localAutoRefresh ? "on" : "off"}`}
-                  aria-pressed={localAutoRefresh}
-                  className={cn(localAutoRefresh && "bg-surface-hover")}
-                  onClick={onToggleLocalAutoRefresh}
+          {/* Center: 4-destination pill rail (desktop) */}
+          <nav
+            aria-label="Primary"
+            className="hidden items-center gap-0.5 rounded-[12px] border border-line bg-surface p-1 md:flex"
+          >
+            {NAV.map((item) => {
+              const Icon = item.icon;
+              const active = route === item.key || (route === "review" && item.key === "overview");
+              const count = item.key === "overview" ? attentionCount : 0;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-testid={`nav-${item.key}`}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={count > 0 ? `${item.label}, ${count} need attention` : item.label}
+                  onClick={() => onNavigate(item.key)}
+                  className={cn(
+                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 text-[13px] font-medium transition-colors duration-150 ease-[var(--ease-out)] active:scale-[0.98]",
+                    active
+                      ? "bg-ink text-surface"
+                      : "text-ink-muted hover:bg-surface-hover hover:text-ink",
+                  )}
                 >
-                  <RefreshCw className="size-3.5" />
-                  <span className="hidden md:inline">Auto-refresh</span>
-                </Button>
+                  <Icon className="size-3.5 shrink-0" />
+                  <span className="whitespace-nowrap">{item.label}</span>
+                  {count > 0 ? (
+                    <span
+                      className={cn(
+                        "ml-0.5 min-w-4 rounded-full bg-amber-brand px-1.5 text-center text-[11px] font-semibold leading-4 text-[#171914] tabular-nums",
+                      )}
+                    >
+                      {count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Global Watch | Act lens switch + Utilities */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Review lens"
+              className="inline-flex items-center rounded-[10px] border border-line bg-surface-inset p-0.5"
+            >
+              <Tooltip content="Watch mode: calm read-only overview and stats" side="bottom">
+                <button
+                  type="button"
+                  data-testid="mode-watch"
+                  aria-pressed={workMode === "overview"}
+                  onClick={() => onWorkModeChange("overview")}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors duration-150 ease-[var(--ease-out)] max-sm:px-2",
+                    workMode === "overview"
+                      ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line-strong)]"
+                      : "text-ink-subtle hover:text-ink",
+                  )}
+                >
+                  <Eye className="size-3.5 shrink-0" />
+                  <span>Watch</span>
+                </button>
               </Tooltip>
-            ) : null}
-            {meta?.mode === "local" && onRefreshLocal ? (
-              <Button
-                size="sm"
-                disabled={refreshingLocal}
-                onClick={onRefreshLocal}
-                data-testid="local-recapture-btn"
-                aria-label={refreshingLocal ? "Capturing" : "Capture again"}
-              >
-                <RefreshCw className={cn("size-3.5", refreshingLocal && "animate-spin")} />
-                <span className="hidden sm:inline">{refreshingLocal ? "Capturing" : "Capture again"}</span>
-              </Button>
-            ) : null}
-            {meta && meta.mode !== "local" ? (
-              <span className="hidden text-[13px] text-ink-subtle lg:inline">
-                {meta.sampleData ? "Sample data. " : ""}
-                {meta.shadowOnly ? "Shadow mode." : ""}
-              </span>
-            ) : null}
+              <Tooltip content="Act mode: manual triage queue, patch tester, and decisions" side="bottom">
+                <button
+                  type="button"
+                  data-testid="mode-act"
+                  aria-pressed={workMode === "triage"}
+                  onClick={() => onWorkModeChange("triage")}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors duration-150 ease-[var(--ease-out)] max-sm:px-2",
+                    workMode === "triage"
+                      ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line-strong)]"
+                      : "text-ink-subtle hover:text-ink",
+                  )}
+                >
+                  <ListChecks className="size-3.5 shrink-0" />
+                  <span>Act</span>
+                </button>
+              </Tooltip>
+            </div>
 
             <button
               type="button"
@@ -513,15 +438,15 @@ export function AppShell({
               }}
               data-testid="cmd-palette-btn"
               aria-label="Jump to a page, pull request, setting or project filter"
-              className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] text-ink-subtle hover:bg-surface-hover hover:text-ink lg:w-44 lg:border lg:border-line-strong lg:bg-surface lg:px-2.5"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink xl:w-36 xl:border xl:border-line-strong xl:bg-surface xl:px-2.5"
             >
               <Search className="size-4 shrink-0" />
-              <span className="hidden flex-1 text-left lg:inline">Jump to</span>
-              <kbd className="hidden font-mono text-[11px] lg:inline">/</kbd>
+              <span className="hidden flex-1 text-left xl:inline">Jump to</span>
+              <kbd className="hidden font-mono text-[11px] xl:inline">/</kbd>
             </button>
 
             <div className="relative" ref={prefsRef}>
-              <Tooltip content="Display preferences">
+              <Tooltip content="Display preferences" side="bottom">
                 <Button
                   variant="ghost"
                   size="icon"
@@ -657,7 +582,7 @@ export function AppShell({
               ) : null}
             </div>
 
-            <Tooltip content={dark ? "Use light theme" : "Use dark theme"}>
+            <Tooltip content={dark ? "Use light theme" : "Use dark theme"} side="bottom">
               <Button
                 variant="ghost"
                 size="icon"
@@ -669,111 +594,136 @@ export function AppShell({
                 {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
               </Button>
             </Tooltip>
+
             {caller ? (
               <span
                 data-testid="caller-name"
-                className="hidden max-w-[140px] truncate text-[13px] font-medium text-ink-muted sm:inline"
+                className="hidden max-w-[120px] truncate text-[12.5px] font-medium text-ink-muted xl:inline"
               >
                 {caller.name}
                 {caller.teamMode ? <span className="ml-1 font-normal text-ink-subtle">({caller.capability})</span> : null}
               </span>
             ) : null}
+
             {onSignOut ? (
               <Button variant="ghost" size="sm" data-testid="signout-btn" onClick={onSignOut}>
                 Sign out
               </Button>
             ) : null}
           </div>
-        </header>
+        </div>
 
-        <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto overflow-x-clip outline-none">
-          <div className={cn("mx-auto w-full px-4 pb-10 pt-5 max-sm:pt-3 sm:px-6", route === "review" ? "max-w-[1760px]" : "max-w-[1320px]")}>
-            {children}
-          </div>
-        </main>
-
-        <div id="dock" className="shrink-0 lg:hidden" />
-        {route === "review" ? null : (
-          <nav
-            aria-label="Primary"
-            className="grid shrink-0 grid-cols-5 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 md:hidden"
-          >
-            {visibleTabs.map((item) => {
-              const Icon = item.icon;
-              const active = route === item.key;
-              const count = item.key === "overview" ? attentionCount : 0;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  data-testid={`tab-${item.key}`}
-                  aria-current={active ? "page" : undefined}
-                  aria-label={count > 0 ? `${item.label}, ${count} need attention` : undefined}
-                  onClick={() => onNavigate(item.key)}
-                  className={cn(TAB, active ? "text-ink" : "text-ink-subtle")}
-                >
-                  <span className={cn("relative rounded-full px-3.5 py-1 transition-colors duration-150", active && "bg-surface-hover")}>
-                    <Icon className="size-5" />
-                    {count > 0 ? (
-                      <span className="absolute -top-0.5 right-1 min-w-4 rounded-full bg-amber-brand px-1 text-center text-[11px] font-semibold leading-4 text-[#171914] tabular-nums">
-                        {count}
-                      </span>
-                    ) : null}
-                  </span>
-                  {item.label === "Review look" ? "Look" : item.label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              data-testid="tab-more"
-              onClick={() => setMoreOpen(true)}
-              className={cn(TAB, MOBILE_MORE.some((m) => m.key === route) ? "text-ink" : "text-ink-subtle")}
-            >
-              <span className={cn("rounded-full px-3.5 py-1", MOBILE_MORE.some((m) => m.key === route) && "bg-surface-hover")}>
-                <Ellipsis className="size-5" />
-              </span>
-              More
-            </button>
-          </nav>
-        )}
-      </div>
-
-      <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
-        <SheetContent className="gap-4" data-testid="more-sheet">
-          <DialogHeader className="pb-0 pt-2">
-            <DialogTitle>More</DialogTitle>
-            <DialogDescription className="sr-only">Quality and Settings</DialogDescription>
-          </DialogHeader>
-          <ul className="flex flex-col">
-            {MOBILE_MORE.map((item) => {
-              const Icon = item.icon;
-              return (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    aria-current={route === item.key ? "page" : undefined}
-                    onClick={() => {
-                      onNavigate(item.key);
-                      setMoreOpen(false);
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-3.5 rounded-xl px-2 py-3 text-left active:bg-surface-hover"
+        {/* Dedicated slim local-checkout capture bar when running in local mode */}
+        {meta?.mode === "local" && onLocalModeChange ? (
+          <div className="border-t border-line bg-surface-inset/75">
+            <div className="mx-auto flex w-full max-w-[1640px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-5 lg:px-6">
+              <div className="flex items-center gap-2" data-testid="local-scope-select">
+                <span className="hidden text-[12px] font-medium text-ink-subtle sm:inline">Local capture</span>
+                <Segmented
+                  label="What to capture"
+                  value={localMode}
+                  onChange={onLocalModeChange}
+                  options={LOCAL_SCOPES.map((sc) => ({ value: sc.key, label: sc.label, testId: `local-scope-${sc.key}` }))}
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                {onToggleLocalAutoRefresh ? (
+                  <Tooltip content="Watch checkout changes and refresh automatically" side="bottom">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="local-auto-refresh-toggle"
+                      aria-label={`Auto-refresh ${localAutoRefresh ? "on" : "off"}`}
+                      aria-pressed={localAutoRefresh}
+                      className={cn("h-7 text-xs", localAutoRefresh && "bg-surface-hover")}
+                      onClick={onToggleLocalAutoRefresh}
+                    >
+                      <RefreshCw className="size-3" />
+                      <span>Auto-refresh</span>
+                    </Button>
+                  </Tooltip>
+                ) : null}
+                {onRefreshLocal ? (
+                  <Button
+                    size="sm"
+                    disabled={refreshingLocal}
+                    onClick={onRefreshLocal}
+                    data-testid="local-recapture-btn"
+                    aria-label={refreshingLocal ? "Capturing" : "Capture again"}
+                    className="h-7 text-xs"
                   >
-                    <Icon className="size-5 shrink-0 text-ink-subtle" />
-                    <span>
-                      <span className="block text-[15px] font-semibold text-ink">{item.label}</span>
-                      <span className="block text-[13px] text-ink-muted">{item.about}</span>
+                    <RefreshCw className={cn("size-3", refreshingLocal && "animate-spin")} />
+                    <span>{refreshingLocal ? "Capturing" : "Capture again"}</span>
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </header>
+
+      <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto overflow-x-clip outline-none">
+        <div
+          className={cn(
+            "mx-auto w-full pb-12 pt-6 max-sm:pb-8 max-sm:pt-4",
+            route === "review" ? "max-w-[1640px] px-3 sm:px-5 lg:px-6" : "max-w-[1360px] px-4 sm:px-6 lg:px-8",
+          )}
+        >
+          {children}
+        </div>
+        <footer className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 pb-6 pt-2 text-[12px] text-ink-subtle sm:px-6 lg:px-8 max-md:hidden">
+          <span>
+            DiffOtter <span className="font-mono">{meta?.version ?? "-"}</span>
+            {meta?.sampleData ? " - Sample data" : ""}
+            {meta?.shadowOnly ? " - Shadow mode" : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            data-testid="open-shortcuts-btn"
+            className="cursor-pointer rounded px-2 py-0.5 text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
+          >
+            Keyboard shortcuts (?)
+          </button>
+        </footer>
+      </main>
+
+      <div id="dock" className="shrink-0 lg:hidden" />
+
+      {/* Mobile 4-tab bottom bar (no overflow More sheet needed) */}
+      {route === "review" ? null : (
+        <nav
+          aria-label="Primary"
+          className="grid shrink-0 grid-cols-4 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 md:hidden"
+        >
+          {NAV.map((item) => {
+            const Icon = item.icon;
+            const active = route === item.key;
+            const count = item.key === "overview" ? attentionCount : 0;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-testid={`tab-${item.key}`}
+                aria-current={active ? "page" : undefined}
+                aria-label={count > 0 ? `${item.label}, ${count} need attention` : undefined}
+                onClick={() => onNavigate(item.key)}
+                className={cn(TAB, active ? "text-ink" : "text-ink-subtle")}
+              >
+                <span className={cn("relative rounded-full px-3.5 py-1 transition-colors duration-150", active && "bg-surface-hover")}>
+                  <Icon className="size-5" />
+                  {count > 0 ? (
+                    <span className="absolute -top-0.5 right-1 min-w-4 rounded-full bg-amber-brand px-1 text-center text-[11px] font-semibold leading-4 text-[#171914] tabular-nums">
+                      {count}
                     </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="text-[13px] text-ink-subtle">
-            Version <span className="font-mono text-xs">{meta?.version ?? "-"}</span>
-          </p>
-        </SheetContent>
-      </Dialog>
+                  ) : null}
+                </span>
+                {item.shortLabel}
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       <Dialog open={cmdOpen} onOpenChange={setCmdOpen}>
         <DialogContent data-testid="cmd-palette-dialog" className="top-[14vh] translate-y-0 gap-0 p-0">
@@ -790,7 +740,7 @@ export function AppShell({
                 setCmdIdx(0);
               }}
               onKeyDown={handleCmdKeyDown}
-              placeholder="Page, setting, pull request, or repository"
+              placeholder="Page, mode, setting, pull request, or repository"
               aria-label="Jump to"
               role="combobox"
               aria-expanded="true"

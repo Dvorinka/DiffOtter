@@ -165,7 +165,12 @@ if [[ "$IS_DARK" == "true" ]]; then
   $AB wait 250 >/dev/null
 fi
 
-# Switch to Staged scope directly from the segmented control in header
+# Switch to Act mode so triage checkboxes and read-tracking controls are visible.
+$AB wait '[data-testid="mode-act"]' >/dev/null
+$AB click '[data-testid="mode-act"]' >/dev/null
+$AB wait 200 >/dev/null
+
+# Switch to Staged scope directly from the local capture bar
 $AB click '[data-testid="local-scope-staged"]' >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
 $AB wait 400 >/dev/null
@@ -417,6 +422,8 @@ $AB wait '[data-testid="local-auto-refresh-toggle"]' >/dev/null
 # R40-04/R40-07: opt-in local auto-refresh detects checkout changes and emits a calm refresh.
 $AB click '[data-testid="local-auto-refresh-toggle"]' >/dev/null
 $AB wait --fn "document.querySelector('[data-testid=\"local-auto-refresh-toggle\"]')?.getAttribute('aria-pressed') === 'true'" >/dev/null
+# Switch back to Watch mode before checking Overview observatory auto-refresh.
+$AB click '[data-testid="mode-watch"]' >/dev/null
 $AB open "${BASE_URL}/#/overview" >/dev/null
 $AB wait '[data-testid="overview-page"]' >/dev/null
 $AB wait '[data-testid="local-auto-refresh-toggle"]' >/dev/null

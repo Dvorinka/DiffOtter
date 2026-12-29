@@ -273,10 +273,11 @@ function PolicyFindingList({ label, items, testId }: { label: string; items: Pol
 }
 
 interface WorkbenchPageProps {
+  headingLevel?: 1 | 2;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
 }
 
-export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElement {
+export function WorkbenchPage({ headingLevel = 1, onNotify }: WorkbenchPageProps): React.ReactElement {
   const [activePreset, setActivePreset] = useState<string>(PRESETS[0]?.id ?? "go-ast");
   const [patchText, setPatchText] = useState(PRESETS[0]?.patch ?? "");
   const [policyText, setPolicyText] = useState("");
@@ -468,7 +469,8 @@ export function WorkbenchPage({ onNotify }: WorkbenchPageProps): React.ReactElem
         </div>
       ) : null}
       <PageHead
-        title="Workbench"
+        level={headingLevel}
+        title={headingLevel === 2 ? "Try a patch" : "Workbench"}
         actions={
           <>
             <input

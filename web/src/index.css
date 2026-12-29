@@ -235,6 +235,29 @@
   box-shadow: inset 0 1px 0 rgba(252, 250, 241, 0.045);
 }
 
+.panel-interactive {
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+
+.panel-interactive:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
+}
+
+.bento-well {
+  background: color-mix(in srgb, var(--surface-inset) 82%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-interactive,
+  button:active {
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+}
+
 .kbd-cap {
   border: 1px solid var(--line-strong);
   border-bottom-width: 2px;

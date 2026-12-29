@@ -81,17 +81,18 @@ export function DeskHeader({
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div className="flex w-full min-w-0 flex-col gap-1 lg:w-auto">
         <div className="flex items-center gap-x-3 gap-y-1 sm:flex-wrap">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="-ml-2 size-8"
-            onClick={onBack}
-            data-testid="desk-back-btn"
-            aria-label="Back to inbox"
-            title="Back to inbox"
-          >
-            <ArrowLeft className="size-[18px]" />
-          </Button>
+          <Tooltip content="Back to overview" side="bottom">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-ml-2 size-8"
+              onClick={onBack}
+              data-testid="desk-back-btn"
+              aria-label="Back to overview"
+            >
+              <ArrowLeft className="size-[18px]" />
+            </Button>
+          </Tooltip>
           <h1 className="-ml-2 truncate text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink max-sm:text-[17px]">
             {!localMode && revisionMeta ? `#${revisionMeta.pullRequestNumber} ` : ""}
             {title}
@@ -163,18 +164,19 @@ export function DeskHeader({
           <Info className="hidden size-4 sm:block" />
           Details
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="hidden lg:inline-flex"
-          data-testid="focus-mode-btn"
-          aria-pressed={focusMode}
-          onClick={onToggleFocusMode}
-          title="Only the river and the diff (f)"
-        >
-          {focusMode ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-          {focusMode ? "Leave focus" : "Focus"}
-        </Button>
+        <Tooltip content="Only the river and the diff (f)" side="bottom">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="hidden lg:inline-flex"
+            data-testid="focus-mode-btn"
+            aria-pressed={focusMode}
+            onClick={onToggleFocusMode}
+          >
+            {focusMode ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+            {focusMode ? "Leave focus" : "Focus"}
+          </Button>
+        </Tooltip>
         <Tooltip content="Ask a grounded question about this exact reviewed commit">
           <Button
             variant="outline"

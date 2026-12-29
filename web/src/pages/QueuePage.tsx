@@ -36,12 +36,13 @@ interface QueuePageProps {
   workspace: string;
   repositories: Repository[];
   canReview: boolean;
+  headingLevel?: 1 | 2;
   onOpenSnapshot: (snapshotId: string, repoFullName: string) => void;
   onPrefetchDesk?: () => void;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
 }
 
-export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, onPrefetchDesk, onNotify }: QueuePageProps): React.ReactElement {
+export function QueuePage({ workspace, repositories, canReview, headingLevel = 1, onOpenSnapshot, onPrefetchDesk, onNotify }: QueuePageProps): React.ReactElement {
   const [queue, setQueue] = useState<WorkspaceQueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -230,6 +231,7 @@ export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, 
   return (
     <div className="flex flex-col gap-6" data-testid="queue-page">
       <PageHead
+        level={headingLevel}
         title="Triage queue"
         actions={
           <Button variant="outline" onClick={() => void load()} data-testid="queue-refresh">

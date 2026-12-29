@@ -1,5 +1,16 @@
-import React, { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Layers, RefreshCw, Search, X } from "lucide-react";
+import React, { Suspense, lazy, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Layers,
+  RefreshCw,
+  Search,
+  Wallet,
+  X,
+} from "lucide-react";
 import {
   api,
   type OverviewPayload,
@@ -12,7 +23,15 @@ import { Button } from "@/components/ui/button";
 import { Alert, Input, SelectField, Skeleton } from "@/components/ui/primitives";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
+const QueuePage = lazy(() => import("@/pages/QueuePage").then((m) => ({ default: m.QueuePage })));
+const WorkbenchPage = lazy(() => import("@/pages/WorkbenchPage").then((m) => ({ default: m.WorkbenchPage })));
+
 interface OverviewPageProps {
+  workMode: "overview" | "triage";
+  actTab: "queue" | "patch";
+  onActTabChange: (tab: "queue" | "patch") => void;
+  workspace: string;
+  canReview: boolean;
   overview: OverviewPayload | null;
   repositories: Repository[];
   projectFilter: string;
@@ -21,13 +40,56 @@ interface OverviewPageProps {
   error: string;
   onRefresh: () => void;
   onOpenSnapshot: (snapshotId: string, repoFullName: string) => void;
+  onOpenStats: (tab?: "summary" | "spend" | "security" | "rules") => void;
   onOpenSettings: (section?: string) => void;
   onDismissNotice: (owner: string, repo: string) => Promise<void>;
+  onPrefetchDesk?: () => void;
+  onNotify: (msg: string, kind?: "ok" | "error") => void;
   localMode?: boolean;
   localCaptureControls?: React.ReactNode;
 }
 
 type StatusFilter = "all" | "attention" | "clean" | "incomplete" | "failed";
+
+function fmtUSD(v: number): string {
+  if (v === 0) return "$0.00";
+  if (v < 0.01) return `$${v.toFixed(4)}`;
+  return `$${v.toFixed(2)}`;
+}
+
+function CompletionGauge({ rate, targetOk }: { rate: number; targetOk: boolean }): React.ReactElement {
+  const clamped = Math.max(0, Math.min(100, rate));
+  const r = 42;
+  const halfCirc = Math.PI * r;
+  const dash = (clamped / 100) * halfCirc;
+  return (
+    <svg viewBox="0 0 112 66" className="h-[66px] w-[112px] shrink-0" role="img" aria-label={`Completion rate ${clamped.toFixed(1)} percent`}>
+      <path
+        d="M 14 56 A 42 42 0 0 1 98 56"
+        fill="none"
+        stroke="var(--surface-inset)"
+        strokeWidth="10"
+        strokeLinecap="round"
+      />
+      <path
+        d="M 14 56 A 42 42 0 0 1 98 56"
+        fill="none"
+        stroke={targetOk ? "var(--ok)" : "var(--amber-brand)"}
+        strokeWidth="10"
+        strokeLinecap="round"
+        strokeDasharray={`${dash} ${halfCirc}`}
+      />
+      <text
+        x="56"
+        y="50"
+        textAnchor="middle"
+        className="fill-[var(--ink)] font-mono text-[19px] font-semibold tabular-nums"
+      >
+        {Math.round(clamped)}%
+      </text>
+    </svg>
+  );
+}
 
 function ProjectRiverStrip({
   lanes,
@@ -55,12 +117,12 @@ function ProjectRiverStrip({
   }
 
   return (
-    <section className="panel p-4" aria-label="Project lanes" data-testid="overview-river">
+    <section className="panel p-4 sm:p-5" aria-label="Project lanes" data-testid="overview-river">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-[14px] font-semibold text-ink">Project lanes</h2>
-          <p className="text-[12px] text-ink-subtle">
-            Click any project to filter every view. Amber marks pull requests needing a human.
+          <p className="text-[12.5px] text-ink-subtle">
+            Select a lane to filter every view. Amber marks pull requests needing a human.
           </p>
         </div>
         {quietLanes > 0 ? (
@@ -101,7 +163,7 @@ function ProjectRiverStrip({
         </table>
       </div>
 
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         {visible.map((lane) => {
           const total = Math.max(1, lane.openPrs);
           const attW = (lane.attentionPrs / total) * 100;
@@ -115,23 +177,23 @@ function ProjectRiverStrip({
               data-testid={`lane-${lane.fullName}`}
               onClick={() => onPickProject(selected ? "" : lane.fullName)}
               className={cn(
-                "grid w-full cursor-pointer grid-cols-[minmax(140px,220px)_1fr_auto] items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors max-sm:grid-cols-1 max-sm:gap-1.5",
+                "grid w-full cursor-pointer grid-cols-[minmax(140px,220px)_1fr_auto] items-center gap-3 rounded-[10px] border px-3 py-2.5 text-left transition-colors duration-150 ease-[var(--ease-out)] max-sm:grid-cols-1 max-sm:gap-1.5",
                 selected
                   ? "border-ink bg-surface-inset"
                   : "border-transparent hover:border-line hover:bg-surface-hover",
               )}
             >
               <span className="truncate font-mono text-[12.5px] font-medium text-ink">{lane.fullName}</span>
-              <svg viewBox="0 0 200 12" className="h-3 w-full" aria-hidden="true">
-                <rect x="0" y="2" width="200" height="8" rx="4" fill="var(--surface-inset)" />
+              <svg viewBox="0 0 240 12" className="h-3 w-full" aria-hidden="true">
+                <rect x="0" y="2" width="240" height="8" rx="4" fill="var(--surface-inset)" />
                 {attW > 0 ? (
-                  <rect x="0" y="2" width={(attW * 200) / 100} height="8" rx="4" fill="var(--amber-brand)" />
+                  <rect x="0" y="2" width={(attW * 240) / 100} height="8" rx="4" fill="var(--amber-brand)" />
                 ) : null}
                 {failW > 0 ? (
                   <rect
-                    x={(attW * 200) / 100}
+                    x={(attW * 240) / 100}
                     y="2"
-                    width={Math.max(4, (failW * 200) / 100)}
+                    width={Math.max(4, (failW * 240) / 100)}
                     height="8"
                     rx="2"
                     fill="var(--danger)"
@@ -139,9 +201,9 @@ function ProjectRiverStrip({
                 ) : null}
                 {cleanW > 0 ? (
                   <rect
-                    x={((attW + failW) * 200) / 100}
+                    x={((attW + failW) * 240) / 100}
                     y="2"
-                    width={Math.max(4, (cleanW * 200) / 100)}
+                    width={Math.max(4, (cleanW * 240) / 100)}
                     height="8"
                     rx="2"
                     fill="var(--seg-done)"
@@ -168,6 +230,11 @@ function ProjectRiverStrip({
 }
 
 export function OverviewPage({
+  workMode,
+  actTab,
+  onActTabChange,
+  workspace,
+  canReview,
   overview,
   repositories,
   projectFilter,
@@ -176,8 +243,11 @@ export function OverviewPage({
   error,
   onRefresh,
   onOpenSnapshot,
+  onOpenStats,
   onOpenSettings,
   onDismissNotice,
+  onPrefetchDesk,
+  onNotify,
   localMode = false,
   localCaptureControls,
 }: OverviewPageProps): React.ReactElement {
@@ -203,6 +273,12 @@ export function OverviewPage({
 
   const health = overview?.health;
   const activeRepos = useMemo(() => repositories.filter((r) => r.accessState === "active"), [repositories]);
+  const stackedCount = useMemo(() => (overview?.prs ?? []).filter((p) => Boolean(p.stack)).length, [overview?.prs]);
+  const totalFindings = (overview?.openFindings ?? 0) + (overview?.fixedFindings ?? 0);
+  const fixPct = totalFindings > 0 ? Math.round(((overview?.fixedFindings ?? 0) * 100) / totalFindings) : 0;
+  const budgetUsd = overview?.monthBudgetUsd ?? 0;
+  const spendUsd = overview?.monthSpendUsd ?? 0;
+  const budgetPct = budgetUsd > 0 ? Math.min(100, Math.round((spendUsd / budgetUsd) * 100)) : 0;
 
   async function dismiss(repo: ProjectLane) {
     try {
@@ -212,13 +288,57 @@ export function OverviewPage({
     }
   }
 
+  // ACT mode: manual triage queue and patch tester.
+  if (workMode === "triage") {
+    return (
+      <div className="flex flex-col gap-5" data-testid="overview-page" data-lens="act">
+        <PageHead
+          title="Action desk"
+          actions={
+            <Segmented
+              label="Action desk view"
+              value={actTab}
+              onChange={(v) => onActTabChange(v as "queue" | "patch")}
+              options={[
+                { value: "queue", label: "Triage queue", testId: "act-tab-queue" },
+                ...(canReview ? [{ value: "patch" as const, label: "Try a patch", testId: "act-tab-patch" }] : []),
+              ]}
+            />
+          }
+        >
+          Manual queue and patch tester. Switch to Watch for overview.
+        </PageHead>
+
+        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+          {actTab === "queue" ? (
+            <QueuePage
+              headingLevel={2}
+              workspace={workspace}
+              repositories={repositories}
+              canReview={canReview}
+              onOpenSnapshot={onOpenSnapshot}
+              onPrefetchDesk={onPrefetchDesk}
+              onNotify={onNotify}
+            />
+          ) : (
+            <WorkbenchPage headingLevel={2} onNotify={onNotify} />
+          )}
+        </Suspense>
+      </div>
+    );
+  }
+
+  // WATCH mode: calm observatory and telemetry overview.
   return (
-    <div className="flex flex-col gap-5" data-testid="overview-page">
+    <div className="flex flex-col gap-5" data-testid="overview-page" data-lens="watch">
       <PageHead
         title="Overview"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {localCaptureControls}
+            <Button variant="outline" size="sm" onClick={() => onOpenStats("summary")} data-testid="overview-open-stats">
+              View stats <ArrowUpRight className="size-3.5" />
+            </Button>
             <Button variant="outline" size="sm" onClick={onRefresh} disabled={loading} data-testid="overview-refresh">
               <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh
             </Button>
@@ -226,8 +346,8 @@ export function OverviewPage({
         }
       >
         {overview
-          ? `${overview.prs.length} active pull request${overview.prs.length === 1 ? "" : "s"}, ${overview.openFindings} open finding${overview.openFindings === 1 ? "" : "s"}, ${overview.fixedFindings} fixed on the way.`
-          : "Every project and pull request in one calm view."}
+          ? `${overview.prs.length} active pull request${overview.prs.length === 1 ? "" : "s"} across ${activeRepos.length || overview.lanes.length} project${(activeRepos.length || overview.lanes.length) === 1 ? "" : "s"}. Watching in calm read-only mode.`
+          : "Every project, review outcome, and spend signal in one calm observatory."}
       </PageHead>
 
       {error ? <Alert variant="danger">{error}</Alert> : null}
@@ -243,11 +363,11 @@ export function OverviewPage({
             <AlertTriangle className="size-4 shrink-0" />
             <span>
               <strong>{repo.fullName}</strong> is no longer connected
-              {repo.lastError ? ` (${repo.lastError})` : ""}. Historical runs stay in Settings -&gt; Projects.
+              {repo.lastError ? ` (${repo.lastError})` : ""}. Historical runs stay in Settings -&gt; Connections.
             </span>
           </span>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => onOpenSettings("projects")}>
+            <Button variant="outline" size="sm" onClick={() => onOpenSettings("connections")}>
               Manage
             </Button>
             <Button
@@ -267,8 +387,8 @@ export function OverviewPage({
       {(overview?.noisyRuleAlerts ?? 0) > 0 ? (
         <button
           type="button"
-          onClick={() => onOpenSettings("review")}
-          className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-4 py-2.5 text-left text-[13px] text-ink hover:bg-surface-hover"
+          onClick={() => onOpenStats("rules")}
+          className="panel-interactive flex w-full cursor-pointer items-center justify-between gap-3 rounded-[12px] border border-line bg-surface px-4 py-2.5 text-left text-[13px] text-ink"
         >
           <span>
             <strong>{overview?.noisyRuleAlerts}</strong> rule{overview?.noisyRuleAlerts === 1 ? " is" : "s are"} generating low-action findings and suggested for pausing.
@@ -279,56 +399,186 @@ export function OverviewPage({
 
       {loading && !overview ? (
         <div className="flex flex-col gap-3">
-          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-36 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>
       ) : (
         <>
-          {/* Completion health bar (R50-01) */}
-          {health && health.total > 0 ? (
-            <section className="panel px-4 py-3" data-testid="overview-health">
+          {/* Asymmetric 12-column Observatory Bento Strip */}
+          <div className="grid gap-3 lg:grid-cols-12" data-testid="overview-bento">
+            {/* Reliability & Completion */}
+            <section className="panel flex flex-col justify-between gap-3 p-4 sm:p-5 lg:col-span-5" data-testid="overview-health">
+              {health && health.total > 0 ? (
+                <>
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-medium text-ink-subtle">Review reliability</p>
+                      <p className="mt-1 flex items-center gap-1.5 text-[15px] font-semibold text-ink">
+                        {health.healthyTargetOk ? (
+                          <CheckCircle2 className="size-4 text-ok" />
+                        ) : (
+                          <AlertTriangle className="size-4 text-warn" />
+                        )}
+                        {health.healthyTargetOk ? "On target" : "Below 95% target"}
+                      </p>
+                      <p className="mt-1 text-[12px] text-ink-subtle tabular-nums">
+                        {health.completedClean} clean, {health.needsAttention} attention, {health.incomplete} incomplete, {health.failed} failed
+                      </p>
+                    </div>
+                    <CompletionGauge rate={health.completionRate} targetOk={health.healthyTargetOk} />
+                  </div>
+
+                  {/* Proportional outcome bar */}
+                  <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
+                    {health.completedClean > 0 ? (
+                      <span
+                        className="h-full bg-ok"
+                        style={{ width: `${(health.completedClean / Math.max(1, health.total)) * 100}%` }}
+                      />
+                    ) : null}
+                    {health.needsAttention > 0 ? (
+                      <span
+                        className="h-full bg-amber-brand"
+                        style={{ width: `${(health.needsAttention / Math.max(1, health.total)) * 100}%` }}
+                      />
+                    ) : null}
+                    {health.incomplete > 0 ? (
+                      <span
+                        className="h-full bg-[var(--seg-done)]"
+                        style={{ width: `${(health.incomplete / Math.max(1, health.total)) * 100}%` }}
+                      />
+                    ) : null}
+                    {health.failed > 0 ? (
+                      <span
+                        className="h-full bg-danger"
+                        style={{ width: `${(health.failed / Math.max(1, health.total)) * 100}%` }}
+                      />
+                    ) : null}
+                  </div>
+
+                  {health.topCauses.length > 0 ? (
+                    <div className="border-t border-line pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setHealthOpen((o) => !o)}
+                        className="flex w-full cursor-pointer items-center justify-between text-[12px] font-medium text-ink-muted hover:text-ink"
+                      >
+                        <span>
+                          {healthOpen ? "Hide failure causes" : `${health.topCauses.length} top cause${health.topCauses.length === 1 ? "" : "s"}`}
+                        </span>
+                        <ChevronDown className={cn("size-3.5 transition-transform", healthOpen && "rotate-180")} />
+                      </button>
+                      {healthOpen ? (
+                        <ul className="mt-2 divide-y divide-line text-[12px]">
+                          {health.topCauses.map((c) => (
+                            <li key={c.cause} className="flex items-start justify-between gap-2 py-2">
+                              <div className="min-w-0">
+                                <p className="font-medium text-ink">{c.cause}</p>
+                                <p className="text-ink-subtle">{c.action}</p>
+                              </div>
+                              <span className="shrink-0 rounded-full bg-surface-inset px-2 py-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
+                                {c.count}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <div className="flex h-full flex-col justify-center">
+                  <p className="text-[12.5px] font-medium text-ink-subtle">Review reliability</p>
+                  <p className="mt-1 text-[14px] text-ink-muted">No completed runs recorded yet.</p>
+                </div>
+              )}
+            </section>
+
+            {/* Signal & Auto-Fix Velocity */}
+            <section className="panel flex flex-col justify-between gap-3 p-4 sm:p-5 lg:col-span-4">
+              <div>
+                <p className="text-[12.5px] font-medium text-ink-subtle">Findings velocity</p>
+                <div className="mt-2 flex items-baseline gap-4 tabular-nums">
+                  <div>
+                    <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] text-ink">
+                      {overview?.openFindings ?? 0}
+                    </span>
+                    <span className="ml-1.5 text-[12.5px] text-ink-subtle">open</span>
+                  </div>
+                  <div>
+                    <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] text-ok">
+                      {overview?.fixedFindings ?? 0}
+                    </span>
+                    <span className="ml-1.5 text-[12.5px] text-ink-subtle">fixed</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[12px] text-ink-subtle tabular-nums">
+                  <span>Auto-closed on push</span>
+                  <span className="font-medium text-ink">{fixPct}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
+                  <div className="h-full rounded-full bg-ok" style={{ width: `${fixPct}%` }} />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[12px] text-ink-subtle">
+                <span>{overview?.prs.length ?? 0} active PR{(overview?.prs.length ?? 0) === 1 ? "" : "s"}</span>
+                {stackedCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 font-medium text-ink-muted">
+                    <Layers className="size-3.5" /> {stackedCount} in stacks
+                  </span>
+                ) : (
+                  <span>No stacked PRs</span>
+                )}
+              </div>
+            </section>
+
+            {/* Spend & Coverage Pulse */}
+            <section className="panel flex flex-col justify-between gap-3 p-4 sm:p-5 lg:col-span-3">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[12.5px] font-medium text-ink-subtle">Month spend</p>
+                  <Wallet className="size-3.5 text-ink-subtle" aria-hidden="true" />
+                </div>
+                <p className="mt-2 font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-ink">
+                  {fmtUSD(spendUsd)}
+                </p>
+                {budgetUsd > 0 ? (
+                  <>
+                    <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
+                      <div
+                        className={cn("h-full rounded-full", budgetPct >= 100 ? "bg-danger" : budgetPct >= 80 ? "bg-amber-brand" : "bg-ink")}
+                        style={{ width: `${budgetPct}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[12px] text-ink-subtle tabular-nums">
+                      {budgetPct}% of {fmtUSD(budgetUsd)} cap
+                    </p>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings("budget")}
+                    className="mt-2 cursor-pointer text-[12px] text-ink-subtle underline underline-offset-2 hover:text-ink"
+                  >
+                    Set a monthly budget cap
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
-                onClick={() => setHealthOpen((o) => !o)}
-                className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 text-left"
+                onClick={() => onOpenStats("spend")}
+                className="flex cursor-pointer items-center justify-between border-t border-line pt-2 text-[12px] font-medium text-ink-muted hover:text-ink"
               >
-                <div className="flex flex-wrap items-center gap-3 text-[13px]">
-                  {health.healthyTargetOk ? (
-                    <CheckCircle2 className="size-4 text-ok" />
-                  ) : (
-                    <AlertTriangle className="size-4 text-warn" />
-                  )}
-                  <span className="font-semibold text-ink tabular-nums">
-                    {health.completionRate.toFixed(1)}% completed
-                  </span>
-                  <span className="text-ink-subtle tabular-nums">
-                    {health.completedClean} clean, {health.needsAttention} attention, {health.incomplete} incomplete, {health.failed} failed
-                  </span>
-                </div>
-                {health.topCauses.length > 0 ? (
-                  <span className="inline-flex items-center gap-1 text-[12px] text-ink-subtle">
-                    {healthOpen ? "Hide causes" : `${health.topCauses.length} top cause${health.topCauses.length === 1 ? "" : "s"}`}
-                    <ChevronDown className={cn("size-3.5 transition-transform", healthOpen && "rotate-180")} />
-                  </span>
-                ) : null}
+                <span>Open spend breakdown</span>
+                <ChevronRight className="size-3.5" />
               </button>
-              {healthOpen && health.topCauses.length > 0 ? (
-                <ul className="mt-3 divide-y divide-line border-t border-line pt-2 text-[12.5px]">
-                  {health.topCauses.map((c) => (
-                    <li key={c.cause} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <div>
-                        <span className="font-medium text-ink">{c.cause}</span>
-                        <span className="ml-2 text-ink-subtle">{c.action}</span>
-                      </div>
-                      <span className="rounded-full bg-surface-inset px-2 py-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
-                        {c.count}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
             </section>
-          ) : null}
+          </div>
 
           {!localMode ? (
             <ProjectRiverStrip
@@ -402,7 +652,8 @@ export function OverviewPage({
                         type="button"
                         data-testid={`overview-pr-${pr.pullNumber}`}
                         onClick={() => onOpenSnapshot(pr.snapshotId, pr.fullName)}
-                        className="flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-surface-hover max-sm:flex-col max-sm:items-start max-sm:gap-2"
+                        onMouseEnter={onPrefetchDesk}
+                        className="flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors duration-150 hover:bg-surface-hover max-sm:flex-col max-sm:items-start max-sm:gap-2"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">

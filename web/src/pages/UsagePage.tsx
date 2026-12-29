@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 interface UsagePageProps {
   workspace: string;
   projectFilter?: string;
+  headingLevel?: 1 | 2;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
   canOperate?: boolean;
 }
@@ -188,6 +189,7 @@ function BreakdownTable({ rows, label }: { rows: UsageBreakdownRow[]; label: str
 export function UsagePage({
   workspace,
   projectFilter = "",
+  headingLevel = 1,
   onNotify,
   canOperate = true,
 }: UsagePageProps): React.ReactElement {
@@ -289,7 +291,8 @@ export function UsagePage({
   return (
     <div className="flex flex-col gap-5" data-testid="usage-page">
       <PageHead
-        title="Usage"
+        level={headingLevel}
+        title={headingLevel === 2 ? "Spend & token breakdown" : "Usage"}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Tooltip content="Export daily usage CSV">

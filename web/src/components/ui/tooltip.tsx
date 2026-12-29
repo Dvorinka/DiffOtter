@@ -25,7 +25,9 @@ export function Tooltip({ content, children, side = "top", className }: TooltipP
       className={cn("relative inline-flex items-center", className)}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
+      onFocus={(e) => {
+        if ((e.target as HTMLElement)?.matches?.(":focus-visible")) setOpen(true);
+      }}
       onBlur={() => setOpen(false)}
       aria-describedby={open ? id : undefined}
     >
