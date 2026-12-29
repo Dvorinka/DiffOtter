@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -151,11 +150,11 @@ func SyncManagedEnv(path string, overrides map[string]string) SyncStatus {
 		return SyncStatus{State: "error", Path: path, Reason: "lock failed: " + err.Error()}
 	}
 	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = releaseFileLock(lockFile)
 		_ = lockFile.Close()
 	}()
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
-		return SyncStatus{State: "error", Path: path, Reason: "flock failed: " + err.Error()}
+	if err := acquireFileLock(lockFile); err != nil {
+		return SyncStatus{State: "error", Path: path, Reason: "lock failed: " + err.Error()}
 	}
 
 	ownedEnv := map[string]FieldSchema{}
