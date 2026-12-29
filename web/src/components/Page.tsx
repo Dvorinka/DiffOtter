@@ -62,12 +62,14 @@ export function Segmented<T extends string>({
   onChange,
   options,
   className,
+  size = "sm",
 }: {
   label: string;
   value: T | null;
   onChange: (value: T) => void;
   options: Array<{ value: T; label: React.ReactNode; testId?: string; ariaLabel?: string }>;
   className?: string;
+  size?: "sm" | "md";
 }): React.ReactElement {
   return (
     <div
@@ -84,7 +86,8 @@ export function Segmented<T extends string>({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 max-sm:min-h-9 text-[12px] font-medium cursor-pointer transition-colors duration-150",
+            "inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium cursor-pointer transition-colors duration-150",
+            size === "md" ? "px-3 py-1.5 max-sm:min-h-9 text-[13px]" : "px-2.5 py-1 max-sm:min-h-9 text-[12px]",
             value === o.value
               ? "bg-surface text-ink shadow-[inset_0_0_0_1px_var(--line-strong)]"
               : "text-ink-subtle hover:text-ink",

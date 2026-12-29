@@ -42,6 +42,8 @@ export interface UseReviewDeskControllerParams {
   editorPref: EditorPrefs;
   setDiffMode: (mode: DiffMode) => void;
   setFocusMode: Dispatch<SetStateAction<boolean>>;
+  /** Sidebar order (patch or impact), shared with next-unread navigation. */
+  orderedFiles: DiffFile[];
 }
 
 export interface ReviewDeskController {
@@ -133,6 +135,7 @@ export function useReviewDeskController({
   editorPref,
   setDiffMode,
   setFocusMode,
+  orderedFiles,
 }: UseReviewDeskControllerParams): ReviewDeskController {
   const {
     diff,
@@ -489,8 +492,13 @@ export function useReviewDeskController({
     const wasRead = reviewedMap.get(path);
     await toggleFileReviewed(path);
     if (wasRead) return;
-    const from = textFiles.findIndex((f) => f.path === path);
-    const next = [...textFiles.slice(from + 1), ...textFiles.slice(0, from)].find((f) => !reviewedMap.get(f.path));
+    const order = orderedFiles.filter((f) => !f.binary);
+    const list = order.length > 0 ? order : textFiles;
+    const from = list.findIndex((f) => f.path === path);
+    const next =
+      from < 0
+        ? list.find((f) => !reviewedMap.get(f.path) && f.path !== path)
+        : [...list.slice(from + 1), ...list.slice(0, from)].find((f) => !reviewedMap.get(f.path));
     if (next) openFile(next.path);
   }
 
@@ -753,6 +761,7 @@ export function useReviewDeskController({
     setFocusMode,
     target,
     snapshotId,
+    orderedFiles,
   });
 
   return {

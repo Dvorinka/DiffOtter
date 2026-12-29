@@ -1,14 +1,26 @@
 import React from "react";
-import { Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
+import {
+  Activity,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ListChecks,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
 import type { DiffFile, Finding, Run, SuppressedFinding } from "@/api/client";
-import { DispositionBadge, SeverityBadge } from "@/components/StatusBadges";
+import { Churn, DispositionBadge, SeverityBadge } from "@/components/StatusBadges";
 import { Segmented } from "@/components/Page";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/primitives";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip } from "@/components/ui/tooltip";
 import { asSentence, cn, formatTimestamp, stateLabel } from "@/lib/utils";
 import { isSettled, plural } from "@/lib/verdict";
 import type { BatchDisposition, TourItem } from "./helpers";
+import { formatCount, type ReviewFileInfo, type ReviewProgress } from "./reviewFiles";
 
 export interface EvidencePaneProps {
   inspectorTab: "findings" | "tour" | "run";
@@ -50,6 +62,11 @@ export interface EvidencePaneProps {
   onGoToStep: (step: number) => void;
   diffFilesLength: number;
   dispositionEditor: React.ReactNode;
+  onCollapse: () => void;
+  priorityFiles: ReviewFileInfo[];
+  onSelectFile: (path: string) => void;
+  progress: ReviewProgress;
+  largeReview: boolean;
 }
 
 export function EvidencePane({
@@ -92,6 +109,11 @@ export function EvidencePane({
   onGoToStep,
   diffFilesLength,
   dispositionEditor,
+  onCollapse,
+  priorityFiles,
+  onSelectFile,
+  progress,
+  largeReview,
 }: EvidencePaneProps): React.ReactElement {
   return (
     <>
@@ -100,12 +122,25 @@ export function EvidencePane({
         onValueChange={(v) => onInspectorTabChange(v as "findings" | "tour" | "run")}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="border-b border-line p-3">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="findings" data-testid="inspector-tab-findings">Findings</TabsTrigger>
-            <TabsTrigger value="tour" data-testid="inspector-tab-tour">Guide</TabsTrigger>
-            <TabsTrigger value="run" data-testid="inspector-tab-run">Run</TabsTrigger>
+        <div className="flex items-center gap-1.5 border-b border-line p-2.5">
+          <TabsList className="grid min-w-0 flex-1 grid-cols-3">
+            <TabsTrigger value="findings" data-testid="inspector-tab-findings" className="px-2 text-[12.5px]">
+              Findings{findings.length > 0 ? ` ${findings.length}` : ""}
+            </TabsTrigger>
+            <TabsTrigger value="tour" data-testid="inspector-tab-tour" className="px-2 text-[12.5px]">Guide</TabsTrigger>
+            <TabsTrigger value="run" data-testid="inspector-tab-run" className="px-2 text-[12.5px]">Run</TabsTrigger>
           </TabsList>
+          <Tooltip content="Collapse panel" side="left">
+            <button
+              type="button"
+              data-testid="evidence-collapse-btn"
+              aria-label="Collapse findings panel"
+              onClick={onCollapse}
+              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-subtle hover:bg-surface-hover hover:text-ink"
+            >
+              <PanelRightClose className="size-4" />
+            </button>
+          </Tooltip>
         </div>
 
         <TabsContent value="findings" className="min-h-0 flex-1 overflow-y-auto">
@@ -207,15 +242,57 @@ export function EvidencePane({
           ) : null}
 
           {filteredFindings.length === 0 ? (
-            <p className="px-4 py-8 text-center text-sm text-ink-muted">
-              {findings.length > 0
-                ? "None matching the active filters."
-                : activeRun?.state === "completed"
-                  ? "This run found nothing."
-                  : activeRun?.state === "pending"
-                    ? "Nothing yet. The run is still going."
-                    : "No findings. The run did not complete."}
-            </p>
+            <div className="flex flex-col gap-3 p-4" data-testid="findings-empty">
+              <div className="rounded-lg border border-line bg-surface-inset p-3">
+                <p className="text-[13.5px] font-semibold leading-snug text-ink">
+                  {findings.length > 0
+                    ? "No findings match the active filters."
+                    : activeRun?.state === "completed"
+                      ? "No findings in this run."
+                      : activeRun?.state === "pending"
+                        ? "The run is still going."
+                        : "No findings yet."}
+                </p>
+                <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
+                  {findings.length > 0
+                    ? "Clear the severity or category filter to see every finding."
+                    : activeRun?.state === "completed"
+                      ? "Nothing needs a decision. You can keep reading the remaining files."
+                      : activeRun?.state === "pending"
+                        ? "Findings appear here when it finishes. Start reading the most important files now."
+                        : "The run did not complete, so this is not a clean verdict."}
+                </p>
+              </div>
+              {priorityFiles.length > 0 ? (
+                <section className="flex flex-col gap-1.5">
+                  <h3 className="eyebrow">Most important unread files</h3>
+                  <ul className="flex flex-col divide-y divide-line">
+                    {priorityFiles.map((info) => (
+                      <li key={info.file.path}>
+                        <button
+                          type="button"
+                          data-testid={`priority-file-${info.file.path}`}
+                          onClick={() => onSelectFile(info.file.path)}
+                          className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-md px-1.5 py-2 text-left hover:bg-surface-hover"
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate text-[13px] font-medium text-ink">{info.name}</span>
+                            <span className="block truncate text-[12px] text-ink-subtle">{info.directory}</span>
+                          </span>
+                          <Churn added={info.file.added} deleted={info.file.deleted} className="shrink-0 text-[12px]" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              {largeReview ? (
+                <p className="text-[12.5px] leading-relaxed text-ink-subtle">
+                  {formatCount(progress.totalChangedLines)} changed lines across {plural(progress.totalFiles, "file")}.{" "}
+                  {progress.reviewedFiles} of {progress.textFiles} files read so far.
+                </p>
+              ) : null}
+            </div>
           ) : (
             <ul className="divide-y divide-line">
               {filteredFindings.map((f) => {
@@ -423,5 +500,63 @@ export function EvidencePane({
         </TabsContent>
       </Tabs>
     </>
+  );
+}
+
+export function InspectorRail({
+  onExpand,
+  onSelectTab,
+  findingsCount,
+}: {
+  onExpand: () => void;
+  onSelectTab: (tab: "findings" | "tour" | "run") => void;
+  findingsCount: number;
+}): React.ReactElement {
+  return (
+    <div className="flex flex-col items-center gap-2 p-1.5" data-testid="evidence-rail">
+      <Tooltip content="Open findings panel" side="left">
+        <button
+          type="button"
+          data-testid="evidence-expand-btn"
+          aria-label="Open findings panel"
+          onClick={onExpand}
+          className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface text-ink-muted hover:bg-surface-hover hover:text-ink"
+        >
+          <PanelRightOpen className="size-4" />
+        </button>
+      </Tooltip>
+      <div className="my-0.5 h-px w-6 bg-line" aria-hidden="true" />
+      <Tooltip content="Findings" side="left">
+        <button
+          type="button"
+          aria-label="Open findings tab"
+          onClick={() => onSelectTab("findings")}
+          className="relative inline-flex size-9 cursor-pointer flex-col items-center justify-center rounded-lg text-ink-subtle hover:bg-surface-hover hover:text-ink"
+        >
+          <ListChecks className="size-4" />
+          <span className="text-[10px] leading-none tabular-nums">{findingsCount}</span>
+        </button>
+      </Tooltip>
+      <Tooltip content="Guide" side="left">
+        <button
+          type="button"
+          aria-label="Open guide tab"
+          onClick={() => onSelectTab("tour")}
+          className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-subtle hover:bg-surface-hover hover:text-ink"
+        >
+          <BookOpen className="size-4" />
+        </button>
+      </Tooltip>
+      <Tooltip content="Run details" side="left">
+        <button
+          type="button"
+          aria-label="Open run tab"
+          onClick={() => onSelectTab("run")}
+          className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-subtle hover:bg-surface-hover hover:text-ink"
+        >
+          <Activity className="size-4" />
+        </button>
+      </Tooltip>
+    </div>
   );
 }

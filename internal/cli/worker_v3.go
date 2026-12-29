@@ -33,6 +33,35 @@ type registryProviderAdapter struct {
 	freeOnly  bool
 	resID     string
 	totalCost float64
+	failover  *store.FailoverConditions
+}
+
+func (a *registryProviderAdapter) failoverConditions() store.FailoverConditions {
+	if a != nil && a.failover != nil {
+		return *a.failover
+	}
+	return store.DefaultFailoverConditions()
+}
+
+// failoverAllowed maps a protocol error code to the configured failover
+// conditions. Unknown and invalid-request errors stop the chain immediately.
+func failoverAllowed(c store.FailoverConditions, code string) bool {
+	switch code {
+	case "timeout":
+		return c.Timeout
+	case "rate_limited":
+		return c.RateLimit
+	case "server_error", "unavailable":
+		return c.ServerError
+	case "auth_refused":
+		return c.AuthRefused
+	case "invalid_response":
+		return c.InvalidResponse
+	case "context_too_small":
+		return c.ContextTooSmall
+	default:
+		return false
+	}
 }
 
 type registryRouteCandidate struct {
@@ -135,16 +164,30 @@ func (a *registryProviderAdapter) Review(ctx context.Context, req engine.Request
 				if pe.Code == "rate_limited" || pe.Code == "server_error" || pe.Code == "auth_refused" {
 					cd := time.Now().UTC().Add(2 * time.Minute)
 					cand.provider.CooldownUntil = &cd
-					cand.provider.LastError = pe.Code
-					_ = a.store.SaveProvider(ctx, cand.provider)
 				}
 			} else {
 				callRec.ErrorCode = "unavailable"
 			}
+			now := time.Now().UTC()
+			ms := int(durationMs)
+			cand.provider.LastCheckAt = &now
+			cand.provider.LastCheckMs = &ms
+			cand.provider.LastError = callRec.ErrorCode
+			_ = a.store.SaveProvider(ctx, cand.provider)
 			_ = a.store.RecordProviderCall(ctx, callRec)
 			lastErr = err
+			if !failoverAllowed(a.failoverConditions(), callRec.ErrorCode) {
+				return engine.Response{}, err
+			}
 			continue
 		}
+		now := time.Now().UTC()
+		ms := int(durationMs)
+		cand.provider.LastCheckAt = &now
+		cand.provider.LastCheckMs = &ms
+		cand.provider.LastError = ""
+		cand.provider.CooldownUntil = nil
+		_ = a.store.SaveProvider(ctx, cand.provider)
 		callRec.InputTokens = resp.Usage.InputTokens
 		callRec.CachedInputTokens = resp.Usage.CachedInputTokens
 		callRec.CacheWriteTokens = resp.Usage.CacheWriteTokens
@@ -318,6 +361,7 @@ func (w *postgresWorker) resolveDynamicProvider(ctx context.Context, repo *store
 		return nil, nil
 	}
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Position < ordered[j].Position })
+	var failover *store.FailoverConditions
 	if rules, err := ps.ListProviderRouting(ctx, string(repo.WorkspaceID)); err == nil {
 		var chosen *store.ProviderRoutingRule
 		for _, r := range rules {
@@ -329,15 +373,19 @@ func (w *postgresWorker) resolveDynamicProvider(ctx context.Context, repo *store
 				chosen = r
 			}
 		}
-		if chosen != nil && len(chosen.ProviderIDs) > 0 {
-			reordered := make([]*store.ProviderRecord, 0, len(chosen.ProviderIDs))
-			for _, id := range chosen.ProviderIDs {
-				if p, exists := enabledMap[id]; exists {
-					reordered = append(reordered, p)
+		if chosen != nil {
+			conditions := chosen.FailoverConditions
+			failover = &conditions
+			if len(chosen.ProviderIDs) > 0 {
+				reordered := make([]*store.ProviderRecord, 0, len(chosen.ProviderIDs))
+				for _, id := range chosen.ProviderIDs {
+					if p, exists := enabledMap[id]; exists {
+						reordered = append(reordered, p)
+					}
 				}
-			}
-			if len(reordered) > 0 {
-				ordered = reordered
+				if len(reordered) > 0 {
+					ordered = reordered
+				}
 			}
 		}
 	}
@@ -372,14 +420,14 @@ func (w *postgresWorker) resolveDynamicProvider(ctx context.Context, repo *store
 			return &registryProviderAdapter{
 				store: ps, budgetSt: ps, workspace: string(repo.WorkspaceID),
 				repoID: string(repo.ID), snapID: string(snap.ID), runID: string(run.ID),
-				step: "first_read", chain: candidates, freeOnly: true,
+				step: "first_read", chain: candidates, freeOnly: true, failover: failover,
 			}, []string{res.Reason}
 		}
 	}
 	return &registryProviderAdapter{
 		store: ps, budgetSt: ps, workspace: string(repo.WorkspaceID),
 		repoID: string(repo.ID), snapID: string(snap.ID), runID: string(run.ID),
-		step: "first_read", chain: candidates, resID: res.ReservationID,
+		step: "first_read", chain: candidates, resID: res.ReservationID, failover: failover,
 	}, nil
 }
 

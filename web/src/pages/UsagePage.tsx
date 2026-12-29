@@ -3,6 +3,7 @@ import { Download, RefreshCw } from "lucide-react";
 import {
   api,
   ApiProblemError,
+  type ProviderModelRecord,
   type ProviderRecord,
   type UsageBreakdownRow,
   type UsageDailyBucket,
@@ -12,6 +13,7 @@ import { EmptyState, PageHead, PanelHead, Segmented } from "@/components/Page";
 import { Button } from "@/components/ui/button";
 import { Alert, Input, Label, Skeleton } from "@/components/ui/primitives";
 import { Tooltip } from "@/components/ui/tooltip";
+import { formatProviderLatency, formatProviderPercent } from "@/lib/providerDisplay";
 import { cn } from "@/lib/utils";
 
 interface UsagePageProps {
@@ -22,7 +24,7 @@ interface UsagePageProps {
   canOperate?: boolean;
 }
 
-type BreakdownTab = "model" | "project" | "pr" | "step";
+type BreakdownTab = "model" | "provider" | "project" | "pr" | "step";
 
 function fmtUSD(v: number): string {
   if (v === 0) return "$0.00";
@@ -189,6 +191,7 @@ function BreakdownTable({ rows, label }: { rows: UsageBreakdownRow[]; label: str
             <th className="py-2.5 pr-3 font-medium">{label}</th>
             <th className="px-2 py-2.5 text-right font-medium">Calls</th>
             <th className="px-2 py-2.5 text-right font-medium">Failed</th>
+            <th className="px-2 py-2.5 text-right font-medium">Avg latency</th>
             <th className="px-2 py-2.5 text-right font-medium">Input</th>
             <th className="px-2 py-2.5 text-right font-medium">Cached</th>
             <th className="px-2 py-2.5 text-right font-medium">Output</th>
@@ -208,6 +211,7 @@ function BreakdownTable({ rows, label }: { rows: UsageBreakdownRow[]; label: str
               </td>
               <td className="px-2 py-2.5 text-right tabular-nums text-ink-muted">{r.calls}</td>
               <td className="px-2 py-2.5 text-right tabular-nums text-ink-subtle">{r.failedCalls}</td>
+              <td className="px-2 py-2.5 text-right tabular-nums text-ink-muted">{formatProviderLatency(r.avgLatencyMs)}</td>
               <td className="px-2 py-2.5 text-right tabular-nums text-ink-muted">{fmtTokens(r.inputTokens)}</td>
               <td className="px-2 py-2.5 text-right tabular-nums text-ink-muted">{fmtTokens(r.cachedTokens)}</td>
               <td className="px-2 py-2.5 text-right tabular-nums text-ink-muted">{fmtTokens(r.outputTokens)}</td>
@@ -235,6 +239,8 @@ export function UsagePage({
   const [error, setError] = useState("");
   const [metric, setMetric] = useState<"tokens" | "usd">("tokens");
   const [tab, setTab] = useState<BreakdownTab>("model");
+  const [providerModels, setProviderModels] = useState<Record<string, ProviderModelRecord[]>>({});
+  const [legacyActive, setLegacyActive] = useState(false);
   const [priceDraft, setPriceDraft] = useState<Record<string, { inPrice: string; outPrice: string }>>({});
   const [savingModel, setSavingModel] = useState("");
 
@@ -244,10 +250,21 @@ export function UsagePage({
     try {
       const [sum, provs] = await Promise.all([
         api.getUsageSummary({ workspace, project: projectFilter || undefined }),
-        api.listProviders(workspace).catch(() => ({ providers: [] as ProviderRecord[], count: 0 })),
+        api.listProviders(workspace).catch(() => null),
       ]);
       setSummary(sum);
-      setProviders(provs.providers);
+      const providerList = provs?.providers ?? [];
+      setProviders(providerList);
+      setLegacyActive(Boolean(provs?.legacy?.configured && provs?.activeSource === "environment"));
+      const loaded = await Promise.all(
+        providerList.map((p) =>
+          api
+            .listProviderModels(p.id)
+            .then((res) => [p.id, res.models] as const)
+            .catch(() => [p.id, [] as ProviderModelRecord[]] as const),
+        ),
+      );
+      setProviderModels(Object.fromEntries(loaded));
     } catch (err) {
       setError(err instanceof ApiProblemError ? err.detail : err instanceof Error ? err.message : "Failed to load usage");
     } finally {
@@ -265,9 +282,10 @@ export function UsagePage({
   );
 
   async function saveModelPrice(modelId: string) {
-    const provider = providers[0];
+    const provider =
+      providers.find((p) => (providerModels[p.id] ?? []).some((m) => m.modelId === modelId)) ?? providers[0];
     if (!provider) {
-      onNotify("Add a provider first before setting model pricing.", "error");
+      onNotify("Import or add a managed provider first before setting model pricing.", "error");
       return;
     }
     const draft = priceDraft[modelId];
@@ -414,6 +432,37 @@ export function UsagePage({
             </div>
           </section>
 
+          <section
+            className="panel flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-[12.5px] text-ink-muted"
+            data-testid="usage-reliability-strip"
+            aria-label="Reliability and token totals"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <strong className="font-semibold tabular-nums text-ink">{summary.totalCalls}</strong> calls
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <strong className="font-semibold tabular-nums text-ink">{formatProviderPercent(summary.successRate)}</strong> success rate
+              <span className="text-ink-subtle">({summary.failedCalls} failed)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <strong className="font-semibold tabular-nums text-ink">{formatProviderLatency(summary.avgLatencyMs)}</strong> avg latency
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <strong className="font-semibold tabular-nums text-ink">{fmtTokens(summary.totalTokens)}</strong> tokens
+              <span className="text-ink-subtle">({fmtTokens(summary.totalReasoningTokens)} reasoning)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <strong className="font-semibold tabular-nums text-ink">{summary.costKnownCalls}</strong> priced calls
+              <span className="text-ink-subtle">{summary.unknownPriceCalls} unpriced</span>
+            </span>
+          </section>
+
+          {legacyActive && providers.length === 0 ? (
+            <Alert variant="amber">
+              The operator ENV provider setup is active but is not in the managed registry. Import it in Settings -&gt; AI providers to set model pricing here.
+            </Alert>
+          ) : null}
+
           {summary.unknownPriceCalls > 0 ? (
             <section className="panel border-warn-border bg-warn-soft/50 p-4" data-testid="usage-unpriced-banner">
               <p className="text-sm font-semibold text-warn">
@@ -539,6 +588,7 @@ export function UsagePage({
                 onChange={(v) => setTab(v as BreakdownTab)}
                 options={[
                   { value: "model", label: "By model" },
+                  { value: "provider", label: "By provider" },
                   { value: "project", label: "By project" },
                   { value: "pr", label: "By PR" },
                   { value: "step", label: "By step" },
@@ -546,6 +596,7 @@ export function UsagePage({
               />
             </div>
             {tab === "model" ? <BreakdownTable rows={summary.byModel} label="Model" /> : null}
+            {tab === "provider" ? <BreakdownTable rows={summary.byProvider} label="Provider" /> : null}
             {tab === "project" ? <BreakdownTable rows={summary.byProject} label="Project" /> : null}
             {tab === "step" ? <BreakdownTable rows={summary.byStep} label="Step" /> : null}
             {tab === "pr" ? (

@@ -15,6 +15,7 @@ import type { DiffFile } from "@/api/client";
 import { Churn } from "@/components/StatusBadges";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/Page";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { DiffMode } from "./model";
 
@@ -71,31 +72,33 @@ export function DiffToolbar({
 }: DiffToolbarProps): React.ReactElement {
   return (
     <>
-      <div className={cn("flex items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2.5 sm:flex-wrap", stickyHeaderClass)}>
+      <div className={cn("flex items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-3 sm:flex-wrap", stickyHeaderClass)}>
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-[13px] text-ink">
-            {narrow ? file.path.split("/").pop() : file.path}
-          </span>
+          <Tooltip content={<span className="break-all font-mono">{file.path}</span>} side="bottom" portal>
+            <span className="min-w-0 truncate font-mono text-[14px] font-medium text-ink">
+              {narrow ? file.path.split("/").pop() : file.path}
+            </span>
+          </Tooltip>
           <button
             type="button"
             onClick={onCopyPath}
             aria-label="Copy file path"
             data-testid="diff-copy-path"
-            className="shrink-0 cursor-pointer rounded p-1 text-ink-subtle hover:text-ink"
+            className="shrink-0 cursor-pointer rounded p-1.5 text-ink-subtle hover:bg-surface-hover hover:text-ink"
           >
-            {copiedPath ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+            {copiedPath ? <Check className="size-4 text-ok" /> : <Copy className="size-4" />}
           </button>
           {editorUrl ? (
             <a
               href={editorUrl}
               data-testid="open-in-editor"
               aria-label={`Open ${file.path} in editor`}
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-surface-hover hover:text-ink"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-surface-hover hover:text-ink"
             >
-              <ExternalLink className="size-3.5" />
+              <ExternalLink className="size-4" />
             </a>
           ) : null}
-          <Churn added={file.added} deleted={file.deleted} className="shrink-0 text-xs" />
+          <Churn added={file.added} deleted={file.deleted} className="shrink-0 text-[13px]" />
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {file.hunks.length > 0 ? (
@@ -146,6 +149,7 @@ export function DiffToolbar({
             label="Diff layout"
             value={mode}
             onChange={onModeChange}
+            size="md"
             options={[
               { value: "unified", label: "Unified", testId: "diff-mode-unified" },
               { value: "split", label: "Split", testId: "diff-mode-split" },
@@ -157,7 +161,7 @@ export function DiffToolbar({
               variant={reviewed ? "outline" : "default"}
               aria-pressed={reviewed}
               data-testid="diff-mark-read"
-              className="max-lg:hidden"
+              className="h-9 max-lg:hidden"
               onClick={onToggleReviewed}
             >
               {reviewed ? <Check className="size-3.5" /> : null}
@@ -168,8 +172,8 @@ export function DiffToolbar({
       </div>
 
       {searchOpen ? (
-        <div className="flex items-center gap-2 border-b border-line bg-surface-inset px-4 py-2" data-testid="diff-search-bar">
-          <Search className="size-3.5 shrink-0 text-ink-subtle" />
+        <div className="flex items-center gap-2 border-b border-line bg-surface-inset px-4 py-2.5" data-testid="diff-search-bar">
+          <Search className="size-4 shrink-0 text-ink-subtle" />
           <input
             type="search"
             value={findQuery}
@@ -184,7 +188,7 @@ export function DiffToolbar({
             aria-label="Find text in this file"
             data-testid="diff-search-input"
             autoFocus
-            className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-subtle"
+            className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-subtle"
           />
           {lowerQuery ? (
             <span className="shrink-0 text-xs tabular-nums text-ink-subtle" data-testid="diff-search-count">

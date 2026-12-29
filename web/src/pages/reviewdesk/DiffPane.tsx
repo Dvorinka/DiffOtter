@@ -1,4 +1,5 @@
 import React, { useRef } from "react";
+import { ChevronRight } from "lucide-react";
 import type { DiffFile, Finding, ReviewNote, Run, SnapshotDiff } from "@/api/client";
 import { DiffViewer } from "@/components/DiffViewer";
 import type { DiffMode, ReviewAnchor, TriageDisposition } from "@/components/diff/model";
@@ -129,23 +130,36 @@ export function DiffPane({
             onCreateNote={onCreateNote}
             onToggleNoteResolved={onToggleNoteResolved}
             editorUrl={editorUrl}
+            footer={
+              nextUnread ? (
+                <button
+                  type="button"
+                  data-testid="desk-next-file"
+                  onClick={() =>
+                    canReview && !isRead && !currentFileObj.binary
+                      ? void onReadAndAdvance(currentFileObj.path)
+                      : openFile(nextUnread.path)
+                  }
+                  className="hidden w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-surface-hover lg:flex"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-[13.5px] font-semibold text-ink">
+                      {canReview && !isRead && !currentFileObj.binary
+                        ? "Mark read and continue"
+                        : "Next unread"}
+                    </span>
+                    <span className="block truncate font-mono text-[12.5px] text-ink-subtle">
+                      {nextUnread.path}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3">
+                    <Churn added={nextUnread.added} deleted={nextUnread.deleted} className="text-[13px]" />
+                    <ChevronRight className="size-4 text-ink-subtle" />
+                  </span>
+                </button>
+              ) : undefined
+            }
           />
-          {nextUnread ? (
-            <button
-              type="button"
-              data-testid="desk-next-file"
-              onClick={() => (canReview && !isRead && !currentFileObj.binary ? void onReadAndAdvance(currentFileObj.path) : openFile(nextUnread.path))}
-              className="mt-3 hidden w-full cursor-pointer items-center justify-between gap-4 rounded-[14px] border border-line px-4 py-3 text-left hover:border-line-strong hover:bg-surface lg:flex"
-            >
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-ink">
-                  {canReview && !isRead && !currentFileObj.binary ? "Mark as read and go on" : "Next to read"}
-                </span>
-                <span className="block truncate font-mono text-xs text-ink-subtle">{nextUnread.path}</span>
-              </span>
-              <Churn added={nextUnread.added} deleted={nextUnread.deleted} className="text-[13px]" />
-            </button>
-          ) : null}
         </div>
       ) : localMode && localCaptureMode ? (
         <div className="panel px-6 py-10" data-testid="local-clean-switcher">

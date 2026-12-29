@@ -43,6 +43,8 @@ export interface ReviewDeskSnapshotState {
   selectedFile: string;
   setSelectedFile: Dispatch<SetStateAction<string>>;
   loading: boolean;
+  /** Run id whose findings/notes have finished loading into this snapshot state. */
+  loadedRunId: string;
   error: string | null;
   activeRun: Run | null;
   checksBusy: boolean;
@@ -76,6 +78,7 @@ export function useReviewDeskSnapshot({
   const [notes, setNotes] = useState<ReviewNote[]>([]);
   const [publishIntents, setPublishIntents] = useState<PublishIntent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedRunId, setLoadedRunId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [checksBusy, setChecksBusy] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -127,6 +130,7 @@ export function useReviewDeskSnapshot({
       setFindings([]);
       setSuppressed([]);
       setPublishIntents([]);
+      setLoadedRunId("");
       return;
     }
     try {
@@ -139,6 +143,8 @@ export function useReviewDeskSnapshot({
       setPublishIntents(pi.intents);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Failed to load run findings", "error");
+    } finally {
+      setLoadedRunId(runId);
     }
   }, [workspace, onNotify]);
 
@@ -235,6 +241,7 @@ export function useReviewDeskSnapshot({
     selectedFile,
     setSelectedFile,
     loading,
+    loadedRunId,
     error,
     activeRun,
     checksBusy,

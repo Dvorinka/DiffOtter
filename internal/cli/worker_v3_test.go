@@ -5,7 +5,37 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
+	"github.com/Dvorinka/DiffOtter/internal/store"
 )
+
+func TestFailoverConditionsMapProtocolErrors(t *testing.T) {
+	all := store.DefaultFailoverConditions()
+	cases := []struct {
+		code string
+		want bool
+	}{
+		{"timeout", true},
+		{"rate_limited", true},
+		{"server_error", true},
+		{"unavailable", true},
+		{"auth_refused", true},
+		{"invalid_response", true},
+		{"context_too_small", true},
+		{"invalid_request", false},
+		{"whatever", false},
+	}
+	for _, tc := range cases {
+		if got := failoverAllowed(all, tc.code); got != tc.want {
+			t.Fatalf("failoverAllowed(all, %q) = %v, want %v", tc.code, got, tc.want)
+		}
+	}
+	none := store.FailoverConditions{}
+	for _, code := range []string{"timeout", "rate_limited", "server_error", "auth_refused", "invalid_response", "context_too_small"} {
+		if failoverAllowed(none, code) {
+			t.Fatalf("disabled conditions must not failover for %q", code)
+		}
+	}
+}
 
 func TestRecommendedMaxPatchBytes(t *testing.T) {
 	cases := []struct {

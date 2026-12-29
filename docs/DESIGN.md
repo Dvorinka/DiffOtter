@@ -49,7 +49,7 @@ The light greens and roses are darker than the prototype's because they must sta
 
 - Self-hosted fonts in `web/public/fonts` (OFL): **Geist** variable for UI text and headings; **Geist Mono** variable for code, paths, SHAs, and numeric readouts. Geist matches the outlined wordmark. No external font fetch or CDN.
 - `.eyebrow` is a 11.5px medium sans field label in `ink-subtle` (sentence case, no uppercase tracking).
-- Scale: page title 26/600 desktop (22 mobile), section title 18/600, panel title 15/600, body 13-14, meta 12, code 12-12.5 mono.
+- Scale: page title 26/600 desktop (22 mobile), section title 18/600, panel title 15/600, body 13-14, meta 12, code 13.5 mono default (12-15 user-selectable).
 - Use sentence case for prose and actions. No middle-dot meta strings, no arrows appended to buttons unless provided by an icon.
 
 ## Shell and navigation
@@ -64,6 +64,18 @@ The light greens and roses are darker than the prototype's because they must sta
 - Severity is always shape plus word plus color: error is a diamond, warning a triangle, info a dot. Color is never the only signal.
 - Finding states are words (`Open`, `Accepted`, `Dismissed`, `Resolved`), not colored pills.
 - Severity, human progress, CI status and AI coverage each keep their own channel (PRODUCT.md, Visual clarity requirements).
+
+## AI providers
+
+The `Settings -> AI providers` page is an operations center, not a card wall:
+
+- Five compact summary plates show the active setup source (`Managed providers`, `Operator ENV`, or `Not configured`), fallback-chain size and trigger count, this month's spend and token volume, reliability (success rate and average latency, or a dash with no calls), and monthly budget use.
+- If the operator configured the legacy `providerUrl` / `fallbackModels` / `providerRoutes` ENV or config file, an `Operator ENV / config` card shows the detected provider (for example OpenRouter), primary model, endpoint, fallback models/routes, positioned key state and free-only/private-HTTP policy. It is marked `Active` while no managed providers are enabled and `Standby` once managed providers take precedence. `Import to managed providers` copies the effective chain into the managed registry (sealed keys, model records and default fallback rule) without losing order; it never echoes secrets.
+- Provider tiles use local, theme-tinted SVG marks from `web/public/brand/providers/` via CSS masks. No runtime image fetch is made. Marks are monochrome on the Riverbed surface/soft semantic tiles; custom/enterprise prefixes use a neutral geometric mark.
+- Managed provider cards show position, logo, health stamp (`Ready`, `Healthy · 412 ms`, `Cooling down`, or the last error), endpoint, key hint, model list with inline per-million pricing, and reorder/enable/delete controls.
+- The preset catalog has provider logos, search, and `All / Cloud / Local / Custom & enterprise` filters; every preset keeps the existing connect dialog with offline paste detection, connection test, model chips, zero-price-only and private-LAN options.
+- `Fallback chain` edits per-step provider order, shows the ordered chain as connected numbered rows, and exposes all seven failover triggers (timeout, rate limit, server error, auth refused, invalid response, context too small, budget spent). Unknown errors and invalid requests stop immediately; saved rules are enforced by the worker.
+- `Budget & spend` presents month-to-date spend, cap, remaining, utilization and projected spend, then workspace/repository guardrails and saved rules with edit affordance. The Usage page adds reliability metrics and a `By provider` breakdown next to model/project/PR/step breakdowns.
 
 ## Verdicts are sentences
 
@@ -87,6 +99,18 @@ rail(60) | snapshot bar: repo / #PR title ............ head SHA  Export  [Previe
 - A finding opens inline under its anchored line as a "stitch" card, sticky to the left edge when the diff scrolls sideways. The gutter shows the patch mark.
 - The inbox is grouped into lanes by who acts next: **Needs you**, **Waiting on the machine**, **Settled**. Each row is glyph, title, author and SHA, mini ribbon with a reason sentence, and age. Don't use metric-card grids.
 - Responsive: under 1180px the evidence pane moves below. Under 760px the rail becomes a top bar and the panes stack. Check 390px and 1440px in both themes.
+- The evidence panel is a compact, collapsible inspector with `Findings`, `Guide` and `Run` tabs. Collapsed, it becomes a 52px icon rail and the diff takes the width. A run with no findings shows a short status and the most important unread files, never a large empty placeholder.
+- Watch and Act both keep reading progress: mark read, hide read, low-signal collapse, filters and `Next unread`. Watch still hides dispositions, batch triage, `Decide` and the deck.
+
+## Large reviews
+
+A pull request with 40 or more files, or 2,000 or more changed lines, switches the river to the large-review workflow:
+
+- The overview states the facts plainly (`97 files`, `7,230 changed lines`) with one thick progress bar weighted by changed lines and a calm read count. There is no reading-time estimate.
+- Files are split into 10-file chunks. The chunk rail shows each chunk's range, read count and changed lines; `Previous chunk` and `Next chunk` jump to the first unread file. `Next unread` and `Mark read and continue` sit in the overview, the diff footer and the phone dock.
+- The file list sorts by impact first (open findings, then code and config, then larger changes; low-signal docs, tests, lockfiles and generated files last). It can also use patch order. A type filter covers code and config, files with findings, code, tests, docs, config, lockfiles and generated files. Low-signal files are collapsed by default but stay reachable by search or the `Show low-signal` toggle.
+- File rows are full-width, two-line rows: filename, directory and aligned `+added -deleted` counts with a portal tooltip for the full path. Selection is `bg-surface-hover` with a 2px inset ink edge, never a thick outline. The keyboard focus ring is an inset 2px ink ring on the file button; pointer focus shows no ring.
+- The `Current` river remains for smaller reviews and the phone `RiverBank`.
 
 ## Motion
 
@@ -119,6 +143,9 @@ A phone is not a narrow desktop. Below `lg` the desk changes shape:
 | Need | Use |
 | --- | --- |
 | Ribbon, mini ribbon, patch mark | `Current`, `MiniCurrent`, `RiverBank`, `PatchGlyph`, `patchTone` in `web/src/components/Current.tsx` |
+| Large-review chunks, file types, impact order, progress | `reviewFiles.ts`, `LargeReviewOverview.tsx`, `FilesPane.tsx` in `web/src/pages/reviewdesk/` |
+| Provider marks, branding and cost formatting | `ProviderLogo.tsx` + `lib/providerDisplay.ts` + local SVGs in `web/public/brand/providers/` |
+| Provider operations UI | `ProvidersSection.tsx` (overview plates, operator ENV card, managed cards, searchable presets, fallback rules, failover triggers) + `BudgetSection.tsx` |
 | One finding at a time | `Deck` in `web/src/components/Deck.tsx` |
 | Page title with its sentence, panel head, segmented control, bars, empty state | `web/src/components/Page.tsx` |
 | What a run means, in words | `describeRun` in `web/src/lib/verdict.ts`. Never write a verdict sentence by hand |
@@ -128,7 +155,7 @@ A phone is not a narrow desktop. Below `lg` the desk changes shape:
 
 Every view covers: loading, empty, failed or denied, and its real content. The desk also covers pending, incomplete, failed, historical and clean. The primary button follows the state: "Decide" while findings are open, "Preview comment" once none are, "Run again" on a failed or incomplete run.
 
-Before calling a UI change done, run `web/scripts/qa_browser.sh` and `web/scripts/qa_local_mode.sh`, and look at 1440 and 390 px in both themes.
+Before calling a UI change done, run `web/scripts/qa_browser.sh`, `web/scripts/qa_local_mode.sh` and `web/scripts/qa_large_review.sh`, and look at 1440, 390 and 320 px in both themes.
 
 ## GitHub review output
 
