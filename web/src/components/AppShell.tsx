@@ -98,7 +98,15 @@ const SETTINGS_PALETTE_ITEMS = [
   { section: "server", label: "Settings: System" },
 ];
 
-const TAB = "flex cursor-pointer flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium transition-colors duration-150";
+
+function NavPatch(): React.ReactElement {
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0">
+      <rect width="10" height="10" rx="2.5" fill="var(--amber-brand)" />
+      <path d="M2.2 5h2.1M5.7 5h2.1M6.75 3.95v2.1" stroke="#171914" strokeWidth="1.05" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 const LOCAL_SCOPES: Array<{ key: "working_tree" | "staged" | "base"; label: string }> = [
   { key: "working_tree", label: "Working tree" },
@@ -332,7 +340,7 @@ export function AppShell({
   }
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
       <a
         href="#main"
         onClick={(e) => {
@@ -344,20 +352,20 @@ export function AppShell({
         Skip to content
       </a>
 
-      {/* Sticky 56px Floating Riverbed Top Bar */}
+      {/* Masthead: brand, serif destination index, instrument cluster */}
       <header
         className={cn(
           route === "review" && meta?.mode !== "local" && "max-md:hidden",
-          "sticky top-0 z-30 shrink-0 border-b border-line bg-canvas/90 backdrop-blur-md",
+          "sticky top-0 z-30 shrink-0 border-b border-line bg-canvas/80 backdrop-blur-xl",
         )}
       >
-        <div className="mx-auto flex h-[56px] w-full max-w-[1640px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-6">
+        <div className="mx-auto flex h-[64px] w-full max-w-[1480px] items-center justify-between gap-2 px-2 sm:gap-3 sm:px-5 lg:px-8">
           {/* Left: Brand + Workspace */}
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
             <button
               type="button"
               onClick={() => onNavigate("overview")}
-              className="flex shrink-0 cursor-pointer items-center rounded-lg px-1 py-1 transition-colors hover:bg-surface-hover"
+              className="group flex shrink-0 cursor-pointer items-center rounded-lg px-1 py-1 transition-opacity hover:opacity-85"
               aria-label="DiffOtter, go to reviews"
             >
               <span className="hidden sm:inline-flex">
@@ -374,7 +382,7 @@ export function AppShell({
                 wrapperClassName="hidden xl:inline-flex"
                 value={workspace}
                 onChange={(e) => onWorkspaceChange(e.target.value)}
-                className="h-8 border-transparent bg-surface-inset/70 text-xs text-ink-muted hover:border-line"
+                className="h-8 border-transparent bg-transparent font-mono text-[11.5px] text-ink-muted hover:border-line hover:bg-surface-inset/70"
               >
                 <option value={meta.workspace}>{meta.workspace} workspace</option>
                 <option value="other-ws">other-ws workspace</option>
@@ -382,13 +390,9 @@ export function AppShell({
             ) : null}
           </div>
 
-          {/* Center: 3-destination pill rail (desktop) */}
-          <nav
-            aria-label="Primary"
-            className="hidden items-center gap-0.5 rounded-[12px] border border-line bg-surface-inset/80 p-1 md:flex"
-          >
+          {/* Center: editorial destination index (no pill chrome) */}
+          <nav aria-label="Primary" className="mx-auto hidden h-full items-stretch gap-1 md:flex">
             {NAV.map((item) => {
-              const Icon = item.icon;
               const active = route === item.key || (route === "review" && item.key === "overview");
               const count = item.key === "overview" ? attentionCount : 0;
               return (
@@ -400,35 +404,49 @@ export function AppShell({
                   aria-label={count > 0 ? `${item.label}, ${count} need attention` : item.label}
                   onClick={() => onNavigate(item.key)}
                   className={cn(
-                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border px-3.5 text-[13px] font-medium transition-colors duration-150 ease-[var(--ease-out)] active:scale-[0.98]",
-                    active
-                      ? "border-line-strong bg-surface text-ink shadow-[inset_0_-2px_0_var(--amber-brand)] dark:bg-surface-elevated"
-                      : "border-transparent text-ink-muted hover:bg-surface/60 hover:text-ink",
+                    "group relative flex h-full cursor-pointer items-center gap-2 px-2.5 transition-colors duration-150 ease-[var(--ease-out)] lg:px-3.5",
+                    active ? "text-ink" : "text-ink-subtle hover:text-ink",
                   )}
                 >
-                  <Icon className="size-3.5 shrink-0" />
-                  <span className="whitespace-nowrap">{item.label}</span>
+                  <span className="flex size-2.5 shrink-0 items-center justify-center" aria-hidden="true">
+                    {active ? (
+                      <NavPatch />
+                    ) : (
+                      <span className="size-[7px] rounded-[2px] border border-line-strong transition-colors group-hover:border-ink-subtle" />
+                    )}
+                  </span>
+                  <span className="font-serif text-[21px] leading-none lg:text-[23px]">{item.label}</span>
                   {count > 0 ? (
-                    <span
-                      className={cn(
-                        "ml-0.5 min-w-4 rounded-full bg-amber-brand px-1.5 text-center text-[11px] font-semibold leading-4 text-[#171914] tabular-nums",
-                      )}
-                    >
+                    <span className="self-start pt-[14px] font-mono text-[10.5px] font-semibold leading-none text-amber-ink tabular-nums">
                       {count}
                     </span>
                   ) : null}
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute inset-x-2.5 bottom-0 h-[2px] rounded-full transition-all duration-200 lg:inset-x-3.5",
+                      active ? "bg-ink opacity-100" : "bg-ink opacity-0 group-hover:opacity-20",
+                    )}
+                  />
                 </button>
               );
             })}
           </nav>
 
           {/* Right: Global Watch | Act lens switch + Utilities */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <div
               role="group"
               aria-label="Review lens"
-              className="inline-flex items-center rounded-[10px] border border-line bg-surface-inset p-0.5"
+              className="relative grid grid-cols-2 items-center rounded-full border border-line-strong bg-surface-inset/80 p-[3px]"
             >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/2)] rounded-full bg-ink shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-300 ease-[var(--ease-out)]",
+                  workMode === "triage" && "translate-x-full",
+                )}
+              />
               <Tooltip content="Watch mode: calm read-only overview and stats" side="bottom">
                 <button
                   type="button"
@@ -436,10 +454,8 @@ export function AppShell({
                   aria-pressed={workMode === "overview"}
                   onClick={() => onWorkModeChange("overview")}
                   className={cn(
-                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors duration-150 ease-[var(--ease-out)] max-sm:px-2",
-                    workMode === "overview"
-                      ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line-strong)]"
-                      : "text-ink-subtle hover:text-ink",
+                    "relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-200 max-sm:gap-1 max-sm:px-2 max-sm:text-[11.5px]",
+                    workMode === "overview" ? "text-surface" : "text-ink-muted hover:text-ink",
                   )}
                 >
                   <Eye className="size-3.5 shrink-0" />
@@ -453,10 +469,8 @@ export function AppShell({
                   aria-pressed={workMode === "triage"}
                   onClick={() => onWorkModeChange("triage")}
                   className={cn(
-                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors duration-150 ease-[var(--ease-out)] max-sm:px-2",
-                    workMode === "triage"
-                      ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line-strong)]"
-                      : "text-ink-subtle hover:text-ink",
+                    "relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-200 max-sm:gap-1 max-sm:px-2 max-sm:text-[11.5px]",
+                    workMode === "triage" ? "text-surface" : "text-ink-muted hover:text-ink",
                   )}
                 >
                   <ListChecks className="size-3.5 shrink-0" />
@@ -473,11 +487,13 @@ export function AppShell({
               }}
               data-testid="cmd-palette-btn"
               aria-label="Jump to a page, pull request, setting or project filter"
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink xl:w-36 xl:border xl:border-line-strong xl:bg-surface xl:px-2.5"
+              className="ml-0.5 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] border border-line-strong bg-surface/70 px-1.5 text-[12px] text-ink-muted transition-colors hover:border-ink-subtle hover:bg-surface hover:text-ink sm:ml-1 sm:px-2 xl:w-[148px] xl:px-2.5"
             >
-              <Search className="size-4 shrink-0" />
+              <Search className="size-3.5 shrink-0" />
               <span className="hidden flex-1 text-left xl:inline">Jump to</span>
-              <kbd className="hidden font-mono text-[11px] xl:inline">/</kbd>
+              <kbd className="hidden min-w-5 rounded-[5px] border border-line-strong bg-surface-inset px-1.5 py-0.5 text-center font-mono text-[10px] leading-none xl:inline">
+                /
+              </kbd>
             </button>
 
             <div className="relative" ref={prefsRef}>
@@ -485,7 +501,7 @@ export function AppShell({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className={cn("size-8", prefsOpen && "bg-surface-hover text-ink")}
+                  className={cn("size-8 rounded-[10px]", prefsOpen && "bg-surface-hover text-ink")}
                   data-testid="display-prefs-btn"
                   aria-label="Display preferences"
                   aria-expanded={prefsOpen}
@@ -502,7 +518,7 @@ export function AppShell({
                   aria-label="Display preferences"
                   data-testid="display-prefs-popover"
                   style={{ boxShadow: "var(--shadow-pop)" }}
-                  className="absolute right-0 top-10 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-[14px] border border-line-strong bg-surface p-4 text-[13px]"
+                  className="absolute right-0 top-10 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-[16px] border border-line-strong bg-surface p-4 text-[13px]"
                 >
                   <div className="mb-3 flex items-center justify-between">
                     <span className="font-semibold text-ink">Display preferences</span>
@@ -650,8 +666,8 @@ export function AppShell({
 
         {/* Dedicated slim local-checkout capture bar when running in local mode */}
         {meta?.mode === "local" && onLocalModeChange ? (
-          <div className="border-t border-line bg-surface-inset/75">
-            <div className="mx-auto flex w-full max-w-[1640px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-5 lg:px-6">
+          <div className="border-t border-line bg-surface-inset/60">
+            <div className="mx-auto flex w-full max-w-[1480px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-5 lg:px-8">
               <div className="flex items-center gap-2" data-testid="local-scope-select">
                 <span className="hidden text-[12px] font-medium text-ink-subtle sm:inline">Local capture</span>
                 <Segmented
@@ -700,15 +716,15 @@ export function AppShell({
       <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto overflow-x-clip outline-none">
         <div
           className={cn(
-            "mx-auto w-full pb-12 pt-6 max-sm:pb-8 max-sm:pt-4",
-            route === "review" ? "max-w-[1640px] px-3 sm:px-5 lg:px-6" : "max-w-[1360px] px-4 sm:px-6 lg:px-8",
+            "page-enter mx-auto w-full pb-12 pt-7 max-sm:pb-4 max-sm:pt-5",
+            route === "review" ? "max-w-[1480px] px-3 sm:px-5 lg:px-8" : "max-w-[1360px] px-4 sm:px-6 lg:px-8",
           )}
         >
           {children}
         </div>
-        <footer className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 pb-6 pt-2 text-[12px] text-ink-subtle sm:px-6 lg:px-8 max-md:hidden">
+        <footer className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 pb-6 pt-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-subtle sm:px-6 lg:px-8 max-md:hidden">
           <span>
-            DiffOtter <span className="font-mono">{meta?.version ?? "-"}</span>
+            DiffOtter <span>{meta?.version ?? "-"}</span>
             {meta?.sampleData ? " - Sample data" : ""}
             {meta?.shadowOnly ? " - Shadow mode" : ""}
           </span>
@@ -716,7 +732,7 @@ export function AppShell({
             type="button"
             onClick={() => setHelpOpen(true)}
             data-testid="open-shortcuts-btn"
-            className="cursor-pointer rounded px-2 py-0.5 text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
+            className="cursor-pointer rounded px-2 py-0.5 tracking-[0.08em] text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
           >
             Keyboard shortcuts (?)
           </button>
@@ -725,11 +741,11 @@ export function AppShell({
 
       <div id="dock" className="shrink-0 lg:hidden" />
 
-      {/* Mobile 3-tab bottom bar (no overflow More sheet needed) */}
+      {/* Mobile floating dock: 3 destinations, no overflow sheet */}
       {route === "review" ? null : (
         <nav
           aria-label="Primary"
-          className="grid shrink-0 grid-cols-3 border-t border-line bg-surface px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 md:hidden"
+          className="relative z-30 mx-3 mb-[max(0.5rem,env(safe-area-inset-bottom))] grid shrink-0 grid-cols-3 items-center gap-1 rounded-[18px] border border-line-strong bg-surface/95 p-1.5 shadow-[var(--shadow-pop)] backdrop-blur-xl md:hidden"
         >
           {NAV.map((item) => {
             const Icon = item.icon;
@@ -743,17 +759,23 @@ export function AppShell({
                 aria-current={active ? "page" : undefined}
                 aria-label={count > 0 ? `${item.label}, ${count} need attention` : undefined}
                 onClick={() => onNavigate(item.key)}
-                className={cn(TAB, active ? "text-ink" : "text-ink-subtle")}
+                className={cn(
+                  "relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[13px] py-2 text-[11px] font-medium transition-colors duration-150",
+                  active ? "bg-surface-inset text-ink" : "text-ink-subtle",
+                )}
               >
-                <span className={cn("relative rounded-full px-3.5 py-1 transition-colors duration-150", active && "bg-surface-hover")}>
-                  <Icon className="size-5" />
+                <span className="relative">
+                  <Icon className="size-[19px]" />
                   {count > 0 ? (
-                    <span className="absolute -top-0.5 right-1 min-w-4 rounded-full bg-amber-brand px-1 text-center text-[11px] font-semibold leading-4 text-[#171914] tabular-nums">
+                    <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-amber-brand px-1 text-center font-mono text-[9.5px] font-bold leading-4 text-[#171914] tabular-nums">
                       {count}
                     </span>
                   ) : null}
                 </span>
-                {item.shortLabel}
+                <span className="font-serif text-[15px] leading-none">{item.shortLabel}</span>
+                {active ? (
+                  <span aria-hidden="true" className="absolute bottom-0.5 h-[2px] w-5 rounded-full bg-amber-brand" />
+                ) : null}
               </button>
             );
           })}

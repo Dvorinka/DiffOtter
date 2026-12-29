@@ -77,44 +77,133 @@ function fmtTokens(n: number): string {
   return String(n);
 }
 
-function tierBadgeClass(tier: string): string {
-  if (tier === "Elite") return "border-ok-border bg-ok-soft text-ok";
-  if (tier === "High") return "border-line-strong bg-surface-inset text-ink";
-  if (tier === "Fair") return "border-amber-border bg-amber-soft text-amber-ink";
-  return "border-line bg-surface-inset text-ink-subtle";
+function tierStampClass(tier: string): string {
+  if (tier === "Elite") return "stamp-ok";
+  if (tier === "High") return "stamp-neutral";
+  if (tier === "Fair") return "stamp-attn";
+  return "stamp-muted";
 }
 
-function CompletionGauge({ rate, targetOk }: { rate: number; targetOk: boolean }): React.ReactElement {
-  const clamped = Math.max(0, Math.min(100, rate));
-  const r = 46;
-  const halfCirc = Math.PI * r;
-  const dash = (clamped / 100) * halfCirc;
+function Gauge({
+  value,
+  targetOk,
+  label,
+}: {
+  value: number;
+  targetOk: boolean;
+  label?: string;
+}): React.ReactElement {
+  const clamped = Math.max(0, Math.min(100, value));
+  const cx = 80;
+  const cy = 86;
+  const r = 60;
+  const arcLen = Math.PI * r;
+  const dash = (clamped / 100) * arcLen;
+  const angle = Math.PI - (clamped / 100) * Math.PI;
+  const endX = cx + Math.cos(angle) * r;
+  const endY = cy - Math.sin(angle) * r;
+  const ticks = Array.from({ length: 11 });
   return (
-    <svg viewBox="0 0 120 72" className="h-[72px] w-[120px] shrink-0" role="img" aria-label={`Completion rate ${clamped.toFixed(1)} percent`}>
+    <svg
+      viewBox="0 0 160 104"
+      className="h-auto w-[164px] shrink-0"
+      role="img"
+      aria-label={label ?? `Completion rate ${clamped.toFixed(1)} percent`}
+    >
+      {ticks.map((_, i) => {
+        const a = Math.PI - (i / 10) * Math.PI;
+        const major = i % 5 === 0;
+        const r1 = r + 8;
+        const r2 = r + (major ? 15 : 12);
+        return (
+          <line
+            key={i}
+            x1={cx + Math.cos(a) * r1}
+            y1={cy - Math.sin(a) * r1}
+            x2={cx + Math.cos(a) * r2}
+            y2={cy - Math.sin(a) * r2}
+            stroke="var(--line-strong)"
+            strokeWidth={major ? 1.5 : 1}
+            strokeLinecap="round"
+          />
+        );
+      })}
       <path
-        d="M 14 60 A 46 46 0 0 1 106 60"
+        d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
         fill="none"
         stroke="var(--surface-inset)"
         strokeWidth="10"
         strokeLinecap="round"
       />
       <path
-        d="M 14 60 A 46 46 0 0 1 106 60"
+        d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
         fill="none"
         stroke={targetOk ? "var(--ok)" : "var(--amber-brand)"}
         strokeWidth="10"
         strokeLinecap="round"
-        strokeDasharray={`${dash} ${halfCirc}`}
+        strokeDasharray={`${dash} ${arcLen}`}
+        className="transition-[stroke-dasharray] duration-700 ease-[var(--ease-out)]"
       />
+      {clamped > 0.5 ? (
+        <circle cx={endX} cy={endY} r="4" fill="var(--surface)" stroke={targetOk ? "var(--ok)" : "var(--amber-brand)"} strokeWidth="2.5" />
+      ) : null}
       <text
-        x="60"
-        y="53"
+        x={cx}
+        y={cy - 8}
         textAnchor="middle"
-        className="fill-[var(--ink)] font-mono text-[20px] font-semibold tabular-nums"
+        className="fill-[var(--ink)] font-serif text-[34px] tabular-nums"
       >
         {Math.round(clamped)}%
       </text>
     </svg>
+  );
+}
+
+function MetricPlate({
+  label,
+  value,
+  hint,
+  onClick,
+  tone,
+  testId,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint: React.ReactNode;
+  onClick?: () => void;
+  tone?: "danger";
+  testId?: string;
+}): React.ReactElement {
+  const cls = cn(
+    "plate flex min-w-0 flex-col justify-between gap-2 p-4 text-left",
+    tone === "danger" && "plate-danger",
+    onClick && "plate-interactive",
+  );
+  const body = (
+    <>
+      <span className={cn("eyebrow", tone === "danger" && "text-danger")}>{label}</span>
+      <span
+        className={cn(
+          "font-serif text-[34px] leading-[0.86] tabular-nums",
+          tone === "danger" ? "text-danger" : "text-ink",
+        )}
+      >
+        {value}
+      </span>
+      <span className="flex items-center gap-1 text-[11.5px] leading-snug text-ink-subtle">{hint}</span>
+    </>
+  );
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} data-testid={testId} className={cls}>
+        {body}
+      </button>
+    );
+  }
+  return (
+    <div data-testid={testId} className={cls}>
+      {body}
+    </div>
   );
 }
 
@@ -135,7 +224,7 @@ function RateBars({
   }
   const maxSent = Math.max(1, ...rows.map((r) => r.sent));
   return (
-    <ul className="flex flex-col gap-3">
+    <ul className="flex flex-col gap-4">
       {rows.map((r) => {
         const barW = Math.max(2, Math.min(100, (r.sent / maxSent) * 100));
         const implW = r.sent > 0 ? Math.max(0, Math.min(100, (r.implemented / r.sent) * 100)) : 0;
@@ -147,23 +236,37 @@ function RateBars({
               : tone === "severity" && r.key === "warning"
                 ? "bg-amber-brand"
                 : "bg-ok";
+        const dotClass =
+          tone === "negative"
+            ? "bg-danger"
+            : tone === "severity" && r.key === "error"
+              ? "bg-danger"
+              : tone === "severity" && r.key === "warning"
+                ? "bg-amber-brand"
+                : "bg-ok";
         return (
-          <li key={r.key} className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2 text-[12.5px]">
-              <span className="truncate font-medium text-ink">{r.label}</span>
-              <span className="shrink-0 font-mono text-[12px] tabular-nums text-ink-muted">
-                {tone === "negative"
-                  ? `${r.negativeVotes} dismissed (${Math.round(r.rate)}%)`
-                  : `${r.implemented}/${r.sent} (${Math.round(r.rate)}%)`}
+          <li key={r.key} className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3 text-[13px]">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className={cn("size-2 shrink-0 rounded-[2px]", dotClass)} aria-hidden="true" />
+                <span className="truncate font-medium text-ink">{r.label}</span>
+              </span>
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-muted">
+                <span className="text-ink">
+                  {tone === "negative" ? `${r.negativeVotes}` : `${r.implemented}/${r.sent}`}
+                </span>{" "}
+                <span className="text-ink-subtle">({Math.round(r.rate)}%)</span>
               </span>
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
-              <div className="relative h-full rounded-full bg-[var(--seg-done)]/35" style={{ width: `${barW}%` }}>
-                <div
-                  className={cn("h-full rounded-full", fillClass)}
-                  style={{ width: `${tone === "negative" ? Math.min(100, r.rate) : implW}%` }}
-                />
-              </div>
+            <div className="tick-track relative h-2.5 w-full overflow-hidden rounded-[4px] bg-surface-inset" aria-hidden="true">
+              <div
+                className="absolute inset-y-0 left-0 rounded-[4px] bg-[var(--seg-done)]/30"
+                style={{ width: `${barW}%` }}
+              />
+              <div
+                className={cn("absolute inset-y-0 left-0 rounded-[4px]", fillClass)}
+                style={{ width: `${tone === "negative" ? Math.min(100, r.rate) : implW}%` }}
+              />
             </div>
           </li>
         );
@@ -178,6 +281,26 @@ interface TrendPoint {
   label: string;
   detail: string;
   secondaryValue?: number;
+}
+
+function smoothPath(pts: Array<{ x: number; y: number }>): string {
+  const first = pts[0];
+  if (!first) return "";
+  if (pts.length === 1) return `M ${first.x} ${first.y}`;
+  let d = `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    if (!p1 || !p2) continue;
+    const p0 = pts[i - 1] ?? p1;
+    const p3 = pts[i + 2] ?? p2;
+    const c1x = p1.x + (p2.x - p0.x) / 6;
+    const c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6;
+    const c2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
 }
 
 function DashboardTrendChart({
@@ -208,19 +331,21 @@ function DashboardTrendChart({
     return m > 0 ? m * 1.15 : 1;
   })();
 
-  const W = 820;
-  const H = 224;
-  const padL = 52;
-  const padR = 20;
-  const padT = 18;
-  const padB = 34;
+  const W = 840;
+  const H = 248;
+  const padL = 54;
+  const padR = 22;
+  const padT = 20;
+  const padB = 36;
   const chartW = W - padL - padR;
   const chartH = H - padT - padB;
   const baseY = padT + chartH;
 
   const step = chartW / Math.max(1, points.length);
-  const barW = Math.max(10, Math.min(34, step * 0.56));
+  const barW = Math.max(8, Math.min(22, step * 0.32));
   const ticks = [0, 0.25, 0.5, 0.75, 1];
+  const accent =
+    metric === "rate" ? "var(--ok)" : metric === "usd" ? "var(--amber-brand)" : "var(--river)";
 
   function fmtTick(v: number): string {
     if (metric === "rate") return `${Math.round(v)}%`;
@@ -229,24 +354,47 @@ function DashboardTrendChart({
     return String(Math.round(v));
   }
 
-  const linePoints = points
-    .map((p, idx) => {
-      const cx = padL + idx * step + step / 2;
-      const cy = baseY - (Math.max(0, p.value) / maxVal) * chartH;
-      return `${cx.toFixed(1)},${cy.toFixed(1)}`;
-    })
-    .join(" ");
+  const coords = points.map((p, idx) => ({
+    x: padL + idx * step + step / 2,
+    y: baseY - (Math.max(0, p.value) / maxVal) * chartH,
+  }));
+  const line = smoothPath(coords);
+  const firstCoord = coords[0];
+  const lastCoord = coords[coords.length - 1];
+  const area =
+    firstCoord && lastCoord
+      ? `${line} L ${lastCoord.x.toFixed(1)} ${baseY} L ${firstCoord.x.toFixed(1)} ${baseY} Z`
+      : "";
 
   const activeIdx = selectedIdx !== null && points[selectedIdx] ? selectedIdx : points.length - 1;
+  const active = coords[activeIdx];
+  const labelEvery = Math.max(1, Math.ceil(points.length / 7));
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-x-auto pb-1" tabIndex={0} role="region" aria-label={`Daily ${metric} chart`}>
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="h-[224px] w-full min-w-[540px]"
-          aria-hidden="true"
-        >
+      <div
+        className="overflow-x-auto pb-1 focus-visible:outline-none"
+        tabIndex={0}
+        role="region"
+        aria-label={`Daily ${metric} chart. Use left and right arrow keys to inspect a day.`}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            onSelect(Math.min(points.length - 1, activeIdx + 1));
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            onSelect(Math.max(0, activeIdx - 1));
+          }
+        }}
+      >
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-[248px] w-full min-w-[560px]" aria-hidden="true">
+          <defs>
+            <linearGradient id="trend-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={accent} stopOpacity="0.24" />
+              <stop offset="100%" stopColor={accent} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+
           {/* Dashed horizontal gridlines and Y-axis ticks */}
           {ticks.map((t) => {
             const y = baseY - t * chartH;
@@ -258,14 +406,14 @@ function DashboardTrendChart({
                   x2={W - padR}
                   y2={y}
                   stroke="var(--line)"
-                  strokeDasharray={t === 0 ? undefined : "4 4"}
+                  strokeDasharray={t === 0 ? undefined : "3 5"}
                   strokeWidth="1"
                 />
                 <text
-                  x={padL - 8}
-                  y={y + 4}
+                  x={padL - 10}
+                  y={y + 3.5}
                   textAnchor="end"
-                  className="fill-[var(--ink-subtle)] font-mono text-[10.5px] tabular-nums"
+                  className="fill-[var(--ink-subtle)] font-mono text-[10px] tabular-nums"
                 >
                   {fmtTick(t * maxVal)}
                 </text>
@@ -273,84 +421,93 @@ function DashboardTrendChart({
             );
           })}
 
-          {/* Bars */}
+          {/* Quiet bars behind the curve */}
           {points.map((p, idx) => {
             const cx = padL + idx * step + step / 2;
-            const x = cx - barW / 2;
             const h = Math.max(p.value > 0 ? 3 : 0, (Math.max(0, p.value) / maxVal) * chartH);
             const isActive = idx === activeIdx;
             return (
-              <g
-                key={p.day}
-                className="cursor-pointer"
-                onMouseEnter={() => onSelect(idx)}
-                onClick={() => onSelect(idx)}
-              >
-                <rect x={padL + idx * step} y={padT} width={step} height={chartH + padB} fill="transparent" />
+              <g key={p.day}>
                 <rect
-                  x={x}
+                  x={cx - barW / 2}
                   y={baseY - h}
                   width={barW}
                   height={h}
                   rx="4"
-                  fill={
-                    isActive
-                      ? metric === "rate"
-                        ? "var(--ok)"
-                        : metric === "usd"
-                          ? "var(--amber-brand)"
-                          : "var(--ink)"
-                      : metric === "rate"
-                        ? "color-mix(in srgb, var(--ok) 45%, var(--surface-inset))"
-                        : "var(--seg-done)"
-                  }
-                  opacity={isActive ? 1 : 0.72}
+                  fill={isActive ? accent : "var(--seg-done)"}
+                  opacity={isActive ? 0.34 : 0.22}
                 />
-                <text
-                  x={cx}
-                  y={H - 12}
-                  textAnchor="middle"
-                  className={cn(
-                    "font-mono text-[10.5px] tabular-nums",
-                    isActive ? "fill-[var(--ink)] font-semibold" : "fill-[var(--ink-subtle)]",
-                  )}
-                >
-                  {p.day.slice(5)}
-                </text>
               </g>
             );
           })}
 
-          {/* Smooth trend polyline overlay */}
-          {points.length > 1 ? (
+          {/* Area + curve */}
+          {coords.length > 1 ? (
             <>
-              <polyline
-                points={linePoints}
-                fill="none"
-                stroke={metric === "rate" ? "var(--amber-brand)" : "var(--ink)"}
-                strokeWidth="2"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                opacity={metric === "rate" ? 0.95 : 0.6}
-              />
-              {points.map((p, idx) => {
-                const cx = padL + idx * step + step / 2;
-                const cy = baseY - (Math.max(0, p.value) / maxVal) * chartH;
-                const isActive = idx === activeIdx;
-                return (
-                  <circle
-                    key={`dot-${p.day}`}
-                    cx={cx}
-                    cy={cy}
-                    r={isActive ? 4 : 2.5}
-                    fill={isActive ? (metric === "rate" ? "var(--amber-brand)" : "var(--ink)") : "var(--surface)"}
-                    stroke={metric === "rate" ? "var(--amber-brand)" : "var(--ink)"}
-                    strokeWidth="1.5"
-                  />
-                );
-              })}
+              <path d={area} fill="url(#trend-area)" />
+              <path d={line} fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
             </>
           ) : null}
+
+          {/* Active crosshair */}
+          {active ? (
+            <line
+              x1={active.x}
+              y1={padT}
+              x2={active.x}
+              y2={baseY}
+              stroke="var(--ink-subtle)"
+              strokeWidth="1"
+              strokeDasharray="3 4"
+              opacity="0.75"
+            />
+          ) : null}
+
+          {/* Points */}
+          {coords.map((c, idx) => {
+            const isActive = idx === activeIdx;
+            const day = points[idx]?.day ?? String(idx);
+            return (
+              <g key={`dot-${day}`}>
+                <circle
+                  cx={c.x}
+                  cy={c.y}
+                  r={isActive ? 5 : 2.8}
+                  fill={isActive ? "var(--surface)" : "var(--surface)"}
+                  stroke={accent}
+                  strokeWidth={isActive ? 2.6 : 1.6}
+                />
+                {isActive ? (
+                  <circle cx={c.x} cy={c.y} r="11" fill={accent} opacity="0.14" />
+                ) : null}
+              </g>
+            );
+          })}
+
+          {/* Hit targets + x labels */}
+          {points.map((p, idx) => {
+            const cx = padL + idx * step + step / 2;
+            const isActive = idx === activeIdx;
+            const showLabel = idx % labelEvery === 0 || idx === points.length - 1 || isActive;
+            return (
+              <g key={`hit-${p.day}`} className="cursor-pointer" onMouseEnter={() => onSelect(idx)} onClick={() => onSelect(idx)}>
+                <rect x={padL + idx * step} y={padT} width={step} height={chartH + padB} fill="transparent" />
+                {showLabel ? (
+                  <text
+                    x={cx}
+                    y={H - 12}
+                    textAnchor="middle"
+                    className={cn(
+                      "font-mono text-[10px] tabular-nums",
+                      isActive ? "fill-[var(--ink)] font-semibold" : "fill-[var(--ink-subtle)]",
+                    )}
+                  >
+                    {p.day.slice(5)}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
         </svg>
       </div>
       <div className="sr-only">
@@ -359,6 +516,7 @@ function DashboardTrendChart({
           <thead>
             <tr>
               <th>Day</th>
+              <th>Value</th>
               <th>Detail</th>
             </tr>
           </thead>
@@ -366,6 +524,7 @@ function DashboardTrendChart({
             {points.map((p) => (
               <tr key={p.day}>
                 <td>{p.day}</td>
+                <td>{p.label}</td>
                 <td>{p.detail}</td>
               </tr>
             ))}
@@ -557,6 +716,15 @@ export function StatsPage({
   const deliveredItems = cockpit?.deliveredAsAsked ?? [];
   const noisyCount = stats.filter((s) => s.suggestedPause).length;
   const totalBudget = overview?.monthBudgetUsd ?? 0;
+  const maxHotspot = Math.max(1, ...hotspots.map((h) => h.findings));
+  const trendTitle =
+    trendMetric === "rate"
+      ? "Implementation rate over time"
+      : trendMetric === "runs"
+        ? "Review volume over time"
+        : trendMetric === "usd"
+          ? "Spend over time"
+          : "Token usage over time";
 
   return (
     <div className="flex flex-col gap-5" data-testid="stats-page">
@@ -580,17 +748,20 @@ export function StatsPage({
                 ))}
               </SelectField>
             ) : null}
-            <SelectField
-              aria-label="Dashboard timeframe"
+            <Segmented
+              label="Dashboard timeframe"
               value={days}
-              onChange={(e) => setDays(e.target.value)}
-              className="h-9 text-[12.5px]"
-            >
-              <option value="7">Last 7 days</option>
-              <option value="15">Last 15 days</option>
-              <option value="30">Last 30 days</option>
-              <option value="90">Last 90 days</option>
-            </SelectField>
+              onChange={(v) => {
+                setDays(v);
+                setSelectedDayIdx(null);
+              }}
+              options={[
+                { value: "7", label: "7d" },
+                { value: "15", label: "15d" },
+                { value: "30", label: "30d" },
+                { value: "90", label: "90d" },
+              ]}
+            />
             {tab !== "spend" ? (
               <Button variant="outline" size="sm" className="h-9" onClick={() => void loadAll()} disabled={loading} data-testid="stats-refresh">
                 <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh
@@ -622,85 +793,90 @@ export function StatsPage({
       {tab === "summary" ? (
         loading && !cockpit && !health && !usage ? (
           <div className="flex flex-col gap-4">
-            <Skeleton className="h-28 w-full" />
-            <Skeleton className="h-64 w-full" />
+            <Skeleton className="h-52 w-full" />
+            <Skeleton className="h-72 w-full" />
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            {/* 5-column KPI strip */}
-            <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5" aria-label="Review KPIs">
-              <div className="panel kpi-card flex flex-col justify-between gap-2 p-4">
-                <span className="text-[12px] font-medium text-ink-subtle">Implementation rate</span>
-                <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-ink">
-                  {suggestionsSent > 0 ? `${implRate.toFixed(1)}%` : "-"}
-                </span>
-                <span className="text-[12px] text-ink-subtle tabular-nums">
-                  {suggestionsImplemented} of {suggestionsSent} findings fixed
-                </span>
+            {/* Hero gauge + 4 metric plates */}
+            <section className="grid gap-3 lg:grid-cols-12" aria-label="Review KPIs">
+              <div className="plate flex min-w-0 flex-col justify-between gap-4 p-5 lg:col-span-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="eyebrow">Implementation rate</span>
+                    <p className="mt-1.5 text-[12.5px] text-ink-subtle">
+                      Findings fixed after review, last {days} days
+                    </p>
+                  </div>
+                  <span className="stamp stamp-neutral">window {days}d</span>
+                </div>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <span className="font-serif text-[58px] leading-[0.8] tracking-[-0.015em] tabular-nums text-ink">
+                      {suggestionsSent > 0 ? `${implRate.toFixed(1)}%` : "-"}
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-ink-subtle">
+                      {suggestionsImplemented} of {suggestionsSent} findings fixed
+                    </span>
+                  </div>
+                  <Gauge
+                    value={suggestionsSent > 0 ? implRate : 0}
+                    targetOk={implRate >= 60}
+                    label={`Implementation rate ${implRate.toFixed(1)} percent`}
+                  />
+                </div>
               </div>
 
-              <div className="panel kpi-card flex flex-col justify-between gap-2 p-4">
-                <span className="text-[12px] font-medium text-ink-subtle">Suggestions sent</span>
-                <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-ink">
-                  {suggestionsSent}
-                </span>
-                <span className="text-[12px] text-ink-subtle tabular-nums">in last {days} days</span>
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-7">
+                <MetricPlate
+                  label="Suggestions sent"
+                  value={suggestionsSent}
+                  hint={<span className="tabular-nums">in last {days} days</span>}
+                />
+                <MetricPlate
+                  label="PRs processed"
+                  value={prsProcessed}
+                  hint={
+                    <span className="tabular-nums">
+                      {prevPrsProcessed > 0
+                        ? `${prevPrsProcessed} previous period`
+                        : health
+                          ? `${health.completionRate.toFixed(1)}% completed`
+                          : "no previous period"}
+                    </span>
+                  }
+                />
+                <MetricPlate
+                  label="Negative feedback rate"
+                  value={typeof negativeVoteRate === "number" ? `${negativeVoteRate.toFixed(1)}%` : "-"}
+                  hint={
+                    <span className="tabular-nums">
+                      {negativeVotes > 0 ? `${negativeVotes} dismissed findings` : "no negative feedback"}
+                    </span>
+                  }
+                />
+                <MetricPlate
+                  label="Critical not addressed"
+                  value={criticalUnaddressed}
+                  hint={
+                    <>
+                      Inspect merged debt <ArrowRight className="size-3" aria-hidden="true" />
+                    </>
+                  }
+                  tone="danger"
+                  onClick={() => onTabChange("debt")}
+                />
               </div>
-
-              <div className="panel kpi-card flex flex-col justify-between gap-2 p-4">
-                <span className="text-[12px] font-medium text-ink-subtle">PRs processed</span>
-                <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-ink">
-                  {prsProcessed}
-                </span>
-                <span className="text-[12px] text-ink-subtle tabular-nums">
-                  {prevPrsProcessed > 0
-                    ? `${prevPrsProcessed} previous period`
-                    : health
-                      ? `${health.completionRate.toFixed(1)}% completed`
-                      : "no previous period"}
-                </span>
-              </div>
-
-              <div className="panel kpi-card flex flex-col justify-between gap-2 p-4">
-                <span className="text-[12px] font-medium text-ink-subtle">Negative feedback rate</span>
-                <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-ink">
-                  {typeof negativeVoteRate === "number" ? `${negativeVoteRate.toFixed(1)}%` : "-"}
-                </span>
-                <span className="text-[12px] text-ink-subtle tabular-nums">
-                  {negativeVotes > 0 ? `${negativeVotes} dismissed findings` : "no negative feedback"}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onTabChange("debt")}
-                className="panel-alert-danger flex cursor-pointer flex-col justify-between gap-2 p-4 text-left transition-colors hover:border-danger"
-              >
-                <span className="text-[12px] font-medium text-danger">Critical not addressed</span>
-                <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-danger">
-                  {criticalUnaddressed}
-                </span>
-                <span className="inline-flex items-center gap-1 text-[12px] text-ink-muted">
-                  Inspect merged debt <ArrowRight className="size-3" />
-                </span>
-              </button>
             </section>
 
             {/* Full-width interactive trend chart */}
-            <section className="panel p-4 sm:p-5" data-testid="stats-daily-chart">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <section className="panel overflow-hidden" data-testid="stats-daily-chart">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
                 <div>
-                  <h2 className="text-[15px] font-semibold text-ink">
-                    {trendMetric === "rate"
-                      ? "Implementation rate - over time"
-                      : trendMetric === "runs"
-                        ? "Review volume - over time"
-                        : trendMetric === "usd"
-                          ? "Spend - over time"
-                          : "Token usage - over time"}
-                  </h2>
-                  <p className="text-[12.5px] text-ink-subtle">
-                    Hover or focus any point to inspect exact daily metrics.
+                  <span className="eyebrow">Daily signal</span>
+                  <h2 className="mt-1 font-serif text-[25px] leading-none text-ink">{trendTitle}</h2>
+                  <p className="mt-1.5 text-[12px] text-ink-subtle">
+                    Hover, click, or use the arrow keys on the chart to inspect exact daily metrics.
                   </p>
                 </div>
                 <Segmented
@@ -720,34 +896,47 @@ export function StatsPage({
               </div>
 
               {activeTrendPoint ? (
-                <div className="bento-well mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12.5px] tabular-nums">
-                  <span className="font-mono font-semibold text-ink">{activeTrendPoint.day}</span>
-                  <span className="font-mono font-medium text-ink-muted">{activeTrendPoint.detail}</span>
+                <div className="px-4 pt-4 sm:px-5">
+                  <div className="bento-well flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3.5 py-2.5">
+                    <div className="flex items-baseline gap-3">
+                      <span className="font-mono text-[11px] tabular-nums text-ink-subtle">{activeTrendPoint.day}</span>
+                      <span className="font-serif text-[26px] leading-none tabular-nums text-ink">{activeTrendPoint.label}</span>
+                    </div>
+                    <span className="font-mono text-[11px] tabular-nums text-ink-muted">{activeTrendPoint.detail}</span>
+                  </div>
                 </div>
               ) : null}
 
-              <DashboardTrendChart
-                points={trendPoints}
-                metric={trendMetric}
-                selectedIdx={selectedDayIdx}
-                onSelect={setSelectedDayIdx}
-              />
+              <div className="px-2 pb-3 pt-2 sm:px-4">
+                <DashboardTrendChart
+                  points={trendPoints}
+                  metric={trendMetric}
+                  selectedIdx={selectedDayIdx}
+                  onSelect={setSelectedDayIdx}
+                />
+              </div>
             </section>
 
             {/* Category & Severity breakdown */}
             <div className="grid gap-4 lg:grid-cols-2">
-              <section className="panel p-4 sm:p-5">
-                <div className="mb-4">
-                  <h2 className="text-[14.5px] font-semibold text-ink">Implementation rate by category</h2>
-                  <p className="text-[12px] text-ink-subtle">Sent vs fixed findings across review scopes.</p>
+              <section className="panel p-5">
+                <div className="mb-4 flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-serif text-[23px] leading-none text-ink">Fixed by category</h2>
+                    <p className="mt-1.5 text-[12px] text-ink-subtle">Sent vs fixed findings across review scopes.</p>
+                  </div>
+                  <span className="stamp stamp-neutral">scopes</span>
                 </div>
                 <RateBars rows={byCategory} />
               </section>
 
-              <section className="panel p-4 sm:p-5">
-                <div className="mb-4">
-                  <h2 className="text-[14.5px] font-semibold text-ink">Implementation rate by severity</h2>
-                  <p className="text-[12px] text-ink-subtle">Expected descending gradient: error &gt; warning &gt; info.</p>
+              <section className="panel p-5">
+                <div className="mb-4 flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-serif text-[23px] leading-none text-ink">Fixed by severity</h2>
+                    <p className="mt-1.5 text-[12px] text-ink-subtle">Expected descending gradient: error &gt; warning &gt; info.</p>
+                  </div>
+                  <span className="stamp stamp-neutral">severity</span>
                 </div>
                 <RateBars rows={bySeverity} tone="severity" />
               </section>
@@ -755,18 +944,18 @@ export function StatsPage({
 
             {/* Custom rules & Negative feedback */}
             <div className="grid gap-4 lg:grid-cols-2">
-              <section className="panel p-4 sm:p-5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <section className="panel p-5">
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-[14.5px] font-semibold text-ink">Custom rules &amp; learning</h2>
-                    <p className="text-[12px] text-ink-subtle">
+                    <h2 className="font-serif text-[23px] leading-none text-ink">Custom rules &amp; learning</h2>
+                    <p className="mt-1.5 text-[12px] text-ink-subtle">
                       {cockpit?.learningStatus.enabled
                         ? `Weekly learning active (${cockpit.learningStatus.windowDays}d window, ${cockpit.learningStatus.draftedCount} drafted).`
                         : "Track rule signal and pause noisy rules automatically."}
                     </p>
                   </div>
                   <Button variant="ghost" size="sm" onClick={() => onOpenSettings("review")}>
-                    Manage <ChevronRight className="size-3.5" />
+                    Manage <ChevronRight className="size-3.5" aria-hidden="true" />
                   </Button>
                 </div>
                 {stats.length === 0 ? (
@@ -777,16 +966,14 @@ export function StatsPage({
                       const pct = s.totalFindings > 0 ? Math.round((s.fixedCount * 100) / s.totalFindings) : 0;
                       const match = customRules.find((r) => r.ruleKey === s.ruleKey);
                       return (
-                        <li key={s.ruleKey} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                          <div className="min-w-0">
-                            <span className="font-mono text-[12.5px] font-medium text-ink">{s.ruleKey}</span>
-                            {s.suggestedPause ? (
-                              <span className="ml-2 rounded-full border border-warn-border bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn">
-                                Noisy
-                              </span>
-                            ) : null}
-                            <p className="text-[12px] text-ink-subtle tabular-nums">
-                              {s.fixedCount}/{s.totalFindings} fixed ({pct}%) - {s.dismissedCount} dismissed
+                        <li key={s.ruleKey} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-[12px] font-medium text-ink">{s.ruleKey}</span>
+                              {s.suggestedPause ? <span className="stamp stamp-attn">noisy</span> : null}
+                            </div>
+                            <p className="mt-1 font-mono text-[10.5px] tabular-nums text-ink-subtle">
+                              {s.fixedCount}/{s.totalFindings} fixed ({pct}%) / {s.dismissedCount} dismissed
                             </p>
                           </div>
                           {canOperate && match ? (
@@ -813,17 +1000,17 @@ export function StatsPage({
                   </ul>
                 )}
                 {noisyCount > 0 ? (
-                  <p className="mt-2 border-t border-line pt-2 text-[12px] text-warn">
+                  <p className="mt-2 border-t border-line pt-2.5 text-[12px] text-warn">
                     {noisyCount} rule{noisyCount === 1 ? " is" : "s are"} flagged for low fix rate.
                   </p>
                 ) : null}
               </section>
 
-              <section className="panel p-4 sm:p-5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <section className="panel p-5">
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-[14.5px] font-semibold text-ink">Negative feedback</h2>
-                    <p className="text-[12px] text-ink-subtle">Where reviewers dismissed DiffOtter suggestions.</p>
+                    <h2 className="font-serif text-[23px] leading-none text-ink">Negative feedback</h2>
+                    <p className="mt-1.5 text-[12px] text-ink-subtle">Where reviewers dismissed DiffOtter suggestions.</p>
                   </div>
                   <Segmented
                     label="Negative feedback view"
@@ -840,27 +1027,37 @@ export function StatsPage({
                 ) : negativeVotes === 0 ? (
                   <ChartEmptyState title="No negative feedback in this period." detail="Dismissed findings will trend here over time." />
                 ) : (
-                  <div className="bento-well px-4 py-6 text-center text-[13px] text-ink-muted tabular-nums">
+                  <div className="bento-well px-4 py-6 text-center text-[13px] tabular-nums text-ink-muted">
                     {negativeVotes} dismissed findings recorded ({typeof negativeVoteRate === "number" ? `${negativeVoteRate.toFixed(1)}%` : "-"} of suggestions).
                   </div>
                 )}
               </section>
             </div>
 
-            {/* Compact Spend Pulse Footer */}
-            <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px]">
-              <div className="flex flex-wrap items-center gap-4 tabular-nums">
-                <span className="text-ink-subtle">Period spend</span>
-                <span className="font-mono font-semibold text-ink">{usage ? fmtUSD(usage.totalCostUsd) : "-"}</span>
+            {/* Spend pulse strip */}
+            <div className="panel flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 tabular-nums">
+                <div className="flex flex-col gap-1">
+                  <span className="eyebrow">Period spend</span>
+                  <span className="font-serif text-[26px] leading-none text-ink">
+                    {usage ? fmtUSD(usage.totalCostUsd) : "-"}
+                  </span>
+                </div>
                 {totalBudget > 0 ? (
-                  <span className="text-ink-subtle">of {fmtUSD(totalBudget)} monthly cap</span>
+                  <div className="flex flex-col gap-1">
+                    <span className="eyebrow">Monthly cap</span>
+                    <span className="font-mono text-[12px] text-ink-muted">{fmtUSD(totalBudget)}</span>
+                  </div>
                 ) : null}
                 {usage ? (
-                  <span className="text-ink-subtle">{usage.totalCalls} calls</span>
+                  <div className="flex flex-col gap-1">
+                    <span className="eyebrow">Calls</span>
+                    <span className="font-mono text-[12px] text-ink-muted">{usage.totalCalls}</span>
+                  </div>
                 ) : null}
               </div>
-              <Button variant="ghost" size="sm" onClick={() => onTabChange("spend")}>
-                Open spend &amp; tokens <ChevronRight className="size-3.5" />
+              <Button variant="outline" size="sm" onClick={() => onTabChange("spend")}>
+                Open spend &amp; tokens <ChevronRight className="size-3.5" aria-hidden="true" />
               </Button>
             </div>
           </div>
@@ -883,46 +1080,44 @@ export function StatsPage({
           ) : (
             <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Delivered as asked table">
               <table className="w-full min-w-[680px] text-left text-[13px]">
-                <thead className="border-b border-line bg-surface-inset/70 text-[12px] text-ink-subtle">
+                <thead className="border-b border-line text-ink-subtle">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Pull request</th>
-                    <th className="px-4 py-2.5 font-medium">Issue</th>
-                    <th className="px-4 py-2.5 font-medium">Checks</th>
-                    <th className="px-4 py-2.5 font-medium">Status</th>
-                    <th className="px-4 py-2.5 font-medium">Summary</th>
+                    <th className="px-5 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Pull request</th>
+                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Issue</th>
+                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Checks</th>
+                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Status</th>
+                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Summary</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {deliveredItems.map((item) => (
-                    <tr key={`${item.snapshotId}-${item.issueKey}`} className="hover:bg-surface-hover">
-                      <td className="px-4 py-3 font-mono text-[12.5px]">
+                    <tr key={`${item.snapshotId}-${item.issueKey}`} className="transition-colors hover:bg-surface-hover">
+                      <td className="px-5 py-3.5 font-mono text-[12px]">
                         <button
                           type="button"
                           onClick={() => onOpenSnapshot?.(item.snapshotId, item.repository)}
-                          className="cursor-pointer font-medium text-ink hover:underline"
+                          className="cursor-pointer font-medium text-ink underline-offset-4 hover:underline"
                         >
                           {item.repository} #{item.pullNumber}
                         </button>
                       </td>
-                      <td className="px-4 py-3 font-mono text-[12px] text-ink-muted">
+                      <td className="px-4 py-3.5 font-mono text-[11.5px] text-ink-muted">
                         {item.issueKey} <span className="text-ink-subtle">({item.provider})</span>
                       </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-ink-muted">
+                      <td className="px-4 py-3.5 font-mono tabular-nums text-ink-muted">
                         {item.passed}/{item.checked}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3.5">
                         <span
                           className={cn(
-                            "inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize",
-                            item.status === "passed" || item.status === "met"
-                              ? "border-ok-border bg-ok-soft text-ok"
-                              : "border-amber-border bg-amber-soft text-amber-ink",
+                            "stamp capitalize",
+                            item.status === "passed" || item.status === "met" ? "stamp-ok" : "stamp-attn",
                           )}
                         >
                           {item.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-ink-muted">{item.summary}</td>
+                      <td className="px-4 py-3.5 text-ink-muted">{item.summary}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -961,44 +1156,43 @@ export function StatsPage({
                 tier: cockpit?.productivity.prSizeTier ?? "Needs data",
               },
             ].map((m) => (
-              <div key={m.label} className="panel kpi-card flex flex-col justify-between gap-2 p-4 sm:p-5">
-                <span className="text-[12px] font-medium text-ink-subtle">{m.label}</span>
+              <div key={m.label} className="plate flex flex-col justify-between gap-3 p-5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="eyebrow">{m.label}</span>
+                </div>
                 <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="font-mono text-[28px] font-semibold leading-none tracking-[-0.03em] text-ink">
-                    {m.value}
-                  </span>
-                  {m.unit ? <span className="text-[12.5px] text-ink-subtle">{m.unit}</span> : null}
+                  <span className="font-serif text-[38px] leading-[0.85] text-ink">{m.value}</span>
+                  {m.unit ? <span className="font-mono text-[11px] text-ink-subtle">{m.unit}</span> : null}
                 </div>
                 <div>
-                  <span className={cn("inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium", tierBadgeClass(m.tier))}>
-                    {m.tier}
-                  </span>
+                  <span className={cn("stamp", tierStampClass(m.tier))}>{m.tier}</span>
                 </div>
               </div>
             ))}
           </section>
 
-          <section className="panel p-4 sm:p-5">
+          <section className="panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-[15px] font-semibold text-ink">Review reliability &amp; completion</h2>
-                <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-ink-muted">
+                <span className="eyebrow">Reliability</span>
+                <h2 className="mt-1 font-serif text-[25px] leading-none text-ink">Review completion</h2>
+                <p className="mt-2 flex items-center gap-1.5 text-[13px] text-ink-muted">
                   {health?.healthyTargetOk ? (
-                    <CheckCircle2 className="size-4 text-ok" />
+                    <CheckCircle2 className="size-4 text-ok" aria-hidden="true" />
                   ) : (
-                    <AlertTriangle className="size-4 text-warn" />
+                    <AlertTriangle className="size-4 text-warn" aria-hidden="true" />
                   )}
                   {health
                     ? `${health.completed} of ${health.total} eligible runs finished (${health.healthyTargetOk ? "on >=95% target" : "below 95% target"}).`
                     : "No completion health data yet."}
                 </p>
               </div>
-              {health ? <CompletionGauge rate={health.completionRate} targetOk={health.healthyTargetOk} /> : null}
+              {health ? <Gauge value={health.completionRate} targetOk={health.healthyTargetOk} /> : null}
             </div>
 
             {health && health.total > 0 ? (
-              <div className="mt-4 flex flex-col gap-3">
-                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
+              <div className="mt-4 flex flex-col gap-4">
+                <div className="tick-track flex h-2.5 w-full overflow-hidden rounded-[4px] bg-surface-inset" aria-hidden="true">
                   {health.completedClean > 0 ? (
                     <span className="h-full bg-ok" style={{ width: `${(health.completedClean / Math.max(1, health.total)) * 100}%` }} />
                   ) : null}
@@ -1016,14 +1210,12 @@ export function StatsPage({
                 {health.topCauses.length > 0 ? (
                   <ul className="divide-y divide-line text-[13px]">
                     {health.topCauses.map((c) => (
-                      <li key={c.cause} className="flex items-start justify-between gap-3 py-2.5">
+                      <li key={c.cause} className="flex items-start justify-between gap-3 py-3">
                         <div>
                           <p className="font-medium text-ink">{c.cause}</p>
-                          <p className="text-[12px] text-ink-subtle">{c.action}</p>
+                          <p className="mt-0.5 text-[12px] text-ink-subtle">{c.action}</p>
                         </div>
-                        <span className="shrink-0 rounded-full bg-surface-inset px-2 py-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
-                          {c.count}
-                        </span>
+                        <span className="stamp stamp-neutral shrink-0 tabular-nums">{c.count}</span>
                       </li>
                     ))}
                   </ul>
@@ -1048,26 +1240,34 @@ export function StatsPage({
             </EmptyState>
           ) : (
             <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Code hotspots table">
-              <table className="w-full min-w-[620px] text-left text-[13px]">
-                <thead className="border-b border-line bg-surface-inset/70 text-[12px] text-ink-subtle">
+              <table className="w-full min-w-[640px] text-left text-[13px]">
+                <thead className="border-b border-line text-ink-subtle">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">File</th>
-                    <th className="px-4 py-2.5 font-medium">Repository</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Findings</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Errors</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Warnings</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Last seen</th>
+                    <th className="px-5 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">File</th>
+                    <th className="px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Repository</th>
+                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Findings</th>
+                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Errors</th>
+                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Warnings</th>
+                    <th className="px-4 py-3 text-right font-mono text-[10px] font-medium uppercase tracking-[0.1em]">Last seen</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line tabular-nums">
                   {hotspots.map((h) => (
-                    <tr key={`${h.repository}-${h.path}`} className="hover:bg-surface-hover">
-                      <td className="px-4 py-3 font-mono text-[12.5px] font-medium text-ink">{h.path}</td>
-                      <td className="px-4 py-3 font-mono text-[12px] text-ink-muted">{h.repository}</td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-ink">{h.findings}</td>
-                      <td className="px-4 py-3 text-right font-mono text-danger">{h.errors}</td>
-                      <td className="px-4 py-3 text-right font-mono text-amber-ink">{h.warnings}</td>
-                      <td className="px-4 py-3 text-right text-ink-subtle">{formatRelativeTime(h.lastSeenAt)}</td>
+                    <tr key={`${h.repository}-${h.path}`} className="transition-colors hover:bg-surface-hover">
+                      <td className="px-5 py-3.5">
+                        <div className="font-mono text-[12px] font-medium text-ink">{h.path}</div>
+                        <div className="mt-1.5 h-1.5 w-32 overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
+                          <span
+                            className="block h-full rounded-full bg-danger"
+                            style={{ width: `${Math.max(6, (h.findings / maxHotspot) * 100)}%` }}
+                          />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-[11.5px] text-ink-muted">{h.repository}</td>
+                      <td className="px-4 py-3.5 text-right font-serif text-[22px] leading-none text-ink">{h.findings}</td>
+                      <td className="px-4 py-3.5 text-right font-mono text-danger">{h.errors}</td>
+                      <td className="px-4 py-3.5 text-right font-mono text-amber-ink">{h.warnings}</td>
+                      <td className="px-4 py-3.5 text-right font-mono text-[11px] text-ink-subtle">{formatRelativeTime(h.lastSeenAt)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1103,29 +1303,39 @@ export function StatsPage({
             ) : (
               <ul className="divide-y divide-line">
                 {debtItems.map((item) => (
-                  <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-hover">
+                  <li
+                    key={item.id}
+                    className="relative flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-surface-hover"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "absolute inset-y-2 left-0 w-[3px] rounded-r-full",
+                        item.severity === "error" ? "bg-danger" : item.severity === "warning" ? "bg-amber-brand" : "bg-line-strong",
+                      )}
+                    />
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={cn(
-                            "rounded border px-1.5 py-0.5 font-mono text-[11px] uppercase",
+                            "stamp",
                             item.severity === "error"
-                              ? "border-danger-border bg-danger-soft text-danger"
+                              ? "stamp-danger"
                               : item.severity === "warning"
-                                ? "border-amber-border bg-amber-soft text-amber-ink"
-                                : "border-line bg-surface-inset text-ink-subtle",
+                                ? "stamp-attn"
+                                : "stamp-neutral",
                           )}
                         >
                           {item.severity}
                         </span>
-                        <span className="font-medium text-ink">{item.title}</span>
+                        <span className="text-[13.5px] font-medium text-ink">{item.title}</span>
                       </div>
-                      <p className="mt-0.5 font-mono text-[12px] text-ink-subtle">
-                        {item.repository} #{item.pullNumber} - {item.path} ({item.category})
+                      <p className="mt-1 font-mono text-[11px] text-ink-subtle">
+                        {item.repository} #{item.pullNumber} / {item.path} ({item.category})
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3 text-[12px]">
-                      <span className="text-ink-subtle">{formatRelativeTime(item.createdAt)}</span>
+                    <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-ink-subtle">
+                      <span>{formatRelativeTime(item.createdAt)}</span>
                       {onOpenSnapshot ? (
                         <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => onOpenSnapshot(item.snapshotId, item.repository)}>
                           Open PR
@@ -1157,9 +1367,9 @@ export function StatsPage({
           <div className="flex flex-col gap-5">
             <SecurityPosturePage workspace={workspace} />
             <details className="panel group overflow-hidden">
-              <summary className="flex cursor-pointer items-center justify-between px-4 py-3 text-[14px] font-semibold text-ink hover:bg-surface-hover">
+              <summary className="flex cursor-pointer items-center justify-between px-5 py-4 font-serif text-[22px] leading-none text-ink transition-colors hover:bg-surface-hover">
                 <span>Historical review digest</span>
-                <ChevronRight className="size-4 text-ink-subtle transition-transform group-open:rotate-90" />
+                <ChevronRight className="size-4 text-ink-subtle transition-transform group-open:rotate-90" aria-hidden="true" />
               </summary>
               <div className="border-t border-line p-4">
                 <DigestPage workspace={workspace} onOpenInbox={onOpenOverview} onNotify={onNotify} />

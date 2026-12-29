@@ -330,8 +330,8 @@ export function ProvidersSection({
     <div className="flex flex-col gap-5" data-testid="settings-providers">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">AI providers</h2>
-          <p className="mt-0.5 text-[13px] text-ink-muted">
+          <h2 className="font-serif text-[30px] font-normal leading-none tracking-[-0.005em] text-ink">AI providers</h2>
+          <p className="mt-1.5 max-w-[72ch] text-[13px] leading-relaxed text-ink-muted">
             Connect any provider across six protocols, choose failover order per step, and cap monthly spend. Your keys stay sealed on your host.
           </p>
         </div>
@@ -410,7 +410,7 @@ export function ProvidersSection({
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={() => void handleDrop(p.id)}
                     className={cn(
-                      "rounded-[10px] border border-line bg-surface p-3 transition-colors",
+                      "rounded-[11px] border border-line bg-surface/70 p-3 transition-colors hover:border-line-strong",
                       dragId === p.id && "border-ink opacity-70",
                     )}
                   >
@@ -500,10 +500,10 @@ export function ProvidersSection({
           <section className="panel p-4 sm:p-5" data-testid="provider-preset-catalog">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="text-[15px] font-semibold text-ink">
+                <h3 className="font-serif text-[24px] font-normal leading-none text-ink">
                   {providers.length === 0 ? "Connect your first provider" : "Add another provider"}
                 </h3>
-                <p className="mt-0.5 text-[12.5px] text-ink-muted">
+                <p className="mt-1.5 text-[12.5px] text-ink-muted">
                   Pick a ready-to-use provider below or paste any API key or endpoint URL. Deterministic checks always work offline.
                 </p>
               </div>
@@ -513,7 +513,7 @@ export function ProvidersSection({
             </div>
 
             <div className="mt-5">
-              <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
+              <p className="eyebrow mb-2.5">
                 Providers
               </p>
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -528,7 +528,7 @@ export function ProvidersSection({
                   >
                     <span
                       className={cn(
-                        "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[11px] font-semibold",
+                        "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] border font-mono text-[11px] font-semibold",
                         badgeToneClass(preset.accentTone),
                       )}
                     >
@@ -544,7 +544,7 @@ export function ProvidersSection({
             </div>
 
             <div className="mt-5">
-              <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
+              <p className="eyebrow mb-2.5">
                 Custom &amp; Enterprise
               </p>
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -559,7 +559,7 @@ export function ProvidersSection({
                   >
                     <span
                       className={cn(
-                        "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[11px] font-semibold",
+                        "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] border font-mono text-[11px] font-semibold",
                         badgeToneClass(preset.accentTone),
                       )}
                     >

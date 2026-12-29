@@ -1,15 +1,26 @@
 import React, { Suspense, lazy, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  BarChart3,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CircleDashed,
   Copy,
+  FolderGit2,
   GitPullRequest,
   Layers,
+  Loader2,
+  Minus,
+  Palette,
   RefreshCw,
   Search,
+  ShieldCheck,
+  Sparkles,
   Terminal,
+  UserRound,
+  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -98,21 +109,332 @@ function isSameDay(iso: string): boolean {
   );
 }
 
-function verdictMeta(row: OverviewPRRow): { label: string; dot: string; tone: string } {
-  if (row.skipped) return { label: "Skipped", dot: "bg-ink-subtle", tone: "text-ink-subtle" };
-  if (row.state === "failed") return { label: "Failed", dot: "bg-danger", tone: "text-danger font-medium" };
-  if (row.state === "incomplete") return { label: "Incomplete", dot: "bg-[var(--seg-done)]", tone: "text-ink-muted" };
+function verdictMeta(row: OverviewPRRow): {
+  label: string;
+  stamp: string;
+  glyph: string;
+  iconClass: string;
+  spine: string;
+  Icon: React.ComponentType<{ className?: string }>;
+} {
+  if (row.skipped) {
+    return {
+      label: "Skipped",
+      stamp: "stamp-muted",
+      glyph: "border-dashed border-line-strong bg-surface-inset text-ink-subtle",
+      iconClass: "size-4",
+      spine: "bg-line-strong",
+      Icon: Minus,
+    };
+  }
+  if (row.state === "failed") {
+    return {
+      label: "Failed",
+      stamp: "stamp-danger",
+      glyph: "border-danger-border bg-danger-soft text-danger",
+      iconClass: "size-4",
+      spine: "bg-danger",
+      Icon: X,
+    };
+  }
+  if (row.state === "incomplete") {
+    return {
+      label: "Incomplete",
+      stamp: "stamp-muted",
+      glyph: "border-line bg-surface-inset text-ink-muted",
+      iconClass: "size-4",
+      spine: "bg-ink-subtle",
+      Icon: CircleDashed,
+    };
+  }
   if (row.state === "pending" || row.state === "running") {
-    return { label: "Running", dot: "bg-amber-brand", tone: "text-amber-ink font-medium" };
+    return {
+      label: "Running",
+      stamp: "stamp-attn",
+      glyph: "border-amber-border bg-amber-soft text-amber-ink",
+      iconClass: "size-4 animate-spin",
+      spine: "bg-amber-brand",
+      Icon: Loader2,
+    };
   }
   if (row.verdict === "needs_attention") {
-    return { label: "Attention", dot: "bg-amber-brand", tone: "text-amber-ink font-semibold" };
+    return {
+      label: "Needs attention",
+      stamp: "stamp-attn",
+      glyph: "border-amber-border bg-amber-soft text-amber-ink",
+      iconClass: "size-4",
+      spine: "bg-amber-brand",
+      Icon: AlertTriangle,
+    };
   }
-  if (row.verdict === "clean") return { label: "Clean", dot: "bg-ok", tone: "text-ok" };
-  return { label: row.state || "Reviewed", dot: "bg-ink-subtle", tone: "text-ink-subtle" };
+  if (row.verdict === "clean") {
+    return {
+      label: "Clean",
+      stamp: "stamp-ok",
+      glyph: "border-ok-border bg-ok-soft text-ok",
+      iconClass: "size-4",
+      spine: "bg-ok",
+      Icon: Check,
+    };
+  }
+  return {
+    label: row.state || "Reviewed",
+    stamp: "stamp-neutral",
+    glyph: "border-line-strong bg-surface-inset text-ink-muted",
+    iconClass: "size-4",
+    spine: "bg-line-strong",
+    Icon: CircleDashed,
+  };
 }
 
-function ProjectLanesDrawer({
+const AUTHOR_TINTS = ["#ffb24e", "#7fc4ae", "#c9a8f2", "#ff8ca1", "#8fd0df", "#d7c46b"];
+
+function AuthorMark({ name }: { name: string }): React.ReactElement {
+  const initials = name
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("") || name.slice(0, 2).toUpperCase();
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  const tint = AUTHOR_TINTS[hash % AUTHOR_TINTS.length];
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-[22px] shrink-0 place-items-center rounded-full border font-mono text-[9px] font-semibold uppercase tracking-[-0.02em] text-ink-muted"
+      style={{
+        background: `color-mix(in srgb, ${tint} 17%, var(--surface-inset))`,
+        borderColor: `color-mix(in srgb, ${tint} 46%, var(--line))`,
+      }}
+    >
+      {initials}
+    </span>
+  );
+}
+
+function PulseTicks({ tone = "neutral" }: { tone?: "neutral" | "attn" | "ok" }): React.ReactElement {
+  const bars = [9, 16, 11, 22, 14, 26, 18];
+  const fill = tone === "attn" ? "bg-amber-brand" : tone === "ok" ? "bg-ok" : "bg-ink-muted";
+  return (
+    <span className="flex h-7 items-end gap-[3px]" aria-hidden="true">
+      {bars.map((h, i) => (
+        <span
+          key={i}
+          className={cn("w-[3px] rounded-full", i === bars.length - 1 ? fill : "bg-line-strong")}
+          style={{ height: h }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function PatchTile(): React.ReactElement {
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-7 place-items-center rounded-[8px] border border-amber-border bg-amber-soft"
+    >
+      <svg width="11" height="11" viewBox="0 0 10 10" className="shrink-0">
+        <rect width="10" height="10" rx="2.5" fill="var(--amber-brand)" />
+        <path d="M2.2 5h2.1M5.7 5h2.1M6.75 3.95v2.1" stroke="#171914" strokeWidth="1.05" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+function HatchTile(): React.ReactElement {
+  return (
+    <span
+      aria-hidden="true"
+      className="hatched grid size-7 place-items-center rounded-[8px] border border-line-strong bg-surface-inset"
+    />
+  );
+}
+
+function StatPlate({
+  label,
+  value,
+  hint,
+  tone = "neutral",
+  visual,
+  onClick,
+  active,
+  testId,
+}: {
+  label: string;
+  value: number | string;
+  hint: string;
+  tone?: "neutral" | "attn" | "ok";
+  visual: React.ReactNode;
+  onClick?: () => void;
+  active?: boolean;
+  testId?: string;
+}): React.ReactElement {
+  const body = (
+    <>
+      <div className="flex items-start justify-between gap-2">
+        <span className="eyebrow">{label}</span>
+        <span className="shrink-0">{visual}</span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <span
+          className={cn(
+            "font-serif text-[38px] leading-[0.84] tabular-nums sm:text-[46px]",
+            tone === "attn" ? "text-amber-ink" : tone === "ok" ? "text-ok" : "text-ink",
+          )}
+        >
+          {value}
+        </span>
+        <span className="text-[11.5px] leading-snug text-ink-subtle">{hint}</span>
+      </div>
+    </>
+  );
+  const plateClass = cn(
+    "plate flex min-w-0 flex-col justify-between gap-4 p-3.5 text-left sm:p-5",
+    tone === "attn" && "plate-attn",
+    tone === "ok" && "plate-ok",
+    onClick && "plate-interactive",
+    active && "ring-2 ring-ink ring-offset-2 ring-offset-[var(--canvas)]",
+  );
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} aria-pressed={Boolean(active)} data-testid={testId} className={plateClass}>
+        {body}
+      </button>
+    );
+  }
+  return (
+    <div data-testid={testId} className={plateClass}>
+      {body}
+    </div>
+  );
+}
+
+function SourceMark({ row }: { row: OverviewPRRow }): React.ReactElement {
+  const isCli = row.source === "cli" || row.pullNumber === 0;
+  return isCli ? (
+    <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] text-ink-subtle">
+      <Terminal className="size-3" aria-hidden="true" /> CLI
+    </span>
+  ) : (
+    <span className="font-mono text-[11px] tabular-nums text-ink-subtle">#{row.pullNumber}</span>
+  );
+}
+
+function ReviewRow({
+  row,
+  index,
+  onOpen,
+  onPrefetchDesk,
+}: {
+  row: OverviewPRRow;
+  index: number;
+  onOpen: () => void;
+  onPrefetchDesk?: () => void;
+}): React.ReactElement {
+  const meta = verdictMeta(row);
+  const StatusIcon = meta.Icon;
+  const totalFindings = row.openFindings + row.fixedFindings;
+  const fixedRatio = totalFindings > 0 ? Math.round((row.fixedFindings / totalFindings) * 100) : 0;
+  return (
+    <li className="ledger-row" style={{ "--row-i": index } as React.CSSProperties}>
+      <button
+        type="button"
+        onClick={onOpen}
+        onMouseEnter={onPrefetchDesk}
+        onFocus={onPrefetchDesk}
+        className="group relative grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3.5 gap-y-3 px-3 py-4 text-left transition-colors duration-200 hover:bg-surface-hover sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-4 sm:px-5"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "absolute inset-y-3 left-0 w-[3px] rounded-r-full opacity-0 transition-opacity duration-200 group-hover:opacity-100",
+            meta.spine,
+          )}
+        />
+        <span
+          aria-hidden="true"
+          className={cn(
+            "mt-0.5 grid size-9 shrink-0 place-items-center rounded-[10px] border transition-transform duration-200 group-hover:scale-[1.04]",
+            meta.glyph,
+          )}
+        >
+          <StatusIcon className={meta.iconClass} />
+        </span>
+
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-mono text-[11.5px] font-medium text-ink-muted">{row.fullName}</span>
+            <span className="text-line-strong" aria-hidden="true">
+              /
+            </span>
+            <SourceMark row={row} />
+            {row.stack ? (
+              <span className="inline-flex items-center gap-1 rounded-[4px] border border-line bg-surface-inset/80 px-1.5 py-0.5 font-mono text-[10px] text-ink-subtle">
+                <Layers className="size-2.5" aria-hidden="true" /> {row.stack.index}/{row.stack.total}
+              </span>
+            ) : null}
+            {row.riskLevel ? (
+              <span className="rounded-[4px] border border-line bg-surface-inset/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-subtle">
+                Risk L{row.riskLevel}
+              </span>
+            ) : null}
+            {typeof row.linesChanged === "number" && row.linesChanged > 0 ? (
+              <span className="font-mono text-[10px] tabular-nums text-ink-subtle">{row.linesChanged} lines</span>
+            ) : null}
+          </div>
+          <p className="mt-1.5 text-[15px] font-medium leading-snug tracking-[-0.012em] text-ink decoration-amber-brand/80 underline-offset-4 group-hover:underline sm:text-[15.5px]">
+            {row.title}
+          </p>
+          {row.author ? (
+            <div className="mt-2 flex items-center gap-2 text-[12px] text-ink-subtle">
+              <AuthorMark name={row.author} />
+              <span>@{row.author}</span>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="col-span-2 flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 pl-[50px] sm:col-span-1 sm:flex-col sm:items-end sm:justify-center sm:gap-2 sm:pl-2">
+          <div className="flex items-center gap-1.5">
+            {row.openFindings > 0 ? (
+              <span className="stamp stamp-attn">
+                <span className="size-1.5 rounded-[1px] bg-amber-brand" aria-hidden="true" />
+                {row.openFindings} open
+              </span>
+            ) : null}
+            {row.fixedFindings > 0 ? (
+              <span className="stamp stamp-ok">
+                <Check className="size-2.5" aria-hidden="true" />
+                {row.fixedFindings} fixed
+              </span>
+            ) : null}
+            {totalFindings > 0 ? (
+              <span
+                className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-surface-inset sm:block"
+                aria-hidden="true"
+              >
+                <span className="block h-full rounded-full bg-ok" style={{ width: `${fixedRatio}%` }} />
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={cn("stamp", meta.stamp)}>{meta.label}</span>
+            <span className="font-mono text-[10.5px] tabular-nums text-ink-subtle">
+              {formatRelativeTime(row.updatedAt)}
+            </span>
+            <ChevronRight
+              aria-hidden="true"
+              className="hidden size-3.5 text-ink-subtle opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-100 sm:block"
+            />
+          </div>
+        </div>
+      </button>
+    </li>
+  );
+}
+
+function ProjectLanesRail({
   lanes,
   quietLanes,
   projectFilter,
@@ -139,7 +461,7 @@ function ProjectLanesDrawer({
     () => lanes.filter((l) => l.openPrs > 0 || l.attentionPrs > 0 || l.failedPrs > 0),
     [lanes],
   );
-  const [expanded, setExpanded] = useState(() => activeLanes.length > 0 && activeLanes.length <= 3);
+  const [expanded, setExpanded] = useState(true);
   const [showQuiet, setShowQuiet] = useState(false);
 
   const visible = useMemo(() => {
@@ -149,62 +471,62 @@ function ProjectLanesDrawer({
 
   if (lanes.length === 0) {
     return (
-      <div className="panel px-4 py-2.5 text-[12.5px] text-ink-subtle">
-        No active repositories connected yet. Connect a forge in Settings -&gt; Repositories or run CLI reviews locally.
-      </div>
+      <section className="panel px-4 py-3 text-[12.5px] text-ink-subtle" aria-label="Project lanes" data-testid="overview-river">
+        No active repositories connected yet. Connect a forge under Settings -&gt; Repositories or run CLI reviews locally.
+      </section>
     );
   }
 
+  const spendPct =
+    monthBudgetUsd && monthBudgetUsd > 0 ? Math.min(100, Math.max(0, (monthSpendUsd / monthBudgetUsd) * 100)) : 0;
+  const donePct =
+    typeof completionRate === "number" ? Math.min(100, Math.max(0, completionRate)) : null;
+
   return (
     <section className="panel overflow-hidden" aria-label="Project lanes" data-testid="overview-river">
-      {/* Compact 1-row summary bar */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
+      <div className="flex items-start justify-between gap-2 px-4 pb-3 pt-4">
+        <div>
+          <h2 className="font-serif text-[25px] leading-none text-ink">River lanes</h2>
+          <p className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-subtle">
+            {activeLanes.length} active / {quietLanes} quiet
+          </p>
+        </div>
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="flex min-w-0 cursor-pointer items-center gap-2 text-left text-[12.5px] text-ink-muted hover:text-ink"
+          aria-label={expanded ? "Collapse project lanes" : "Expand project lanes"}
+          className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border border-line text-ink-subtle transition-colors hover:border-line-strong hover:text-ink"
         >
-          <ChevronDown className={cn("size-3.5 shrink-0 text-ink-subtle transition-transform", !expanded && "-rotate-90")} />
-          <span className="font-semibold text-ink">Project lanes</span>
-          <span className="text-ink-subtle tabular-nums">
-            {activeLanes.length} active
-            {quietLanes > 0 ? `, ${quietLanes} quiet` : ""}
-          </span>
-          <span className="hidden text-line-strong sm:inline" aria-hidden="true">|</span>
-          <span className="hidden tabular-nums sm:inline">
-            <span className="font-medium text-ink">{openFindings}</span> open
-          </span>
-          <span className="hidden tabular-nums sm:inline">
-            <span className="font-medium text-ok">{fixedFindings}</span> fixed
-          </span>
-          {typeof completionRate === "number" ? (
-            <span className="hidden tabular-nums md:inline">
-              <span className={cn("font-medium", completionRate >= 95 ? "text-ok" : "text-warn")}>
-                {Math.round(completionRate)}%
-              </span>{" "}
-              completion
-            </span>
-          ) : null}
-          <span className="hidden tabular-nums lg:inline">
-            <span className="font-mono font-medium text-ink">{fmtUSD(monthSpendUsd)}</span>
-            {monthBudgetUsd && monthBudgetUsd > 0 ? ` / ${fmtUSD(monthBudgetUsd)}` : " this month"}
-          </span>
+          <ChevronDown className={cn("size-3.5 transition-transform duration-200", !expanded && "-rotate-90")} />
         </button>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {expanded && quietLanes > 0 ? (
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setShowQuiet((v) => !v)}>
-              {showQuiet ? `Hide ${quietLanes} quiet` : `Show ${quietLanes} quiet`}
-            </Button>
-          ) : null}
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenStats("summary")}>
-            Dashboard
-          </Button>
-        </div>
       </div>
 
-      {/* Screen-reader accessible summary table */}
+      <div className="grid grid-cols-3 divide-x divide-line border-y border-line bg-surface-inset/35">
+        <div className="min-w-0 px-3 py-2.5">
+          <div className="eyebrow">Open</div>
+          <div className="mt-1 font-serif text-[25px] leading-none tabular-nums text-ink">{openFindings}</div>
+        </div>
+        <div className="min-w-0 px-3 py-2.5">
+          <div className="eyebrow">Fixed</div>
+          <div className="mt-1 font-serif text-[25px] leading-none tabular-nums text-ok">{fixedFindings}</div>
+        </div>
+        <div className="min-w-0 px-3 py-2.5">
+          <div className="eyebrow">Done</div>
+          <div className="mt-1 font-serif text-[25px] leading-none tabular-nums text-ink">
+            {typeof completionRate === "number" ? `${Math.round(completionRate)}%` : "-"}
+          </div>
+        </div>
+      </div>
+      {donePct !== null ? (
+        <div className="tick-track h-1.5 w-full bg-surface-inset" aria-hidden="true">
+          <div
+            className={cn("h-full transition-[width] duration-500", donePct >= 95 ? "bg-ok" : "bg-amber-brand")}
+            style={{ width: `${Math.max(donePct, 2)}%` }}
+          />
+        </div>
+      ) : null}
+
       <div className="sr-only">
         <table>
           <caption>Active project review lanes</caption>
@@ -236,9 +558,9 @@ function ProjectLanesDrawer({
       </div>
 
       {expanded ? (
-        <div className="flex flex-col gap-1 border-t border-line px-3 py-2">
+        <div className="flex flex-col gap-1 p-2">
           {visible.length === 0 ? (
-            <p className="px-2 py-2 text-[12.5px] text-ink-subtle">No active pull requests across connected projects right now.</p>
+            <p className="px-2 py-3 text-[12px] text-ink-subtle">No active pull requests across connected projects right now.</p>
           ) : (
             visible.map((lane) => {
               const total = Math.max(1, lane.openPrs);
@@ -252,50 +574,45 @@ function ProjectLanesDrawer({
                   type="button"
                   data-testid={`lane-${lane.fullName}`}
                   onClick={() => onPickProject(selected ? "" : lane.fullName)}
+                  aria-pressed={selected}
                   className={cn(
-                    "grid w-full cursor-pointer grid-cols-[minmax(140px,220px)_1fr_auto] items-center gap-3 rounded-[9px] border px-2.5 py-2 text-left transition-colors duration-150 ease-[var(--ease-out)] max-sm:grid-cols-1 max-sm:gap-1.5",
+                    "group/lane flex w-full cursor-pointer flex-col gap-1.5 rounded-[10px] border px-2.5 py-2 text-left transition-colors duration-150",
                     selected
                       ? "border-ink bg-surface-inset"
                       : "border-transparent hover:border-line hover:bg-surface-hover",
                   )}
                 >
-                  <span className="truncate font-mono text-[12.5px] font-medium text-ink">{lane.fullName}</span>
-                  <svg viewBox="0 0 240 10" className="h-2.5 w-full" aria-hidden="true">
-                    <rect x="0" y="1" width="240" height="8" rx="4" fill="var(--surface-inset)" />
-                    {attW > 0 ? (
-                      <rect x="0" y="1" width={(attW * 240) / 100} height="8" rx="4" fill="var(--amber-brand)" />
-                    ) : null}
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {selected ? (
+                        <span className="size-1.5 shrink-0 rounded-[1px] bg-amber-brand" aria-hidden="true" />
+                      ) : null}
+                      <span className="truncate font-mono text-[11.5px] font-medium text-ink">{lane.fullName}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums text-ink-subtle">
+                      {lane.attentionPrs > 0 ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-amber-ink">
+                          <span className="size-1.5 rounded-[1px] bg-amber-brand" aria-hidden="true" />
+                          {lane.attentionPrs}
+                        </span>
+                      ) : null}
+                      <span>{lane.openPrs} PR</span>
+                    </span>
+                  </span>
+                  <span className="flex h-[7px] w-full overflow-hidden rounded-[3px] bg-surface-inset" aria-hidden="true">
+                    {attW > 0 ? <span className="h-full bg-amber-brand" style={{ width: `${attW}%` }} /> : null}
                     {failW > 0 ? (
-                      <rect
-                        x={(attW * 240) / 100}
-                        y="1"
-                        width={Math.max(4, (failW * 240) / 100)}
-                        height="8"
-                        rx="2"
-                        fill="var(--danger)"
-                      />
+                      <span className="h-full bg-danger" style={{ width: `${Math.max(failW, 4)}%` }} />
                     ) : null}
                     {cleanW > 0 ? (
-                      <rect
-                        x={((attW + failW) * 240) / 100}
-                        y="1"
-                        width={Math.max(4, (cleanW * 240) / 100)}
-                        height="8"
-                        rx="2"
-                        fill="var(--seg-done)"
-                      />
+                      <span className="h-full bg-[var(--seg-done)]" style={{ width: `${Math.max(cleanW, 4)}%` }} />
                     ) : null}
-                  </svg>
-                  <span className="flex items-center gap-2 text-[12px] tabular-nums text-ink-subtle">
-                    <span>{lane.openPrs} PR</span>
-                    {lane.attentionPrs > 0 ? (
-                      <span className="rounded-full bg-amber-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none text-[#171914]">
-                        {lane.attentionPrs}
-                      </span>
-                    ) : null}
-                    {lane.fixedFindings > 0 ? (
-                      <span className="text-ok">{lane.fixedFindings} fixed</span>
-                    ) : null}
+                  </span>
+                  <span className="flex items-center justify-between font-mono text-[10px] tabular-nums text-ink-subtle">
+                    <span>
+                      {lane.openFindings} open / {lane.fixedFindings} fixed
+                    </span>
+                    {selected ? <span className="text-ink">filtering</span> : null}
                   </span>
                 </button>
               );
@@ -303,85 +620,180 @@ function ProjectLanesDrawer({
           )}
         </div>
       ) : null}
+
+      <div className="border-t border-line px-4 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="eyebrow">Spend this month</span>
+          <span className="font-mono text-[11px] tabular-nums text-ink">
+            {fmtUSD(monthSpendUsd)}
+            {monthBudgetUsd && monthBudgetUsd > 0 ? (
+              <span className="text-ink-subtle"> / {fmtUSD(monthBudgetUsd)}</span>
+            ) : (
+              <span className="text-ink-subtle"> total</span>
+            )}
+          </span>
+        </div>
+        {monthBudgetUsd && monthBudgetUsd > 0 ? (
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
+            <div
+              className={cn("h-full rounded-full", spendPct > 85 ? "bg-danger" : "bg-amber-brand")}
+              style={{ width: `${Math.max(spendPct, 2)}%` }}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2">
+        {quietLanes > 0 ? (
+          <button
+            type="button"
+            onClick={() => setShowQuiet((v) => !v)}
+            className="cursor-pointer px-1 text-[11.5px] text-ink-subtle underline-offset-2 hover:text-ink hover:underline"
+          >
+            {showQuiet ? "Hide quiet" : `Show ${quietLanes} quiet`}
+          </button>
+        ) : (
+          <span />
+        )}
+        <button
+          type="button"
+          onClick={() => onOpenStats("summary")}
+          className="ml-auto inline-flex cursor-pointer items-center gap-1 px-1 text-[12px] font-medium text-ink underline-offset-2 hover:underline"
+        >
+          Dashboard <ChevronRight className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
     </section>
   );
 }
 
-function ReviewRow({
-  row,
-  onOpen,
-  onPrefetchDesk,
+function DeskIndexRail({
+  onOpenStats,
+  onOpenSettings,
 }: {
-  row: OverviewPRRow;
-  onOpen: () => void;
-  onPrefetchDesk?: () => void;
+  onOpenStats: (tab?: "summary" | "spend") => void;
+  onOpenSettings: (section: string) => void;
 }): React.ReactElement {
-  const meta = verdictMeta(row);
-  const isCli = row.source === "cli" || row.pullNumber === 0;
+  const links: Array<{
+    label: string;
+    hint: string;
+    icon: React.ComponentType<{ className?: string }>;
+    action: () => void;
+  }> = [
+    {
+      label: "Dashboard",
+      hint: "Impact, hotspots, debt, spend",
+      icon: BarChart3,
+      action: () => onOpenStats("summary"),
+    },
+    {
+      label: "Spend & tokens",
+      hint: "Cost by day, model, provider",
+      icon: Wallet,
+      action: () => onOpenStats("spend"),
+    },
+    {
+      label: "Review look",
+      hint: "Comment style and preview",
+      icon: Palette,
+      action: () => onOpenSettings("look"),
+    },
+    {
+      label: "Review rules",
+      hint: "Categories, learning, agents",
+      icon: ShieldCheck,
+      action: () => onOpenSettings("review"),
+    },
+  ];
   return (
-    <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        onMouseEnter={onPrefetchDesk}
-        onFocus={onPrefetchDesk}
-        className="group flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-hover max-sm:flex-col max-sm:items-start max-sm:gap-2"
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-subtle">
-            <span className={cn("size-2 shrink-0 rounded-full", meta.dot)} aria-hidden="true" />
-            <span className="font-mono font-medium text-ink-muted">{row.fullName}</span>
-            {isCli ? (
-              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-inset px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
-                <Terminal className="size-3" /> CLI
+    <section className="panel overflow-hidden" aria-label="Desk index">
+      <div className="border-b border-line px-4 py-3">
+        <h2 className="font-serif text-[22px] leading-none text-ink">Desk index</h2>
+      </div>
+      <div className="flex flex-col p-1.5">
+        {links.map((link) => {
+          const Icon = link.icon;
+          return (
+            <button
+              key={link.label}
+              type="button"
+              onClick={link.action}
+              className="group flex cursor-pointer items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 hover:bg-surface-hover"
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-[9px] border border-line bg-surface-inset text-ink-muted transition-colors group-hover:border-line-strong group-hover:text-ink">
+                <Icon className="size-3.5" />
               </span>
-            ) : (
-              <span className="font-mono tabular-nums">#{row.pullNumber}</span>
-            )}
-            {row.stack ? (
-              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-inset px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
-                <Layers className="size-3" /> Stack {row.stack.index}/{row.stack.total}
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12.5px] font-medium text-ink">{link.label}</span>
+                <span className="block truncate text-[11px] text-ink-subtle">{link.hint}</span>
               </span>
-            ) : null}
-            {row.riskLevel ? (
-              <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-ink-subtle">
-                Risk L{row.riskLevel}
-              </span>
-            ) : null}
-            {typeof row.linesChanged === "number" && row.linesChanged > 0 ? (
-              <span className="font-mono text-[11px] tabular-nums text-ink-subtle">
-                {row.linesChanged} lines
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1 truncate text-[14px] font-medium text-ink group-hover:underline group-hover:underline-offset-2">
-            {row.title}
-          </p>
-          {row.author ? (
-            <p className="mt-0.5 text-[12px] text-ink-subtle">@{row.author}</p>
-          ) : null}
-        </div>
+              <ChevronRight
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-ink-subtle transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink"
+              />
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
-        <div className="flex shrink-0 items-center gap-2.5 text-[12px] tabular-nums max-sm:w-full max-sm:justify-between">
-          <div className="flex items-center gap-1.5">
-            {row.openFindings > 0 ? (
-              <span className="rounded-full border border-amber-border bg-amber-soft px-2 py-0.5 font-medium text-amber-ink">
-                {row.openFindings} open
-              </span>
-            ) : null}
-            {row.fixedFindings > 0 ? (
-              <span className="rounded-full border border-ok-border bg-ok-soft px-2 py-0.5 font-medium text-ok">
-                {row.fixedFindings} fixed
-              </span>
-            ) : null}
+function TerminalDeck({
+  snippets,
+  copiedId,
+  onCopy,
+}: {
+  snippets: typeof CLI_SNIPPETS;
+  copiedId: string;
+  onCopy: (id: string, cmd: string) => void;
+}): React.ReactElement {
+  return (
+    <div className="terminal-card" data-testid="cli-terminal-deck">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <span className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.12em] text-[#cfccb9]">
+          <span className="size-2 rounded-full bg-[#ffb24e]" aria-hidden="true" />
+          diffotter / local terminal
+        </span>
+        <span className="font-mono text-[10px] text-[#9a9e89]">offline / 44 analyzers</span>
+      </div>
+      <div>
+        {snippets.map((sn) => (
+          <div key={sn.id} className="terminal-line flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[11.5px] text-[#a9ac97]">{sn.label}</p>
+              <code className="mt-1 block font-mono text-[12px] leading-relaxed text-[#f2eedd]">
+                <span className="terminal-prompt mr-1.5" aria-hidden="true">
+                  $
+                </span>
+                <span className="break-words">{sn.cmd}</span>
+              </code>
+            </div>
+            <button
+              type="button"
+              onClick={() => onCopy(sn.id, sn.cmd)}
+              aria-label={`Copy command: ${sn.cmd}`}
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#3a4130] bg-[#161b11] px-2.5 font-mono text-[11px] text-[#f2eedd] transition-colors hover:border-[#ffb24e] hover:text-[#ffb24e]"
+            >
+              {copiedId === sn.id ? (
+                <>
+                  <Check className="size-3.5 text-[#74cf9b]" aria-hidden="true" /> copied
+                </>
+              ) : (
+                <>
+                  <Copy className="size-3.5" aria-hidden="true" /> copy
+                </>
+              )}
+            </button>
           </div>
-          <div className="flex items-center gap-3">
-            <span className={cn("min-w-[66px] text-right", meta.tone)}>{meta.label}</span>
-            <span className="min-w-[56px] text-right text-ink-subtle">{formatRelativeTime(row.updatedAt)}</span>
-          </div>
-        </div>
-      </button>
-    </li>
+        ))}
+      </div>
+      <div className="terminal-line flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[#9a9e89]">
+        <span>zero outbound calls</span>
+        <span>Apache-2.0</span>
+        <span>no account needed</span>
+      </div>
+    </div>
   );
 }
 
@@ -490,6 +902,16 @@ export function OverviewPage({
     return [...prRows, ...cliRows].filter((r) => r.verdict === "needs_attention").length;
   }, [cliRows, overview?.needsAttentionCount, prRows]);
 
+  const openFindingsCount = useMemo(() => {
+    if (typeof overview?.openFindings === "number") return overview.openFindings;
+    return [...prRows, ...cliRows].reduce((acc, r) => acc + (r.openFindings || 0), 0);
+  }, [cliRows, overview?.openFindings, prRows]);
+
+  const fixedFindingsCount = useMemo(() => {
+    if (typeof overview?.fixedFindings === "number") return overview.fixedFindings;
+    return [...prRows, ...cliRows].reduce((acc, r) => acc + (r.fixedFindings || 0), 0);
+  }, [cliRows, overview?.fixedFindings, prRows]);
+
   const hasFilters = Boolean(query.trim() || authorFilter || projectFilter || suggestionFilter !== "all" || statusFilter !== "all");
 
   function clearFilters() {
@@ -556,338 +978,365 @@ export function OverviewPage({
     );
   }
 
-  // WATCH mode: calm Reviews feed split into Pull requests and CLI.
+  const connectedCount = activeRepos.length || overview?.lanes.length || 0;
+  const localControls = sourceTab === "cli" && localCaptureControls ? (
+    <div className="flex flex-wrap items-center gap-2">{localCaptureControls}</div>
+  ) : null;
+
+  const filterConsole = (
+    <div data-testid="overview-filter-bar" className="filter-console">
+      <div className="flex min-w-[210px] flex-1 items-center gap-1 rounded-[10px] border border-transparent bg-transparent pl-2 pr-1 transition-[border-color,background-color] focus-within:border-line-strong focus-within:bg-surface">
+        <Search className="size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={
+            searchScope === "number"
+              ? "Search by PR number..."
+              : searchScope === "author"
+                ? "Search by author..."
+                : "Search by title or repository..."
+          }
+          className="h-8 flex-1 border-0 bg-transparent px-1.5 text-[13px] shadow-none focus-visible:border-0"
+          aria-label="Search reviews"
+          data-testid="overview-search"
+        />
+        <div className="hidden items-center gap-0.5 rounded-[8px] border border-line bg-surface-inset/70 p-0.5 sm:flex" role="group" aria-label="Search field">
+          {(["title", "number", "author"] as SearchScope[]).map((sc) => (
+            <button
+              key={sc}
+              type="button"
+              aria-pressed={searchScope === sc}
+              onClick={() => setSearchScope(sc)}
+              className={cn(
+                "cursor-pointer rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium capitalize transition-colors",
+                searchScope === sc
+                  ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line-strong)]"
+                  : "text-ink-subtle hover:text-ink",
+              )}
+            >
+              {sc}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <span aria-hidden="true" className="hidden h-5 w-px bg-line lg:block" />
+
+      <SelectField
+        aria-label="Filter by repository"
+        data-testid="overview-project-filter"
+        icon={<FolderGit2 className="size-3.5" />}
+        value={projectFilter}
+        onChange={(e) => onProjectFilterChange(e.target.value)}
+        searchable
+        className={cn(
+          "h-8 text-[12px]",
+          projectFilter ? "border-ink bg-surface text-ink" : "border-transparent bg-transparent hover:border-line-strong hover:bg-surface",
+        )}
+      >
+        <option value="">All repositories</option>
+        {activeRepos.map((r) => (
+          <option key={r.id} value={r.fullName}>
+            {r.fullName}
+          </option>
+        ))}
+      </SelectField>
+
+      <SelectField
+        aria-label="Filter by author"
+        icon={<UserRound className="size-3.5" />}
+        value={authorFilter}
+        onChange={(e) => setAuthorFilter(e.target.value)}
+        className={cn(
+          "h-8 text-[12px]",
+          authorFilter ? "border-ink bg-surface text-ink" : "border-transparent bg-transparent hover:border-line-strong hover:bg-surface",
+        )}
+      >
+        <option value="">All authors</option>
+        {authors.map((a) => (
+          <option key={a} value={a}>
+            @{a}
+          </option>
+        ))}
+      </SelectField>
+
+      <SelectField
+        aria-label="Filter by suggestions"
+        icon={<Sparkles className="size-3.5" />}
+        value={suggestionFilter}
+        onChange={(e) => setSuggestionFilter(e.target.value as SuggestionFilter)}
+        className={cn(
+          "h-8 text-[12px]",
+          suggestionFilter !== "all" ? "border-ink bg-surface text-ink" : "border-transparent bg-transparent hover:border-line-strong hover:bg-surface",
+        )}
+      >
+        <option value="all">All suggestions</option>
+        <option value="has_open">Has open</option>
+        <option value="fixed">Has fixed</option>
+        <option value="clean">Clean only</option>
+      </SelectField>
+
+      <SelectField
+        aria-label="Filter by status"
+        value={statusFilter}
+        onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+        className={cn(
+          "h-8 text-[12px]",
+          statusFilter !== "all" ? "border-ink bg-surface text-ink" : "border-transparent bg-transparent hover:border-line-strong hover:bg-surface",
+        )}
+      >
+        <option value="all">All statuses</option>
+        <option value="attention">Needs attention</option>
+        <option value="clean">Clean</option>
+        <option value="incomplete">Incomplete</option>
+        <option value="failed">Failed</option>
+      </SelectField>
+
+      {hasFilters ? (
+        <Button variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={clearFilters}>
+          Clear
+        </Button>
+      ) : null}
+    </div>
+  );
+
+  // WATCH mode: calm Reviews ledger split into Pull requests and CLI.
   return (
-    <div className="flex flex-col gap-4" data-testid="overview-page" data-lens="watch">
+    <div className="flex flex-col gap-5" data-testid="overview-page" data-lens="watch">
       <PageHead
         title="Reviews"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap items-center gap-1.5 text-[12px] tabular-nums" aria-label="Today summary">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-ink-muted">
-                <span>Reviewed today</span>
-                <strong className="font-mono font-semibold text-ink">{reviewedTodayCount}</strong>
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-ink-muted">
-                <span>Skipped</span>
-                <strong className="font-mono font-semibold text-ink">{skippedCount}</strong>
-              </span>
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1",
-                  needsAttentionCount > 0
-                    ? "border-amber-border bg-amber-soft text-amber-ink"
-                    : "border-line bg-surface text-ink-muted",
-                )}
-              >
-                <span>Needs attention</span>
-                <strong className="font-mono font-semibold">{needsAttentionCount}</strong>
-              </span>
-            </div>
-            <Button variant="outline" size="sm" onClick={onRefresh} disabled={loading} data-testid="overview-refresh">
-              <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh
-            </Button>
-          </div>
+          <Button variant="outline" size="sm" onClick={onRefresh} disabled={loading} data-testid="overview-refresh" className="h-9 px-3.5">
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh
+          </Button>
         }
       >
-        Pull request and CLI reviews across {activeRepos.length || overview?.lanes.length || 0} connected project{(activeRepos.length || overview?.lanes.length || 0) === 1 ? "" : "s"}.
+        Pull request and CLI reviews across {connectedCount} connected project{connectedCount === 1 ? "" : "s"}.
+        {skippedCount > 0 ? ` ${skippedCount} skipped.` : ""}
       </PageHead>
 
-      <UnderlineTabs
-        label="Review source"
-        value={sourceTab}
-        onChange={setSourceTab}
-        options={[
-          { value: "prs", label: "Pull requests", count: prRows.length, testId: "reviews-tab-prs" },
-          { value: "cli", label: "CLI", count: cliRows.length, testId: "reviews-tab-cli" },
-        ]}
-      />
-
-      {error ? <Alert variant="danger">{error}</Alert> : null}
-
-      {/* Dismissible disconnect notices */}
-      {(overview?.disconnectedRepos ?? []).map((repo) => (
-        <div
-          key={repo.repositoryId}
-          data-testid={`disconnect-notice-${repo.fullName}`}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-warn-border bg-warn-soft px-4 py-2 text-[13px] text-warn"
-        >
-          <span className="flex items-center gap-2">
-            <AlertTriangle className="size-4 shrink-0" />
-            <span>
-              <strong>{repo.fullName}</strong> is no longer connected
-              {repo.lastError ? ` (${repo.lastError})` : ""}. History stays under Settings -&gt; Repositories.
-            </span>
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => onOpenSettings("repositories")}>
-              Manage
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label={`Dismiss notice for ${repo.fullName}`}
-              onClick={() => void dismiss(repo)}
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
-        </div>
-      ))}
-
-      {/* Noisy rule alert link */}
-      {(overview?.noisyRuleAlerts ?? 0) > 0 ? (
-        <button
-          type="button"
-          onClick={() => onOpenSettings("review")}
-          className="panel-interactive flex w-full cursor-pointer items-center justify-between gap-3 rounded-[12px] border border-line bg-surface px-4 py-2 text-left text-[13px] text-ink"
-        >
-          <span>
-            <strong>{overview?.noisyRuleAlerts}</strong> rule{overview?.noisyRuleAlerts === 1 ? " is" : "s are"} generating low-action findings. Review under Settings -&gt; Review &amp; rules.
-          </span>
-          <ChevronRight className="size-4 shrink-0 text-ink-subtle" />
-        </button>
-      ) : null}
-
-      {sourceTab === "cli" && localCaptureControls ? (
-        <div className="flex flex-wrap items-center gap-2">{localCaptureControls}</div>
-      ) : null}
-
-      {/* Unified Filter Bar */}
-      <div
-        data-testid="overview-filter-bar"
-        className="flex flex-wrap items-center gap-2"
-      >
-        <div className="flex min-w-[260px] flex-1 items-center rounded-lg border border-line-strong bg-surface pr-1 focus-within:border-ink sm:max-w-[460px]">
-          <Search className="ml-2.5 size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              searchScope === "number"
-                ? "Search by PR number..."
-                : searchScope === "author"
-                  ? "Search by author..."
-                  : "Search by title or repository..."
-            }
-            className="h-9 flex-1 border-0 bg-transparent px-2 text-[13px] shadow-none focus-visible:outline-none"
-            aria-label="Search reviews"
-            data-testid="overview-search"
-          />
-          <div className="hidden items-center gap-0.5 rounded-md bg-surface-inset p-0.5 sm:flex" role="group" aria-label="Search field">
-            {(["title", "number", "author"] as SearchScope[]).map((sc) => (
-              <button
-                key={sc}
-                type="button"
-                aria-pressed={searchScope === sc}
-                onClick={() => setSearchScope(sc)}
-                className={cn(
-                  "cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium capitalize transition-colors",
-                  searchScope === sc
-                    ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line)]"
-                    : "text-ink-subtle hover:text-ink",
-                )}
-              >
-                {sc}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <SelectField
-          aria-label="Filter by repository"
-          data-testid="overview-project-filter"
-          value={projectFilter}
-          onChange={(e) => onProjectFilterChange(e.target.value)}
-          searchable
-          className="h-9 text-[12.5px]"
-        >
-          <option value="">All repositories</option>
-          {activeRepos.map((r) => (
-            <option key={r.id} value={r.fullName}>
-              {r.fullName}
-            </option>
-          ))}
-        </SelectField>
-
-        <SelectField
-          aria-label="Filter by author"
-          value={authorFilter}
-          onChange={(e) => setAuthorFilter(e.target.value)}
-          className="h-9 text-[12.5px]"
-        >
-          <option value="">All authors</option>
-          {authors.map((a) => (
-            <option key={a} value={a}>
-              @{a}
-            </option>
-          ))}
-        </SelectField>
-
-        <SelectField
-          aria-label="Filter by suggestions"
-          value={suggestionFilter}
-          onChange={(e) => setSuggestionFilter(e.target.value as SuggestionFilter)}
-          className="h-9 text-[12.5px]"
-        >
-          <option value="all">All suggestions</option>
-          <option value="has_open">Has open</option>
-          <option value="fixed">Has fixed</option>
-          <option value="clean">Clean only</option>
-        </SelectField>
-
-        <SelectField
-          aria-label="Filter by status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-          className="h-9 text-[12.5px]"
-        >
-          <option value="all">All statuses</option>
-          <option value="attention">Needs attention</option>
-          <option value="clean">Clean</option>
-          <option value="incomplete">Incomplete</option>
-          <option value="failed">Failed</option>
-        </SelectField>
-
-        {hasFilters ? (
-          <Button variant="ghost" size="sm" className="h-9 px-2.5 text-xs" onClick={clearFilters}>
-            Clear
-          </Button>
-        ) : null}
-      </div>
-
-      {/* Collapsible compact Project Lanes drawer */}
-      {!localMode && sourceTab === "prs" ? (
-        <ProjectLanesDrawer
-          lanes={overview?.lanes ?? []}
-          quietLanes={overview?.quietLanes ?? 0}
-          projectFilter={projectFilter}
-          onPickProject={onProjectFilterChange}
-          openFindings={overview?.openFindings ?? 0}
-          fixedFindings={overview?.fixedFindings ?? 0}
-          completionRate={overview?.health?.completionRate}
-          monthSpendUsd={overview?.monthSpendUsd ?? 0}
-          monthBudgetUsd={overview?.monthBudgetUsd}
-          onOpenStats={(t) => onOpenStats(t ?? "summary")}
+      <section aria-label="Workspace readout" className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+        <StatPlate
+          label="Reviewed today"
+          value={reviewedTodayCount}
+          hint="reviews landed today"
+          visual={<PulseTicks />}
         />
-      ) : null}
+        <StatPlate
+          label="Needs attention"
+          value={needsAttentionCount}
+          hint={needsAttentionCount > 0 ? "waiting on a person" : "nothing waiting"}
+          tone={needsAttentionCount > 0 ? "attn" : "neutral"}
+          visual={<PatchTile />}
+          onClick={() => setStatusFilter((cur) => (cur === "attention" ? "all" : "attention"))}
+          active={statusFilter === "attention"}
+          testId="stat-attention"
+        />
+        <StatPlate
+          label="Open findings"
+          value={openFindingsCount}
+          hint="still unresolved"
+          visual={<HatchTile />}
+          onClick={() => setSuggestionFilter((cur) => (cur === "has_open" ? "all" : "has_open"))}
+          active={suggestionFilter === "has_open"}
+          testId="stat-open"
+        />
+        <StatPlate
+          label="Fixed findings"
+          value={fixedFindingsCount}
+          hint="implemented after review"
+          tone="ok"
+          visual={<CheckCircle2 className="size-7 text-ok" aria-hidden="true" />}
+          onClick={() => setSuggestionFilter((cur) => (cur === "fixed" ? "all" : "fixed"))}
+          active={suggestionFilter === "fixed"}
+          testId="stat-fixed"
+        />
+      </section>
 
-      {loading && !overview ? (
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-        </div>
-      ) : sourceTab === "prs" ? (
-        <section className="panel overflow-hidden" aria-label="Pull request reviews" data-testid="overview-pr-list">
-          {filteredRows.length === 0 ? (
-            <EmptyState
-              title={hasFilters ? "No pull requests match your filters" : "No pull requests reviewed yet"}
-              action={
-                hasFilters ? (
-                  <Button variant="outline" size="sm" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => onOpenSettings("repositories")}>
-                      <GitPullRequest className="size-3.5" /> Connect repository
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => setSourceTab("cli")}>
-                      <Terminal className="size-3.5" /> Try CLI locally
-                    </Button>
-                  </div>
-                )
-              }
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_312px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <UnderlineTabs
+            label="Review source"
+            value={sourceTab}
+            onChange={setSourceTab}
+            options={[
+              { value: "prs", label: "Pull requests", count: prRows.length, testId: "reviews-tab-prs" },
+              { value: "cli", label: "CLI", count: cliRows.length, testId: "reviews-tab-cli" },
+            ]}
+          />
+
+          {error ? <Alert variant="danger">{error}</Alert> : null}
+
+          {/* Dismissible disconnect notices */}
+          {(overview?.disconnectedRepos ?? []).map((repo) => (
+            <div
+              key={repo.repositoryId}
+              data-testid={`disconnect-notice-${repo.fullName}`}
+              className="signal-banner flex flex-wrap items-center justify-between gap-3 text-[13px] text-ink"
             >
-              {hasFilters
-                ? "Try clearing the search query or switching repository/status filters."
-                : "Connect a GitHub, GitLab, Forgejo, Bitbucket, or Azure DevOps repository to review pull requests automatically."}
-            </EmptyState>
-          ) : (
-            <ul className="divide-y divide-line">
-              {filteredRows.map((row) => (
-                <ReviewRow
-                  key={`${row.repositoryId}-${row.snapshotId}`}
-                  row={row}
-                  onOpen={() => onOpenSnapshot(row.snapshotId, row.fullName)}
-                  onPrefetchDesk={onPrefetchDesk}
-                />
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : (
-        <section className="panel overflow-hidden" aria-label="CLI reviews" data-testid="overview-cli-list">
-          {filteredRows.length === 0 ? (
-            <div className="p-6 sm:p-8">
-              <div className="mx-auto flex max-w-2xl flex-col gap-5">
-                <div className="flex flex-col items-center gap-2 text-center">
-                  <span className="inline-flex size-10 items-center justify-center rounded-xl border border-line bg-surface-inset text-ink">
-                    <Terminal className="size-5" />
-                  </span>
-                  <h2 className="text-[16px] font-semibold text-ink">
-                    {hasFilters ? "No CLI reviews match your filters" : "Review locally from your terminal"}
-                  </h2>
-                  <p className="max-w-[54ch] text-[13px] text-ink-muted">
-                    DiffOtter runs all 44 deterministic analyzers completely offline with zero outbound calls. Push local snapshots straight into this workspace with <span className="font-mono">diffotter</span>.
-                  </p>
-                </div>
-
-                {hasFilters ? (
-                  <div className="flex justify-center">
-                    <Button variant="outline" size="sm" onClick={clearFilters}>
-                      Clear filters
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="grid gap-2">
-                    {CLI_SNIPPETS.map((sn) => (
-                      <div
-                        key={sn.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-line bg-surface-inset/70 px-3.5 py-2.5"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[12px] text-ink-subtle">{sn.label}</p>
-                          <code className="block truncate font-mono text-[12.5px] text-ink">{sn.cmd}</code>
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 shrink-0 text-xs"
-                          onClick={() => void copySnippet(sn.id, sn.cmd)}
-                        >
-                          {copiedId === sn.id ? (
-                            <>
-                              <Check className="size-3.5 text-ok" /> Copied
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="size-3.5" /> Copy
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+              <span className="flex min-w-0 items-center gap-2.5">
+                <AlertTriangle className="size-4 shrink-0 text-amber-ink" aria-hidden="true" />
+                <span className="min-w-0">
+                  <strong className="font-semibold">{repo.fullName}</strong> is no longer connected
+                  {repo.lastError ? ` (${repo.lastError})` : ""}. History stays under Settings -&gt; Repositories.
+                </span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => onOpenSettings("repositories")}>
+                  Manage
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7"
+                  aria-label={`Dismiss notice for ${repo.fullName}`}
+                  onClick={() => void dismiss(repo)}
+                >
+                  <X className="size-3.5" />
+                </Button>
               </div>
             </div>
+          ))}
+
+          {/* Noisy rule alert link */}
+          {(overview?.noisyRuleAlerts ?? 0) > 0 ? (
+            <button
+              type="button"
+              onClick={() => onOpenSettings("review")}
+              className="panel-interactive group flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left text-[13px] text-ink"
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-[8px] border border-amber-border bg-amber-soft text-amber-ink">
+                <Sparkles className="size-3.5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <strong className="font-semibold">{overview?.noisyRuleAlerts}</strong> rule
+                {overview?.noisyRuleAlerts === 1 ? " is" : "s are"} generating low-action findings. Review under Settings
+                -&gt; Review &amp; rules.
+              </span>
+              <ChevronRight
+                aria-hidden="true"
+                className="size-4 shrink-0 text-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-ink"
+              />
+            </button>
+          ) : null}
+
+          {localControls}
+
+          {filterConsole}
+
+          {loading && !overview ? (
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-20 w-full" />
+            </div>
+          ) : sourceTab === "prs" ? (
+            <section className="panel overflow-hidden" aria-label="Pull request reviews" data-testid="overview-pr-list">
+              {filteredRows.length === 0 ? (
+                <EmptyState
+                  title={hasFilters ? "No pull requests match your filters" : "No pull requests reviewed yet"}
+                  action={
+                    hasFilters ? (
+                      <Button variant="outline" size="sm" onClick={clearFilters}>
+                        Clear filters
+                      </Button>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" onClick={() => onOpenSettings("repositories")}>
+                          <GitPullRequest className="size-3.5" /> Connect repository
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => setSourceTab("cli")}>
+                          <Terminal className="size-3.5" /> Try CLI locally
+                        </Button>
+                      </div>
+                    )
+                  }
+                >
+                  {hasFilters
+                    ? "Try clearing the search query or switching repository/status filters."
+                    : "Connect a GitHub, GitLab, Forgejo, Bitbucket, or Azure DevOps repository to review pull requests automatically."}
+                </EmptyState>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {filteredRows.map((row, idx) => (
+                    <ReviewRow
+                      key={`${row.repositoryId}-${row.snapshotId}`}
+                      row={row}
+                      index={idx}
+                      onOpen={() => onOpenSnapshot(row.snapshotId, row.fullName)}
+                      onPrefetchDesk={onPrefetchDesk}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
           ) : (
-            <ul className="divide-y divide-line">
-              {filteredRows.map((row) => (
-                <ReviewRow
-                  key={`${row.repositoryId}-${row.snapshotId}`}
-                  row={{ ...row, source: "cli" }}
-                  onOpen={() => onOpenSnapshot(row.snapshotId, row.fullName)}
-                  onPrefetchDesk={onPrefetchDesk}
-                />
-              ))}
-            </ul>
+            <section className="panel overflow-hidden" aria-label="CLI reviews" data-testid="overview-cli-list">
+              {filteredRows.length === 0 ? (
+                <div className="p-5 sm:p-8">
+                  <div className="mx-auto flex max-w-2xl flex-col items-center gap-4 text-center">
+                    <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface-inset text-amber-ink">
+                      <Terminal className="size-5" aria-hidden="true" />
+                    </span>
+                    <h2 className="font-serif text-[30px] leading-tight text-ink">
+                      {hasFilters ? "No CLI reviews match your filters" : "Review locally from your terminal"}
+                    </h2>
+                    <p className="max-w-[54ch] text-[13.5px] leading-relaxed text-ink-muted">
+                      DiffOtter runs all 44 deterministic analyzers completely offline with zero outbound calls. Push
+                      local snapshots straight into this workspace with <span className="font-mono text-[12.5px]">diffotter</span>.
+                    </p>
+                    {hasFilters ? (
+                      <Button variant="outline" size="sm" onClick={clearFilters}>
+                        Clear filters
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {filteredRows.map((row, idx) => (
+                    <ReviewRow
+                      key={`${row.repositoryId}-${row.snapshotId}`}
+                      row={{ ...row, source: "cli" }}
+                      index={idx}
+                      onOpen={() => onOpenSnapshot(row.snapshotId, row.fullName)}
+                      onPrefetchDesk={onPrefetchDesk}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
-        </section>
-      )}
+        </div>
+
+        <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-[84px]">
+          {!localMode && sourceTab === "prs" ? (
+            <ProjectLanesRail
+              lanes={overview?.lanes ?? []}
+              quietLanes={overview?.quietLanes ?? 0}
+              projectFilter={projectFilter}
+              onPickProject={onProjectFilterChange}
+              openFindings={openFindingsCount}
+              fixedFindings={fixedFindingsCount}
+              completionRate={overview?.health?.completionRate}
+              monthSpendUsd={overview?.monthSpendUsd ?? 0}
+              monthBudgetUsd={overview?.monthBudgetUsd}
+              onOpenStats={(t) => onOpenStats(t ?? "summary")}
+            />
+          ) : null}
+          {sourceTab === "cli" && filteredRows.length > 0 ? (
+            <TerminalDeck snippets={CLI_SNIPPETS} copiedId={copiedId} onCopy={(id, cmd) => void copySnippet(id, cmd)} />
+          ) : null}
+          {sourceTab === "cli" && filteredRows.length === 0 && !hasFilters ? (
+            <TerminalDeck snippets={CLI_SNIPPETS} copiedId={copiedId} onCopy={(id, cmd) => void copySnippet(id, cmd)} />
+          ) : null}
+          <DeskIndexRail
+            onOpenStats={(t) => onOpenStats(t ?? "summary")}
+            onOpenSettings={(section) => onOpenSettings(section)}
+          />
+        </aside>
+      </div>
     </div>
   );
 }

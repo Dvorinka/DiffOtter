@@ -27,12 +27,14 @@ The values live in `web/src/index.css`. Read them there, and use the Tailwind na
 
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
-| `canvas` | `#ECEEE6` | `#0E100C` | Page background. A cool stone, not cream |
-| `surface` | `#FCFAF1` | `#171914` | Panels (`.panel`) |
-| `surface-inset` | `#F3F3EA` | `#1D2019` | Hunk headers, tab wells |
+| `canvas` | `#E6E7DA` | `#0A0C08` | Page background. Warm stone with a faint survey contour overlay |
+| `surface` | `#F8F5E8` | `#13160E` | Panels (`.panel`) and plates (`.plate`) |
+| `surface-elevated` | `#FDFBF2` | `#1A1D13` | Lit top edge of plates and popovers |
+| `surface-inset` | `#EDEADD` | `#191C13` | Wells, tab tracks, hunk headers |
 | `ink` / `ink-muted` / `ink-subtle` | | | Three text tiers, all at least 4.5:1 on canvas and surface |
-| `line` / `line-strong` | | | Borders |
+| `line` / `line-strong` | | | Borders and hairlines |
 | `amber-brand` / `amber-ink` / `amber-soft` | `#FFB24E` | `#FFB24E` | A human is needed here |
+| `river` / `river-soft` / `river-border` | `#2F6B5F` | `#7FC4AE` | Data curves, secondary instrument accent |
 | `add-ink`, `ok` | `#1F6340` | | Additions, clean |
 | `del-ink`, `danger` | `#982239` | | Deletions, errors |
 | `--seg-done`, `--hatch` | | | Read fill, not checked |
@@ -41,13 +43,15 @@ The light greens and roses are darker than the prototype's because they must sta
 
 - Amber never decorates. If nothing needs a person, there is no amber on screen.
 - The primary button is River Ink, not amber. Amber belongs to attention, not to commerce.
-- Radii follow depth: 14px panels, 8px controls, 4-5px marks and segments. Use borders for separation. Shadows are only for things that float: dialogs, tooltips, toasts.
+- Radii follow depth: 16px panels/plates, 10px controls, 4-5px marks and segments. Panels carry a top-lit gradient and a soft ambient shadow; floating layers (dialogs, tooltips, toasts, mobile dock) use `--shadow-pop`.
+- `.plate`, `.plate-attn`, `.plate-ok`, `.plate-danger` style metric/readout surfaces. `.stamp` + `.stamp-{ok,attn,danger,neutral,muted}` style compact ledger states. `.signal-banner` carries a striped amber edge. `.terminal-card` is the dark terminal deck. `.filter-console` is the unified filter bar.
 
 ## Type
 
-- Use the local system UI stack (no external font fetch or CDN); the outlined wordmark carries the Geist letterforms in artwork. Use the local monospace stack only for literal code: paths, SHAs, line numbers, snippets, rule IDs.
-- Scale: page 26/600/-2.5%, title 19/600/-1.8%, verdict 15/400, body 14/400, meta 12/500, code 12.5 mono.
-- Use sentence case everywhere. No all-caps labels, no eyebrow text above headings, no middle-dot meta strings, no arrows appended to buttons.
+- Self-hosted fonts in `web/public/fonts` (OFL): **Instrument Serif** for page titles, panel heads, dialog titles, and hero numerals; **Instrument Sans** variable for UI text; **JetBrains Mono** variable for code, data, and `.eyebrow` field labels. No external font fetch or CDN.
+- `.eyebrow` is a 10px mono uppercase micro-label with wide tracking for readout fields and group headings; page titles never use eyebrow text above them.
+- Scale: page title 48/400 serif (mobile 40), section title 24-30 serif, panel title 22 serif, body 13-14, meta 12, code 12.5 mono.
+- Use sentence case for prose and actions. No middle-dot meta strings, no arrows appended to buttons unless provided by an icon.
 
 ## Severity and state
 

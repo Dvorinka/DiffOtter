@@ -168,16 +168,25 @@ export function SettingsPage({
         aria-current={active ? "page" : undefined}
         onClick={() => onSectionChange(item.key)}
         className={cn(
-          "flex cursor-pointer items-start gap-2.5 rounded-[10px] border px-3 py-2 text-left transition-colors duration-150 max-lg:shrink-0",
+          "group flex cursor-pointer items-start gap-2.5 rounded-[12px] border px-2 py-2 text-left transition-all duration-150 max-lg:shrink-0 max-lg:items-center",
           active
-            ? "border-line-strong bg-surface text-ink shadow-[inset_2px_0_0_var(--amber-brand)] max-lg:shadow-[inset_0_-2px_0_var(--amber-brand)]"
-            : "border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink",
+            ? "border-line-strong bg-surface text-ink shadow-[var(--panel-shadow)]"
+            : "border-transparent text-ink-muted hover:bg-surface/70 hover:text-ink",
         )}
       >
-        <Icon className="mt-0.5 size-4 shrink-0" />
+        <span
+          className={cn(
+            "mt-0.5 grid size-7 shrink-0 place-items-center rounded-[8px] border transition-colors duration-150",
+            active
+              ? "border-ink bg-ink text-surface"
+              : "border-line bg-surface-inset/60 text-ink-subtle group-hover:border-line-strong group-hover:text-ink",
+          )}
+        >
+          <Icon className="size-3.5" />
+        </span>
         <span className="min-w-0">
-          <span className="block text-[13.5px] font-medium">{item.label}</span>
-          <span className="block text-[11.5px] text-ink-subtle max-lg:hidden">{item.hint}</span>
+          <span className="block text-[13px] font-medium leading-tight">{item.label}</span>
+          <span className="mt-0.5 block text-[11px] leading-tight text-ink-subtle max-lg:hidden">{item.hint}</span>
         </span>
       </button>
     );
@@ -189,14 +198,14 @@ export function SettingsPage({
         title="Settings"
         actions={
           <div className="relative w-64 max-sm:w-full">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-ink-subtle" />
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-ink-subtle" aria-hidden="true" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search settings"
               aria-label="Search settings"
               data-testid="settings-search"
-              className="pl-8"
+              className="h-9 rounded-full pl-8 text-[12.5px]"
             />
           </div>
         }
@@ -204,13 +213,11 @@ export function SettingsPage({
         Configure AI providers, repositories, integrations, review rules, approval guardrails, comment look, and system runtime.
       </PageHead>
 
-      <div className="grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <aside className="flex flex-col gap-4">
+      <div className="grid gap-6 lg:grid-cols-[252px_minmax(0,1fr)]">
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-[84px] lg:self-start">
           {activeRepos.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              <span className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
-                Scope
-              </span>
+            <div className="flex flex-col gap-1.5">
+              <span className="eyebrow px-1">Scope</span>
               <SelectField
                 aria-label="Settings scope"
                 data-testid="settings-scope-select"
@@ -235,8 +242,8 @@ export function SettingsPage({
             className="flex flex-col gap-4 max-lg:flex-row max-lg:gap-1 max-lg:overflow-x-auto max-lg:pb-1"
           >
             {workspaceItems.length > 0 ? (
-              <div className="flex flex-col gap-1 max-lg:flex-row">
-                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle max-lg:hidden">
+              <div className="flex flex-col gap-0.5 max-lg:flex-row">
+                <p className="eyebrow px-2.5 pb-1.5 max-lg:hidden">
                   Workspace
                 </p>
                 {workspaceItems.map(renderNavItem)}
@@ -244,8 +251,8 @@ export function SettingsPage({
             ) : null}
 
             {reviewItems.length > 0 ? (
-              <div className="flex flex-col gap-1 max-lg:flex-row">
-                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle max-lg:hidden">
+              <div className="flex flex-col gap-0.5 max-lg:flex-row">
+                <p className="eyebrow px-2.5 pb-1.5 max-lg:hidden">
                   Code review
                 </p>
                 {reviewItems.map(renderNavItem)}

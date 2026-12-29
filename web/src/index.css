@@ -3,10 +3,43 @@
 /* .light re-lights one area inside the dark theme, for the review preview. */
 @custom-variant dark (&:where(.dark, .dark *):not(:where(.light, .light *)));
 
-@theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("/fonts/InstrumentSerif-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("/fonts/InstrumentSerif-Italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("/fonts/InstrumentSans-Variable.ttf") format("truetype");
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-Variable.ttf") format("truetype");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
+  --font-serif: "Instrument Serif", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
 }
 
 /* inline: a nested .light or .dark area must resolve its own tokens. */
@@ -45,6 +78,9 @@
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
   --color-info-border: var(--info-border);
+  --color-river: var(--river);
+  --color-river-soft: var(--river-soft);
+  --color-river-border: var(--river-border);
 }
 
 /* Riverbed. Amber means "a human is needed here" and nothing else.
@@ -58,23 +94,30 @@
   --code-split-line-height: 20px;
   --seg-done: #a3a796;
   --hatch: #b9bcad;
-  --shadow-pop: 0 1px 0 rgba(23, 25, 20, 0.04), 0 12px 32px -8px rgba(23, 25, 20, 0.22);
-  --canvas: #eceee6;
-  --surface: #fcfaf1;
-  --surface-elevated: #fcfaf1;
-  --surface-inset: #f3f3ea;
-  --surface-hover: #efefe5;
+  --shadow-pop: 0 1px 0 rgba(23, 25, 20, 0.04), 0 18px 44px -12px rgba(23, 25, 20, 0.3);
+  --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 18px 42px -34px rgba(23, 25, 20, 0.42);
+  --plate-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 22px 48px -38px rgba(23, 25, 20, 0.5);
+  --glow-a: rgba(255, 178, 78, 0.12);
+  --glow-b: rgba(47, 107, 95, 0.08);
+  --canvas: #e6e7da;
+  --surface: #f8f5e8;
+  --surface-elevated: #fdfbf2;
+  --surface-inset: #edeadd;
+  --surface-hover: #e9e5d5;
   --code-bg: #fcfaf1;
   --code-gutter: #f7f6ec;
-  --ink: #171914;
-  --ink-muted: #474c41;
-  --ink-subtle: #656a5d;
-  --line: #dcded2;
-  --line-strong: #c3c6b7;
+  --ink: #13160e;
+  --ink-muted: #3e4337;
+  --ink-subtle: #5b6052;
+  --line: #d3d4c3;
+  --line-strong: #aeb19c;
   --amber-brand: #ffb24e;
-  --amber-ink: #7e4c00;
-  --amber-soft: #fff1d8;
-  --amber-border: #f0cf98;
+  --amber-ink: #7a4700;
+  --amber-soft: #fff0d2;
+  --amber-border: #e8c48a;
+  --river: #2f6b5f;
+  --river-soft: rgba(47, 107, 95, 0.1);
+  --river-border: rgba(47, 107, 95, 0.28);
   --add-bg: #e2f0e4;
   --add-gutter: #cfe6d5;
   --add-ink: #1f6340;
@@ -102,29 +145,37 @@
   --info: #474c41;
   --info-soft: #f3f3ea;
   --info-border: #c3c6b7;
+  --topo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1440' height='900' viewBox='0 0 1440 900' fill='none'%3E%3Cg stroke='%2313160e' stroke-opacity='0.09' stroke-width='1'%3E%3Cpath d='M1440 40C1180 110 1080 250 900 310S540 250 360 330 80 520-80 500'/%3E%3Cpath d='M1470 120C1230 190 1130 320 950 380S580 320 410 400 120 580-60 570'/%3E%3Cpath d='M1500 210C1280 280 1190 400 1000 460S640 400 470 470 180 650 0 640'/%3E%3Cpath d='M1530 310C1330 380 1250 480 1050 540S700 480 540 550 250 730 60 720'/%3E%3Cpath d='M1560 420C1380 490 1310 570 1100 630S760 570 610 640 330 810 140 800'/%3E%3Cpath d='M1590 540C1430 610 1370 670 1150 730S820 670 680 740 410 900 230 890'/%3E%3C/g%3E%3C/svg%3E");
   color-scheme: light;
 }
 
 .dark {
-  --seg-done: #565c4d;
+  --seg-done: #59614c;
   --hatch: #4a4f42;
-  --shadow-pop: 0 0 0 1px rgba(252, 250, 241, 0.06), 0 16px 40px -8px rgba(0, 0, 0, 0.6);
-  --canvas: #0e100c;
-  --surface: #171914;
-  --surface-elevated: #1d2019;
-  --surface-inset: #1d2019;
-  --surface-hover: #22261e;
+  --shadow-pop: 0 0 0 1px rgba(252, 250, 241, 0.07), 0 22px 52px -12px rgba(0, 0, 0, 0.72);
+  --panel-shadow: inset 0 1px 0 rgba(252, 250, 241, 0.055), 0 24px 48px -36px rgba(0, 0, 0, 0.9);
+  --plate-shadow: inset 0 1px 0 rgba(252, 250, 241, 0.075), 0 30px 60px -42px rgba(0, 0, 0, 0.95);
+  --glow-a: rgba(255, 178, 78, 0.07);
+  --glow-b: rgba(105, 168, 148, 0.075);
+  --canvas: #0a0c08;
+  --surface: #13160e;
+  --surface-elevated: #1a1d13;
+  --surface-inset: #191c13;
+  --surface-hover: #21261a;
   --code-bg: #171914;
   --code-gutter: #1a1d17;
-  --ink: #fcfaf1;
-  --ink-muted: #cbcdc0;
-  --ink-subtle: #959a8a;
-  --line: #2a2e25;
-  --line-strong: #3b4034;
+  --ink: #f6f2e3;
+  --ink-muted: #cfccb9;
+  --ink-subtle: #9b9d8b;
+  --line: #282d20;
+  --line-strong: #3d4432;
   --amber-brand: #ffb24e;
   --amber-ink: #ffc676;
   --amber-soft: rgba(255, 178, 78, 0.11);
   --amber-border: rgba(255, 178, 78, 0.34);
+  --river: #7fc4ae;
+  --river-soft: rgba(127, 196, 174, 0.1);
+  --river-border: rgba(127, 196, 174, 0.3);
   --add-bg: rgba(116, 207, 155, 0.09);
   --add-gutter: rgba(116, 207, 155, 0.16);
   --add-ink: #74cf9b;
@@ -152,6 +203,7 @@
   --info: #cbcdc0;
   --info-soft: #1d2019;
   --info-border: #3b4034;
+  --topo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1440' height='900' viewBox='0 0 1440 900' fill='none'%3E%3Cg stroke='%23f6f2e3' stroke-opacity='0.055' stroke-width='1'%3E%3Cpath d='M1440 40C1180 110 1080 250 900 310S540 250 360 330 80 520-80 500'/%3E%3Cpath d='M1470 120C1230 190 1130 320 950 380S580 320 410 400 120 580-60 570'/%3E%3Cpath d='M1500 210C1280 280 1190 400 1000 460S640 400 470 470 180 650 0 640'/%3E%3Cpath d='M1530 310C1330 380 1250 480 1050 540S700 480 540 550 250 730 60 720'/%3E%3Cpath d='M1560 420C1380 490 1310 570 1100 630S760 570 610 640 330 810 140 800'/%3E%3Cpath d='M1590 540C1430 610 1370 670 1150 730S820 670 680 740 410 900 230 890'/%3E%3C/g%3E%3C/svg%3E");
   color-scheme: dark;
 }
 
@@ -175,11 +227,35 @@
   }
 
   body {
-    background: var(--canvas);
+    background-color: var(--canvas);
+    background-image:
+      radial-gradient(1100px 560px at 88% -8%, var(--glow-a), transparent 62%),
+      radial-gradient(900px 520px at -5% 105%, var(--glow-b), transparent 58%);
+    background-attachment: fixed;
     color: var(--ink);
     font-family: var(--font-sans);
+    font-feature-settings: "ss01" on, "cv01" on;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Survey contours, fixed behind everything. Quiet enough to read code over. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: var(--topo);
+    background-repeat: no-repeat;
+    background-position: right -160px top -180px;
+    background-size: min(1680px, 132vw) auto;
+    opacity: 1.35;
+  }
+
+  #root {
+    position: relative;
+    z-index: 1;
   }
 
   /* Ink ring with an amber halo: amber alone is too pale on Ivory. */
@@ -224,30 +300,250 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Panels are flat. Only things that float over the page get a shadow. */
+/* Panels are flat plates with a lit top edge and a soft ambient shadow. */
 .panel {
-  background: var(--surface);
+  position: relative;
+  background:
+    linear-gradient(155deg, color-mix(in srgb, var(--surface-elevated) 72%, var(--surface)) 0%, var(--surface) 46%, var(--surface) 100%);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 16px;
+  box-shadow: var(--panel-shadow);
 }
 
 .dark .panel {
-  box-shadow: inset 0 1px 0 rgba(252, 250, 241, 0.045);
+  box-shadow: var(--panel-shadow);
 }
 
 .panel-interactive {
-  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 150ms var(--ease-out);
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out), transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
 }
 
 .panel-interactive:hover {
   border-color: var(--line-strong);
-  background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
+  transform: translateY(-1px);
+  box-shadow: var(--plate-shadow);
 }
 
 .bento-well {
-  background: color-mix(in srgb, var(--surface-inset) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-inset) 78%, transparent);
   border: 1px solid var(--line);
   border-radius: 12px;
+}
+
+/* ---------- Instrument typography & readouts ---------- */
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  color: var(--ink-subtle);
+}
+
+.plate {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background:
+    linear-gradient(152deg, color-mix(in srgb, var(--surface-elevated) 86%, var(--surface)) 0%, var(--surface) 48%, var(--surface) 100%);
+  box-shadow: var(--plate-shadow);
+  transition: border-color 180ms var(--ease-out), transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+}
+
+.plate::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--ink) 4%, transparent), transparent 55%);
+}
+
+.plate-interactive {
+  cursor: pointer;
+}
+
+.plate-interactive:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-2px);
+  box-shadow: 0 26px 52px -36px rgba(0, 0, 0, 0.65);
+}
+
+.plate-attn {
+  border-color: var(--amber-border);
+  background:
+    linear-gradient(152deg, color-mix(in srgb, var(--amber-soft) 88%, var(--surface-elevated)) 0%, var(--surface) 64%);
+}
+
+.plate-attn::before {
+  background: radial-gradient(110% 90% at 100% 0%, color-mix(in srgb, var(--amber-brand) 22%, transparent), transparent 60%);
+}
+
+.plate-ok {
+  border-color: var(--ok-border);
+  background:
+    linear-gradient(152deg, color-mix(in srgb, var(--ok-soft) 82%, var(--surface-elevated)) 0%, var(--surface) 64%);
+}
+
+.plate-danger {
+  border-color: var(--danger-border);
+  background:
+    linear-gradient(152deg, color-mix(in srgb, var(--danger-soft) 78%, var(--surface-elevated)) 0%, var(--surface) 64%);
+}
+
+.plate-danger::before {
+  background: radial-gradient(110% 90% at 100% 0%, color-mix(in srgb, var(--danger) 16%, transparent), transparent 60%);
+}
+
+.dark .plate-danger {
+  border-color: var(--danger-border);
+  background: linear-gradient(152deg, color-mix(in srgb, var(--danger-soft) 90%, var(--surface-elevated)) 0%, var(--surface) 62%);
+}
+
+.dark .plate-attn {
+  border-color: var(--amber-border);
+  background: linear-gradient(152deg, color-mix(in srgb, var(--amber-soft) 90%, var(--surface-elevated)) 0%, var(--surface) 62%);
+}
+
+.dark .plate-ok {
+  border-color: var(--ok-border);
+  background: linear-gradient(152deg, color-mix(in srgb, var(--ok-soft) 90%, var(--surface-elevated)) 0%, var(--surface) 62%);
+}
+
+/* Stamped ledger states: compact, square-cornered, never pill soup. */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.stamp-ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.stamp-attn {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+
+.stamp-danger {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.stamp-neutral {
+  border-color: var(--line-strong);
+  background: var(--surface-inset);
+  color: var(--ink-muted);
+}
+
+.stamp-muted {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-subtle);
+}
+
+.signal-banner {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--amber-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--amber-soft) 86%, var(--surface));
+  padding: 9px 12px 9px 18px;
+}
+
+.signal-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  background: repeating-linear-gradient(135deg, var(--amber-brand) 0 3px, transparent 3px 7px);
+  opacity: 0.85;
+}
+
+.filter-console {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface-elevated) 66%, var(--surface)), var(--surface));
+  box-shadow: var(--panel-shadow);
+  padding: 5px;
+}
+
+.tick-track {
+  background-image: repeating-linear-gradient(90deg, color-mix(in srgb, var(--line-strong) 60%, transparent) 0 1px, transparent 1px 12.5%);
+}
+
+.terminal-card {
+  overflow: hidden;
+  border: 1px solid #2c3223;
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 120% at 100% 0%, rgba(255, 178, 78, 0.08), transparent 52%),
+    #0c0f0a;
+  color: #f2eedd;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 28px 56px -32px rgba(0, 0, 0, 0.8);
+}
+
+.terminal-card .terminal-muted {
+  color: #9a9e89;
+}
+
+.terminal-card .terminal-prompt {
+  color: #ffb24e;
+}
+
+.terminal-card .terminal-line {
+  border-top: 1px solid rgba(246, 242, 227, 0.09);
+}
+
+/* Page-level entrance: one soft rise when a view mounts. */
+@media (prefers-reduced-motion: no-preference) {
+  .page-enter > * {
+    animation: riseIn 440ms var(--ease-out) both;
+  }
+
+  .page-enter > *:nth-child(2) { animation-delay: 45ms; }
+  .page-enter > *:nth-child(3) { animation-delay: 85ms; }
+  .page-enter > *:nth-child(4) { animation-delay: 125ms; }
+  .page-enter > *:nth-child(5) { animation-delay: 160ms; }
+
+  @keyframes riseIn {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+
+  .ledger-row {
+    animation: riseIn 360ms var(--ease-out) both;
+    animation-delay: calc(var(--row-i, 0) * 28ms + 80ms);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ledger-row {
+    animation: none;
+  }
 }
 
 .panel-alert-danger {
@@ -265,19 +561,22 @@
 }
 
 .provider-tile {
-  background: var(--surface);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--surface-elevated) 76%, var(--surface)), var(--surface));
   border: 1px solid var(--line);
   border-radius: 12px;
-  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 120ms var(--ease-out);
+  box-shadow: inset 0 1px 0 rgba(252, 250, 241, 0.04);
+  transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out), transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
 }
 
 .provider-tile:hover {
   border-color: var(--line-strong);
   background: color-mix(in srgb, var(--surface-hover) 65%, var(--surface));
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px -22px rgba(0, 0, 0, 0.6);
 }
 
 .provider-tile:active {
-  transform: scale(0.99);
+  transform: translateY(0) scale(0.995);
 }
 
 @media (prefers-reduced-motion: reduce) {

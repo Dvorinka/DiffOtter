@@ -93,7 +93,7 @@ export function DeskHeader({
               <ArrowLeft className="size-[18px]" />
             </Button>
           </Tooltip>
-          <h1 className="-ml-2 truncate text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink max-sm:text-[17px]">
+          <h1 className="-ml-2 truncate font-serif text-[28px] font-normal leading-tight tracking-[-0.005em] text-ink max-sm:text-[21px]">
             {!localMode && revisionMeta ? `#${revisionMeta.pullRequestNumber} ` : ""}
             {title}
           </h1>

@@ -185,14 +185,14 @@ function BreakdownTable({ rows, label }: { rows: UsageBreakdownRow[]; label: str
     <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Usage breakdown table">
       <table className="w-full text-left text-[13px]">
         <thead>
-          <tr className="border-b border-line text-[12px] font-medium text-ink-subtle">
-            <th className="py-2 pr-3">{label}</th>
-            <th className="px-2 py-2 text-right">Calls</th>
-            <th className="px-2 py-2 text-right">Failed</th>
-            <th className="px-2 py-2 text-right">Input</th>
-            <th className="px-2 py-2 text-right">Cached</th>
-            <th className="px-2 py-2 text-right">Output</th>
-            <th className="py-2 pl-2 text-right">Spend</th>
+          <tr className="border-b border-line font-mono text-[10px] uppercase tracking-[0.08em] text-ink-subtle">
+            <th className="py-2.5 pr-3 font-medium">{label}</th>
+            <th className="px-2 py-2.5 text-right font-medium">Calls</th>
+            <th className="px-2 py-2.5 text-right font-medium">Failed</th>
+            <th className="px-2 py-2.5 text-right font-medium">Input</th>
+            <th className="px-2 py-2.5 text-right font-medium">Cached</th>
+            <th className="px-2 py-2.5 text-right font-medium">Output</th>
+            <th className="py-2.5 pl-2 text-right font-medium">Spend</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
@@ -360,56 +360,56 @@ export function UsagePage({
       ) : summary ? (
         <>
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="panel p-4">
-              <p className="text-[12px] text-ink-subtle">This period</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink" data-testid="usage-total-spend">
+            <div className="plate flex flex-col justify-between gap-2 p-4">
+              <p className="eyebrow">This period</p>
+              <p className="font-serif text-[34px] leading-[0.85] tabular-nums text-ink" data-testid="usage-total-spend">
                 {fmtUSD(summary.totalCostUsd)}
               </p>
-              <p className="mt-0.5 text-[12px] text-ink-subtle">{summary.totalCalls} calls</p>
+              <p className="font-mono text-[10.5px] tabular-nums text-ink-subtle">{summary.totalCalls} calls</p>
             </div>
-            <div className="panel p-4">
-              <p className="text-[12px] text-ink-subtle">Projected 30d</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
+            <div className="plate flex flex-col justify-between gap-2 p-4">
+              <p className="eyebrow">Projected 30d</p>
+              <p className="font-serif text-[34px] leading-[0.85] tabular-nums text-ink">
                 {fmtUSD(summary.projectedMonthUsd)}
               </p>
-              <p className="mt-0.5 text-[12px] text-ink-subtle">At current pace</p>
+              <p className="text-[11.5px] text-ink-subtle">At current pace</p>
             </div>
-            <div className="panel p-4">
-              <p className="text-[12px] text-ink-subtle">Avg per PR</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
+            <div className="plate flex flex-col justify-between gap-2 p-4">
+              <p className="eyebrow">Avg per PR</p>
+              <p className="font-serif text-[34px] leading-[0.85] tabular-nums text-ink">
                 {fmtUSD(summary.avgCostPerPrUsd)}
               </p>
-              <p className="mt-0.5 text-[12px] text-ink-subtle">{summary.expensivePrs.length} PRs tracked</p>
+              <p className="text-[11.5px] text-ink-subtle">{summary.expensivePrs.length} PRs tracked</p>
             </div>
-            <div className="panel p-4">
-              <p className="text-[12px] text-ink-subtle">Cache hit rate</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
+            <div className="plate flex flex-col justify-between gap-2 p-4">
+              <p className="eyebrow">Cache hit rate</p>
+              <p className="font-serif text-[34px] leading-[0.85] tabular-nums text-ink">
                 {summary.cacheHitRate.toFixed(1)}%
               </p>
-              <p className="mt-0.5 text-[12px] text-ink-subtle">{fmtTokens(summary.totalCachedTokens)} cached</p>
+              <p className="text-[11.5px] text-ink-subtle">{fmtTokens(summary.totalCachedTokens)} cached</p>
             </div>
-            <div className="panel p-4">
-              <p className="text-[12px] text-ink-subtle">Monthly budget</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
+            <div className={cn("plate flex flex-col justify-between gap-2 p-4", budgetOver && "plate-danger")}>
+              <p className="eyebrow">Monthly budget</p>
+              <p className="font-serif text-[34px] leading-[0.85] tabular-nums text-ink">
                 {summary.budgetLimitUsd ? fmtUSD(summary.budgetLimitUsd) : "No cap"}
               </p>
               {summary.budgetLimitUsd ? (
-                <div className="mt-2 flex flex-col gap-1">
+                <div className="mt-1 flex flex-col gap-1.5">
                   <div className="h-2 w-full overflow-hidden rounded-full bg-surface-inset">
                     <div
                       className={cn(
                         "h-full rounded-full transition-all",
-                        budgetOver ? "bg-danger" : budgetWarn ? "bg-amber-brand" : "bg-ink",
+                        budgetOver ? "bg-danger" : budgetWarn ? "bg-amber-brand" : "bg-ok",
                       )}
                       style={{ width: `${budgetPct}%` }}
                     />
                   </div>
-                  <span className="text-[11px] tabular-nums text-ink-subtle">
+                  <span className="font-mono text-[10.5px] tabular-nums text-ink-subtle">
                     {summary.budgetPercentUsed.toFixed(1)}% used
                   </span>
                 </div>
               ) : (
-                <p className="mt-0.5 text-[12px] text-ink-subtle">Set a cap in Settings</p>
+                <p className="text-[11.5px] text-ink-subtle">Set a cap in Settings</p>
               )}
             </div>
           </section>
@@ -472,7 +472,7 @@ export function UsagePage({
             </section>
           ) : null}
 
-          <section className="panel p-4">
+          <section className="panel overflow-hidden">
             <PanelHead title="Daily usage" hint="Stacked by UTC day.">
               <Segmented
                 label="Chart metric"
@@ -489,8 +489,8 @@ export function UsagePage({
                 Deterministic local reviews use zero tokens. Add a provider in Settings to track model spend here.
               </EmptyState>
             ) : (
-              <>
-                <div className="mt-3">
+              <div className="p-4 sm:p-5">
+                <div>
                   <DailyStackedChart daily={summary.daily} metric={metric} />
                 </div>
                 <details className="mt-3 border-t border-line pt-2 text-[13px]">
@@ -500,7 +500,7 @@ export function UsagePage({
                   <div className="mt-2 overflow-x-auto" tabIndex={0} role="region" aria-label="Daily usage data table">
                     <table className="w-full text-left text-[12px]">
                       <thead>
-                        <tr className="border-b border-line text-ink-subtle">
+                        <tr className="border-b border-line font-mono text-[10px] uppercase tracking-[0.08em] text-ink-subtle">
                           <th className="py-1.5 pr-3">Day</th>
                           <th className="px-2 py-1.5 text-right">Calls</th>
                           <th className="px-2 py-1.5 text-right">Input</th>
@@ -526,13 +526,13 @@ export function UsagePage({
                     </table>
                   </div>
                 </details>
-              </>
+              </div>
             )}
           </section>
 
-          <section className="panel p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-ink">Breakdown</h2>
+          <section className="panel p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-serif text-[23px] leading-none text-ink">Breakdown</h2>
               <Segmented
                 label="Usage breakdown"
                 value={tab}
@@ -555,13 +555,13 @@ export function UsagePage({
                 <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Most expensive pull requests table">
                   <table className="w-full text-left text-[13px]">
                     <thead>
-                      <tr className="border-b border-line text-[12px] font-medium text-ink-subtle">
-                        <th className="py-2 pr-3">Repository</th>
-                        <th className="px-2 py-2">Snapshot</th>
-                        <th className="px-2 py-2 text-right">Calls</th>
-                        <th className="px-2 py-2 text-right">Tokens</th>
-                        <th className="px-2 py-2">Why</th>
-                        <th className="py-2 pl-2 text-right">Spend</th>
+                      <tr className="border-b border-line font-mono text-[10px] uppercase tracking-[0.08em] text-ink-subtle">
+                        <th className="py-2 pr-3 font-medium">Repository</th>
+                        <th className="px-2 py-2 font-medium">Snapshot</th>
+                        <th className="px-2 py-2 text-right font-medium">Calls</th>
+                        <th className="px-2 py-2 text-right font-medium">Tokens</th>
+                        <th className="px-2 py-2 font-medium">Why</th>
+                        <th className="py-2 pl-2 text-right font-medium">Spend</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">

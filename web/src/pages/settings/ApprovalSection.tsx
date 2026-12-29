@@ -93,7 +93,7 @@ export function ApprovalSection({
   return (
     <div className="flex flex-col gap-4" data-testid="settings-approval">
       <div>
-        <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">Approval &amp; policies</h2>
+        <h2 className="font-serif text-[30px] font-normal leading-none tracking-[-0.005em] text-ink">Approval &amp; policies</h2>
         <p className="mt-0.5 text-[13px] text-ink-muted">
           Explicit guardrails for optional PR approvals, protected files, human-review labels, and debt tracking
           {scopedRepo ? ` (scope: ${scopedRepo}).` : "."}
