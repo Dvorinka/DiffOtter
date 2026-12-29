@@ -137,14 +137,40 @@ type fileCheckOutput struct {
 	issues   []string
 }
 
+func isGeneratedBundlePath(filePath string) bool {
+	lower := strings.ToLower(strings.ReplaceAll(filePath, "\\", "/"))
+	if strings.Contains(lower, "/dist/") || strings.HasPrefix(lower, "dist/") ||
+		strings.Contains(lower, "/build/assets/") || strings.Contains(lower, "/node_modules/") {
+		return true
+	}
+	return strings.HasSuffix(lower, ".min.js") || strings.HasSuffix(lower, ".min.css") ||
+		strings.HasSuffix(lower, ".bundle.js") || strings.HasSuffix(lower, ".js.map")
+}
+
+func isTestFixturePath(filePath string) bool {
+	lower := strings.ToLower(strings.ReplaceAll(filePath, "\\", "/"))
+	return strings.HasSuffix(lower, "_test.go") ||
+		strings.Contains(lower, ".test.") ||
+		strings.Contains(lower, ".spec.") ||
+		strings.Contains(lower, "/testdata/") ||
+		strings.HasPrefix(lower, "testdata/") ||
+		strings.Contains(lower, "/__tests__/")
+}
+
 func analyzeSingleFile(file patch.File, validator *anchorValidator, cache *changestack.GoParseCache) fileCheckOutput {
 	var out fileCheckOutput
-	if file.Path == "" {
+	if file.Path == "" || isGeneratedBundlePath(file.Path) {
 		return out
 	}
+	isTestFile := isTestFixturePath(file.Path)
 	for _, line := range file.Added {
 		checks := deterministicLineChecks(line.Text)
 		for _, check := range checks {
+			// Avoid noisy heuristic secret warnings on synthetic test fixtures
+			// while still catching high-confidence provider/PEM credentials.
+			if isTestFile && check.category == "secret" && strings.Contains(check.message, "Hardcoded session, JWT, or signing secret") {
+				continue
+			}
 			anchor := review.Evidence{
 				Path:      file.Path,
 				Side:      review.SideNew,

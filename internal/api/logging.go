@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -12,11 +13,14 @@ import (
 
 // WithRequestLogger logs completed HTTP requests in text or json format.
 // Query strings, headers, bearer tokens, and request/response bodies are never logged.
+// Successful health/readiness probes (200 OK on /v1/health and /v1/readyz) are
+// suppressed unless includeProbes is enabled via DIFFOTTER_LOG_PROBES=true.
 func WithRequestLogger(next http.Handler, format string, out io.Writer) http.Handler {
 	mode := strings.ToLower(strings.TrimSpace(format))
 	if out == nil || mode == "" || mode == "off" {
 		return next
 	}
+	logProbes := isTruthyEnv("DIFFOTTER_LOG_PROBES")
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -26,8 +30,11 @@ func WithRequestLogger(next http.Handler, format string, out io.Writer) http.Han
 		if code == 0 {
 			code = http.StatusOK
 		}
-		durMs := float64(time.Since(start).Microseconds()) / 1000.0
 		path := r.URL.Path
+		if !logProbes && code == http.StatusOK && (path == "/v1/health" || path == "/v1/readyz") {
+			return
+		}
+		durMs := float64(time.Since(start).Microseconds()) / 1000.0
 
 		mu.Lock()
 		defer mu.Unlock()
@@ -52,4 +59,10 @@ func WithRequestLogger(next http.Handler, format string, out io.Writer) http.Han
 		}
 		_, _ = fmt.Fprintf(out, "http method=%s path=%s status=%d bytes=%d duration_ms=%.2f\n", r.Method, path, code, sw.bytes, durMs)
 	})
+}
+
+func isTruthyEnv(name string) bool {
+	// Checked at wrapper creation time so tests can toggle with t.Setenv.
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	return v == "1" || v == "true" || v == "yes"
 }

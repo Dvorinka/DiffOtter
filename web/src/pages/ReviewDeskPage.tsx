@@ -62,6 +62,7 @@ interface ReviewDeskPageProps {
   repoObj?: Repository;
   canReview?: boolean;
   canOperate?: boolean;
+  workMode?: "overview" | "triage";
 }
 
 export function ReviewDeskPage({
@@ -90,6 +91,7 @@ export function ReviewDeskPage({
   repoObj,
   canReview = true,
   canOperate = true,
+  workMode = "overview",
 }: ReviewDeskPageProps): React.ReactElement {
   const narrow = useNarrow();
   const [prefs, updatePrefs] = useDisplayPrefs();
@@ -260,7 +262,7 @@ export function ReviewDeskPage({
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-5" data-testid="desk-loading" aria-label="Loading patch">
+      <div className="flex flex-col gap-5" data-testid="desk-loading" role="status" aria-label="Loading patch">
         <Skeleton className="h-7 w-64" />
         <Skeleton className="h-7 w-full" />
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-[248px_minmax(0,1fr)_320px]">
@@ -282,7 +284,7 @@ export function ReviewDeskPage({
             Try again
           </Button>
           <Button variant="outline" size="sm" onClick={onBack}>
-            Back to inbox
+            Back to overview
           </Button>
         </div>
       </Alert>
@@ -316,32 +318,39 @@ export function ReviewDeskPage({
   );
   const riverClear = textFiles.length > 0 && unread.length === 0 && open.length === 0;
 
+  const triageActive = canReview && workMode === "triage";
   /** The one thing to do now. It sits under the thumb on a phone. */
   const step: { label: string; hint?: string; testId?: string; busy?: boolean; action: () => void } =
     isHistorical && latestSibling
       ? { label: "Go to latest", hint: "This is an older commit", action: () => onSelectSnapshot(latestSibling.snapshotId) }
       : activeRun?.state === "pending"
         ? { label: "Check again", hint: "The run has not finished", action: () => void loadSnapshot() }
-        : !canReview
-          ? nextUnread
-            ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
-            : { label: "Findings", hint: "Read-only access", action: () => setSheet("evidence") }
-          : !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
-            ? { label: rerunning ? "Starting" : "Run again", busy: rerunning, action: () => void handleRerun() }
-            : currentFileObj && !currentFileObj.binary && !isRead
-              ? {
-                  label: "Mark as read",
-                  hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
-                  testId: "dock-mark-read",
-                  action: () => void readAndAdvance(currentFileObj.path),
-                }
-              : nextUnread
-                ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
-                : open.length > 0
-                  ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
-                  : { label: "Preview comment", hint: "All read and decided", action: () => setPreviewOpen(true) };
+        : !triageActive
+          ? !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
+            ? { label: rerunning ? "Starting" : "Review again", busy: rerunning, action: () => void handleRerun() }
+            : diff.files[fileAt + 1]
+              ? { label: "Next file", hint: diff.files[fileAt + 1]?.path.split("/").pop(), action: () => openFile(diff.files[fileAt + 1]!.path) }
+              : { label: "Preview comment", hint: "Watch mode", action: () => setPreviewOpen(true) }
+          : !canReview
+            ? nextUnread
+              ? { label: "Next file", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
+              : { label: "Findings", hint: "Read-only access", action: () => setSheet("evidence") }
+            : !diff.complete || diff.files.length === 0 || activeRun?.state === "failed"
+              ? { label: rerunning ? "Starting" : "Run again", busy: rerunning, action: () => void handleRerun() }
+              : currentFileObj && !currentFileObj.binary && !isRead
+                ? {
+                    label: "Mark as read",
+                    hint: nextUnread ? `then ${nextUnread.path.split("/").pop()}` : "the last one",
+                    testId: "dock-mark-read",
+                    action: () => void readAndAdvance(currentFileObj.path),
+                  }
+                : nextUnread
+                  ? { label: "Next to read", hint: nextUnread.path.split("/").pop(), action: () => openFile(nextUnread.path) }
+                  : open.length > 0
+                    ? { label: `Decide ${plural(open.length, "finding")}`, hint: "Every file is read", action: () => setDeckOpen(true) }
+                    : { label: "Preview comment", hint: "All read and decided", action: () => setPreviewOpen(true) };
 
-  const dispositionEditor = selectedFinding ? (
+  const dispositionEditor = selectedFinding && triageActive ? (
     <DispositionEditor
       selectedFinding={selectedFinding}
       canReview={canReview}
@@ -377,6 +386,7 @@ export function ReviewDeskPage({
       onBatchScopeChange={setBatchScope}
       currentFileObj={currentFileObj}
       canReview={canReview}
+      triageActive={triageActive}
       batchConfirm={batchConfirm}
       onBatchConfirmChange={setBatchConfirm}
       batchBusy={batchBusy}
@@ -504,6 +514,22 @@ export function ReviewDeskPage({
         canPreviewPublish={canPreviewPublish}
         rerunning={rerunning}
         onRerun={handleRerun}
+        workMode={workMode}
+        onCopyForAgent={() => {
+          const text = findings
+            .filter((f) => !f.suppressed && (f.disposition === "open" || !f.disposition))
+            .map((f) => {
+              const ev = f.evidence?.[0];
+              const loc = ev ? `${ev.path}:${ev.startLine}` : "unanchored";
+              return `[${f.severity.toUpperCase()}] ${f.category} (${loc})\n${f.message}`;
+            })
+            .join("\n\n");
+          const bundle = `# DiffOtter Findings (${repoFullName} / ${snapshotId})\n\n${text || "No open findings."}`;
+          void navigator.clipboard?.writeText(bundle).then(
+            () => onNotify("Copied open findings for your coding agent.", "ok"),
+            () => onNotify("Clipboard unavailable in this browser.", "error"),
+          );
+        }}
         openCount={open.length}
         onOpenPreview={() => setPreviewOpen(true)}
         onOpenDeck={() => setDeckOpen(true)}
@@ -523,6 +549,25 @@ export function ReviewDeskPage({
       />
 
       <SinceLastLook since={since} onSelectFile={selectFile} />
+
+      {(() => {
+        const fixedList = findings.filter((f) => (f as { lifecycleState?: string }).lifecycleState === "fixed");
+        if (fixedList.length === 0) return null;
+        return (
+          <details className="panel mt-3 px-4 py-2.5 text-[13px]" data-testid="desk-fixed-on-the-way">
+            <summary className="cursor-pointer font-medium text-ok">
+              Fixed on the way ({fixedList.length})
+            </summary>
+            <ul className="mt-2 divide-y divide-line">
+              {fixedList.map((f) => (
+                <li key={f.id} className="py-1.5 text-ink-muted">
+                  <span className="font-mono text-xs text-ink-subtle">{f.category}</span>: {f.message}
+                </li>
+              ))}
+            </ul>
+          </details>
+        );
+      })()}
 
       {/* The river stays in view while the diff scrolls under it */}
       <RiverSection
@@ -595,6 +640,7 @@ export function ReviewDeskPage({
             skipped={skipped}
             onSelectFile={selectFile}
             canReview={canReview}
+            triageActive={triageActive}
             onToggleFileReviewed={toggleFileReviewed}
             onMarkFolderReviewed={markFolderReviewed}
             fileQuery={fileQuery}
@@ -630,14 +676,14 @@ export function ReviewDeskPage({
           }}
           reviewed={isRead}
           changedSince={currentFileObj ? changedSince.has(currentFileObj.path) : false}
-          canReview={canReview}
+          canReview={triageActive}
           nextUnread={nextUnread}
           isRead={isRead}
           onReadAndAdvance={readAndAdvance}
-          onToggleReviewed={canReview && currentFileObj ? () => void readAndAdvance(currentFileObj.path) : undefined}
-          onQuickDisposition={canReview ? async (id, to) => void (await decideFinding(id, to)) : undefined}
-          onCreateNote={canReview ? handleCreateNote : undefined}
-          onToggleNoteResolved={canReview ? handleToggleNoteResolved : undefined}
+          onToggleReviewed={triageActive && currentFileObj ? () => void readAndAdvance(currentFileObj.path) : undefined}
+          onQuickDisposition={triageActive ? async (id, to) => void (await decideFinding(id, to)) : undefined}
+          onCreateNote={triageActive ? handleCreateNote : undefined}
+          onToggleNoteResolved={triageActive ? handleToggleNoteResolved : undefined}
           editorUrl={editorUrl}
         />
 
@@ -661,12 +707,13 @@ export function ReviewDeskPage({
         step={step}
         open={open}
         canReview={canReview}
+        triageActive={triageActive}
         onOpenFiles={() => setSheet("files")}
         onOpenEvidence={() => setSheet("evidence")}
         onOpenDeck={() => setDeckOpen(true)}
       />
 
-      {canReview ? (
+      {triageActive ? (
         <Deck
           open={deckOpen}
           onOpenChange={setDeckOpen}

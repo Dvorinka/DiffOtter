@@ -1067,13 +1067,13 @@ func runPolicyLearnings(args []string, stdout, stderr io.Writer) int {
 
 func runWorkspace(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		write(stderr, "Usage: diffotter workspace <digest|posture|usage|queue|queue-views|retention> [options]")
+		write(stderr, "Usage: diffotter workspace <cockpit|digest|posture|usage|queue|queue-views|retention> [options]")
 		return 2
 	}
 	verb := args[0]
 	usage := func(w io.Writer) {
-		write(w, "Usage: diffotter workspace <digest|posture|usage|queue> [options]")
-		write(w, "  digest [--from date] [--to date] | posture | usage [--from date] [--to date]")
+		write(w, "Usage: diffotter workspace <cockpit|digest|posture|usage|queue> [options]")
+		write(w, "  cockpit [--project id] [--days n] | digest [--from date] [--to date] | posture | usage [--from date] [--to date]")
 		write(w, "  queue [--repository owner/repo] [--state ready|attention|blocked|unknown] [--min-risk-level 0..5] [--view <id|name>]")
 	}
 	if verb == "help" || verb == "-h" || verb == "--help" {
@@ -1089,10 +1089,13 @@ func runWorkspace(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("workspace "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c := addRemoteFlags(fs)
-	var from, to, repository, state, author string
+	var from, to, repository, state, author, project string
 	var mode string
-	var riskLevel int
+	var riskLevel, days int
 	switch verb {
+	case "cockpit":
+		fs.StringVar(&project, "project", "", "")
+		fs.IntVar(&days, "days", 15, "")
 	case "digest", "usage":
 		fs.StringVar(&from, "from", "", "")
 		fs.StringVar(&to, "to", "", "")
@@ -1118,6 +1121,18 @@ func runWorkspace(args []string, stdout, stderr io.Writer) int {
 		q.Set("to", to)
 	}
 	switch verb {
+	case "cockpit":
+		if project != "" {
+			q.Set("project", project)
+		}
+		if days > 0 {
+			q.Set("days", strconv.Itoa(days))
+		}
+		var out any
+		if err := api.getJSON("/v1/workspace/cockpit", q, &out); err != nil {
+			return remoteError(stderr, "workspace cockpit", err)
+		}
+		return emitRemote(stdout, c.jsonOut, out, nil)
 	case "digest":
 		var out any
 		if err := api.getJSON("/v1/workspace/digest", q, &out); err != nil {
@@ -1330,14 +1345,6 @@ func runWorkspaceRetention(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: unknown workspace retention subcommand %q\n", verb)
 		return 2
 	}
-}
-
-func runSettings(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "studio" {
-		write(stderr, "Usage: diffotter settings studio <show|set|delete|preview> [options]")
-		return 2
-	}
-	return runSettingsStudio(args[1:], stdout, stderr)
 }
 
 func runSettingsStudio(args []string, stdout, stderr io.Writer) int {

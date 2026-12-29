@@ -23,31 +23,41 @@ Never add a channel without retiring one. If a new state can't be expressed this
 
 ## Tokens
 
-The values live in `web/src/index.css`. Read them there, and use the Tailwind names below instead of raw hex. Light is "Daylight shoal", dark is "Night river".
+The values live in `web/src/index.css`. Read them there, and use the Tailwind names below instead of raw hex. Light is "Daylight shoal", dark is "Night river". Surfaces are flat: solid fills, 1px hairlines, no gradients, glows, or background patterns.
 
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
-| `canvas` | `#ECEEE6` | `#0E100C` | Page background. A cool stone, not cream |
-| `surface` | `#FCFAF1` | `#171914` | Panels (`.panel`) |
-| `surface-inset` | `#F3F3EA` | `#1D2019` | Hunk headers, tab wells |
+| `canvas` | `#ECEEE6` | `#0E100C` | Page background |
+| `surface` | `#FCFAF1` | `#171914` | Panels (`.panel`) and plates (`.plate`) |
+| `surface-inset` | `#F3F3EA` | `#1D2019` | Wells, tab tracks, hunk headers |
+| `surface-hover` | `#EFEFE5` | `#22261E` | Hover fill |
 | `ink` / `ink-muted` / `ink-subtle` | | | Three text tiers, all at least 4.5:1 on canvas and surface |
-| `line` / `line-strong` | | | Borders |
+| `line` / `line-strong` | | | Borders and hairlines |
 | `amber-brand` / `amber-ink` / `amber-soft` | `#FFB24E` | `#FFB24E` | A human is needed here |
-| `add-ink`, `ok` | `#1F6340` | | Additions, clean |
-| `del-ink`, `danger` | `#982239` | | Deletions, errors |
+| `add-ink`, `ok` | `#1F6340` | `#74CF9B` | Additions, clean |
+| `del-ink`, `danger` | `#982239` | `#FF8CA1` | Deletions, errors |
 | `--seg-done`, `--hatch` | | | Read fill, not checked |
 
 The light greens and roses are darker than the prototype's because they must stay readable on the diff gutters. Recheck contrast on `add-gutter` and `del-gutter` before changing them.
 
 - Amber never decorates. If nothing needs a person, there is no amber on screen.
 - The primary button is River Ink, not amber. Amber belongs to attention, not to commerce.
-- Radii follow depth: 14px panels, 8px controls, 4-5px marks and segments. Use borders for separation. Shadows are only for things that float: dialogs, tooltips, toasts.
+- Radii: 10px panels/plates, 8px controls, 4px marks and segments. Shadows are reserved for floating layers (dialogs, tooltips, toasts) via `--shadow-pop`; panels, plates, and the terminal deck have no shadow or gradient.
+- `.plate`, `.plate-attn`, `.plate-ok`, `.plate-danger` style metric/readout surfaces with flat semantic fills. `.stamp` + `.stamp-{ok,attn,danger,neutral,muted}` style compact ledger states. `.signal-banner` uses an amber left rule. `.terminal-card` is the dark terminal deck. `.filter-console` is the unified filter bar.
 
 ## Type
 
-- Use the local system UI stack (no external font fetch or CDN); the outlined wordmark carries the Geist letterforms in artwork. Use the local monospace stack only for literal code: paths, SHAs, line numbers, snippets, rule IDs.
-- Scale: page 26/600/-2.5%, title 19/600/-1.8%, verdict 15/400, body 14/400, meta 12/500, code 12.5 mono.
-- Use sentence case everywhere. No all-caps labels, no eyebrow text above headings, no middle-dot meta strings, no arrows appended to buttons.
+- Self-hosted fonts in `web/public/fonts` (OFL): **Geist** variable for UI text and headings; **Geist Mono** variable for code, paths, SHAs, and numeric readouts. Geist matches the outlined wordmark. No external font fetch or CDN.
+- `.eyebrow` is a 11.5px medium sans field label in `ink-subtle` (sentence case, no uppercase tracking).
+- Scale: page title 26/600 desktop (22 mobile), section title 18/600, panel title 15/600, body 13-14, meta 12, code 12-12.5 mono.
+- Use sentence case for prose and actions. No middle-dot meta strings, no arrows appended to buttons unless provided by an icon.
+
+## Shell and navigation
+
+- Four primary destinations in a flat 52px top bar: **Reviews**, **Worktrees**, **Dashboard**, **Settings**. GitHub-style text tabs with icon, ink underline for the active tab, and no pill or amber chrome. Under `lg`, a flat four-item bottom bar replaces the top nav.
+- `Worktrees` is the connection overview: the local worktree (or copyable local commands in server mode), connected repositories with their forge connection and review counts, recent CLI captures, and forge connection status.
+- A compact `Watch | Act` lens sits on the right of the top bar. There is no workspace switcher; the active workspace is implicit for the connected instance.
+- Clicking the wordmark returns to Reviews. Settings keeps its own sidebar for configuration sections (`AI providers`, `Repositories`, `Integrations`, `Review & rules`, `Approval & policies`, `Review look`, `System`).
 
 ## Severity and state
 

@@ -187,3 +187,87 @@ func TestHookValidationAndCompletions(t *testing.T) {
 		t.Fatalf("help hook exit=%d output=%q", code, stdout.String())
 	}
 }
+
+func TestHookInstallFailOnAndReviewExitCodes(t *testing.T) {
+	repo := initHookRepo(t)
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"hook", "install", "--repo", repo, "--fail-on", "error"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("install --fail-on error exit=%d stderr=%q", code, stderr.String())
+	}
+	for _, name := range []string{"pre-commit", "pre-push"} {
+		data, err := os.ReadFile(filepath.Join(repo, ".git", "hooks", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "--fail-on error") {
+			t.Fatalf("%s missing --fail-on error: %q", name, string(data))
+		}
+	}
+	// Reject invalid --fail-on and --fail-on on uninstall/status.
+	for _, bad := range [][]string{
+		{"hook", "install", "--repo", repo, "--fail-on", "critical"},
+		{"hook", "status", "--repo", repo, "--fail-on", "error"},
+		{"hook", "uninstall", "--repo", repo, "--fail-on", "error"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := Run(bad, &stdout, &stderr); code != 2 {
+			t.Fatalf("expected exit 2 for %v, got %d", bad, code)
+		}
+	}
+
+	// Verify diffotter review --fail-on error exits 0 on warning-only diff and 1 on error diff across formats.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(cwd) }()
+	for _, args := range [][]string{
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "ui.js"), []byte("const a = 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "add", "ui.js").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v: %s", err, out)
+	}
+	if out, err := exec.Command("git", "commit", "--no-verify", "-q", "-m", "init").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+	// Warning-only staged change (debugger;).
+	if err := os.WriteFile(filepath.Join(repo, "ui.js"), []byte("const a = 1;\ndebugger;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "add", "ui.js").CombinedOutput(); err != nil {
+		t.Fatalf("git add warn: %v: %s", err, out)
+	}
+	for _, format := range []string{"text", "json", "markdown", "sarif"} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := Run([]string{"review", "--staged", "--format", format, "--fail-on", "error"}, &stdout, &stderr); code != 0 {
+			t.Fatalf("warning-only format=%s --fail-on error exit=%d, want 0 (stderr=%q)", format, code, stderr.String())
+		}
+	}
+	// Error staged change (innerHTML).
+	if err := os.WriteFile(filepath.Join(repo, "ui.js"), []byte("const a = 1;\nel.innerHTML = userInput;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "add", "ui.js").CombinedOutput(); err != nil {
+		t.Fatalf("git add err: %v: %s", err, out)
+	}
+	for _, format := range []string{"text", "json", "markdown", "sarif"} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := Run([]string{"review", "--staged", "--format", format, "--fail-on", "error"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("error format=%s --fail-on error exit=%d, want 1 (stderr=%q)", format, code, stderr.String())
+		}
+	}
+}

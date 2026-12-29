@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import type { DiffFile, Finding, SnapshotDiff } from "@/api/client";
 import { PatchGlyph } from "@/components/Current";
 import { Churn } from "@/components/StatusBadges";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { bySeverity, isDecided, plural } from "@/lib/verdict";
@@ -20,6 +21,7 @@ export interface FilesPaneProps {
   skipped: Map<string, string>;
   onSelectFile: (path: string) => void;
   canReview: boolean;
+  triageActive?: boolean;
   onToggleFileReviewed: (path: string) => void | Promise<void>;
   onMarkFolderReviewed: (files: DiffFile[], dir: string) => void | Promise<void>;
   fileQuery: string;
@@ -43,6 +45,7 @@ export function FilesPane({
   skipped,
   onSelectFile,
   canReview,
+  triageActive = true,
   onToggleFileReviewed,
   onMarkFolderReviewed,
   fileQuery,
@@ -105,27 +108,28 @@ export function FilesPane({
             </button>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex cursor-pointer select-none items-center gap-2 text-[13px] text-ink-muted">
-            <input
-              type="checkbox"
-              checked={hideReviewed}
-              onChange={(e) => onHideReviewedChange(e.target.checked)}
-              className="size-3.5 accent-ink"
-            />
-            Only unread
-          </label>
-          {unchangedPrior.size > 0 ? (
-            <button
-              type="button"
-              data-testid="carry-over-reviewed-btn"
-              onClick={() => void onCarryOverUnchanged()}
-              className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-ok hover:bg-surface-hover"
-            >
-              Carry over {unchangedPrior.size} unchanged
-            </button>
-          ) : null}
-        </div>
+        {triageActive ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex cursor-pointer select-none items-center gap-2 text-[13px] text-ink-muted">
+              <Checkbox
+                checked={hideReviewed}
+                onCheckedChange={onHideReviewedChange}
+                aria-label="Hide read files"
+              />
+              Only unread
+            </label>
+            {unchangedPrior.size > 0 ? (
+              <button
+                type="button"
+                data-testid="carry-over-reviewed-btn"
+                onClick={() => void onCarryOverUnchanged()}
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-ok hover:bg-surface-hover"
+              >
+                Carry over {unchangedPrior.size} unchanged
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {subsystemFilter ? (
           <button
             type="button"
@@ -159,9 +163,9 @@ export function FilesPane({
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 px-1.5 py-1 text-left text-xs text-ink-subtle hover:text-ink"
                   >
                     {dirCollapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
-                    <span className="truncate" title={dir}>{dir}</span>
+                    <span className="truncate">{dir}</span>
                   </button>
-                  {canReview && dirUnread > 0 ? (
+                  {triageActive && canReview && dirUnread > 0 ? (
                     <button
                       type="button"
                       data-testid={`mark-folder-read-${dir}`}
@@ -188,17 +192,15 @@ export function FilesPane({
                           )}
                         >
                           {file.binary ? (
-                            <span className="hatched size-3.5 shrink-0 rounded-[3px]" title="Not checked" />
-                          ) : (
-                            <input
-                              type="checkbox"
+                            <span className="hatched size-3.5 shrink-0 rounded-[3px]" role="img" aria-label="Not checked" />
+                          ) : triageActive ? (
+                            <Checkbox
                               checked={reviewed}
-                              onChange={() => void onToggleFileReviewed(file.path)}
+                              onCheckedChange={() => void onToggleFileReviewed(file.path)}
                               aria-label={`${file.path} is read`}
                               data-testid={`file-reviewed-${file.path}`}
-                              className="size-3.5 shrink-0 cursor-pointer accent-ink"
                             />
-                          )}
+                          ) : null}
                           <button
                             type="button"
                             data-testid={`file-select-${file.path}`}
@@ -208,7 +210,6 @@ export function FilesPane({
                           >
                             <span className="flex items-center gap-1.5">
                               <span
-                                title={file.path}
                                 className={cn(
                                   "truncate text-[13px] font-medium",
                                   reviewed ? "text-ink-subtle" : "text-ink",
@@ -218,9 +219,9 @@ export function FilesPane({
                                 {file.path.split("/").pop()}
                               </span>
                               {changedSince.has(file.path) ? (
-                                <span className="size-1.5 shrink-0 rounded-full bg-amber-brand" title="Changed since you last read it" />
+                                <span className="size-1.5 shrink-0 rounded-full bg-amber-brand" role="img" aria-label="Changed since you last read it" />
                               ) : unchangedPrior.has(file.path) && !reviewed ? (
-                                <span className="shrink-0 text-[11px] text-ok" title="Reviewed on an earlier commit with identical diff">
+                                <span className="shrink-0 text-[11px] text-ok" role="img" aria-label="Reviewed on an earlier commit with identical diff">
                                   Same
                                 </span>
                               ) : null}
@@ -234,7 +235,7 @@ export function FilesPane({
                             </span>
                           </button>
                           {live[0] ? (
-                            <span className={cn("patch", `patch-${live[0].severity}`)} title={plural(live.length, "finding")}>
+                            <span className={cn("patch", `patch-${live[0].severity}`)} role="img" aria-label={plural(live.length, "finding")}>
                               <PatchGlyph />
                               {live.length > 1 ? live.length : null}
                             </span>

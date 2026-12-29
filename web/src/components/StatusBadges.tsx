@@ -54,7 +54,7 @@ export function RiskMeter({ score, level }: { score: number; level: string }): R
   const capped = Math.max(0, Math.min(10, Math.round(score)));
   const fill = level === "high" ? "bg-danger" : level === "medium" ? "bg-amber-brand" : "bg-[var(--seg-done)]";
   return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap text-[13px] text-ink-muted" title={`Risk score ${score} out of 10`}>
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-[13px] text-ink-muted" role="img" aria-label={`Risk score ${score} out of 10`}>
       <span className="inline-flex gap-[2px]" aria-hidden="true">
         {Array.from({ length: 10 }).map((_, i) => (
           <span key={i} className={cn("h-2.5 w-1.5 rounded-[1.5px]", i < capped ? fill : "bg-line")} />

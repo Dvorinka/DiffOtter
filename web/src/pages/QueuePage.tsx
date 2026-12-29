@@ -36,12 +36,13 @@ interface QueuePageProps {
   workspace: string;
   repositories: Repository[];
   canReview: boolean;
+  headingLevel?: 1 | 2;
   onOpenSnapshot: (snapshotId: string, repoFullName: string) => void;
   onPrefetchDesk?: () => void;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
 }
 
-export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, onPrefetchDesk, onNotify }: QueuePageProps): React.ReactElement {
+export function QueuePage({ workspace, repositories, canReview, headingLevel = 1, onOpenSnapshot, onPrefetchDesk, onNotify }: QueuePageProps): React.ReactElement {
   const [queue, setQueue] = useState<WorkspaceQueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -203,7 +204,7 @@ export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, 
 
   if (loading && !queue) {
     return (
-      <div className="flex flex-col gap-6" data-testid="queue-loading" aria-label="Loading triage queue">
+      <div className="flex flex-col gap-6" data-testid="queue-loading" role="status" aria-label="Loading triage queue">
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-32 w-full rounded-[14px]" />
         <Skeleton className="h-64 w-full rounded-[14px]" />
@@ -230,6 +231,7 @@ export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, 
   return (
     <div className="flex flex-col gap-6" data-testid="queue-page">
       <PageHead
+        level={headingLevel}
         title="Triage queue"
         actions={
           <Button variant="outline" onClick={() => void load()} data-testid="queue-refresh">
@@ -504,7 +506,7 @@ function QueueItemRow({ item, selected, expanded, itemRef, onSelect, onToggleWhy
           <span
             className="inline-flex items-center rounded-full border border-line-strong px-2.5 py-0.5 text-xs font-medium text-ink"
             data-testid="queue-item-risk"
-            title={`Merge risk level ${item.riskLevel} (${item.riskSource})`}
+            aria-label={`Merge risk level ${item.riskLevel} (${item.riskSource})`}
           >
             Risk {item.riskLevel} {item.riskLevelName}
           </span>

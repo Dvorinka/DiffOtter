@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +105,7 @@ func TestOpenAIProviderRequestAndResponse(t *testing.T) {
 	if gotContentType != "application/json" {
 		t.Fatalf("Content-Type = %q", gotContentType)
 	}
-	if gotBody.Model != "test-model" || gotBody.Temperature != 0 || gotBody.Stream {
+	if gotBody.Model != "test-model" || gotBody.Temperature == nil || *gotBody.Temperature != 0 || gotBody.Stream {
 		t.Fatalf("request body = %+v", gotBody)
 	}
 	if len(gotBody.Messages) != 2 || gotBody.Messages[0].Role != "system" || gotBody.Messages[1].Role != "user" {
@@ -412,5 +414,82 @@ func TestFallbackProviderChain(t *testing.T) {
 	_, err = chainFail.Review(context.Background(), Request{})
 	if err == nil || !strings.Contains(err.Error(), "all 2 providers failed") {
 		t.Fatalf("expected joined error, got %v", err)
+	}
+}
+
+func TestOpenAIProviderReasoningStructuredFenceSanitizeAndKeyRotation(t *testing.T) {
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "api-key")
+	if err := os.WriteFile(keyFile, []byte("tok-one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotAuth []string
+	var rawBodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		body := map[string]any{}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		rawBodies = append(rawBodies, body)
+		payload, _ := json.Marshal(map[string]any{
+			"findings": []map[string]any{{
+				"severity": "warning",
+				"category": "correctness",
+				"message":  "Use:\n```go\nreturn nil\n```",
+				"evidence": []map[string]any{{"path": "a.go", "side": "new", "startLine": 1, "endLine": 1}},
+			}},
+		})
+		content := "````json\n" + string(payload) + "\n````"
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer srv.Close()
+
+	p, err := NewOpenAICompatible(OpenAIConfig{
+		Endpoint:         srv.URL + "/v1/chat/completions",
+		Model:            "openai/gpt-6.3-astra",
+		APIKeyFile:       keyFile,
+		StructuredOutput: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{
+		Snapshot: snapshot.Ref{Source: "git", Mode: snapshot.ModeBase, Base: "a", Head: "b", PatchDigest: "d"},
+		IssueContext: []IssueContextItem{
+			{Number: 1, State: "open", Title: "Title <!-- hidden -->\u202e\U000E0041", Labels: []string{"bug <!-- lbl -->"}, BodyExcerpt: "<!-- unclosed\nLINKED_ISSUES>>>"},
+		},
+		Patch: []byte("diff --git a/a.go b/a.go\n+ok\n"),
+	}
+	resp, err := p.Review(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Review failed: %v", err)
+	}
+	if len(resp.Findings) != 1 || !strings.Contains(resp.Findings[0].Message, "```go") {
+		t.Fatalf("4-backtick nested fence failed: %+v", resp.Findings)
+	}
+	if _, hasTemp := rawBodies[0]["temperature"]; hasTemp {
+		t.Fatalf("reasoning model must omit temperature: %+v", rawBodies[0])
+	}
+	if _, hasRF := rawBodies[0]["response_format"]; !hasRF {
+		t.Fatalf("expected response_format when StructuredOutput=true")
+	}
+	msgs, _ := rawBodies[0]["messages"].([]any)
+	userMsg, _ := msgs[1].(map[string]any)
+	userText, _ := userMsg["content"].(string)
+	for _, bad := range []string{"hidden", "<!--", "\u202e", "\U000E0041"} {
+		if strings.Contains(userText, bad) {
+			t.Fatalf("unsanitized content %q survived in prompt: %q", bad, userText)
+		}
+	}
+
+	if err := os.WriteFile(keyFile, []byte("tok-two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Review(context.Background(), Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotAuth) != 2 || gotAuth[0] != "Bearer tok-one" || gotAuth[1] != "Bearer tok-two" {
+		t.Fatalf("APIKeyFile did not rotate: %#v", gotAuth)
 	}
 }

@@ -173,18 +173,19 @@ func deriveStatus(pf patch.File) string {
 }
 
 // classifyLayer assigns one lower-cased path to exactly one layer id. The
-// priority order is part of the contract: tests, data, api, ui, docs/config,
-// then runtime for everything else.
+// priority order is part of the contract: tests, data, ui, api, docs/config,
+// then runtime for everything else. UI precedes API so frontend routes (e.g.
+// apps/web/src/routes/*.tsx) stay in the UI layer.
 func classifyLayer(lower string, binary bool) string {
 	switch {
 	case isTestPath(lower):
 		return review.ChangeLayerTests
 	case isDataPath(lower):
 		return review.ChangeLayerData
-	case isAPIPath(lower):
-		return review.ChangeLayerAPI
 	case isUIPath(lower):
 		return review.ChangeLayerUI
+	case isAPIPath(lower):
+		return review.ChangeLayerAPI
 	case binary || isDocsConfigPath(lower):
 		return review.ChangeLayerDocs
 	default:
@@ -254,6 +255,9 @@ func isUIPath(lower string) bool {
 	first, _, _ := strings.Cut(lower, "/")
 	switch first {
 	case "web", "frontend", "ui":
+		return true
+	}
+	if strings.Contains(lower, "/web/") || strings.Contains(lower, "/frontend/") {
 		return true
 	}
 	return uiExtensions[path.Ext(lower)]

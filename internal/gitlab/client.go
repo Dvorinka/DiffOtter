@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -111,9 +112,15 @@ func (c *Client) doGet(ctx context.Context, installationID int64, path string, o
 				continue
 			}
 		}
-		err = json.NewDecoder(io.LimitReader(resp.Body, 16*1024*1024)).Decode(out)
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
 		_ = resp.Body.Close()
-		if err != nil {
+		if readErr != nil {
+			return fmt.Errorf("%w: %v", forge.ErrMalformedResponse, readErr)
+		}
+		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<")) {
+			return fmt.Errorf("%w: received HTML instead of JSON (check auth token or API base URL)", forge.ErrMalformedResponse)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
 			return fmt.Errorf("%w: %v", forge.ErrMalformedResponse, err)
 		}
 		return nil
@@ -252,14 +259,15 @@ func (c *Client) FetchIssue(ctx context.Context, installationID int64, owner, re
 
 // gitlabDiff is one entry from the paginated MR diffs endpoint.
 type gitlabDiff struct {
-	OldPath     string `json:"old_path"`
-	NewPath     string `json:"new_path"`
-	Diff        string `json:"diff"`
-	NewFile     bool   `json:"new_file"`
-	RenamedFile bool   `json:"renamed_file"`
-	DeletedFile bool   `json:"deleted_file"`
-	TooLarge    bool   `json:"too_large"`
-	Collapsed   bool   `json:"collapsed"`
+	OldPath       string `json:"old_path"`
+	NewPath       string `json:"new_path"`
+	Diff          string `json:"diff"`
+	NewFile       bool   `json:"new_file"`
+	RenamedFile   bool   `json:"renamed_file"`
+	DeletedFile   bool   `json:"deleted_file"`
+	TooLarge      bool   `json:"too_large"`
+	Collapsed     bool   `json:"collapsed"`
+	GeneratedFile bool   `json:"generated_file"`
 }
 
 // diffChunk normalizes one GitLab diff entry into a unified-diff chunk.
@@ -356,6 +364,120 @@ func (c *Client) FetchPullPatch(ctx context.Context, installationID int64, owner
 	return []byte(patch.String()), nil
 }
 
+// FetchPullPatchDetailed implements forge.PartialPatchForge for GitLab.
+// Files GitLab marks as generated (without inline diff, or collapsed/too
+// large) are reported in Skipped as PatchReasonGenerated rather than failing
+// the entire merge request. Non-generated collapsed/too-large entries become
+// PatchReasonTooLarge skips; other missing diffs stay blocking in Missing.
+func (c *Client) FetchPullPatchDetailed(ctx context.Context, installationID int64, owner, repo string, number int, expectedBase, expectedHead string) (*forge.PatchResult, error) {
+	maxBytes := c.MaxPatchBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxWebhookBytes
+	}
+	var pre mergeRequestResponse
+	prePath := projectPath(installationID, "merge_requests", strconv.Itoa(number))
+	if err := c.doGet(ctx, installationID, prePath, &pre); err != nil {
+		return nil, err
+	}
+	if pre.Overflow {
+		return nil, forge.ErrPatchTooLarge
+	}
+	res := &forge.PatchResult{}
+	var patch strings.Builder
+	base := projectPath(installationID, "merge_requests", strconv.Itoa(number), "diffs")
+	for page := 1; ; page++ {
+		var diffs []gitlabDiff
+		path := fmt.Sprintf("%s?per_page=100&page=%d", base, page)
+		if err := c.doGet(ctx, installationID, path, &diffs); err != nil {
+			return nil, err
+		}
+		for _, d := range diffs {
+			oldPath, newPath := d.OldPath, d.NewPath
+			if oldPath == "" {
+				oldPath = newPath
+			}
+			if newPath == "" {
+				newPath = oldPath
+			}
+			status := "modified"
+			switch {
+			case d.NewFile:
+				status = "added"
+			case d.DeletedFile:
+				status = "deleted"
+			case d.RenamedFile:
+				status = "renamed"
+			}
+			if d.GeneratedFile && (d.Diff == "" || d.Collapsed || d.TooLarge) {
+				out := forge.PatchFileOutcome{
+					Path:    newPath,
+					OldPath: oldPath,
+					Status:  status,
+					Reason:  forge.PatchReasonGenerated,
+					Detail:  "gitlab marked file as generated",
+				}
+				res.Files = append(res.Files, out)
+				res.Skipped = append(res.Skipped, out)
+				continue
+			}
+			if d.TooLarge || d.Collapsed {
+				out := forge.PatchFileOutcome{
+					Path:    newPath,
+					OldPath: oldPath,
+					Status:  status,
+					Reason:  forge.PatchReasonTooLarge,
+					Detail:  "gitlab diff entry collapsed or too large",
+				}
+				res.Files = append(res.Files, out)
+				res.Skipped = append(res.Skipped, out)
+				continue
+			}
+			if d.Diff == "" && !d.RenamedFile {
+				out := forge.PatchFileOutcome{
+					Path:    newPath,
+					OldPath: oldPath,
+					Status:  status,
+					Reason:  forge.PatchReasonUnavailable,
+					Detail:  "gitlab diff entry unavailable",
+				}
+				res.Files = append(res.Files, out)
+				res.Missing = append(res.Missing, out)
+				continue
+			}
+			chunk, err := diffChunk(d)
+			if err != nil {
+				return nil, err
+			}
+			if int64(patch.Len())+int64(len(chunk)) > maxBytes {
+				return nil, forge.ErrPatchTooLarge
+			}
+			patch.WriteString(chunk)
+			res.Files = append(res.Files, forge.PatchFileOutcome{
+				Path:    newPath,
+				OldPath: oldPath,
+				Status:  status,
+			})
+		}
+		if len(diffs) < 100 {
+			break
+		}
+	}
+	if expectedBase != "" || expectedHead != "" {
+		current, err := c.FetchPull(ctx, installationID, owner, repo, number)
+		if err != nil {
+			return nil, err
+		}
+		if (expectedHead != "" && current.HeadSHA != expectedHead) ||
+			(expectedBase != "" && current.BaseSHA != expectedBase) ||
+			current.State != "open" || current.Draft {
+			return nil, forge.ErrPullChanged
+		}
+	}
+	res.Patch = []byte(patch.String())
+	res.Complete = len(res.Missing) == 0
+	return res, nil
+}
+
 // ReconcileCheckRun fails closed: GitLab shadow mode never writes check
 // results. Publishing stays gated through the shared publish coordinator.
 func (c *Client) ReconcileCheckRun(ctx context.Context, gate forge.PublishGate, installationID int64, owner, repo string, prNumber int, runID, headSHA, checkName, title, summary, conclusion string) (*forge.PublishOutcome, error) {
@@ -374,3 +496,4 @@ func (c *Client) PlanDelivery(delivery *forge.Delivery) (*forge.Plan, error) {
 }
 
 var _ forge.Forge = (*Client)(nil)
+var _ forge.PartialPatchForge = (*Client)(nil)

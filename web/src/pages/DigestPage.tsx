@@ -77,7 +77,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-6" data-testid="digest-loading" aria-label="Loading digest">
+      <div className="flex flex-col gap-6" data-testid="digest-loading" role="status" aria-label="Loading digest">
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-52 w-full rounded-[14px]" />
         <Skeleton className="h-52 w-full rounded-[14px]" />
@@ -115,6 +115,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
   return (
     <div className="flex flex-col gap-6" data-testid="digest-page">
       <PageHead
+        level={2}
         title="Digest"
         actions={
           <>
@@ -178,7 +179,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
         <div className="flex flex-col justify-center gap-1.5">
           <p className="text-[clamp(1.375rem,2.2vw,1.75rem)] font-semibold leading-[1.2] tracking-[-0.02em] text-ink">
             {rate === null ? (
-              <span data-testid="precision-ring-value">No findings decided yet</span>
+              <span data-testid="precision-ring-value">Automatic tracking active</span>
             ) : (
               <>
                 <span data-testid="precision-ring-value">{rate}%</span> of decided findings were worth raising
@@ -187,12 +188,12 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
           </p>
           <p className="max-w-[52ch] text-sm text-ink-muted">
             {rate === null
-              ? "Accept, dismiss or resolve a finding and this starts to mean something."
+              ? "Findings close automatically when follow-up pushes fix the flagged lines. Switch to Act mode for manual accept or dismiss decisions."
               : `Accepted or resolved, out of ${decided} decided. ${decided < 20 ? "Too few to lean on yet." : ""}`}
           </p>
           {digest.openFindings > 0 ? (
-            <Button className="mt-2 self-start" onClick={onOpenInbox} data-testid="digest-open-inbox">
-              Open the inbox
+            <Button variant="outline" size="sm" className="mt-2 self-start" onClick={onOpenInbox} data-testid="digest-open-inbox">
+              Open overview
             </Button>
           ) : null}
         </div>
@@ -275,7 +276,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
                         <div
                           className="w-full rounded-t-[3px] bg-ink-muted opacity-80"
                           style={{ height: `${height}%` }}
-                          title={`${t.day}: ${t.runs} run(s), ${t.findings} finding(s)`}
+                          aria-label={`${t.day}: ${t.runs} run(s), ${t.findings} finding(s)`}
                         />
                       </div>
                     );

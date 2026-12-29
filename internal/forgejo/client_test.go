@@ -391,3 +391,41 @@ func TestReconcilePullReviewPublishDisabled(t *testing.T) {
 		t.Fatalf("ReconcilePullReview() error = %v, want %v", err, forge.ErrPublishDisabled)
 	}
 }
+
+func TestForgejoRejectsHTMLAndGuardsNonArrayPages(t *testing.T) {
+	mode := "html"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "html":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, "<html>sign in</html>")
+		case "null_files":
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, ".diff") {
+				_, _ = fmt.Fprint(w, "")
+				return
+			}
+			_, _ = fmt.Fprint(w, "null")
+		case "bad_obj":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"message":"not an array"}`)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{BaseURL: srv.URL}
+	if _, err := client.FetchPull(context.Background(), 1, "o", "r", 1); err == nil || !strings.Contains(err.Error(), forge.ErrMalformedResponse.Error()) {
+		t.Fatalf("expected ErrMalformedResponse for HTML, got %v", err)
+	}
+
+	mode = "null_files"
+	diff, err := client.FetchPullPatch(context.Background(), 1, "o", "r", 1, "", "")
+	if err != nil || len(diff) != 0 {
+		t.Fatalf("expected clean break on null files page, got diff=%q err=%v", diff, err)
+	}
+
+	mode = "bad_obj"
+	if _, err := client.FetchPullPatch(context.Background(), 1, "o", "r", 1, "", ""); err == nil || !strings.Contains(err.Error(), forge.ErrMalformedResponse.Error()) {
+		t.Fatalf("expected ErrMalformedResponse on non-array page 1, got %v", err)
+	}
+}

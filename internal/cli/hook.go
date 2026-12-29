@@ -18,13 +18,17 @@ const (
 
 var managedHooks = []string{"pre-commit", "pre-push"}
 
-func hookBlock(name string) []string {
+func hookBlock(name, failOn string) []string {
+	failFlag := ""
+	if failOn != "" {
+		failFlag = " --fail-on " + failOn
+	}
 	switch name {
 	case "pre-commit":
 		return []string{
 			hookStartMarker,
 			"# Managed by diffotter hook. Changes inside this block are replaced on install.",
-			"diffotter review --staged --quiet || exit $?",
+			"diffotter review --staged" + failFlag + " --quiet || exit $?",
 			hookEndMarker,
 		}
 	default:
@@ -33,7 +37,7 @@ func hookBlock(name string) []string {
 			"# Managed by diffotter hook. Changes inside this block are replaced on install.",
 			`base="$(git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null || git rev-parse --verify -q HEAD~1 2>/dev/null || true)"`,
 			`if [ -n "$base" ]; then`,
-			`  diffotter review --base "$base" --quiet || exit $?`,
+			`  diffotter review --base "$base"` + failFlag + ` --quiet || exit $?`,
 			`fi`,
 			hookEndMarker,
 		}
@@ -53,9 +57,10 @@ func printHookUsage(w io.Writer) {
 		"  status     Report whether each hook is installed, missing, or foreign",
 		"",
 		"Options:",
-		"  --repo <path>     Git checkout to manage (default current directory)",
-		"  --hook <name>     pre-commit, pre-push, or comma-separated list (default both)",
-		"  --force           With install, append to an existing foreign hook instead of refusing",
+		"  --repo <path>          Git checkout to manage (default current directory)",
+		"  --hook <name>          pre-commit, pre-push, or comma-separated list (default both)",
+		"  --fail-on <severity>   With install, pass --fail-on (none, info, warning, or error) to diffotter review",
+		"  --force                With install, append to an existing foreign hook instead of refusing",
 		"",
 		"Foreign hooks without DiffOtter markers are never overwritten unless --force is given;",
 		"--force preserves the existing hook body and appends the managed block.",
@@ -115,6 +120,7 @@ func runHookAction(action string, args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { printHookUsage(stderr) }
 	repo := fs.String("repo", ".", "")
 	hookSel := fs.String("hook", "", "")
+	failOn := fs.String("fail-on", "", "")
 	force := fs.Bool("force", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -129,6 +135,25 @@ func runHookAction(action string, args []string, stdout, stderr io.Writer) int {
 	if action != "install" && *force {
 		write(stderr, "diffotter: --force is only valid with install")
 		return 2
+	}
+	failOnSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "fail-on" {
+			failOnSet = true
+		}
+	})
+	if action != "install" && failOnSet {
+		write(stderr, "diffotter: --fail-on is only valid with install")
+		return 2
+	}
+	failOnValue := strings.ToLower(strings.TrimSpace(*failOn))
+	if failOnSet {
+		switch failOnValue {
+		case "none", "info", "warning", "error":
+		default:
+			printf(stderr, "diffotter: unsupported --fail-on %q (want none, info, warning, or error)\n", *failOn)
+			return 2
+		}
 	}
 	hooks, err := parseHookSelection(*hookSel)
 	if err != nil {
@@ -148,7 +173,7 @@ func runHookAction(action string, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		for _, name := range hooks {
-			status, err := installHook(filepath.Join(dir, name), name, *force)
+			status, err := installHook(filepath.Join(dir, name), name, failOnValue, *force)
 			if err != nil {
 				printf(stderr, "diffotter: %s: %v\n", name, err)
 				return 1
@@ -308,12 +333,12 @@ func writeHookFile(path string, lines []string, mode os.FileMode) error {
 	return nil
 }
 
-func installHook(path, name string, force bool) (string, error) {
+func installHook(path, name, failOn string, force bool) (string, error) {
 	lines, exists, mode, err := readHookLines(path)
 	if err != nil {
 		return "", err
 	}
-	block := hookBlock(name)
+	block := hookBlock(name, failOn)
 	if !exists {
 		return "installed", writeHookFile(path, append([]string{"#!/bin/sh"}, block...), 0o755)
 	}

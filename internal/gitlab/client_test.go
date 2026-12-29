@@ -540,3 +540,67 @@ func TestClientRetryOnTransientError(t *testing.T) {
 		t.Errorf("callCount = %d, want 3 (2 retries + success)", callCount)
 	}
 }
+
+func TestFetchPullPatchDetailedGeneratedAndHTMLRejection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/projects/15/merge_requests/42":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, mrResponseJSON("opened", testHeadSHA, testBaseSHA, false, false))
+		case strings.HasPrefix(r.URL.Path, "/projects/15/merge_requests/42/diffs"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[
+				{"old_path":"a.go","new_path":"a.go","diff":"@@ -1 +1 @@\n-old\n+new\n"},
+				{"old_path":"gen.pb.go","new_path":"gen.pb.go","diff":"","generated_file":true,"collapsed":true},
+				{"old_path":"big.txt","new_path":"big.txt","diff":"","too_large":true}
+			]`)
+		case r.URL.Path == "/projects/15/merge_requests/99":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, "<html>login</html>")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{BaseURL: srv.URL}
+	res, err := client.FetchPullPatchDetailed(context.Background(), 15, "owner", "repo", 42, testBaseSHA, testHeadSHA)
+	if err != nil {
+		t.Fatalf("FetchPullPatchDetailed error = %v", err)
+	}
+	if !res.Complete || len(res.Missing) != 0 || len(res.Skipped) != 2 {
+		t.Fatalf("unexpected result: complete=%v missing=%+v skipped=%+v", res.Complete, res.Missing, res.Skipped)
+	}
+	if res.Skipped[0].Reason != forge.PatchReasonGenerated || res.Skipped[1].Reason != forge.PatchReasonTooLarge {
+		t.Fatalf("unexpected skip reasons: %+v", res.Skipped)
+	}
+	if !strings.Contains(string(res.Patch), "diff --git a/a.go b/a.go") {
+		t.Fatalf("expected normal file diff preserved, got %q", string(res.Patch))
+	}
+
+	// HTML login page on HTTP 200 fails closed as ErrMalformedResponse.
+	if _, err := client.FetchPull(context.Background(), 15, "owner", "repo", 99); err == nil || !strings.Contains(err.Error(), forge.ErrMalformedResponse.Error()) {
+		t.Fatalf("expected ErrMalformedResponse on HTML login page, got %v", err)
+	}
+}
+
+func TestFetchPullPatchDetailedMissingNonGeneratedIsIncomplete(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/projects/15/merge_requests/42" {
+			_, _ = fmt.Fprint(w, mrResponseJSON("opened", testHeadSHA, testBaseSHA, false, false))
+			return
+		}
+		_, _ = fmt.Fprint(w, `[{"old_path":"x.go","new_path":"x.go","diff":""}]`)
+	}))
+	defer srv.Close()
+
+	client := &Client{BaseURL: srv.URL}
+	res, err := client.FetchPullPatchDetailed(context.Background(), 15, "owner", "repo", 42, testBaseSHA, testHeadSHA)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.Complete || len(res.Missing) != 1 || res.Missing[0].Reason != forge.PatchReasonUnavailable {
+		t.Fatalf("expected incomplete with unavailable missing entry, got %+v", res)
+	}
+}

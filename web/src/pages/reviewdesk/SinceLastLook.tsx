@@ -29,7 +29,7 @@ function FindingRows({ items, empty }: { items: SinceFinding[]; empty: string })
               <SeverityBadge severity={f.severity} />
               <span className="truncate text-xs text-ink-subtle">{f.category || "finding"}</span>
               {ev ? (
-                <span className="ml-auto truncate font-mono text-[11px] text-ink-subtle" title={ev.path}>
+                <span className="ml-auto truncate font-mono text-[11px] text-ink-subtle">
                   {ev.path.split("/").pop()}:{ev.startLine}
                 </span>
               ) : null}

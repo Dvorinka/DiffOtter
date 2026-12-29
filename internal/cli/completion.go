@@ -24,7 +24,7 @@ _diffotter() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help login logout whoami profile server events local repos runs findings notes policy workspace settings connect"
+  local commands="init diff review config doctor setup eval pilot webhook worker snapshots usage audit installations deliveries principal migrate retention api ui status handoff impact release-notes checks verify tools outbox mcp hook quality version completion help login logout whoami profile server events local repos runs findings notes policy workspace settings providers budget stats stack connect"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -160,7 +160,7 @@ _diffotter() {
       if [[ ${COMP_CWORD} -eq 2 ]]; then
         COMPREPLY=( $(compgen -W "install uninstall status help" -- "${cur}") )
       else
-        COMPREPLY=( $(compgen -W "--repo --hook --force --help" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "--repo --hook --fail-on --force --help" -- "${cur}") )
       fi
       ;;
     quality)
@@ -344,7 +344,7 @@ _diffotter() {
       if (( CURRENT == 3 )); then
         _values 'hook subcommand' install uninstall status
       else
-        _arguments '--repo[Git checkout path]:dir:_files' '--hook[hook name]:hook:(pre-commit pre-push)' '--force[append to a foreign hook]' '--help'
+        _arguments '--repo[Git checkout path]:dir:_files' '--hook[hook name]:hook:(pre-commit pre-push)' '--fail-on[exit 1 threshold]:severity:(none info warning error)' '--force[append to a foreign hook]' '--help'
       fi
       ;;
     quality)
@@ -466,6 +466,7 @@ complete -c diffotter -n "__fish_seen_subcommand_from mcp" -l allow-write-propos
 complete -c diffotter -f -n "__fish_seen_subcommand_from hook" -a "install uninstall status"
 complete -c diffotter -n "__fish_seen_subcommand_from hook" -l repo -d "Git checkout path"
 complete -c diffotter -n "__fish_seen_subcommand_from hook" -l hook -a "pre-commit pre-push" -d "Hook name"
+complete -c diffotter -n "__fish_seen_subcommand_from hook" -l fail-on -a "none info warning error" -d "Exit 1 threshold"
 complete -c diffotter -n "__fish_seen_subcommand_from hook" -l force -d "Append to a foreign hook"
 complete -c diffotter -f -n "__fish_seen_subcommand_from quality" -a "report"
 complete -c diffotter -n "__fish_seen_subcommand_from quality" -l format -a "text json"

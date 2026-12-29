@@ -1,6 +1,8 @@
 import React from "react";
 import {
   ArrowLeft,
+  ChevronDown,
+  ClipboardCopy,
   Ellipsis,
   ExternalLink,
   Info,
@@ -10,7 +12,9 @@ import {
 } from "lucide-react";
 import type { PullRequestRevision, Run } from "@/api/client";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Alert, SelectField } from "@/components/ui/primitives";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn, shortSha } from "@/lib/utils";
 import { plural, type VerdictLine } from "@/lib/verdict";
 
@@ -35,7 +39,9 @@ export interface DeskHeaderProps {
   canReview: boolean;
   canPreviewPublish: boolean;
   rerunning: boolean;
-  onRerun: () => void | Promise<void>;
+  onRerun: (mode?: "full" | "quick_checks") => void | Promise<void>;
+  onCopyForAgent?: () => void;
+  workMode?: "overview" | "triage";
   openCount: number;
   onOpenPreview: () => void;
   onOpenDeck: () => void;
@@ -64,6 +70,8 @@ export function DeskHeader({
   canPreviewPublish,
   rerunning,
   onRerun,
+  onCopyForAgent,
+  workMode = "overview",
   openCount,
   onOpenPreview,
   onOpenDeck,
@@ -73,17 +81,18 @@ export function DeskHeader({
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div className="flex w-full min-w-0 flex-col gap-1 lg:w-auto">
         <div className="flex items-center gap-x-3 gap-y-1 sm:flex-wrap">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="-ml-2 size-8"
-            onClick={onBack}
-            data-testid="desk-back-btn"
-            aria-label="Back to inbox"
-            title="Back to inbox"
-          >
-            <ArrowLeft className="size-[18px]" />
-          </Button>
+          <Tooltip content="Back to overview" side="bottom">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-ml-2 size-8"
+              onClick={onBack}
+              data-testid="desk-back-btn"
+              aria-label="Back to overview"
+            >
+              <ArrowLeft className="size-[18px]" />
+            </Button>
+          </Tooltip>
           <h1 className="-ml-2 truncate text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink max-sm:text-[17px]">
             {!localMode && revisionMeta ? `#${revisionMeta.pullRequestNumber} ` : ""}
             {title}
@@ -155,36 +164,80 @@ export function DeskHeader({
           <Info className="hidden size-4 sm:block" />
           Details
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="hidden lg:inline-flex"
-          data-testid="focus-mode-btn"
-          aria-pressed={focusMode}
-          onClick={onToggleFocusMode}
-          title="Only the river and the diff (f)"
-        >
-          {focusMode ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-          {focusMode ? "Leave focus" : "Focus"}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          data-testid="ask-open-btn"
-          aria-haspopup="dialog"
-          aria-expanded={askOpen}
-          disabled={!activeRun}
-          title={activeRun ? "Ask a grounded question about this exact reviewed commit" : "No review run is stored for this snapshot"}
-          onClick={onOpenAsk}
-        >
-          Ask
-        </Button>
+        <Tooltip content="Only the river and the diff (f)" side="bottom">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="hidden lg:inline-flex"
+            data-testid="focus-mode-btn"
+            aria-pressed={focusMode}
+            onClick={onToggleFocusMode}
+          >
+            {focusMode ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+            {focusMode ? "Leave focus" : "Focus"}
+          </Button>
+        </Tooltip>
+        <Tooltip content="Ask a grounded question about this exact reviewed commit">
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="ask-open-btn"
+            aria-haspopup="dialog"
+            aria-expanded={askOpen}
+            disabled={!activeRun}
+            onClick={onOpenAsk}
+          >
+            Ask
+          </Button>
+        </Tooltip>
+        {onCopyForAgent && openCount > 0 ? (
+          <Tooltip content="Copy all open findings for your coding agent">
+            <Button variant="outline" size="sm" data-testid="copy-for-agent-btn" onClick={onCopyForAgent}>
+              <ClipboardCopy className="size-3.5" />
+              Copy for agent
+            </Button>
+          </Tooltip>
+        ) : null}
         {canReview ? (
           <>
-            <Button variant={canPreviewPublish || activeRun?.state === "pending" ? "outline" : "default"} size="sm" data-testid="rerun-btn" disabled={rerunning} onClick={() => void onRerun()}>
-              <RotateCw className={cn("size-3.5", rerunning && "animate-spin")} />
-              {rerunning ? "Starting" : "Run again"}
-            </Button>
+            <div className="inline-flex items-center">
+              <Button
+                variant={canPreviewPublish || activeRun?.state === "pending" ? "outline" : "default"}
+                size="sm"
+                data-testid="rerun-btn"
+                disabled={rerunning}
+                onClick={() => void onRerun("full")}
+                className="rounded-r-none"
+              >
+                <RotateCw className={cn("size-3.5", rerunning && "animate-spin")} />
+                {rerunning ? "Starting" : "Review again"}
+              </Button>
+              <DropdownMenu
+                trigger={
+                  <Button
+                    variant={canPreviewPublish || activeRun?.state === "pending" ? "outline" : "default"}
+                    size="sm"
+                    disabled={rerunning}
+                    aria-label="More review actions"
+                    className="rounded-l-none border-l-0 px-1.5"
+                  >
+                    <ChevronDown className="size-3.5" />
+                  </Button>
+                }
+                items={[
+                  {
+                    label: "Review again (full AI + checks)",
+                    onSelect: () => void onRerun("full"),
+                    testId: "rerun-full-item",
+                  },
+                  {
+                    label: "Repeat quick checks only",
+                    onSelect: () => void onRerun("quick_checks"),
+                    testId: "rerun-quick-item",
+                  },
+                ]}
+              />
+            </div>
             <Button
               variant={canPreviewPublish && openCount === 0 ? "default" : "outline"}
               size="sm"
@@ -193,10 +246,12 @@ export function DeskHeader({
             >
               Preview comment
             </Button>
-            {openCount > 0 ? (
-              <Button size="sm" data-testid="desk-decide-btn" title="One finding at a time (t)" onClick={onOpenDeck}>
-                Decide {plural(openCount, "finding")}
-              </Button>
+            {openCount > 0 && workMode === "triage" ? (
+              <Tooltip content="One finding at a time (t)">
+                <Button size="sm" data-testid="desk-decide-btn" onClick={onOpenDeck}>
+                  Decide {plural(openCount, "finding")}
+                </Button>
+              </Tooltip>
             ) : null}
           </>
         ) : (

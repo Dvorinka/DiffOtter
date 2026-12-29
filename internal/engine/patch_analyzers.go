@@ -275,10 +275,12 @@ func filePatchFindings(file patch.File) []astCandidate {
 		}
 	case ext == ".sql":
 		// Skip goose Down sections so reversible teardown statements do not
-		// trigger false-positive migration warnings.
+		// trigger false-positive migration warnings. For DELETE/UPDATE, look
+		// ahead across the remaining lines of the same statement so multi-line
+		// WHERE clauses do not emit false warnings.
 		inDown := false
 		for _, hunk := range file.Hunks {
-			for _, hl := range hunk.Lines {
+			for i, hl := range hunk.Lines {
 				trimmed := strings.TrimSpace(hl.Text)
 				if strings.HasPrefix(trimmed, "-- +goose Down") {
 					inDown = true
@@ -309,12 +311,12 @@ func filePatchFindings(file patch.File) []astCandidate {
 						category: "database",
 						message:  "TRUNCATE in migration permanently removes all table rows.",
 					})
-				case (reSQLDelete.MatchString(trimmed) || reSQLUpdate.MatchString(trimmed)) && !reSQLWhere.MatchString(trimmed):
+				case (reSQLDelete.MatchString(trimmed) || reSQLUpdate.MatchString(trimmed)) && !sqlStatementHasWhere(hunk.Lines, i):
 					out = append(out, astCandidate{
 						line:     hl.NewLine,
 						severity: review.SeverityWarning,
 						category: "database",
-						message:  "DELETE/UPDATE statement lacks a WHERE clause on this line; verify row scoping.",
+						message:  "DELETE/UPDATE statement lacks a WHERE clause; verify row scoping.",
 					})
 				case containsASCIIFold(trimmed, "add column") && containsASCIIFold(trimmed, "not null") && !containsASCIIFold(trimmed, "default") && reSQLAddColumnNN.MatchString(trimmed):
 					out = append(out, astCandidate{
@@ -495,4 +497,34 @@ func filePatchFindings(file patch.File) []astCandidate {
 		}
 	}
 	return out
+}
+
+// sqlStatementHasWhere scans forward from a DELETE/UPDATE line inside the same
+// hunk until the terminating semicolon (or another SQL statement starts) to
+// check whether a WHERE clause appears on a continuation line.
+func sqlStatementHasWhere(lines []patch.HunkLine, start int) bool {
+	for i := start; i < len(lines); i++ {
+		hl := lines[i]
+		if hl.Kind == "delete" {
+			continue
+		}
+		trimmed := strings.TrimSpace(hl.Text)
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+			continue
+		}
+		// Strip trailing inline SQL comment before checking WHERE and `;`.
+		if idx := strings.Index(trimmed, "--"); idx >= 0 {
+			trimmed = strings.TrimSpace(trimmed[:idx])
+		}
+		if i > start && (reSQLDelete.MatchString(trimmed) || reSQLUpdate.MatchString(trimmed) || reSQLTruncate.MatchString(trimmed) || reSQLDropAny.MatchString(trimmed)) {
+			return false
+		}
+		if reSQLWhere.MatchString(trimmed) {
+			return true
+		}
+		if strings.Contains(trimmed, ";") {
+			return false
+		}
+	}
+	return false
 }

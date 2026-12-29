@@ -58,10 +58,11 @@ type RelatedContextItem struct {
 
 // Request is the bounded input passed to an explicit review provider.
 type Request struct {
-	Snapshot       snapshot.Ref
-	Patch          []byte
-	IssueContext   []IssueContextItem
-	RelatedContext []RelatedContextItem
+	Snapshot          snapshot.Ref
+	Patch             []byte
+	IssueContext      []IssueContextItem
+	RelatedContext    []RelatedContextItem
+	AgentInstructions []AgentInstruction
 }
 
 // Candidate is one provider finding before DiffOtter validates and anchors it.
@@ -126,6 +127,16 @@ type Options struct {
 	// findings, never changes severity or the verdict, and its failures stay
 	// visible in the result support summary without failing the run.
 	SupportVerifier SupportVerifier
+	// UseAgentInstructions opts in to discovering AGENTS.md, CLAUDE.md,
+	// .cursor/rules/*, .cursorrules, and .github/copilot-instructions.md as
+	// bounded untrusted provider context. Off by default.
+	UseAgentInstructions bool
+	// AgentInstructions allows callers to pass pre-discovered instructions.
+	AgentInstructions []AgentInstruction
+	// ReviewCategories optionally filters active findings to the specified
+	// category tokens/groups (filtered items move to Suppressed with reason).
+	// Empty leaves all findings unfiltered.
+	ReviewCategories []string
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -317,6 +328,7 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 			r.Findings = suggest.Generate(r.Findings, parsed)
 		}
 		r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
+		r.Findings, r.Suppressed = applyCategoryFilter(r.Findings, r.Suppressed, opts.ReviewCategories)
 		r.State = review.StateIncomplete
 		r.Verdict = review.VerdictUnknown
 		r.IncompleteReasons = reasons
@@ -330,6 +342,16 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 	var providerDropped int
 	droppedPaths := map[string]struct{}{}
 	if opts.Provider != nil {
+		agentInstructions := opts.AgentInstructions
+		if len(agentInstructions) == 0 && opts.UseAgentInstructions && snap.RepoRoot != "" {
+			changedPaths := make([]string, 0, len(snap.Files))
+			for _, f := range snap.Files {
+				if f.Path != "" {
+					changedPaths = append(changedPaths, f.Path)
+				}
+			}
+			agentInstructions = DiscoverAgentInstructions(snap.RepoRoot, changedPaths, true)
+		}
 		batches, batchSkipped := buildProviderBatches(snap, budgets.MaxPatchBytes)
 		for _, skippedReason := range batchSkipped {
 			reasons = appendReason(reasons, skippedReason)
@@ -357,10 +379,11 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 				return failedResult(r, fmt.Sprintf("provider review canceled after %d/%d batches: %s", batchIdx, len(batches), ctxErr))
 			}
 			response, err := opts.Provider.Review(ctx, Request{
-				Snapshot:       snap.Ref(),
-				Patch:          batch,
-				IssueContext:   opts.IssueContext,
-				RelatedContext: opts.RelatedContext,
+				Snapshot:          snap.Ref(),
+				Patch:             batch,
+				IssueContext:      opts.IssueContext,
+				RelatedContext:    opts.RelatedContext,
+				AgentInstructions: agentInstructions,
 			})
 			if err != nil {
 				reason := fmt.Sprintf("provider review failed: %s", err)
@@ -429,6 +452,9 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 				batchValidator = newAnchorValidator(snap, patch.Parse(batch))
 			}
 			for _, candidate := range response.Findings {
+				if isNonFindingMessage(candidate.Message) {
+					continue
+				}
 				finding, structuralReason, resolved := validateCandidate(candidate, batchValidator)
 				if structuralReason != "" {
 					return failedResult(r, structuralReason)
@@ -527,6 +553,7 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 		r.Findings = suggest.Generate(r.Findings, parsed)
 	}
 	r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
+	r.Findings, r.Suppressed = applyCategoryFilter(r.Findings, r.Suppressed, opts.ReviewCategories)
 	if opts.Policy != nil && opts.Policy.Docstrings != nil && opts.Policy.Docstrings.Enabled {
 		r.Docstrings = docstrings.Generate(parsed)
 	}
@@ -680,6 +707,103 @@ func applySuppressions(findings []review.Finding, p *policy.Policy) ([]review.Fi
 		active = append(active, finding)
 	}
 	return active, suppressed
+}
+
+func applyCategoryFilter(findings []review.Finding, suppressed []review.SuppressedFinding, allowed []string) ([]review.Finding, []review.SuppressedFinding) {
+	if len(allowed) == 0 {
+		return findings, suppressed
+	}
+	active := make([]review.Finding, 0, len(findings))
+	for _, f := range findings {
+		if policy.CategoryAllowed(f.Category, allowed) {
+			active = append(active, f)
+			continue
+		}
+		suppressed = append(suppressed, review.SuppressedFinding{
+			Finding: f,
+			Reason:  fmt.Sprintf("filtered by reviewCategories setting (%s)", f.Category),
+		})
+	}
+	return active, suppressed
+}
+
+// isNonFindingMessage recognizes unambiguous LLM zero-defect chatter such as
+// "No violations" or "Earlier finding is now resolved" so it never pollutes
+// review findings or triggers incomplete-coverage drops. Real defects starting
+// with "No " (for example "No validation on user input") are never dropped.
+func isNonFindingMessage(msg string) bool {
+	norm := strings.ToLower(strings.Join(strings.Fields(msg), " "))
+	norm = strings.TrimRight(norm, ".!;:")
+	if norm == "" {
+		return false
+	}
+	switch norm {
+	case "no violation", "no violations", "no issue", "no issues",
+		"no issues found", "no issue found", "no defects found",
+		"no bugs found", "no problems found", "no actionable findings",
+		"no actionable issues", "no changes needed", "no action needed",
+		"no action required", "looks good", "looks good to me", "lgtm",
+		"nothing to report", "all clear":
+		return true
+	}
+	if len(norm) > 140 {
+		return false
+	}
+	prefixes := []string{
+		"no violation", "no violations",
+		"no issue found", "no issues found",
+		"no defect found", "no defects found",
+		"no bug found", "no bugs found",
+		"no problem found", "no problems found",
+		"no security issues found", "no actionable finding",
+		"earlier finding is now resolved", "previous finding is now resolved",
+		"previously reported issue is resolved", "this finding is resolved",
+		"this issue is already resolved",
+	}
+	for _, p := range prefixes {
+		if !strings.HasPrefix(norm, p) {
+			continue
+		}
+		rest := norm[len(p):]
+		if rest == "" {
+			return true
+		}
+		switch rest[0] {
+		case ' ', ',', ':', '-', '(':
+		default:
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if rest == "" || restQualifiesAsChatter(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// restQualifiesAsChatter reports whether the text following a zero-defect
+// prefix reads as filler ("found", "in this diff", "- handled above") rather
+// than the head of a real defect ("check is bypassed when admin is true").
+func restQualifiesAsChatter(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	if rest[0] == ',' || rest[0] == ':' || rest[0] == '-' || rest[0] == '(' {
+		return true
+	}
+	words := strings.Fields(rest)
+	if len(words) == 0 {
+		return true
+	}
+	switch strings.TrimRight(words[0], ",.:;!") {
+	case "found", "detected", "reported", "identified", "observed",
+		"in", "on", "for", "to", "here", "needed", "required",
+		"were", "was", "are", "is", "have", "has", "remain", "remains",
+		"remaining", "handled", "resolved":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateCandidate(c Candidate, validator *anchorValidator) (review.Finding, string, bool) {

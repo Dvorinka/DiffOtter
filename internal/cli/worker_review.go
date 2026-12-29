@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/DiffOtter/internal/engine"
 	"github.com/Dvorinka/DiffOtter/internal/forge"
+	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/review"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store"
@@ -416,6 +417,13 @@ func (w *postgresWorker) applyReview(ctx context.Context, delivery *forge.Delive
 			}
 			if pull.Author != "" {
 				prAuthor = pull.Author
+			}
+			effSettings := w.effectiveRuntimeSettings(ctx)
+			if allowed, _ := policy.EvaluateAuthorFilter(prAuthor, policy.AuthorFilterConfig{
+				Mode: effSettings["prAuthorFilterMode"].Value,
+				List: effSettings["prAuthorFilterList"].Value,
+			}); !allowed {
+				return w.reviewSkipped(ctx, inst, repo, event.Action, delivery.DeliveryID, " skipped=author_filter")
 			}
 			if pull.HTMLURL != "" {
 				prURL = pull.HTMLURL

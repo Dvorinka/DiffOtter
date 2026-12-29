@@ -286,6 +286,7 @@ export function ConnectPage({
   return (
     <div className="flex min-w-0 flex-col gap-6" data-testid="connect-page">
       <PageHead
+        level={2}
         title="Connect"
         actions={
           <Button ref={reloadRef} variant="outline" size="sm" onClick={() => void load()} disabled={loading} data-testid="connect-reload">
@@ -494,7 +495,7 @@ export function ConnectPage({
             Create a scoped token above, then paste the client config into your MCP client.
           </EmptyState>
         ) : (
-          <div className="overflow-x-auto" tabIndex={0} aria-label="Agent tokens table">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Agent tokens table">
             <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-line text-[12px] uppercase tracking-wide text-ink-subtle">
@@ -629,13 +630,13 @@ export function ConnectPage({
         <div className="grid min-w-0 grid-cols-1 gap-3 p-4 md:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-1.5">
             <p className="text-[13px] font-medium text-ink">Store a server profile</p>
-            <pre className="overflow-x-auto rounded-xl border border-line bg-surface-inset p-3 font-mono text-[12.5px] text-ink" tabIndex={0} aria-label="Login command">
+            <pre className="overflow-x-auto rounded-xl border border-line bg-surface-inset p-3 font-mono text-[12.5px] text-ink" tabIndex={0} role="region" aria-label="Login command">
               <code>{`export DIFFOTTER_API_TOKEN=...\ndiffotter login --server ${typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8080"} --workspace ${workspace || "shadow"}\ndiffotter whoami --json`}</code>
             </pre>
           </div>
           <div className="flex min-w-0 flex-col gap-1.5">
             <p className="text-[13px] font-medium text-ink">Install a client config</p>
-            <pre className="overflow-x-auto rounded-xl border border-line bg-surface-inset p-3 font-mono text-[12.5px] text-ink" tabIndex={0} aria-label="MCP install command">
+            <pre className="overflow-x-auto rounded-xl border border-line bg-surface-inset p-3 font-mono text-[12.5px] text-ink" tabIndex={0} role="region" aria-label="MCP install command">
               <code>{`diffotter mcp install codex --url ${url} --dry-run\nprintf '%s' "$DIFFOTTER_API_TOKEN" | diffotter mcp install codex --url ${url}`}</code>
             </pre>
             <p className="text-[12.5px] text-ink-muted">

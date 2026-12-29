@@ -25,6 +25,7 @@ export interface EvidencePaneProps {
   onBatchScopeChange: (scope: "filter" | "file") => void;
   currentFileObj: DiffFile | null;
   canReview: boolean;
+  triageActive?: boolean;
   batchConfirm: BatchDisposition | null;
   onBatchConfirmChange: (value: BatchDisposition | null) => void;
   batchBusy: boolean;
@@ -66,6 +67,7 @@ export function EvidencePane({
   onBatchScopeChange,
   currentFileObj,
   canReview,
+  triageActive = true,
   batchConfirm,
   onBatchConfirmChange,
   batchBusy,
@@ -137,7 +139,7 @@ export function EvidencePane({
             </div>
           ) : null}
 
-          {findings.length > 0 ? (
+          {findings.length > 0 && triageActive ? (
             <div
               className="mx-4 mb-3 flex flex-col gap-2 rounded-[10px] border border-line bg-surface-inset p-3"
               data-testid="batch-triage-bar"
@@ -238,7 +240,7 @@ export function EvidencePane({
                       <span className={cn("text-[13.5px] leading-snug", isSettled(f) ? "text-ink-subtle" : "text-ink")}>
                         {f.message}
                       </span>
-                      <span className="max-w-full truncate font-mono text-xs text-ink-subtle" title={ev?.path}>
+                      <span className="max-w-full truncate font-mono text-xs text-ink-subtle">
                         {ev?.path.split("/").pop()}:{ev?.startLine}
                       </span>
                     </button>
@@ -276,7 +278,7 @@ export function EvidencePane({
                         ))}
                       </div>
                     ) : null}
-                    {active ? dispositionEditor : null}
+                    {active && triageActive ? dispositionEditor : null}
                   </li>
                 );
               })}

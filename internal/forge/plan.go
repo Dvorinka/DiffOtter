@@ -200,16 +200,16 @@ func PlanInstallationRepositories(event *InstallationRepositoriesEvent) *Plan {
 // PlanRepository classifies a parsed repository event.
 func PlanRepository(event *RepositoryEvent) *Plan {
 	switch event.Action {
-	case "renamed":
+	case "renamed", "transferred", "unarchived":
 		return &Plan{
 			Action:     ActionReconcile,
-			Reason:     "repository renamed",
+			Reason:     "repository " + event.Action,
 			Repository: event,
 		}
-	case "deleted":
+	case "deleted", "archived":
 		return &Plan{
 			Action:     ActionCancel,
-			Reason:     "repository deleted",
+			Reason:     "repository " + event.Action,
 			Repository: event,
 		}
 	default:

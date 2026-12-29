@@ -284,6 +284,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 			autoPublishMode:        cfg.AutoPublishMode,
 			autoFixPR:              cfg.AutoFixPR,
 			dashboardURL:           strings.TrimSpace(cfg.OperatorConfig.APIBaseURL),
+			watch:                  cfg.Watch,
 		}
 		if !cfg.Watch {
 			count, failed, err := runWorkerPass(ctx, worker, pgStore, stdout, stderr)
@@ -353,6 +354,7 @@ func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgre
 	}()
 	total = 0
 	worker.finalizeStalePendingRuns(ctx)
+	total += worker.executeQueuedFullRuns(ctx, stdout, stderr)
 	for total < workerClaimBatch {
 		claimed, claimErr := pgStore.ClaimDeliveries(ctx, 1, workerMaxAttempts, workerClaimStaleAfter)
 		if claimErr != nil {
@@ -380,7 +382,9 @@ func runWorkerPass(ctx context.Context, worker *postgresWorker, pgStore *postgre
 			}
 		}
 	}
-	write(stdout, counts.summary(total))
+	if total > 0 || !worker.watch {
+		write(stdout, counts.summary(total))
+	}
 	return total, counts.failed, nil
 }
 
@@ -607,6 +611,10 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 		return nil, errors.New("provider endpoint is required")
 	}
 	apiKey := strings.TrimSpace(cfg.OperatorConfig.ProviderAPIKey)
+	apiKeyFile := ""
+	if strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY")) == "" {
+		apiKeyFile = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY_FILE"))
+	}
 	fbURL := strings.TrimSpace(cfg.FallbackProviderURL)
 	if fbURL == "" {
 		fbURL = strings.TrimSpace(cfg.OperatorConfig.FallbackURL)
@@ -616,6 +624,7 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 		Endpoint:         endpoint,
 		Model:            cfg.Model,
 		APIKey:           apiKey,
+		APIKeyFile:       apiKeyFile,
 		Timeout:          cfg.ProviderTimeout,
 		RouteTimeout:     cfg.ProviderRouteTimeout,
 		AllowPrivateHTTP: cfg.AllowPrivateHTTP,

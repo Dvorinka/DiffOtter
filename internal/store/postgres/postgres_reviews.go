@@ -142,6 +142,9 @@ func (s *Store) CreateRun(ctx context.Context, r *store.Run) error {
 	if err != nil {
 		return err
 	}
+	if len(reasons) == 0 || string(reasons) == "null" {
+		reasons = []byte("[]")
+	}
 	if unanchored == nil {
 		unanchored = []byte("[]")
 	}
@@ -205,6 +208,36 @@ func (s *Store) ListRunsBySnapshot(ctx context.Context, snapshotID store.ID) ([]
 	return out, nil
 }
 
+// ListQueuedFullRuns returns pending runs explicitly requested via
+// POST /v1/snapshots/{snapshotId}/runs {"mode":"full"} so the worker can
+// execute them with the active provider chain (R50-17).
+func (s *Store) ListQueuedFullRuns(ctx context.Context, limit int) ([]*store.Run, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+runColumns+` FROM runs
+		 WHERE state='pending' AND usage->>'basis'='queued-full-review'
+		 ORDER BY created_at
+		 LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list queued full runs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*store.Run
+	for rows.Next() {
+		r, err := scanRun(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate queued full runs: %w", err)
+	}
+	return out, nil
+}
+
 // CompleteRun replaces a pending run's findings and final metadata in one
 // transaction. A run that is missing or no longer pending is an error and
 // leaves stored findings untouched; re-executing a pending run (for
@@ -217,6 +250,9 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 	reasonsJSON, err := json.Marshal(incompleteReasons)
 	if err != nil {
 		return fmt.Errorf("marshal incomplete reasons: %w", err)
+	}
+	if incompleteReasons == nil {
+		reasonsJSON = []byte("[]")
 	}
 	unanchoredJSON, err := json.Marshal(unanchored)
 	if err != nil {
@@ -313,10 +349,26 @@ func (s *Store) CompleteRun(ctx context.Context, runID store.ID, state review.St
 		if version <= 0 {
 			version = 1
 		}
+		fingerprint := p.finding.Fingerprint
+		if fingerprint == "" {
+			path := ""
+			if len(p.finding.Evidence) > 0 {
+				path = p.finding.Evidence[0].Path
+			}
+			fingerprint = store.ComputeFindingFingerprint(p.finding.Category, path, p.finding.Message)
+		}
+		lifecycle := p.finding.LifecycleState
+		if lifecycle == "" {
+			lifecycle = store.LifecyclePosted
+		}
+		var resolvedSnap any
+		if p.finding.ResolvedInSnapshotID != "" {
+			resolvedSnap = p.finding.ResolvedInSnapshotID
+		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-			p.finding.ID, p.finding.RunID, p.finding.Severity, p.finding.Category, p.finding.Message, p.evidence, p.suggestions, p.finding.Suppressed, p.finding.SuppressionReason, disposition, p.finding.DispositionNote, p.finding.DispositionBy, p.finding.DispositionAt, version, p.finding.CreatedAt, p.support); err != nil {
+			`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support, lifecycle_state, fingerprint, resolved_in_snapshot_id)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+			p.finding.ID, p.finding.RunID, p.finding.Severity, p.finding.Category, p.finding.Message, p.evidence, p.suggestions, p.finding.Suppressed, p.finding.SuppressionReason, disposition, p.finding.DispositionNote, p.finding.DispositionBy, p.finding.DispositionAt, version, p.finding.CreatedAt, p.support, lifecycle, fingerprint, resolvedSnap); err != nil {
 			return fmt.Errorf("record finding: %w", err)
 		}
 	}
@@ -339,7 +391,7 @@ func (s *Store) UpdateRunState(ctx context.Context, id store.ID, state review.St
 
 // Findings
 
-const findingColumns = `id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support`
+const findingColumns = `id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support, COALESCE(lifecycle_state, 'posted'), COALESCE(fingerprint, ''), COALESCE(resolved_in_snapshot_id, '')`
 
 func scanFinding(scan func(...any) error) (*store.Finding, error) {
 	f := &store.Finding{}
@@ -347,7 +399,7 @@ func scanFinding(scan func(...any) error) (*store.Finding, error) {
 	var suggestions []byte
 	var supportRaw []byte
 	var dispositionAt sql.NullTime
-	if err := scan(&f.ID, &f.RunID, &f.Severity, &f.Category, &f.Message, &evidence, &suggestions, &f.Suppressed, &f.SuppressionReason, &f.Disposition, &f.DispositionNote, &f.DispositionBy, &dispositionAt, &f.Version, &f.CreatedAt, &supportRaw); err != nil {
+	if err := scan(&f.ID, &f.RunID, &f.Severity, &f.Category, &f.Message, &evidence, &suggestions, &f.Suppressed, &f.SuppressionReason, &f.Disposition, &f.DispositionNote, &f.DispositionBy, &dispositionAt, &f.Version, &f.CreatedAt, &supportRaw, &f.LifecycleState, &f.Fingerprint, &f.ResolvedInSnapshotID); err != nil {
 		return nil, fmt.Errorf("scan finding: %w", err)
 	}
 	ev, err := store.UnmarshalEvidence(evidence)
@@ -400,10 +452,24 @@ func (s *Store) RecordFinding(ctx context.Context, f *store.Finding) error {
 			return fmt.Errorf("marshal finding support: %w", err)
 		}
 	}
+	if f.Fingerprint == "" {
+		path := ""
+		if len(f.Evidence) > 0 {
+			path = f.Evidence[0].Path
+		}
+		f.Fingerprint = store.ComputeFindingFingerprint(f.Category, path, f.Message)
+	}
+	if f.LifecycleState == "" {
+		f.LifecycleState = store.LifecyclePosted
+	}
+	var resolvedSnap any
+	if f.ResolvedInSnapshotID != "" {
+		resolvedSnap = f.ResolvedInSnapshotID
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		f.ID, f.RunID, f.Severity, f.Category, f.Message, evidence, suggestions, f.Suppressed, f.SuppressionReason, f.Disposition, f.DispositionNote, f.DispositionBy, f.DispositionAt, f.Version, f.CreatedAt, supportJSON)
+		`INSERT INTO findings (id, run_id, severity, category, message, evidence, suggestions, suppressed, suppression_reason, disposition, disposition_note, disposition_by, disposition_at, version, created_at, support, lifecycle_state, fingerprint, resolved_in_snapshot_id)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+		f.ID, f.RunID, f.Severity, f.Category, f.Message, evidence, suggestions, f.Suppressed, f.SuppressionReason, f.Disposition, f.DispositionNote, f.DispositionBy, f.DispositionAt, f.Version, f.CreatedAt, supportJSON, f.LifecycleState, f.Fingerprint, resolvedSnap)
 	if err != nil {
 		return fmt.Errorf("record finding: %w", err)
 	}

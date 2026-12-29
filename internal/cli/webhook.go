@@ -281,7 +281,7 @@ func serveWebhookWithReady(ctx context.Context, ln net.Listener, handler http.Ha
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready", "version": Version})
 	})
 	srv := &http.Server{
-		Handler:           api.WithSecurityHeaders(mux),
+		Handler:           withWebhookLogger(api.WithSecurityHeaders(mux), stderr),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -314,4 +314,77 @@ func serveWebhookWithReady(ctx context.Context, ln net.Listener, handler http.Ha
 		write(stderr, "diffotter: webhook ingress stopped")
 		return 0
 	}
+}
+
+type webhookStatusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *webhookStatusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func withWebhookLogger(next http.Handler, out io.Writer) http.Handler {
+	if out == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/v1/hooks/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &webhookStatusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		deliveryID := strings.TrimSpace(r.Header.Get("X-GitHub-Delivery"))
+		if deliveryID == "" {
+			deliveryID = strings.TrimSpace(r.Header.Get("X-Gitlab-Event-UUID"))
+		}
+		if deliveryID == "" {
+			deliveryID = strings.TrimSpace(r.Header.Get("X-Gitea-Delivery"))
+		}
+		if deliveryID == "" {
+			deliveryID = strings.TrimSpace(r.Header.Get("X-Request-UUID"))
+		}
+		event := strings.TrimSpace(r.Header.Get("X-GitHub-Event"))
+		if event == "" {
+			event = strings.TrimSpace(r.Header.Get("X-Gitlab-Event"))
+		}
+		if event == "" {
+			event = strings.TrimSpace(r.Header.Get("X-Gitea-Event"))
+		}
+		if event == "" {
+			event = strings.TrimSpace(r.Header.Get("X-Event-Key"))
+		}
+		if len(deliveryID) > 64 {
+			deliveryID = deliveryID[:64]
+		}
+		if len(event) > 64 {
+			event = event[:64]
+		}
+		if deliveryID == "" {
+			deliveryID = "-"
+		}
+		if event == "" {
+			event = "-"
+		}
+		dup := sw.status == http.StatusOK
+		printf(out, "webhook path=%s event=%s delivery=%s status=%d duplicate=%t duration_ms=%d\n",
+			r.URL.Path, sanitizeLogToken(event), sanitizeLogToken(deliveryID), sw.status, dup, time.Since(start).Milliseconds())
+	})
+}
+
+func sanitizeLogToken(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' || r == ':' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }

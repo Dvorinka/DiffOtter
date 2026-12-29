@@ -43,6 +43,7 @@ type postgresWorker struct {
 	autoPublishMode        string
 	autoFixPR              bool
 	dashboardURL           string
+	watch                  bool
 }
 
 // forgeFor returns the forge client for the named forge, falling back to the

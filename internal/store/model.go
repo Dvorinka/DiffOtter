@@ -80,6 +80,7 @@ type Repository struct {
 	LastEventDeliveryID string     `json:"lastEventDeliveryId,omitempty"`
 	LastSuccessAt       *time.Time `json:"lastSuccessAt,omitempty"`
 	LastError           string     `json:"lastError,omitempty"`
+	NoticeDismissedAt   *time.Time `json:"noticeDismissedAt,omitempty"`
 	CreatedAt           time.Time  `json:"createdAt"`
 }
 
@@ -304,7 +305,11 @@ type Run struct {
 type RunUsage struct {
 	Provider          string  `json:"provider,omitempty"`
 	InputTokens       int64   `json:"inputTokens"`
+	CachedInputTokens int64   `json:"cachedInputTokens,omitempty"`
+	CacheWriteTokens  int64   `json:"cacheWriteTokens,omitempty"`
 	OutputTokens      int64   `json:"outputTokens"`
+	ReasoningTokens   int64   `json:"reasoningTokens,omitempty"`
+	TotalTokens       int64   `json:"totalTokens,omitempty"`
 	UsageKnown        bool    `json:"usageKnown"`
 	UnknownReason     string  `json:"unknownReason,omitempty"`
 	CostKnown         bool    `json:"costKnown"`
@@ -333,22 +338,25 @@ func ValidDisposition(d string) bool {
 
 // Finding is one review result finding with validated evidence anchors.
 type Finding struct {
-	ID                ID                     `json:"id"`
-	RunID             ID                     `json:"runId"`
-	Severity          review.Severity        `json:"severity"`
-	Category          string                 `json:"category"`
-	Message           string                 `json:"message"`
-	Evidence          []review.Evidence      `json:"evidence"`
-	Suggestions       []review.Suggestion    `json:"suggestions,omitempty"`
-	Support           *review.FindingSupport `json:"support,omitempty"`
-	Suppressed        bool                   `json:"suppressed,omitempty"`
-	SuppressionReason string                 `json:"suppressionReason,omitempty"`
-	Disposition       string                 `json:"disposition,omitempty"`
-	DispositionNote   string                 `json:"dispositionNote,omitempty"`
-	DispositionBy     string                 `json:"dispositionBy,omitempty"`
-	DispositionAt     *time.Time             `json:"dispositionAt,omitempty"`
-	Version           int                    `json:"version,omitempty"`
-	CreatedAt         time.Time              `json:"createdAt"`
+	ID                   ID                     `json:"id"`
+	RunID                ID                     `json:"runId"`
+	Severity             review.Severity        `json:"severity"`
+	Category             string                 `json:"category"`
+	Message              string                 `json:"message"`
+	Evidence             []review.Evidence      `json:"evidence"`
+	Suggestions          []review.Suggestion    `json:"suggestions,omitempty"`
+	Support              *review.FindingSupport `json:"support,omitempty"`
+	Suppressed           bool                   `json:"suppressed,omitempty"`
+	SuppressionReason    string                 `json:"suppressionReason,omitempty"`
+	Disposition          string                 `json:"disposition,omitempty"`
+	DispositionNote      string                 `json:"dispositionNote,omitempty"`
+	DispositionBy        string                 `json:"dispositionBy,omitempty"`
+	DispositionAt        *time.Time             `json:"dispositionAt,omitempty"`
+	LifecycleState       string                 `json:"lifecycleState,omitempty"`
+	Fingerprint          string                 `json:"fingerprint,omitempty"`
+	ResolvedInSnapshotID string                 `json:"resolvedInSnapshotId,omitempty"`
+	Version              int                    `json:"version,omitempty"`
+	CreatedAt            time.Time              `json:"createdAt"`
 }
 
 // FindingAudit records an immutable transition of a finding's human disposition.

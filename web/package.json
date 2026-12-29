@@ -7,7 +7,7 @@
     "dev": "vite",
     "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --threads=1 src",
+    "lint": "oxlint --threads=1 src && node scripts/check_own_controls.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

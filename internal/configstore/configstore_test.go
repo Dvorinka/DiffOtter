@@ -714,3 +714,46 @@ func TestOutboxDestinationsValidationParseAndSecrets(t *testing.T) {
 		t.Fatal("Validate accepted an unsafe destination URL")
 	}
 }
+
+func TestResolveEnvSecretFilesAndPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	provFile := filepath.Join(dir, "prov")
+	fbFile := filepath.Join(dir, "fb")
+	supFile := filepath.Join(dir, "sup")
+	if err := os.WriteFile(provFile, []byte("from-prov-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fbFile, []byte("from-fb-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(supFile, []byte("from-sup-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "")
+	t.Setenv("DIFFOTTER_PROVIDER_API_KEY_FILE", provFile)
+	t.Setenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY", "")
+	t.Setenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY_FILE", fbFile)
+	t.Setenv("DIFFOTTER_SUPPORT_API_KEY", "")
+	t.Setenv("DIFFOTTER_SUPPORT_API_KEY_FILE", supFile)
+
+	got := ResolveEnv(Config{ProviderAPIKey: "file-cfg", FallbackAPIKey: "file-cfg", SupportAPIKey: "file-cfg"})
+	if got.ProviderAPIKey != "from-prov-file" || got.FallbackAPIKey != "from-fb-file" || got.SupportAPIKey != "from-sup-file" {
+		t.Fatalf("unexpected secret file resolution: %+v", got)
+	}
+
+	// Direct env takes precedence over *_FILE.
+	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "direct-env")
+	got = ResolveEnv(Config{})
+	if got.ProviderAPIKey != "direct-env" {
+		t.Fatalf("expected direct env precedence, got %q", got.ProviderAPIKey)
+	}
+
+	// Unreadable file falls back cleanly to config file value.
+	t.Setenv("DIFFOTTER_PROVIDER_API_KEY", "")
+	t.Setenv("DIFFOTTER_PROVIDER_API_KEY_FILE", filepath.Join(dir, "missing"))
+	got = ResolveEnv(Config{ProviderAPIKey: "fallback-cfg"})
+	if got.ProviderAPIKey != "fallback-cfg" {
+		t.Fatalf("expected fallback to config file value, got %q", got.ProviderAPIKey)
+	}
+}

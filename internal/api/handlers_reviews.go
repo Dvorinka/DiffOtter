@@ -342,10 +342,18 @@ func runToOutput(ctx context.Context, st ReadStore, run *store.Run) (*Run, error
 		out.Support = &summary
 	}
 	if run.Usage != nil {
+		total := run.Usage.TotalTokens
+		if total == 0 && run.Usage.UsageKnown {
+			total = run.Usage.InputTokens + run.Usage.CachedInputTokens + run.Usage.OutputTokens + run.Usage.ReasoningTokens
+		}
 		out.Usage = &RunUsage{
 			Provider:          run.Usage.Provider,
 			InputTokens:       run.Usage.InputTokens,
+			CachedInputTokens: run.Usage.CachedInputTokens,
+			CacheWriteTokens:  run.Usage.CacheWriteTokens,
 			OutputTokens:      run.Usage.OutputTokens,
+			ReasoningTokens:   run.Usage.ReasoningTokens,
+			TotalTokens:       total,
 			UsageKnown:        run.Usage.UsageKnown,
 			UnknownReason:     run.Usage.UnknownReason,
 			CostKnown:         run.Usage.CostKnown,
@@ -449,18 +457,21 @@ func toAPIFinding(f *store.Finding) *Finding {
 		version = 1
 	}
 	out := &Finding{
-		ID:              string(f.ID),
-		RunID:           string(f.RunID),
-		Severity:        Severity(f.Severity),
-		Category:        f.Category,
-		Message:         f.Message,
-		Suppressed:      f.Suppressed,
-		Disposition:     disposition,
-		DispositionNote: f.DispositionNote,
-		DispositionBy:   f.DispositionBy,
-		DispositionAt:   f.DispositionAt,
-		Version:         version,
-		CreatedAt:       f.CreatedAt,
+		ID:                   string(f.ID),
+		RunID:                string(f.RunID),
+		Severity:             Severity(f.Severity),
+		Category:             f.Category,
+		Message:              f.Message,
+		Suppressed:           f.Suppressed,
+		Disposition:          disposition,
+		DispositionNote:      f.DispositionNote,
+		DispositionBy:        f.DispositionBy,
+		DispositionAt:        f.DispositionAt,
+		LifecycleState:       f.LifecycleState,
+		Fingerprint:          f.Fingerprint,
+		ResolvedInSnapshotID: f.ResolvedInSnapshotID,
+		Version:              version,
+		CreatedAt:            f.CreatedAt,
 	}
 	for _, e := range f.Evidence {
 		out.Evidence = append(out.Evidence, Evidence{

@@ -83,6 +83,24 @@ INSERT INTO queue_saved_views (id, workspace_id, name, filters, created_by, acto
 VALUES ('qv_drill', 'w_drill', 'drill-view', '{"state":"attention","minRiskLevel":3}'::jsonb, 'alice', 'p_drill');
 INSERT INTO review_looks (id, workspace_id, name, appearance, created_by, actor_id)
 VALUES ('look_drill', 'w_drill', 'drill-look', '{"look":"charts","labels":true}'::jsonb, 'alice', 'p_drill');
+INSERT INTO providers (id, workspace_id, name, protocol, base_url, enabled, position)
+VALUES ('prov_drill', 'w_drill', 'drill-openai', 'openai_chat', 'https://api.example.com/v1/chat/completions', true, 0);
+INSERT INTO provider_models (provider_id, model_id, display_name, input_price_per_1m, output_price_per_1m, price_source)
+VALUES ('prov_drill', 'model-drill', 'Drill Model', 0.5, 1.5, 'manual');
+INSERT INTO provider_routing (id, workspace_id, step, provider_ids)
+VALUES ('prr_drill', 'w_drill', 'default', '["prov_drill"]'::jsonb);
+INSERT INTO provider_calls (id, workspace_id, repository_id, snapshot_id, run_id, step, attempt, provider_id, provider_name, protocol, model, input_tokens, output_tokens, outcome, cost_usd, cost_known, cost_source)
+VALUES ('pcall_drill', 'w_drill', 'r_drill', 's_drill', 'run_drill', 'first_read', 1, 'prov_drill', 'drill-openai', 'openai_chat', 'model-drill', 100, 20, 'ok', 0.00008, true, 'price_list');
+INSERT INTO budgets (id, workspace_id, monthly_limit_usd, warn_percent, exceeded_action, enabled)
+VALUES ('bud_drill', 'w_drill', 25.0, 80, 'free_or_local', true);
+INSERT INTO budget_reservations (id, budget_id, run_id, reserved_usd, settled_usd, state, expires_at)
+VALUES ('bres_drill', 'bud_drill', 'run_drill', 0.01, 0.00008, 'settled', now() + interval '15 minutes');
+INSERT INTO custom_rules (id, workspace_id, repository_id, rule_key, title, category, severity, instruction, mode, source, enabled)
+VALUES ('crule_drill', 'w_drill', 'r_drill', 'custom.drill', 'Drill custom rule', 'security', 'warning', 'Check drill invariant.', 'active', 'custom', true);
+INSERT INTO rule_stats (workspace_id, rule_key, total_findings, fixed_count, dismissed_count, merged_open_count, suggested_pause)
+VALUES ('w_drill', 'custom.drill', 5, 3, 1, 1, false);
+INSERT INTO runtime_settings (key, value, secret, updated_by)
+VALUES ('logProbes', 'false', false, 'drill');
 SQL
 
 # Dump and restore into second disposable database.
@@ -100,8 +118,9 @@ if [[ "$SRC_COUNTS" != "$DST_COUNTS" ]]; then
 fi
 
 MIGRATIONS="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c 'SELECT count(*) FROM diffotter_schema_migrations;')"
-if [[ "$MIGRATIONS" != "31" ]]; then
-  echo "FAIL: migration ledger has $MIGRATIONS rows, want 31" >&2
+EXPECTED_MIGRATIONS="$(ls -1 internal/store/migrations/[0-9]*.sql | wc -l | tr -d ' ')"
+if [[ "$MIGRATIONS" != "$EXPECTED_MIGRATIONS" ]]; then
+  echo "FAIL: migration ledger has $MIGRATIONS rows, want $EXPECTED_MIGRATIONS" >&2
   exit 1
 fi
 FIX_MODE="$(psql -X -t -A -v ON_ERROR_STOP=1 "$DST_DSN" -c "SELECT mode FROM publish_intents WHERE id='pi_fix_drill';")"

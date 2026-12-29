@@ -1,6 +1,7 @@
 package forgejo
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -111,9 +112,15 @@ func (c *Client) doGet(ctx context.Context, installationID int64, path string, o
 				continue
 			}
 		}
-		err = json.NewDecoder(io.LimitReader(resp.Body, 16*1024*1024)).Decode(out)
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
 		_ = resp.Body.Close()
-		if err != nil {
+		if readErr != nil {
+			return fmt.Errorf("%w: %v", forge.ErrMalformedResponse, readErr)
+		}
+		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<")) {
+			return fmt.Errorf("%w: received HTML instead of JSON (check auth token or API base URL)", forge.ErrMalformedResponse)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
 			return fmt.Errorf("%w: %v", forge.ErrMalformedResponse, err)
 		}
 		return nil
@@ -344,10 +351,24 @@ func (c *Client) FetchPullPatch(ctx context.Context, installationID int64, owner
 	filesPath := repoPath(owner, repo, "pulls", strconv.Itoa(number), "files")
 	totalFiles := 0
 	for page := 1; ; page++ {
-		var files []forgejoFile
+		var rawPage json.RawMessage
 		path := fmt.Sprintf("%s?page=%d&limit=50", filesPath, page)
-		if err := c.doGet(ctx, installationID, path, &files); err != nil {
+		if err := c.doGet(ctx, installationID, path, &rawPage); err != nil {
 			return nil, err
+		}
+		trimmed := bytes.TrimSpace(rawPage)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("[]")) {
+			break
+		}
+		if trimmed[0] != '[' {
+			if page > 1 && bytes.Equal(trimmed, []byte("{}")) {
+				break
+			}
+			return nil, fmt.Errorf("%w: expected JSON array of pull files", forge.ErrMalformedResponse)
+		}
+		var files []forgejoFile
+		if err := json.Unmarshal(trimmed, &files); err != nil {
+			return nil, fmt.Errorf("%w: %v", forge.ErrMalformedResponse, err)
 		}
 		totalFiles += len(files)
 		if len(files) < 50 {

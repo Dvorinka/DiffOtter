@@ -149,7 +149,7 @@ function PublishIntentCard({
             </h3>
             <p className="m-0 mt-0.5 text-[11.5px] leading-snug text-ink-subtle">
               {publishModeLabel(pi.mode)} for commit{" "}
-              <span className="font-mono text-ink-muted" title={pi.headSha}>
+              <span className="font-mono text-ink-muted">
                 {shortHead(pi.headSha)}
               </span>
               {pi.actor ? ` by ${pi.actor}` : ""}
@@ -359,7 +359,7 @@ export function PublishPreviewSheet({
             </div>
             <DialogDescription className="text-sm">
               See exactly what DiffOtter would say on commit{" "}
-              <span className="font-mono text-xs" title={diffHead}>
+              <span className="font-mono text-xs">
                 {shortSha(diffHead).slice(0, 8)}
               </span>
               . Read the GitHub-style view or switch to the exact Markdown source; copying always
@@ -396,11 +396,11 @@ export function PublishPreviewSheet({
               </div>
               <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12.5px]">
                 <dt className="text-ink-subtle">Previous head</dt>
-                <dd className="m-0 min-w-0 font-mono text-ink-muted [overflow-wrap:anywhere]" title={previousHead} data-testid="publish-preview-previous-head">
+                <dd className="m-0 min-w-0 font-mono text-ink-muted [overflow-wrap:anywhere]" data-testid="publish-preview-previous-head">
                   {previousHead ? shortHead(previousHead) : "None recorded"}
                 </dd>
                 <dt className="text-ink-subtle">Current head</dt>
-                <dd className="m-0 min-w-0 font-mono text-ink [overflow-wrap:anywhere]" title={diffHead} data-testid="publish-preview-current-head">
+                <dd className="m-0 min-w-0 font-mono text-ink [overflow-wrap:anywhere]" data-testid="publish-preview-current-head">
                   {shortHead(diffHead)}
                 </dd>
               </dl>
@@ -476,7 +476,7 @@ export function PublishPreviewSheet({
                   <dd
                     className={cn("m-0 flex min-w-0 items-center gap-1.5 font-medium", gateTextTone(gate.tone))}
                     data-testid={`publish-gate-${gate.key}`}
-                    title={gate.detail}
+                    aria-label={gate.detail}
                   >
                     <span className={cn("size-1.5 shrink-0 rounded-full", gateDotTone(gate.tone))} aria-hidden="true" />
                     <span className="[overflow-wrap:anywhere]">{gate.value}</span>

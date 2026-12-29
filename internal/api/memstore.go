@@ -37,7 +37,17 @@ type MemStore struct {
 	policyOverrides   map[string]*store.PolicyOverride
 	queueViews        map[store.ID]*store.QueueSavedView
 	reviewLooks       map[store.ID]*store.ReviewLook
+	providers         map[string]*store.ProviderRecord
+	providerModels    map[string][]*store.ProviderModelRecord
+	providerRouting   map[string]*store.ProviderRoutingRule
+	providerCalls     []*store.ProviderCall
+	budgets           map[string]*store.BudgetConfig
+	reservations      map[string]*memReservation
+	customRules       map[string]*store.CustomRule
+	ruleStats         map[string]*store.RuleStat
+	runtimeSettings   map[string]*store.RuntimeSetting
 	localEnabled      bool
+	refNow            *time.Time
 	localOpts         snapshot.Options
 	localPolicyPath   string
 	localStatePath    string
@@ -71,6 +81,14 @@ func NewMemStore() *MemStore {
 		policyOverrides: map[string]*store.PolicyOverride{},
 		queueViews:      map[store.ID]*store.QueueSavedView{},
 		reviewLooks:     map[store.ID]*store.ReviewLook{},
+		providers:       map[string]*store.ProviderRecord{},
+		providerModels:  map[string][]*store.ProviderModelRecord{},
+		providerRouting: map[string]*store.ProviderRoutingRule{},
+		budgets:         map[string]*store.BudgetConfig{},
+		reservations:    map[string]*memReservation{},
+		customRules:     map[string]*store.CustomRule{},
+		ruleStats:       map[string]*store.RuleStat{},
+		runtimeSettings: map[string]*store.RuntimeSetting{},
 	}
 }
 
@@ -80,6 +98,19 @@ func cloneTimePtr(t *time.Time) *time.Time {
 	}
 	v := *t
 	return &v
+}
+
+func (m *MemStore) nowUTC() time.Time {
+	if m.refNow != nil {
+		return m.refNow.UTC()
+	}
+	return time.Now().UTC()
+}
+
+func sameUTCDay(a, b time.Time) bool {
+	ya, ma, da := a.UTC().Date()
+	yb, mb, db := b.UTC().Date()
+	return ya == yb && ma == mb && da == db
 }
 
 func cloneFinding(f *store.Finding) *store.Finding {

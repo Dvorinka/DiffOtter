@@ -8,7 +8,7 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
     <input
       ref={ref}
       className={cn(
-        "flex h-9 w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-sm max-sm:h-11 max-sm:text-base text-ink placeholder:text-ink-subtle transition-colors",
+        "flex h-9 w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-sm max-sm:h-11 max-sm:text-base text-ink placeholder:text-ink-subtle transition-colors duration-150",
         "focus-visible:outline-offset-0 focus-visible:border-ink disabled:opacity-50",
         className,
       )}
@@ -29,7 +29,7 @@ export const Textarea = React.forwardRef<
   <textarea
     ref={ref}
     className={cn(
-      "flex min-h-20 w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm max-sm:text-base text-ink placeholder:text-ink-subtle transition-colors",
+      "flex min-h-20 w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm max-sm:text-base text-ink placeholder:text-ink-subtle transition-colors duration-150",
       "focus-visible:outline-offset-0 focus-visible:border-ink disabled:opacity-50",
       className,
     )}
@@ -353,7 +353,7 @@ export const SelectField = React.forwardRef<HTMLButtonElement, SelectFieldProps>
           maxHeight: position.maxHeight,
           boxShadow: "var(--shadow-pop)",
         }}
-        className="z-[1000] flex flex-col overflow-hidden rounded-[12px] border border-line-strong bg-surface text-[13px] text-ink outline-none"
+        className="z-[1000] flex flex-col overflow-hidden rounded-xl border border-line-strong bg-surface text-[13px] text-ink outline-none"
       >
         {showSearch ? (
           <div className="shrink-0 border-b border-line p-1.5">
@@ -365,7 +365,7 @@ export const SelectField = React.forwardRef<HTMLButtonElement, SelectFieldProps>
               aria-label="Search options"
               aria-controls={listId}
               aria-activedescendant={filtered[active] ? `${baseId}-opt-${active}` : undefined}
-              className="h-8 w-full rounded-lg border border-line-strong bg-surface px-2.5 text-[13px] text-ink outline-none placeholder:text-ink-subtle focus:border-ink"
+              className="h-8 w-full rounded-lg border border-line-strong bg-surface-inset/50 px-2.5 text-[13px] text-ink outline-none placeholder:text-ink-subtle focus:border-ink"
             />
           </div>
         ) : null}
@@ -458,7 +458,7 @@ export const SelectField = React.forwardRef<HTMLButtonElement, SelectFieldProps>
             handleKeyDown(event);
           }}
           className={cn(
-            "inline-flex h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line-strong bg-surface pl-2.5 pr-2 text-left text-[13px] text-ink transition-[border-color,background-color] duration-150",
+            "inline-flex h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line-strong bg-surface pl-2.5 pr-2 text-left text-[13px] text-ink transition-colors duration-150",
             "hover:bg-surface-hover focus-visible:outline-offset-0 focus-visible:border-ink disabled:cursor-not-allowed disabled:opacity-50 max-sm:h-10",
             icon && "pl-8",
             className,

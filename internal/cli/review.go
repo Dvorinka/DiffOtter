@@ -59,6 +59,7 @@ func printReviewUsage(w io.Writer) {
 		"  --max-patch-bytes <n>   provider patch input limit in bytes (default 131072)",
 		"  --max-findings <n>      provider finding limit per run (default 50)",
 		"  -q, --quiet             suppress non-error informational notices on stderr",
+		"  --compact               emit compact text summary lines",
 		"  -h, --help              show this help",
 		"",
 		"Provider API keys are read from DIFFOTTER_PROVIDER_API_KEY (and optional",
@@ -103,6 +104,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	maxFindings := fs.Int("max-findings", engine.MaxProviderFindings, "")
 	quiet := fs.Bool("quiet", false, "")
 	quietShort := fs.Bool("q", false, "")
+	compact := fs.Bool("compact", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -369,6 +371,10 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		}
 		routeTimeout := time.Duration(opCfg.ProviderRouteTimeoutSeconds) * time.Second
 		apiKey = opCfg.ProviderAPIKey
+		apiKeyFile := ""
+		if strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY")) == "" {
+			apiKeyFile = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY_FILE"))
+		}
 		allowPriv := *allowPrivateHTTP
 		if !allowPrivateSet {
 			allowPriv = opCfg.ProviderAllowPrivate
@@ -391,6 +397,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			Endpoint:         endpoint,
 			Model:            modelName,
 			APIKey:           apiKey,
+			APIKeyFile:       apiKeyFile,
 			Timeout:          pTimeout,
 			RouteTimeout:     routeTimeout,
 			AllowPrivateHTTP: allowPriv,
@@ -497,10 +504,30 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: support model: %s (advisory only; sends bounded finding excerpts)\n", supportVerifier.ID())
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: policySource, Budgets: budgets, SARIFInput: sarifInput, SupportVerifier: supportVerifier})
+	useAgentInstructions := envBool("DIFFOTTER_USE_AGENT_INSTRUCTIONS")
+	var reviewCategories []string
+	if rawCats := strings.TrimSpace(os.Getenv("DIFFOTTER_REVIEW_CATEGORIES")); rawCats != "" {
+		reviewCategories = policy.ParseCategoryList(rawCats)
+	}
+	result := engine.Run(context.Background(), snap, engine.Options{
+		Provider:             provider,
+		Policy:               activePolicy,
+		PolicySource:         policySource,
+		Budgets:              budgets,
+		SARIFInput:           sarifInput,
+		SupportVerifier:      supportVerifier,
+		UseAgentInstructions: useAgentInstructions,
+		ReviewCategories:     reviewCategories,
+	})
 	var errOut error
 	if *format == "prompt" {
 		errOut = writeReviewPrompt(stdout, result, snap.Patch)
+	} else if *format == "text" && *compact {
+		if err := review.Validate(result); err != nil {
+			errOut = fmt.Errorf("invalid review result: %w", err)
+		} else {
+			_, errOut = io.WriteString(stdout, renderReviewCompact(result))
+		}
 	} else {
 		errOut = writeReviewOutput(stdout, *format, result)
 	}

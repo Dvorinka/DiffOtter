@@ -178,7 +178,7 @@ export function InstallationsPage({
 
   return (
     <div className="flex flex-col gap-6" data-testid="installations-page">
-      <PageHead title="Installations">
+      <PageHead level={2} title="Installations">
         {installations.length === 0 ? (
           "Where DiffOtter is allowed to read, and whether that still works."
         ) : (
@@ -382,7 +382,7 @@ export function InstallationsPage({
             {deliveries.map((d) => (
               <li key={d.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-2.5 text-[13px] sm:grid-cols-[150px_minmax(0,1fr)_80px_90px_auto]">
                 <span className="font-mono text-xs text-ink">{d.event}</span>
-                <span className="truncate font-mono text-xs text-ink-muted" title={d.deliveryId}>
+                <span className="truncate font-mono text-xs text-ink-muted">
                   {d.deliveryId}
                 </span>
                 <span className="hidden tabular-nums text-xs text-ink-subtle sm:block">

@@ -3,10 +3,25 @@
 /* .light re-lights one area inside the dark theme, for the review preview. */
 @custom-variant dark (&:where(.dark, .dark *):not(:where(.light, .light *)));
 
-@theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Variable.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
 
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/GeistMono-Variable.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
 }
 
 /* inline: a nested .light or .dark area must resolve its own tokens. */
@@ -59,6 +74,8 @@
   --seg-done: #a3a796;
   --hatch: #b9bcad;
   --shadow-pop: 0 1px 0 rgba(23, 25, 20, 0.04), 0 12px 32px -8px rgba(23, 25, 20, 0.22);
+  --panel-shadow: none;
+  --plate-shadow: none;
   --canvas: #eceee6;
   --surface: #fcfaf1;
   --surface-elevated: #fcfaf1;
@@ -109,6 +126,8 @@
   --seg-done: #565c4d;
   --hatch: #4a4f42;
   --shadow-pop: 0 0 0 1px rgba(252, 250, 241, 0.06), 0 16px 40px -8px rgba(0, 0, 0, 0.6);
+  --panel-shadow: none;
+  --plate-shadow: none;
   --canvas: #0e100c;
   --surface: #171914;
   --surface-elevated: #1d2019;
@@ -178,6 +197,7 @@
     background: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
+    font-feature-settings: "ss01" on;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -187,6 +207,31 @@
     outline: 2px solid var(--ink);
     outline-offset: 2px;
     border-radius: 6px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--line-strong);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ink-subtle);
   }
 
   h1, h2, h3 { text-wrap: balance; }
@@ -199,15 +244,196 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Panels are flat. Only things that float over the page get a shadow. */
+/* Flat Riverbed surfaces: 1px hairline borders, no gradients or ambient glows. */
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 10px;
 }
 
-.dark .panel {
-  box-shadow: inset 0 1px 0 rgba(252, 250, 241, 0.045);
+.panel-interactive {
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.panel-interactive:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.bento-well {
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.eyebrow {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.4;
+  text-transform: none;
+  color: var(--ink-subtle);
+}
+
+.plate {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.plate-interactive {
+  cursor: pointer;
+}
+
+.plate-interactive:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.plate-attn {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+}
+
+.plate-ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.plate-danger {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+/* Compact ledger states. */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.5;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.stamp-ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.stamp-attn {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+
+.stamp-danger {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.stamp-neutral {
+  border-color: var(--line-strong);
+  background: var(--surface-inset);
+  color: var(--ink-muted);
+}
+
+.stamp-muted {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-subtle);
+}
+
+.signal-banner {
+  border: 1px solid var(--amber-border);
+  border-left: 3px solid var(--amber-brand);
+  border-radius: 8px;
+  background: var(--amber-soft);
+  padding: 8px 12px;
+}
+
+.filter-console {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 4px;
+}
+
+.tick-track {
+  background-image: repeating-linear-gradient(90deg, color-mix(in srgb, var(--line-strong) 50%, transparent) 0 1px, transparent 1px 12.5%);
+}
+
+.terminal-card {
+  overflow: hidden;
+  border: 1px solid #2a2e25;
+  border-radius: 10px;
+  background: #10120d;
+  color: #fcfaf1;
+}
+
+.terminal-card .terminal-muted {
+  color: #9a9e8d;
+}
+
+.terminal-card .terminal-prompt {
+  color: #ffb24e;
+}
+
+.terminal-card .terminal-line {
+  border-top: 1px solid rgba(252, 250, 241, 0.09);
+}
+
+.panel-alert-danger {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+}
+
+.kpi-card {
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.kpi-card:hover {
+  border-color: var(--line-strong);
+}
+
+.provider-tile {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.provider-tile:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.provider-tile:active {
+  background: var(--surface-inset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-interactive,
+  button:active {
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
 }
 
 .kbd-cap {

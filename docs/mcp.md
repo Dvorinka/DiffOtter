@@ -56,7 +56,7 @@ The six original tools keep their names for one release while the task-shaped na
 
 ## Tools
 
-Default catalog: 28 tools (6 legacy names included). With `--allow-write-proposals`: 29 tools.
+Default catalog: 33 tools (6 legacy names included). With `--allow-write-proposals`: 34 tools.
 
 | Tool | Kind | Summary |
 | --- | --- | --- |
@@ -88,6 +88,11 @@ Default catalog: 28 tools (6 legacy names included). With `--allow-write-proposa
 | `diffotter_list_agents` | read | List scoped agent tokens with workspace/capability, description, revoked state and last-connected timestamp plus client config templates with placeholder tokens. Never returns token hashes or tokens. Requires operate capability. |
 | `diffotter_revoke_agent_token` | risky write (preview + confirm) | Revoke one scoped agent token. Risky action: without confirm=true returns a preview and changes nothing; with confirm=true requires operate capability and revokes immediately. |
 | `diffotter_get_setup` | read | Get redacted setup posture: configured provider/forge/database/model presence booleans, non-secret settings and feature toggles. Never returns secrets, tokens or DSNs. Requires operate capability. |
+| `diffotter_settings_list` | read | List effective runtime settings with source badges (override, environment, default, bootstrap_only), restart state, and managed ENV sync status. Secrets are always redacted. Requires operate capability. |
+| `diffotter_settings_get` | read | Get one runtime setting's effective value, source, ENV variable name, and restart requirement. Secrets are redacted. Requires operate capability. |
+| `diffotter_settings_propose_set` | read | Validate and preview a runtime setting change without persisting or syncing ENV. Rejects bootstrap-only keys and invalid values. Requires operate capability. |
+| `diffotter_settings_apply` | risky write (preview + confirm) | Persist one runtime setting override and atomically sync the managed ENV file. Risky write: requires confirm=true and operate capability; rejects bootstrap-only keys and never echoes secret values. |
+| `diffotter_settings_sync` | risky write (preview + confirm) | Reconcile the managed ENV file from persisted runtime overrides idempotently. Requires confirm=true and operate capability. |
 
 ### diffotter_list_reviews
 
@@ -373,6 +378,49 @@ Input: none.
 **Get setup status.** Get redacted setup posture: configured provider/forge/database/model presence booleans, non-secret settings and feature toggles. Never returns secrets, tokens or DSNs. Requires operate capability.
 
 Input: none.
+
+### diffotter_settings_list
+
+**List runtime settings.** List effective runtime settings with source badges (override, environment, default, bootstrap_only), restart state, and managed ENV sync status. Secrets are always redacted. Requires operate capability.
+
+| Input | Type | Required | Enum / example | Description |
+| --- | --- | --- | --- | --- |
+| `group` | string | false | example `review` | Optional setting group filter. |
+
+### diffotter_settings_get
+
+**Get runtime setting.** Get one runtime setting's effective value, source, ENV variable name, and restart requirement. Secrets are redacted. Requires operate capability.
+
+| Input | Type | Required | Enum / example | Description |
+| --- | --- | --- | --- | --- |
+| `key` | string | false | example `workMode` | Setting key from the schema registry. |
+
+### diffotter_settings_propose_set
+
+**Preview setting change.** Validate and preview a runtime setting change without persisting or syncing ENV. Rejects bootstrap-only keys and invalid values. Requires operate capability.
+
+| Input | Type | Required | Enum / example | Description |
+| --- | --- | --- | --- | --- |
+| `key` | string | false | example `workMode` | Setting key. |
+| `value` | string | false | example `triage` | Proposed value. |
+
+### diffotter_settings_apply
+
+**Apply runtime setting.** Persist one runtime setting override and atomically sync the managed ENV file. Risky write: requires confirm=true and operate capability; rejects bootstrap-only keys and never echoes secret values.
+
+| Input | Type | Required | Enum / example | Description |
+| --- | --- | --- | --- | --- |
+| `confirm` | boolean | false |  | Explicit confirmation required to write. |
+| `key` | string | false | example `workMode` | Setting key. |
+| `value` | string | false | example `triage` | New value (never returned if secret). |
+
+### diffotter_settings_sync
+
+**Sync managed ENV file.** Reconcile the managed ENV file from persisted runtime overrides idempotently. Requires confirm=true and operate capability.
+
+| Input | Type | Required | Enum / example | Description |
+| --- | --- | --- | --- | --- |
+| `confirm` | boolean | false |  | Explicit confirmation required to sync. |
 
 ## Resources
 

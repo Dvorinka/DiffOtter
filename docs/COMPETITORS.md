@@ -125,3 +125,124 @@ Reviewed through agent-browser and GitHub API: CodeRabbit on `pingdotgg/t3code#6
 - **CodeRabbit on T3 Code PRs:** one tall walkthrough comment (merge-risk badge with 1-5 level, per-layer summary table, sequence/Hunk diagrams, test coverage), followed by grouped review-comment digests and inline findings tagged by severity, category ("Functional Correctness", "Stability & Availability") and effort ("Quick win" / "Heavy lift"), each with a plain-language failure scenario and a copyable prompt to hand to a coding agent. It also posts pre-merge checks (e.g. out-of-scope changes) with an explicit resolution. Reviewers rarely need to open the dashboard; everything is in the PR conversation. CodeRabbit does not silently push code; it hands fixes back as prompts.
 - **Mira on our PRs:** a compact walkthrough comment, per-file inline comments with severity headers and short badges, plus an aggregated review comment. When the provider failed, it posted a red "Review failed" walkthrough as its only output; no automatic fix PRs were found in the Dvorinka branches or PR history.
 - **Gap DiffOtter closes:** automatic fix pull requests with deterministic, line-anchored fixes created directly from the reviewed commit, default on when publishing is enabled, idempotent per run/head, linked back to the original PR, with dashboard links only behind the configured `apiBaseUrl` and a `sign-in required` label (no public share pages or per-user visibility preference); no merge or approval rights.
+
+## Side-by-side local benchmark and live comparison (2026-12-29)
+
+Executed on a clean synthetic 3-file Git fixture (`app.go`, `migration.up.sql`, `ui.js`; 26 insertions, 4 deletions) containing planted SQL injection, disabled TLS verification (`InsecureSkipVerify: true`), unchecked `rows.Err()`, unclosed/unchecked `defer f.Close()`, missing HTTP client timeout, multi-line `DELETE ... WHERE`, `TRUNCATE`, `innerHTML` XSS, and `debugger;`:
+
+| Tool | Local command tested | License and paywall | Measured result on fixture | Key strengths / gaps observed |
+| --- | --- | --- | --- | --- |
+| DiffOtter (`2.3.1`, offline) | `diffotter review --base main~1 --format json` | Apache-2.0, 100% free self-hosted | Exit `0`, `completed/needs_attention`, 3/3 files analyzed, **5 deterministic findings** (0 network calls, 0 tokens): `innerHTML` error, `InsecureSkipVerify` warning, multi-line `DELETE` false warning (fixed in Wave 1), `TRUNCATE` warning, `debugger;` warning | Instant offline execution, exact line anchors, zero egress; multi-line SQL `WHERE` bug caught directly by this benchmark |
+| DiffOtter (`2.3.1`, loopback mock AI) | `diffotter review --base main~1 --model mock-review --provider-url http://127.0.0.1:<port>/v1/chat/completions --format json` | Apache-2.0, 100% free self-hosted | Exit `0`, `completed/needs_attention`, **6 findings** (5 deterministic + 1 provider SQLi finding), `usageKnown: true` (`412 in / 68 out / 480 total`) | Same JSON schema and exact-SHA anchor verification for deterministic + AI findings |
+| CodeRabbit CLI (`0.6.4`) | `cr --help` / `cr auth status` (logged in as Free plan, no seat assigned) | Closed SaaS (Free CLI/review limits, paid seats/credits) | Not run on synthetic fixture because CodeRabbit CLI sends source to hosted SaaS (`AGENTS.md` / offline CI posture) and account has no assigned seat | Offers `auth`, `review --plain/--agent`, `stats`, `doctor`; requires hosted account and outbound source egress |
+| Graphite CLI (`gt` on PATH) | `gt --version` (`2.1.0-1-gf748318`) | Note: binary on this workstation is Gitea CLI (`gt`), not Graphite CLI | Not applicable for Graphite Diamond comparison on this host; Graphite Diamond documented from public sources (stacked PRs, PR inbox, AI review, chat) | Confirms Graphite-style stacked branch visibility (`diffotter stack` / PR chain detection) is worth adding natively without a SaaS dependency |
+| Kodus (`kodustech/kodus-ai`) | Repo metadata/README/compose inspected via GitHub API; CLI not installed locally | Dual: AGPL-3.0 core + proprietary `ee/` (`license_ee.md`: Cockpit, Custom Agents, SSO, Activity Logs, Token Usage) | Not executed locally: full stack runs 6+ services (`api`, `worker`, `webhook`, `web`, `pgvector`, `mongo`, plus queue), vs DiffOtter single Go binary + optional Postgres | Strong UX ideas (BYOK provider grid, category toggles, rule library + memories, review cadence, token usage dashboard). **Clean-room rule:** ideas only, zero code copied |
+
+### Competitive target matrix (DiffOtter v3)
+
+| Capability | DiffOtter v3 | CodeRabbit | Graphite Diamond | Kodus (`kodus-ai`) |
+| --- | --- | --- | --- | --- |
+| Full self-hosted license | Apache-2.0 (every feature included) | Enterprise only (closed core) | Hosted SaaS | AGPL-3.0 core + commercial `ee/` |
+| Single-binary local offline mode | Yes (44+ analyzers, zero egress) | No (hosted required) | No (hosted required) | No (Node microservices + PG + Mongo) |
+| Multi-protocol provider registry | Yes (6 protocols, any count, live reload) | Managed vendor models | Managed vendor models | BYOK wide list (commercial extensions for usage/cockpit) |
+| Failover and per-step routing | Unlimited ordered list, per-project & per-step | None exposed | None exposed | Single fallback documented |
+| Hard enforcing spend budgets | Atomic reserve/settle, 80% warn, 100% fallback/stop | Plan/credit caps | Plan/seat caps | Alert only |
+| Token & cost analytics | Full (day/model/project/PR/step, cache/reasoning) | Credits view | Seat-based | Commercial `ee/` |
+| Stack awareness | Local `diffotter stack` + PR chain badge | Basic PR context | Core product (`gt`) | Basic PR context |
+| Rule library, memories, noise pause | Built-in Apache-2.0 library + `AGENTS.md`/`CLAUDE.md`/Cursor import + auto-pause stats | YAML/path instructions + learnings | Custom rules | Kody Rules + library + memories |
+| Machine finding lifecycle | `posted`/`fixed`/`merged_open`/`outdated` + optional Triage | Thread resolve / approve | Thread resolve | Suggestion controls |
+| Automatic fix PRs (opt-in) | Yes (idempotent deterministic hunk PRs) | Prompt / committable suggestions | Suggestions | Suggestions / CLI `--fix` |
+
+## Deep-dive Kodus (`kodustech/kodus-ai`) inspection and side-by-side benchmark (2026-12-29)
+
+Inspected read-only at pinned commit `ac74c696c05ac073b44cd704cb19d0657429b0ab` in a temporary directory outside this repository (removed after inspection). Clean-room rule strictly observed: zero code, prompts, or assets copied into DiffOtter.
+
+### Measured architecture, license boundary, and offline comparison
+
+| Dimension | DiffOtter (local binary, `2.3.1` + v4 branch) | Kodus (`kodustech/kodus-ai` @ `ac74c696`) |
+| --- | --- | --- |
+| Source checkout size | Single Go module + embedded SPA | `340 MB` monorepo (10 apps, 30+ libs, `pnpm-lock.yaml` 627 KB) |
+| Production self-hosted services | 1 Go binary (`diffotter`, optional Postgres for multi-user/webhook) | `docker-compose.prod.yml`: 7 default services (`api`, `worker`, `worker-analytics`, `webhooks`, `web`, `db_postgres` with `pgvector/pgvector:pg16`, `db_mongodb` pinned `mongo:8.2.11`) plus optional `worker-security-scan` profile (4 GB RAM limit noted in compose) |
+| Configuration surface | Typed registry (72 keys), managed `0600` ENV sync, CLI/API/MCP parity | `.env.example` (1,694 lines), `.env.schema` (3,222 lines), `default-kodus-config.yml` (1,378 lines) - 6,294 lines combined |
+| License & paywall boundary | 100% Apache-2.0; zero `ee/` directory; zero feature caps or license keys | Dual: AGPL-3.0 outside `ee/` / `*.ee.*`, proprietary **Kodus Enterprise Code License** (`license_ee.md`) covering **569 non-test/non-spec files** across `libs/ee/` (17 subdirs incl. `analytics-warehouse`, `codeReview`, `kodyRules`, `license`, `linked-repositories`, `sso`, `heavy-mode`, `ultra-review`) and `apps/web/src/features/ee/` (11 feature dirs incl. `byok`, `cockpit`, `custom-agents`, `token-usage`, `sso`, `subscription`, `user-logs`) |
+| Community / Free plan caps (`docs/en/how_to_use/pricing.mdx`) | Unlimited rules, plugins, cockpit metrics, risk, conditional approval, SSO/OIDC, audit logs | Community self-hosted enforces Free limits: max 10 active Kody Rules, max 3 plugins, no Cockpit, no Code Hotspots, no Heavy mode, no Conditional approval, no Risk assessment, no Custom agents, no Linked repositories, no Global Rule Sources, no SSO (SAML), no Activity logs |
+| CLI offline review | Native zero-egress deterministic engine (`44` checks) - no API server or account needed | `@kodus/cli` (`0.4.23`) calls `KODUS_API_URL` (default `https://api.kodus.io`); cannot run standalone deterministic diff review without an API backend |
+| Synthetic 3-file fixture result (`app.go`, `migration.up.sql`, `ui.js`) | Exit `0`, `completed/needs_attention`, 3/3 files analyzed, **6 findings** (`SQLi` error, `innerHTML` XSS error, missing `http.Client.Timeout` warning, `InsecureSkipVerify: true` warning, `TRUNCATE` migration warning, `debugger;` warning), **0.02 s wall time**, **18.6 MB max RSS**, **29 MB single binary**, **0 network calls** | Not executed offline: production stack requires running Postgres (`pgvector`), MongoDB 8.2.11, API, worker, webhook, and web containers plus LLM credentials, and CLI review routes through `KODUS_API_URL` |
+| Budget enforcement | Hard atomic reserve/settle (`free_or_local`, `deterministic_only`, `alert_only`) | Spend alerts only (per `pricing.mdx` / spend-limit docs) |
+
+### Key takeaways from the Kodus inspection
+
+- Kodus is mature and feature-rich on the UI/product side (Cockpit telemetry, rule library, agent instruction awareness, PR author filtering, conditional auto-approval, issue context, CLI trace viewer), and pinning MongoDB 8.2.11 in its compose file reflects real operational friction from running dual databases (Postgres + MongoDB) across multiple Node.js heaps.
+- DiffOtter's architectural differentiation is structural, not cosmetic: Apache-2.0 with zero commercial `ee/` gates, a single 29 MB Go binary that executes offline in ~20 ms / 18.6 MB RSS, optional single-database Postgres deployment, 6-protocol provider failover, hard atomic budgets, and now opt-in coding-agent instruction discovery, category/author/repo filtering, deterministic shadow-only learning from past reviews, fail-closed approval policy guards, read-only issue/error context connectors, and a full workspace cockpit endpoint - all free and self-hosted.
+
+## Comprehensive 14-product competitive matrix (2026-12-29)
+
+Public-source facts reflect documented capabilities as of December 2026. Pricing ranges change frequently; verify vendor pages before making purchasing decisions. Only DiffOtter and the Kodus repository inspection above were measured directly in this session; other vendor entries are public-doc comparisons (no paid/live vendor API calls run).
+
+| Product | Category | License / Core | Self-Host & Offline | Pricing Model (public 2026) | BYOK & Failover | Spend Enforcement | Local / CLI Parity | Cockpit / Analytics | Agent Instructions & Learning | Approval Guardrails & Issue Checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **DiffOtter** | Open-source self-hosted | **Apache-2.0**, 100% features included | Single Go binary (+ optional PG); **full offline mode** (0 egress) | **$0** forever (operator pays own model/infra if enabled) | 6 protocols, unlimited ordered failover per repo/step | Hard atomic reserve/settle (`free_or_local` / `deterministic_only` / `alert_only`) | Same engine for working tree, staged, base, PR, API, MCP | Included (`/v1/workspace/cockpit`, usage, posture, digest) | Opt-in `AGENTS.md`/`CLAUDE.md`/Cursor/Copilot discovery; deterministic `shadow_only` learning | Opt-in fail-closed (`publishEnabled` + `autoApproveEnabled` + glob guards + label); read-only Git/Linear/Sentry/Jira + `deliveredAsAsked` |
+| **Kodus (`kodus-ai`)** | Open-core self-hosted / SaaS | Dual: AGPL-3.0 + proprietary `ee/` (569 files) | Multi-service Docker/Helm (PG+pgvector + MongoDB + Node apps); no offline CLI review | Community Free (capped) / Teams seats / Enterprise quote | Wide BYOK list; single fallback documented | Alert only | `@kodus/cli` (requires `KODUS_API_URL`) | Cockpit & hotspots require paid Teams/Enterprise | Kody Rules, learnings, memories (Free capped at 10 rules) | Auto-approve without conditions on Free; conditional approval & risk require paid plan |
+| **CodeRabbit** | Commercial SaaS | Closed core | SaaS default; Enterprise self-host (high seat minimums) | OSS free; Essentials ~$24-$30/dev/mo; Team/Adv ~$48-$72+/dev/mo + usage meters | Managed vendor models | Plan / credit caps | CLI + IDE plugins (hosted auth/egress) | SaaS analytics dashboards | YAML instructions, `AGENTS.md`/`CLAUDE.md`, learnings | Pre-merge checks (title/desc/issue), Jira/Linear context, Verify browser sandbox |
+| **Graphite Diamond** | Commercial SaaS (stacked PRs) | Closed core | Cloud-native SaaS (GitHub-focused) | Free hobby; Team ~$20-$40/user/mo | Managed vendor models | Plan / seat caps | `gt` CLI for stacked PRs (cloud sync) | PR inbox / merge queue metrics | Custom review rules | Stacked PR workflows + merge queue; AI approve/chat |
+| **Greptile** | Commercial SaaS | Closed core | SaaS default; Enterprise self-host (Docker/K8s, air-gap options) | Starter 50 credits/mo; pooled usage credits (~$1/credit; depth 1/3/10 credits) | Managed vendor models | Credit pool caps | Branch CLI + review inbox | Repo context & PR analytics | Custom rules & codebase indexing | Merge checks, code tour, chat, cross-repo index |
+| **Qodo (Merge / PR-Agent)** | Open-source engine + SaaS | PR-Agent: **Apache-2.0**; Qodo Merge: Commercial | PR-Agent self-host (Action/Docker); Qodo Enterprise on-prem/air-gap | 14-day trial; pooled credit packs (~$30/mo+) / Enterprise quote | PR-Agent BYOK; Enterprise BYOK | Credit pool caps | Agentic Toolbox CLI + skills | Governance dashboards on commercial tiers | Rule management & Agent Session Review skill | Governance auto-approval workflows |
+| **Macroscope** | Commercial SaaS | Closed core | Cloud SaaS (GitHub-centric) | Usage-based (~$0.025-$0.20/KB by review depth, no seat fee) | Managed vendor models | Usage billing | Local CLI + worktree isolation (workspace-linked) | Status summaries & sprint digests | Correctness-focused config | Commit summaries, digests, multiple depth modes |
+| **Mira (`miracodeai/mira`)** | Open-source self-hosted | **Apache-2.0**, complete self-hosted set | Single Docker image + SQLite/Postgres; requires LLM endpoint for AI review | **$0** (BYOK / infra costs) | Model-agnostic BYOK (OpenRouter, Ollama, vLLM, etc.) | Not documented | `mira review --base` branch JSON | Review analytics included | Custom rules + learn from rejects; repo index | GitHub/GitLab/Forgejo/Bitbucket, dependency graph |
+| **Cursor Bugbot** | Commercial SaaS (editor-tied) | Closed core | Cloud-managed tied to Cursor | Paid Cursor plan ($30+/user/mo) + ~$1.00-$1.50/review | Managed via Cursor | Usage billing | Tight Cursor IDE handoff | Basic Cursor dashboard | Cursor rules (`.cursor/rules/*`) | Fast editor handoff; no self-host |
+| **GitHub Copilot Code Review** | Native platform SaaS | Closed core | Native GitHub cloud only | Copilot seat tiers + GitHub AI credits | Managed by GitHub | Seat / AI credit caps | Copilot CLI agentic review | GitHub native metrics | Repo instructions (`.github/copilot-instructions.md`) | Zero-tab native GitHub PR integration |
+| **Sourcery** | Commercial SaaS | Closed core | SaaS default; custom Enterprise self-host | OSS free (capped); Team/Scale/Max ~$24-$96+/dev/mo by line volume | Managed vendor models | Line caps + auto top-ups | CLI / IDE plugins (hosted) | Review summary metrics | Style/quality rules & learnings | Broad language support; SaaS-first |
+| **Ellipsis / Cubic** | Commercial SaaS | Closed core | SaaS-only (Cubic deletes code post-review; Ellipsis runs cloud agents) | Cubic: OSS free, private quota free, Team ~$30-$40/dev/mo, Pro ~$79-$99/dev/mo; Ellipsis: compute/token metered | Managed cloud agents (Claude Code, Codex, Gemini, etc.) | Seat / line / token billing | Cloud-centric / GitHub App | Cubic PR metrics & overnight scans | Plain-English rules, Jira/Linear context | Ellipsis cloud bug-fix agents; Cubic deep background scans |
+| **Reviewable** | Commercial / OSS review UI | Closed core | Cloud SaaS (GitHub) | Free OSS; paid private tiers | N/A (human review workflow tool) | N/A | Web PR UI | File-by-revision matrix | Configurable completion conditions | Gold standard for persistent file-revision tracking |
+| **Robin (`antongulin/robin`)** | Open-source GitHub Action | **MIT** | GitHub Action only (BYOK) | **$0** (GitHub Actions + BYOK) | OpenAI-compatible, Anthropic (no failover) | None | Action only (no local CLI) | None | Minimal prompt config | Very small install; no dashboard or storage |
+
+### Honest DiffOtter strengths and gaps
+
+- **Where DiffOtter leads:**
+  - 100% Apache-2.0 with zero `ee/` paywall, zero license keys, and zero per-developer seat or credit fees.
+  - Single 29 MB Go binary with full offline deterministic mode (44 checks, ~20 ms, ~18.6 MB RSS, 0 network calls) alongside optional Postgres team deployment.
+  - 6-protocol provider registry (`openai_chat`, `openai_responses`, `anthropic`, `gemini`, `ollama`, `local_command`) with unlimited ordered failover per repository and step.
+  - Hard atomic spend budgets (`free_or_local`, `deterministic_only`, `alert_only`) rather than alert-only caps.
+  - Unified local/PR/API/CLI/MCP contract sharing the exact same engine, policy, typed runtime settings registry, and Riverbed Review Desk.
+  - Full opt-in safety posture: shadow publishing off by default, fail-closed approval guards, untrusted coding-agent instruction sanitization, deterministic `shadow_only` rule learning, and SSRF-guarded read-only issue/error connectors (`git_issues`, Linear, Sentry, Jira) with deterministic `deliveredAsAsked` checks.
+- **Honest gaps today:**
+  - No hosted multi-tenant SaaS offering (operators self-host).
+  - No native IDE extension (editor interoperability is via CLI, link-open, and stdio/HTTP MCP).
+  - No live browser-sandbox E2E journey runner (comparable to CodeRabbit Verify; `diffotter verify` runs local allowlisted commands only).
+  - No full cross-repository semantic vector/graph index yet (unlike Greptile or Mira's repo index).
+  - Automated live blind PR accuracy/recall scoring against commercial SaaS reviewers remains an external benchmark gate; all automated CI suites stay strictly offline/loopback.
+  - Auto-create debt issues toggle (`autoCreateDebtIssues`) is registered as a typed opt-in setting and debt items are surfaced in `/v1/workspace/cockpit`, while automated outbound issue creation writes remain intentionally disabled pending explicit write-gate approval.
+
+## Real-world issue audit: Kodus and PR-Agent (2026-12-29)
+
+Open issues, open PRs, and recent activity on `kodustech/kodus-ai` (200 open issues, 71 open PRs) and `The-PR-Agent/pr-agent` (66 open issues, 156 open PRs) were audited on 2026-12-29 to spot real user failure modes and improve DiffOtter with original clean-room fixes (zero code, prompts, or assets copied). Counts are a point-in-time GitHub search snapshot and move as maintainers triage.
+
+### Already prevented by DiffOtter architecture
+
+| Reported failure class | Upstream reference | DiffOtter posture |
+| --- | --- | --- |
+| Git credential exposed in process argv during clone | `kodus-ai #3248` | DiffOtter reads local Git checkouts and forge APIs directly; no credentials are passed on `git` argv. |
+| Stale head published after model call finishes | `pr-agent #5270`, `PR #5292` | `preflightOpenHead` re-checks live PR head/state/draft before every publish write, and `FetchPullPatch` fails closed with `ErrPullChanged`. |
+| Unauthorized PR commenters triggering bot commands | `pr-agent #5212`, `PR #5422` | `forge.PlanIssueComment` restricts commands to `OWNER`, `MEMBER`, or `COLLABORATOR` and rejects bot senders. |
+| Coding agents unable to read review state from the PR | `kodus-ai #3095` | Published PR bodies embed a bounded, machine-readable `Agent view (JSON)` block (`internal/publish/agent_view.go`). |
+| CRLF corruption in diff/fix application | `pr-agent PR #5431` | `internal/patch/parse.go` and `internal/fixpr/fixpr.go` handle CRLF cleanly while preserving target line endings. |
+| Disabled review sections still rendered | `pr-agent PR #5280` | `internal/publish/custom_body.go` gates every section behind `out.EffectiveSections()`. |
+| Missing pagination on Gitea/Forgejo or GitHub reads | `pr-agent #5149`, `PR #5299` | GitHub/GitLab/Forgejo/Bitbucket/Azure DevOps list/diff loops paginate to completion with hard bounds. |
+| SSRF / host escape on API or clone URLs | `pr-agent PR #2450` | `configstore.ValidateEndpointURL` and `protocols.ValidateEndpoint` block link-local, metadata, credentials, query/fragment, and redirects. |
+| Model output reaching PR comments unsanitized | `pr-agent #4999` | `escapeMarkdownText`, `safeCodeSpan`, `neutralizeComments`, and `fencedCodeBlock` sanitize all untrusted text before rendering. |
+
+### Clean-room fixes implemented from this audit
+
+| Reported user issue / request | Upstream reference | DiffOtter fix |
+| --- | --- | --- |
+| SHA-256 Git repositories rejected by 40-char validators | `kodus-ai #3159`, `PR #3247` | Accepted 64-char SHA-256 hex commit IDs alongside 40-char SHA-1 in `internal/azuredevops/event.go` and `internal/mcpcore/server.go`. |
+| Reasoning / next-gen OpenAI models reject `temperature: 0` | `pr-agent #5311`, `PR #5312`, `#4547`, `kodus-ai #2653` | Added `protocols.SupportsTemperature` and omitted `temperature` on `o1`/`o3`/`o4`/`gpt-5`/`gpt-6`/`deepseek-r1`/`deepseek-reasoner`/`*-thinking` models in both `protocols/openai_chat.go` and `engine/provider.go`. |
+| Transient HTTP 429/5xx failures lack retry; 400 retried blindly | `pr-agent PR #5315`, issue `#5328` | Added bounded retry (max 3 attempts) honoring numeric `Retry-After` (capped at 5s) for 429/502/503/504 in `protocols.doJSONPost` and `OpenAIProvider.Review`; classified HTTP 400 as `invalid_request` (zero retries). |
+| Anthropic output capped at 4096; BYOK context window falls back blindly | `kodus-ai #2392`, `#3242` | Raised default Anthropic `max_tokens` to 8192; parsed `context_window`/`max_model_len`/`max_input_tokens` in `ListModels`; added adaptive `recommendedMaxPatchBytes()` for registry-backed worker runs. |
+| Opt-in JSON schema `response_format` and nested backtick fences | `pr-agent #5403`, `#5419`, `#5333` | Added opt-in `StructuredOutput` sending `json_schema` on `openai_chat`, `openai_responses`, and `OpenAIProvider`; updated fence extraction to match outer fences of `N >= 3` backticks so embedded triple backticks never truncate JSON. |
+| LLM chatter like "No violations" posted as findings | `kodus-ai #2321` | Added conservative `isNonFindingMessage` filter strictly for provider candidates so unambiguous zero-defect notes drop cleanly without incrementing `providerDropped` or hiding real `"No ..."` defects. |
+| Hidden HTML comments, bidi, and Unicode tags in prompt context | `pr-agent #5155` | Extended rune sanitization to strip Unicode tags (`U+E0000..U+E007F`), `unicode.Cf`, and residual `<!--`/`-->`; applied `SanitizeUntrustedPromptText` to issue and instruction context in both `engine/provider.go` and `cli/worker_v3.go`. |
+| Rotating projected API key files require restart | `kodus-ai #2933` | Added `DIFFOTTER_PROVIDER_API_KEY_FILE` (re-read per request, 16 KiB bound, in `protocols`, `engine`, and `cli`) plus startup-resolved `DIFFOTTER_PROVIDER_FALLBACK_API_KEY_FILE` and `DIFFOTTER_SUPPORT_API_KEY_FILE` in `configstore`; direct env keys take precedence. |
+| GitLab generated files, HTML sign-in pages, Forgejo non-array pages, Azure DevOps `?query` PR URLs | `pr-agent #5404`, `#5272`, `kodus-ai #2920`, `#2931` | Implemented `forge.PartialPatchForge` on GitLab (generated files skipped as `PatchReasonGenerated`); rejected HTML responses on HTTP 200 across all 4 secondary forges; guarded Forgejo file pagination against non-array responses; stripped query/fragment from Azure DevOps PR `HTMLURL`. |
+| Installed pre-push hook blocks push on any finding | `kodus-ai #3246`, `PR #3249` | Added `--fail-on <severity>` to `diffotter hook install` (with strict validation and shell completion updates) so hooks enforce operator-selected thresholds across formats. |
+| Scale-to-zero controllers cannot see in-flight work | `pr-agent #5125` | Added `diffotter_http_requests_in_flight`, `diffotter_work_in_flight`, and `diffotter_worker_busy` gauges to `GET /v1/metrics`. |

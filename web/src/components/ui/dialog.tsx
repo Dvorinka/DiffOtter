@@ -14,7 +14,7 @@ export function DialogOverlay({
   return (
     <DialogPrimitive.Overlay
       className={cn(
-        "fixed inset-0 z-50 bg-[#0e100c]/50",
+        "fixed inset-0 z-50 bg-[#070905]/65 backdrop-blur-[2px]",
         className,
       )}
       {...props}
@@ -35,7 +35,7 @@ export function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-[14px] border border-line-strong bg-surface p-6 text-ink shadow-[var(--shadow-pop)] focus:outline-none overflow-y-auto",
+          "fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-line-strong bg-surface p-5 text-ink shadow-[var(--shadow-pop)] focus:outline-none overflow-y-auto",
           className,
         )}
         {...props}
@@ -74,7 +74,7 @@ export function DialogTitle({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title className={cn("text-[17px] font-semibold tracking-tight", className)} {...props} />;
+  return <DialogPrimitive.Title className={cn("text-[17px] font-semibold tracking-[-0.01em]", className)} {...props} />;
 }
 
 export function DialogDescription({

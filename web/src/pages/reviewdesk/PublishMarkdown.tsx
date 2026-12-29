@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   parseMarkdown,
   type AlertKind,
@@ -48,7 +49,7 @@ function renderInline(nodes: InlineNode[], prefix: string): React.ReactNode[] {
             key={key}
             src={node.src}
             alt={node.alt}
-            title={node.title}
+            aria-label={node.title || node.alt}
             width={node.width}
             data-preview-chart-image={node.chart ? "true" : undefined}
             className={
@@ -238,13 +239,11 @@ function renderBlock(block: BlockNode, key: string): React.ReactNode {
             if (item.checked !== null) {
               return (
                 <li key={itemKey} className="flex min-w-0 items-start gap-2">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={item.checked}
                     disabled
-                    readOnly
                     aria-label={item.checked ? "Completed task" : "Incomplete task"}
-                    className="mt-1 size-3.5 shrink-0 accent-[var(--ink)]"
+                    className="mt-0.5"
                   />
                   <div className="min-w-0 flex-1">{content}</div>
                 </li>
