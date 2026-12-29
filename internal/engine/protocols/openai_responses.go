@@ -39,9 +39,19 @@ func (c *openAIResponsesClient) Review(ctx context.Context, req Request) (Respon
 		"instructions": sys,
 		"input":        req.UserPrompt,
 	}
+	if req.StructuredOutput || c.cfg.StructuredOutput {
+		body["text"] = map[string]any{
+			"format": map[string]any{
+				"type":   "json_schema",
+				"name":   "diffotter_findings",
+				"strict": true,
+				"schema": FindingsJSONSchema(),
+			},
+		}
+	}
 	headers := map[string]string{}
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		headers["Authorization"] = "Bearer " + c.cfg.APIKey
+	if key := resolveAPIKey(c.cfg.APIKey, c.cfg.APIKeyFile); strings.TrimSpace(key) != "" {
+		headers["Authorization"] = "Bearer " + key
 	}
 	raw, dur, err := doJSONPost(ctx, c.client, c.cfg.Endpoint, headers, body)
 	if err != nil {

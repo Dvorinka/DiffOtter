@@ -452,6 +452,9 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 				batchValidator = newAnchorValidator(snap, patch.Parse(batch))
 			}
 			for _, candidate := range response.Findings {
+				if isNonFindingMessage(candidate.Message) {
+					continue
+				}
 				finding, structuralReason, resolved := validateCandidate(candidate, batchValidator)
 				if structuralReason != "" {
 					return failedResult(r, structuralReason)
@@ -722,6 +725,85 @@ func applyCategoryFilter(findings []review.Finding, suppressed []review.Suppress
 		})
 	}
 	return active, suppressed
+}
+
+// isNonFindingMessage recognizes unambiguous LLM zero-defect chatter such as
+// "No violations" or "Earlier finding is now resolved" so it never pollutes
+// review findings or triggers incomplete-coverage drops. Real defects starting
+// with "No " (for example "No validation on user input") are never dropped.
+func isNonFindingMessage(msg string) bool {
+	norm := strings.ToLower(strings.Join(strings.Fields(msg), " "))
+	norm = strings.TrimRight(norm, ".!;:")
+	if norm == "" {
+		return false
+	}
+	switch norm {
+	case "no violation", "no violations", "no issue", "no issues",
+		"no issues found", "no issue found", "no defects found",
+		"no bugs found", "no problems found", "no actionable findings",
+		"no actionable issues", "no changes needed", "no action needed",
+		"no action required", "looks good", "looks good to me", "lgtm",
+		"nothing to report", "all clear":
+		return true
+	}
+	if len(norm) > 140 {
+		return false
+	}
+	prefixes := []string{
+		"no violation", "no violations",
+		"no issue found", "no issues found",
+		"no defect found", "no defects found",
+		"no bug found", "no bugs found",
+		"no problem found", "no problems found",
+		"no security issues found", "no actionable finding",
+		"earlier finding is now resolved", "previous finding is now resolved",
+		"previously reported issue is resolved", "this finding is resolved",
+		"this issue is already resolved",
+	}
+	for _, p := range prefixes {
+		if !strings.HasPrefix(norm, p) {
+			continue
+		}
+		rest := norm[len(p):]
+		if rest == "" {
+			return true
+		}
+		switch rest[0] {
+		case ' ', ',', ':', '-', '(':
+		default:
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if rest == "" || restQualifiesAsChatter(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// restQualifiesAsChatter reports whether the text following a zero-defect
+// prefix reads as filler ("found", "in this diff", "- handled above") rather
+// than the head of a real defect ("check is bypassed when admin is true").
+func restQualifiesAsChatter(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	if rest[0] == ',' || rest[0] == ':' || rest[0] == '-' || rest[0] == '(' {
+		return true
+	}
+	words := strings.Fields(rest)
+	if len(words) == 0 {
+		return true
+	}
+	switch strings.TrimRight(words[0], ",.:;!") {
+	case "found", "detected", "reported", "identified", "observed",
+		"in", "on", "for", "to", "here", "needed", "required",
+		"were", "was", "are", "is", "have", "has", "remain", "remains",
+		"remaining", "handled", "resolved":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateCandidate(c Candidate, validator *anchorValidator) (review.Finding, string, bool) {

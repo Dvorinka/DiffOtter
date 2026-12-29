@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -609,7 +610,7 @@ func ResolveEnv(fileCfg Config) Config {
 	out := fileCfg
 	out.ProviderURL = firstNonEmpty(os.Getenv("DIFFOTTER_PROVIDER_URL"), fileCfg.ProviderURL)
 	out.ProviderModel = firstNonEmpty(os.Getenv("DIFFOTTER_PROVIDER_MODEL"), fileCfg.ProviderModel)
-	out.ProviderAPIKey = firstNonEmpty(os.Getenv("DIFFOTTER_PROVIDER_API_KEY"), fileCfg.ProviderAPIKey)
+	out.ProviderAPIKey = resolveEnvSecret("DIFFOTTER_PROVIDER_API_KEY", "DIFFOTTER_PROVIDER_API_KEY_FILE", fileCfg.ProviderAPIKey)
 	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_ALLOW_PRIVATE_HTTP")); raw != "" {
 		out.ProviderAllowPrivate = strings.EqualFold(raw, "true")
 	}
@@ -617,7 +618,7 @@ func ResolveEnv(fileCfg Config) Config {
 		out.FallbackModels = splitCSV(raw)
 	}
 	out.FallbackURL = firstNonEmpty(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_URL"), fileCfg.FallbackURL)
-	out.FallbackAPIKey = firstNonEmpty(os.Getenv("DIFFOTTER_PROVIDER_FALLBACK_API_KEY"), fileCfg.FallbackAPIKey)
+	out.FallbackAPIKey = resolveEnvSecret("DIFFOTTER_PROVIDER_FALLBACK_API_KEY", "DIFFOTTER_PROVIDER_FALLBACK_API_KEY_FILE", fileCfg.FallbackAPIKey)
 	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_FREE_ONLY")); raw != "" {
 		out.ProviderFreeOnly = strings.EqualFold(raw, "true")
 	}
@@ -684,7 +685,7 @@ func ResolveEnv(fileCfg Config) Config {
 	out.SupportProvider = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_PROVIDER"), fileCfg.SupportProvider)
 	out.SupportURL = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_URL"), fileCfg.SupportURL)
 	out.SupportModel = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_MODEL"), fileCfg.SupportModel)
-	out.SupportAPIKey = firstNonEmpty(os.Getenv("DIFFOTTER_SUPPORT_API_KEY"), fileCfg.SupportAPIKey)
+	out.SupportAPIKey = resolveEnvSecret("DIFFOTTER_SUPPORT_API_KEY", "DIFFOTTER_SUPPORT_API_KEY_FILE", fileCfg.SupportAPIKey)
 	if raw := strings.TrimSpace(os.Getenv("DIFFOTTER_SUPPORT_ALLOW_PRIVATE_HTTP")); raw != "" {
 		out.SupportAllowPrivate = strings.EqualFold(raw, "true")
 	}
@@ -965,6 +966,37 @@ func validateEndpointURL(field, raw string, allowPrivateHTTP bool) error {
 	default:
 		return fmt.Errorf("%s must use https (or http on loopback)", field)
 	}
+}
+
+const maxSecretFileBytes = 16 * 1024
+
+func readBoundedSecretFile(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func resolveEnvSecret(directEnv, fileEnv, fallback string) string {
+	if direct := os.Getenv(directEnv); strings.TrimSpace(direct) != "" {
+		return direct
+	}
+	if keyFile := os.Getenv(fileEnv); strings.TrimSpace(keyFile) != "" {
+		if val := readBoundedSecretFile(keyFile); val != "" {
+			return val
+		}
+	}
+	return fallback
 }
 
 func resolveEnvPrivateKey(fileKey string) string {

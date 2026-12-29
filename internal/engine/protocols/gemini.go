@@ -51,8 +51,8 @@ func (c *geminiClient) Review(ctx context.Context, req Request) (Response, error
 		},
 	}
 	headers := map[string]string{}
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		headers["x-goog-api-key"] = c.cfg.APIKey
+	if key := resolveAPIKey(c.cfg.APIKey, c.cfg.APIKeyFile); strings.TrimSpace(key) != "" {
+		headers["x-goog-api-key"] = key
 	}
 	raw, dur, err := doJSONPost(ctx, c.client, endpoint, headers, body)
 	if err != nil {
@@ -114,8 +114,8 @@ func (c *geminiClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, &ProviderError{Code: "unavailable", Message: "failed creating Gemini models request"}
 	}
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		req.Header.Set("x-goog-api-key", c.cfg.APIKey)
+	if key := resolveAPIKey(c.cfg.APIKey, c.cfg.APIKeyFile); strings.TrimSpace(key) != "" {
+		req.Header.Set("x-goog-api-key", key)
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {

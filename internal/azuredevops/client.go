@@ -135,9 +135,15 @@ func (c *Client) doGet(ctx context.Context, installationID int64, path string, o
 				continue
 			}
 		}
-		err = json.NewDecoder(io.LimitReader(resp.Body, 16*1024*1024)).Decode(out)
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
 		_ = resp.Body.Close()
-		if err != nil {
+		if readErr != nil {
+			return fmt.Errorf("%w: %v", forge.ErrMalformedResponse, readErr)
+		}
+		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<")) {
+			return fmt.Errorf("%w: received HTML instead of JSON (check auth token or API base URL)", forge.ErrMalformedResponse)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
 			return fmt.Errorf("%w: %v", forge.ErrMalformedResponse, err)
 		}
 		return nil
@@ -262,6 +268,11 @@ func (c *Client) FetchPull(ctx context.Context, installationID int64, owner, rep
 		body = body[:16384]
 	}
 	htmlURL := strings.TrimSpace(raw.Links.Web.Href)
+	if parsed, err := url.Parse(htmlURL); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		htmlURL = parsed.String()
+	}
 	return &forge.PullState{
 		Number:  raw.PullRequestID,
 		Title:   title,

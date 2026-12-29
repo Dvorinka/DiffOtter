@@ -44,6 +44,11 @@ func TestParsePullRequestEvent(t *testing.T) {
 		strings.Replace(pullEventJSON, `"pullRequestId":42`, `"pullRequestId":0`, 1),
 		strings.Replace(pullEventJSON, `"status":"active"`, `"status":"weird"`, 1),
 		strings.Replace(pullEventJSON, `"2222222222222222222222222222222222222222"`, `"short"`, 1),
+		strings.Replace(pullEventJSON, `"2222222222222222222222222222222222222222"`, `"`+strings.Repeat("a", 39)+`"`, 1),
+		strings.Replace(pullEventJSON, `"2222222222222222222222222222222222222222"`, `"`+strings.Repeat("a", 41)+`"`, 1),
+		strings.Replace(pullEventJSON, `"2222222222222222222222222222222222222222"`, `"`+strings.Repeat("a", 63)+`"`, 1),
+		strings.Replace(pullEventJSON, `"2222222222222222222222222222222222222222"`, `"`+strings.Repeat("a", 65)+`"`, 1),
+		strings.Replace(pullEventJSON, `"2222222222222222222222222222222222222222"`, `"`+strings.Repeat("g", 64)+`"`, 1),
 		strings.Replace(pullEventJSON, `"sourceRefName":"refs/heads/feature"`, `"sourceRefName":""`, 1),
 		strings.Replace(pullEventJSON, `"eventType":"git.pullrequest.created"`, `"eventType":"other.event"`, 1),
 	}
@@ -51,6 +56,18 @@ func TestParsePullRequestEvent(t *testing.T) {
 		if _, err := ParsePullRequestEvent([]byte(body), "git.pullrequest.created"); err == nil || !strings.Contains(err.Error(), forge.ErrInvalidEventPayload.Error()) {
 			t.Errorf("expected invalid payload for %s, err=%v", body, err)
 		}
+	}
+	// SHA-256 (64-char hex) commit IDs are accepted.
+	sha256Base := strings.Repeat("a", 64)
+	sha256Head := strings.Repeat("b", 64)
+	sha256Body := strings.Replace(pullEventJSON, "1111111111111111111111111111111111111111", sha256Base, 1)
+	sha256Body = strings.Replace(sha256Body, "2222222222222222222222222222222222222222", sha256Head, 1)
+	ev256, err := ParsePullRequestEvent([]byte(sha256Body), "git.pullrequest.created")
+	if err != nil {
+		t.Fatalf("parse SHA-256 event: %v", err)
+	}
+	if ev256.PullRequest.BaseSHA != sha256Base || ev256.PullRequest.HeadSHA != sha256Head {
+		t.Fatalf("SHA-256 mismatch: %+v", ev256.PullRequest)
 	}
 }
 

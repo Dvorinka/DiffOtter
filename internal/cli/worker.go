@@ -611,6 +611,10 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 		return nil, errors.New("provider endpoint is required")
 	}
 	apiKey := strings.TrimSpace(cfg.OperatorConfig.ProviderAPIKey)
+	apiKeyFile := ""
+	if strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY")) == "" {
+		apiKeyFile = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY_FILE"))
+	}
 	fbURL := strings.TrimSpace(cfg.FallbackProviderURL)
 	if fbURL == "" {
 		fbURL = strings.TrimSpace(cfg.OperatorConfig.FallbackURL)
@@ -620,6 +624,7 @@ func workerProvider(cfg *workerConfig, stderr io.Writer) (engine.Provider, error
 		Endpoint:         endpoint,
 		Model:            cfg.Model,
 		APIKey:           apiKey,
+		APIKeyFile:       apiKeyFile,
 		Timeout:          cfg.ProviderTimeout,
 		RouteTimeout:     cfg.ProviderRouteTimeout,
 		AllowPrivateHTTP: cfg.AllowPrivateHTTP,

@@ -39,7 +39,7 @@ var CLICatalog = []CLICommand{
 	{"tools", "diffotter tools parcelot fetch [options]", "Fetch/normalize an opt-in Parcelot export."},
 	{"outbox", "diffotter outbox <list|drain|retry> [options]", "Operate the signed outbound webhook outbox."},
 	{"mcp", "diffotter mcp <serve|install> [options]", "Run the local stdio MCP server or install a client config safely."},
-	{"hook", "diffotter hook <install|uninstall|status> [options]", "Manage managed offline Git hooks."},
+	{"hook", "diffotter hook <install|uninstall|status> [--repo <path>] [--hook <pre-commit|pre-push>] [--fail-on <severity>] [--force]", "Manage managed offline Git hooks; --fail-on is valid with install."},
 	{"quality", "diffotter quality report [options]", "Run the offline synthetic review-quality calibration report."},
 	{"version", "diffotter version [--format text|json]", "Print binary version and supported result schema versions."},
 	{"completion", "diffotter completion <bash|zsh|fish>", "Generate shell completion scripts."},

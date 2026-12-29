@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -247,10 +248,12 @@ func instructionKind(rel string) string {
 	}
 }
 
-// SanitizeAgentInstruction strips HTML comments, hostile/executable markup,
-// bidi/zero-width/control runes, and DiffOtter prompt delimiter tokens.
+// SanitizeAgentInstruction strips HTML comments, residual comment markers,
+// hostile/executable markup, bidi/zero-width/tag/control runes, and DiffOtter
+// prompt delimiter tokens.
 func SanitizeAgentInstruction(raw string) string {
 	s := htmlCommentRe.ReplaceAllString(raw, "")
+	s = strings.NewReplacer("<!--", "", "-->", "").Replace(s)
 	s = neutralizeHostileMarkupCaseInsensitive(s)
 	s = defusePromptMarkers(s)
 	var b strings.Builder
@@ -301,8 +304,13 @@ func isUnsafeRune(r rune) bool {
 	if r < 0x20 || r == 0x7f {
 		return true
 	}
-	// Zero-width and Unicode bidi override controls.
-	if (r >= 0x200B && r <= 0x200F) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0xFEFF {
+	// Zero-width, Unicode bidi override controls, Unicode tags, and invisible format runes.
+	if (r >= 0x200B && r <= 0x200F) ||
+		(r >= 0x202A && r <= 0x202E) ||
+		(r >= 0x2066 && r <= 0x2069) ||
+		(r >= 0xE0000 && r <= 0xE007F) ||
+		r == 0xFEFF ||
+		unicode.Is(unicode.Cf, r) {
 		return true
 	}
 	return false

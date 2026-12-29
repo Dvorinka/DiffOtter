@@ -213,3 +213,36 @@ Public-source facts reflect documented capabilities as of December 2026. Pricing
   - Automated live blind PR accuracy/recall scoring against commercial SaaS reviewers remains an external benchmark gate; all automated CI suites stay strictly offline/loopback.
   - Auto-create debt issues toggle (`autoCreateDebtIssues`) is registered as a typed opt-in setting and debt items are surfaced in `/v1/workspace/cockpit`, while automated outbound issue creation writes remain intentionally disabled pending explicit write-gate approval.
 
+## Real-world issue audit: Kodus and PR-Agent (2026-12-29)
+
+Open issues, open PRs, and recent activity on `kodustech/kodus-ai` (200 open issues, 71 open PRs) and `The-PR-Agent/pr-agent` (66 open issues, 156 open PRs) were audited on 2026-12-29 to spot real user failure modes and improve DiffOtter with original clean-room fixes (zero code, prompts, or assets copied). Counts are a point-in-time GitHub search snapshot and move as maintainers triage.
+
+### Already prevented by DiffOtter architecture
+
+| Reported failure class | Upstream reference | DiffOtter posture |
+| --- | --- | --- |
+| Git credential exposed in process argv during clone | `kodus-ai #3248` | DiffOtter reads local Git checkouts and forge APIs directly; no credentials are passed on `git` argv. |
+| Stale head published after model call finishes | `pr-agent #5270`, `PR #5292` | `preflightOpenHead` re-checks live PR head/state/draft before every publish write, and `FetchPullPatch` fails closed with `ErrPullChanged`. |
+| Unauthorized PR commenters triggering bot commands | `pr-agent #5212`, `PR #5422` | `forge.PlanIssueComment` restricts commands to `OWNER`, `MEMBER`, or `COLLABORATOR` and rejects bot senders. |
+| Coding agents unable to read review state from the PR | `kodus-ai #3095` | Published PR bodies embed a bounded, machine-readable `Agent view (JSON)` block (`internal/publish/agent_view.go`). |
+| CRLF corruption in diff/fix application | `pr-agent PR #5431` | `internal/patch/parse.go` and `internal/fixpr/fixpr.go` handle CRLF cleanly while preserving target line endings. |
+| Disabled review sections still rendered | `pr-agent PR #5280` | `internal/publish/custom_body.go` gates every section behind `out.EffectiveSections()`. |
+| Missing pagination on Gitea/Forgejo or GitHub reads | `pr-agent #5149`, `PR #5299` | GitHub/GitLab/Forgejo/Bitbucket/Azure DevOps list/diff loops paginate to completion with hard bounds. |
+| SSRF / host escape on API or clone URLs | `pr-agent PR #2450` | `configstore.ValidateEndpointURL` and `protocols.ValidateEndpoint` block link-local, metadata, credentials, query/fragment, and redirects. |
+| Model output reaching PR comments unsanitized | `pr-agent #4999` | `escapeMarkdownText`, `safeCodeSpan`, `neutralizeComments`, and `fencedCodeBlock` sanitize all untrusted text before rendering. |
+
+### Clean-room fixes implemented from this audit
+
+| Reported user issue / request | Upstream reference | DiffOtter fix |
+| --- | --- | --- |
+| SHA-256 Git repositories rejected by 40-char validators | `kodus-ai #3159`, `PR #3247` | Accepted 64-char SHA-256 hex commit IDs alongside 40-char SHA-1 in `internal/azuredevops/event.go` and `internal/mcpcore/server.go`. |
+| Reasoning / next-gen OpenAI models reject `temperature: 0` | `pr-agent #5311`, `PR #5312`, `#4547`, `kodus-ai #2653` | Added `protocols.SupportsTemperature` and omitted `temperature` on `o1`/`o3`/`o4`/`gpt-5`/`gpt-6`/`deepseek-r1`/`deepseek-reasoner`/`*-thinking` models in both `protocols/openai_chat.go` and `engine/provider.go`. |
+| Transient HTTP 429/5xx failures lack retry; 400 retried blindly | `pr-agent PR #5315`, issue `#5328` | Added bounded retry (max 3 attempts) honoring numeric `Retry-After` (capped at 5s) for 429/502/503/504 in `protocols.doJSONPost` and `OpenAIProvider.Review`; classified HTTP 400 as `invalid_request` (zero retries). |
+| Anthropic output capped at 4096; BYOK context window falls back blindly | `kodus-ai #2392`, `#3242` | Raised default Anthropic `max_tokens` to 8192; parsed `context_window`/`max_model_len`/`max_input_tokens` in `ListModels`; added adaptive `recommendedMaxPatchBytes()` for registry-backed worker runs. |
+| Opt-in JSON schema `response_format` and nested backtick fences | `pr-agent #5403`, `#5419`, `#5333` | Added opt-in `StructuredOutput` sending `json_schema` on `openai_chat`, `openai_responses`, and `OpenAIProvider`; updated fence extraction to match outer fences of `N >= 3` backticks so embedded triple backticks never truncate JSON. |
+| LLM chatter like "No violations" posted as findings | `kodus-ai #2321` | Added conservative `isNonFindingMessage` filter strictly for provider candidates so unambiguous zero-defect notes drop cleanly without incrementing `providerDropped` or hiding real `"No ..."` defects. |
+| Hidden HTML comments, bidi, and Unicode tags in prompt context | `pr-agent #5155` | Extended rune sanitization to strip Unicode tags (`U+E0000..U+E007F`), `unicode.Cf`, and residual `<!--`/`-->`; applied `SanitizeUntrustedPromptText` to issue and instruction context in both `engine/provider.go` and `cli/worker_v3.go`. |
+| Rotating projected API key files require restart | `kodus-ai #2933` | Added `DIFFOTTER_PROVIDER_API_KEY_FILE` (re-read per request, 16 KiB bound, in `protocols`, `engine`, and `cli`) plus startup-resolved `DIFFOTTER_PROVIDER_FALLBACK_API_KEY_FILE` and `DIFFOTTER_SUPPORT_API_KEY_FILE` in `configstore`; direct env keys take precedence. |
+| GitLab generated files, HTML sign-in pages, Forgejo non-array pages, Azure DevOps `?query` PR URLs | `pr-agent #5404`, `#5272`, `kodus-ai #2920`, `#2931` | Implemented `forge.PartialPatchForge` on GitLab (generated files skipped as `PatchReasonGenerated`); rejected HTML responses on HTTP 200 across all 4 secondary forges; guarded Forgejo file pagination against non-array responses; stripped query/fragment from Azure DevOps PR `HTMLURL`. |
+| Installed pre-push hook blocks push on any finding | `kodus-ai #3246`, `PR #3249` | Added `--fail-on <severity>` to `diffotter hook install` (with strict validation and shell completion updates) so hooks enforce operator-selected thresholds across formats. |
+| Scale-to-zero controllers cannot see in-flight work | `pr-agent #5125` | Added `diffotter_http_requests_in_flight`, `diffotter_work_in_flight`, and `diffotter_worker_busy` gauges to `GET /v1/metrics`. |

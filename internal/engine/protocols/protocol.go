@@ -62,11 +62,12 @@ type Candidate struct {
 
 // Request is one protocol-agnostic review invocation.
 type Request struct {
-	SystemPrompt string
-	UserPrompt   string
-	Model        string
-	MaxTokens    int
-	FreeOnly     bool
+	SystemPrompt     string
+	UserPrompt       string
+	Model            string
+	MaxTokens        int
+	FreeOnly         bool
+	StructuredOutput bool
 }
 
 // CallUsage carries full token, cache, reasoning, latency, and cost metrics.
@@ -114,17 +115,19 @@ type Config struct {
 	Protocol         string
 	Endpoint         string
 	APIKey           string
+	APIKeyFile       string
 	Model            string
 	Timeout          time.Duration
 	AllowPrivateHTTP bool
 	FreeOnly         bool
+	StructuredOutput bool
 	LocalCommand     string
 }
 
 // ProviderError carries a categorical error code suitable for failover
 // decisions and redacted logs.
 type ProviderError struct {
-	Code    string // timeout | rate_limited | server_error | auth_refused | invalid_response | context_too_small | unavailable
+	Code    string // timeout | rate_limited | server_error | auth_refused | invalid_request | invalid_response | context_too_small | unavailable
 	Status  int
 	Message string
 }
@@ -199,7 +202,9 @@ func classifyHTTPStatus(status int) *ProviderError {
 		return &ProviderError{Code: "auth_refused", Status: status, Message: "This key was refused"}
 	case status == http.StatusTooManyRequests:
 		return &ProviderError{Code: "rate_limited", Status: status, Message: "rate limited by provider"}
-	case status == http.StatusRequestEntityTooLarge || status == http.StatusBadRequest:
+	case status == http.StatusBadRequest:
+		return &ProviderError{Code: "invalid_request", Status: status, Message: "request rejected by provider"}
+	case status == http.StatusRequestEntityTooLarge:
 		return &ProviderError{Code: "context_too_small", Status: status, Message: "request rejected or context exceeded"}
 	case status >= 500:
 		return &ProviderError{Code: "server_error", Status: status, Message: "provider server error"}

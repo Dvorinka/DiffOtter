@@ -185,11 +185,16 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if rc := effSettings["reviewCategories"]; rc.Source == settings.SourceOverride || rc.Source == settings.SourceEnvironment {
 		reviewCats = policy.ParseCategoryList(rc.Value)
 	}
+	var budgets engine.Budgets
+	if dynAdapter != nil {
+		budgets.MaxPatchBytes = dynAdapter.recommendedMaxPatchBytes()
+	}
 	result := engine.Run(ctx, engineSnap, engine.Options{
 		RunID:                string(run.ID),
 		Provider:             activeProvider,
 		Policy:               effPolicy,
 		PolicySource:         effSource,
+		Budgets:              budgets,
 		IssueContext:         toEngineIssueContext(snap.IssueContext),
 		RelatedContext:       related.items,
 		SARIFInput:           w.sarifInput,

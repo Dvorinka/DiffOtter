@@ -89,9 +89,9 @@ const (
 // finding IDs, workspace names, etc.) to a safe charset and length.
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
-// shaPattern bounds an expected git SHA (40 lowercase hex chars, or 7-40 for
-// abbreviated forms which we reject: exact SHAs only).
-var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+// shaPattern bounds an expected git SHA (40-char SHA-1 or 64-char SHA-256
+// lowercase hex chars; abbreviated forms are rejected: exact SHAs only).
+var shaPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // jsonRPCRequest is one incoming JSON-RPC 2.0 request or notification.
 type jsonRPCRequest struct {

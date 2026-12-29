@@ -252,3 +252,36 @@ func TestFetchPullPatchBinaryAndNoChanges(t *testing.T) {
 		t.Fatalf("empty patch = %q err=%v", patch, err)
 	}
 }
+
+func TestFetchPullSHA256CanonicalURLAndRejectsHTML(t *testing.T) {
+	sha256Base := strings.Repeat("a", 64)
+	sha256Head := strings.Repeat("b", 64)
+	mode := "json"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mode == "html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = fmt.Fprint(w, "<html><body>Sign in</body></html>")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"pullRequestId":5,"title":"SHA256 PR","status":"active","isDraft":false,"sourceRefName":"refs/heads/feat","targetRefName":"refs/heads/main","lastMergeSourceCommit":{"commitId":%q},"lastMergeTargetCommit":{"commitId":%q},"_links":{"web":{"href":"https://dev.azure.com/org/project/_git/repo/pullrequest/5?_a=overview#top"}}}`, sha256Head, sha256Base)
+	}))
+	defer srv.Close()
+
+	client := &Client{BaseURL: srv.URL + "/org"}
+	pull, err := client.FetchPull(context.Background(), 1, "project", "repo", 5)
+	if err != nil {
+		t.Fatalf("FetchPull SHA-256: %v", err)
+	}
+	if pull.BaseSHA != sha256Base || pull.HeadSHA != sha256Head {
+		t.Fatalf("SHA-256 mismatch: %+v", pull)
+	}
+	if pull.HTMLURL != "https://dev.azure.com/org/project/_git/repo/pullrequest/5" {
+		t.Fatalf("HTMLURL kept query/fragment: %q", pull.HTMLURL)
+	}
+
+	mode = "html"
+	if _, err := client.FetchPull(context.Background(), 1, "project", "repo", 5); !errors.Is(err, forge.ErrMalformedResponse) {
+		t.Fatalf("expected ErrMalformedResponse for HTML login page, got %v", err)
+	}
+}

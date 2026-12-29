@@ -34,7 +34,7 @@ func (c *anthropicClient) Review(ctx context.Context, req Request) (Response, er
 	}
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
-		maxTokens = 4096
+		maxTokens = 8192
 	}
 	body := map[string]any{
 		"model":      model,
@@ -47,8 +47,8 @@ func (c *anthropicClient) Review(ctx context.Context, req Request) (Response, er
 	headers := map[string]string{
 		"anthropic-version": "2023-06-01",
 	}
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		headers["x-api-key"] = c.cfg.APIKey
+	if key := resolveAPIKey(c.cfg.APIKey, c.cfg.APIKeyFile); strings.TrimSpace(key) != "" {
+		headers["x-api-key"] = key
 	}
 	raw, dur, err := doJSONPost(ctx, c.client, c.cfg.Endpoint, headers, body)
 	if err != nil {
@@ -101,8 +101,8 @@ func (c *anthropicClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 		return nil, &ProviderError{Code: "unavailable", Message: "failed creating models request"}
 	}
 	req.Header.Set("anthropic-version", "2023-06-01")
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		req.Header.Set("x-api-key", c.cfg.APIKey)
+	if key := resolveAPIKey(c.cfg.APIKey, c.cfg.APIKeyFile); strings.TrimSpace(key) != "" {
+		req.Header.Set("x-api-key", key)
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -118,8 +118,10 @@ func (c *anthropicClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	}
 	var payload struct {
 		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
+			ID             string `json:"id"`
+			DisplayName    string `json:"display_name"`
+			ContextWindow  int    `json:"context_window"`
+			MaxInputTokens int    `json:"max_input_tokens"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
@@ -128,7 +130,11 @@ func (c *anthropicClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	out := make([]ModelInfo, 0, len(payload.Data))
 	for _, m := range payload.Data {
 		if m.ID != "" {
-			out = append(out, ModelInfo{ID: m.ID, DisplayName: m.DisplayName})
+			out = append(out, ModelInfo{
+				ID:            m.ID,
+				DisplayName:   m.DisplayName,
+				ContextWindow: firstPositiveInt(m.ContextWindow, m.MaxInputTokens),
+			})
 		}
 	}
 	return out, nil

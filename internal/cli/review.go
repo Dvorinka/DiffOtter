@@ -371,6 +371,10 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		}
 		routeTimeout := time.Duration(opCfg.ProviderRouteTimeoutSeconds) * time.Second
 		apiKey = opCfg.ProviderAPIKey
+		apiKeyFile := ""
+		if strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY")) == "" {
+			apiKeyFile = strings.TrimSpace(os.Getenv("DIFFOTTER_PROVIDER_API_KEY_FILE"))
+		}
 		allowPriv := *allowPrivateHTTP
 		if !allowPrivateSet {
 			allowPriv = opCfg.ProviderAllowPrivate
@@ -393,6 +397,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 			Endpoint:         endpoint,
 			Model:            modelName,
 			APIKey:           apiKey,
+			APIKeyFile:       apiKeyFile,
 			Timeout:          pTimeout,
 			RouteTimeout:     routeTimeout,
 			AllowPrivateHTTP: allowPriv,

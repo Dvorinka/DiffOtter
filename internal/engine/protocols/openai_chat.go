@@ -33,13 +33,25 @@ func (c *openAIChatClient) Review(ctx context.Context, req Request) (Response, e
 		sys = DefaultSystemText
 	}
 	body := map[string]any{
-		"model":       model,
-		"temperature": 0,
-		"stream":      false,
+		"model":  model,
+		"stream": false,
 		"messages": []map[string]string{
 			{"role": "system", "content": sys},
 			{"role": "user", "content": req.UserPrompt},
 		},
+	}
+	if SupportsTemperature(model) {
+		body["temperature"] = 0
+	}
+	if req.StructuredOutput || c.cfg.StructuredOutput {
+		body["response_format"] = map[string]any{
+			"type": "json_schema",
+			"json_schema": map[string]any{
+				"name":   "diffotter_findings",
+				"strict": true,
+				"schema": FindingsJSONSchema(),
+			},
+		}
 	}
 	if req.FreeOnly || c.cfg.FreeOnly {
 		body["provider"] = map[string]any{
@@ -47,8 +59,8 @@ func (c *openAIChatClient) Review(ctx context.Context, req Request) (Response, e
 		}
 	}
 	headers := map[string]string{}
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		headers["Authorization"] = "Bearer " + c.cfg.APIKey
+	if key := resolveAPIKey(c.cfg.APIKey, c.cfg.APIKeyFile); strings.TrimSpace(key) != "" {
+		headers["Authorization"] = "Bearer " + key
 	}
 	raw, dur, err := doJSONPost(ctx, c.client, c.cfg.Endpoint, headers, body)
 	if err != nil {
@@ -113,8 +125,8 @@ func (c *openAIChatClient) ListModels(ctx context.Context) ([]ModelInfo, error) 
 		return nil, &ProviderError{Code: "unavailable", Message: "failed creating models request"}
 	}
 	req.Header.Set("Accept", "application/json")
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	if key := resolveAPIKey(c.cfg.APIKey, c.cfg.APIKeyFile); strings.TrimSpace(key) != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -133,6 +145,8 @@ func (c *openAIChatClient) ListModels(ctx context.Context) ([]ModelInfo, error) 
 			ID            string `json:"id"`
 			Name          string `json:"name"`
 			ContextLength int    `json:"context_length"`
+			ContextWindow int    `json:"context_window"`
+			MaxModelLen   int    `json:"max_model_len"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
@@ -141,7 +155,11 @@ func (c *openAIChatClient) ListModels(ctx context.Context) ([]ModelInfo, error) 
 	out := make([]ModelInfo, 0, len(payload.Data))
 	for _, m := range payload.Data {
 		if m.ID != "" {
-			out = append(out, ModelInfo{ID: m.ID, DisplayName: m.Name, ContextWindow: m.ContextLength})
+			out = append(out, ModelInfo{
+				ID:            m.ID,
+				DisplayName:   m.Name,
+				ContextWindow: firstPositiveInt(m.ContextLength, m.ContextWindow, m.MaxModelLen),
+			})
 		}
 	}
 	return out, nil

@@ -309,4 +309,16 @@ func TestClientBaseURLOverride(t *testing.T) {
 	}
 }
 
+func TestBitbucketRejectsHTMLSignInPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, "<html>login</html>")
+	}))
+	defer srv.Close()
+	client := &Client{BaseURL: srv.URL}
+	if _, err := client.FetchPull(context.Background(), 1, "ws", "repo", 1); err == nil || !strings.Contains(err.Error(), forge.ErrMalformedResponse.Error()) {
+		t.Fatalf("expected ErrMalformedResponse for HTML, got %v", err)
+	}
+}
+
 var _ forge.Forge = (*Client)(nil)

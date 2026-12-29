@@ -16,7 +16,7 @@ const (
 	maxRepoIDLength   = 64
 )
 
-var commitSHARe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var commitSHARe = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 var eventActionMap = map[string]string{
 	"git.pullrequest.created": "opened",

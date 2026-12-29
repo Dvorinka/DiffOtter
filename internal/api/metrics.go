@@ -11,10 +11,11 @@ import (
 )
 
 type httpMetrics struct {
-	req2xx atomic.Uint64
-	req3xx atomic.Uint64
-	req4xx atomic.Uint64
-	req5xx atomic.Uint64
+	req2xx   atomic.Uint64
+	req3xx   atomic.Uint64
+	req4xx   atomic.Uint64
+	req5xx   atomic.Uint64
+	inFlight atomic.Int64
 }
 
 type statusResponseWriter struct {
@@ -50,6 +51,8 @@ func (w *statusResponseWriter) Flush() {
 // WithMetrics records per-status-class HTTP request counts without external dependencies.
 func (s *Server) WithMetrics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.metrics.inFlight.Add(1)
+		defer s.metrics.inFlight.Add(-1)
 		sw := &statusResponseWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r)
 		code := sw.status
@@ -92,6 +95,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprintf(w, "diffotter_http_requests_total{status_class=\"3xx\"} %d\n", s.metrics.req3xx.Load())
 	_, _ = fmt.Fprintf(w, "diffotter_http_requests_total{status_class=\"4xx\"} %d\n", s.metrics.req4xx.Load())
 	_, _ = fmt.Fprintf(w, "diffotter_http_requests_total{status_class=\"5xx\"} %d\n", s.metrics.req5xx.Load())
+	_, _ = fmt.Fprintf(w, "# HELP diffotter_http_requests_in_flight HTTP requests currently in flight.\n")
+	_, _ = fmt.Fprintf(w, "# TYPE diffotter_http_requests_in_flight gauge\n")
+	_, _ = fmt.Fprintf(w, "diffotter_http_requests_in_flight %d\n", s.metrics.inFlight.Load())
 
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -109,6 +115,17 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, "diffotter_deliveries{work_state=\"pending\"} %d\n", stats.PendingDeliveries)
 			_, _ = fmt.Fprintf(w, "diffotter_deliveries{work_state=\"claimed\"} %d\n", stats.ClaimedDeliveries)
 			_, _ = fmt.Fprintf(w, "diffotter_deliveries{work_state=\"dead\"} %d\n", stats.DeadDeliveries)
+			workInFlight := stats.PendingDeliveries + stats.ClaimedDeliveries
+			workerBusy := 0
+			if workInFlight > 0 {
+				workerBusy = 1
+			}
+			_, _ = fmt.Fprintf(w, "# HELP diffotter_work_in_flight Pending and claimed deliveries awaiting completion.\n")
+			_, _ = fmt.Fprintf(w, "# TYPE diffotter_work_in_flight gauge\n")
+			_, _ = fmt.Fprintf(w, "diffotter_work_in_flight %d\n", workInFlight)
+			_, _ = fmt.Fprintf(w, "# HELP diffotter_worker_busy Whether any delivery is pending or claimed (1 or 0).\n")
+			_, _ = fmt.Fprintf(w, "# TYPE diffotter_worker_busy gauge\n")
+			_, _ = fmt.Fprintf(w, "diffotter_worker_busy %d\n", workerBusy)
 		}
 	}
 
