@@ -11,7 +11,7 @@ import (
 
 func printProvidersUsage(w io.Writer) {
 	write(w,
-		"Usage: diffotter providers <list|add|test|order|remove|models> [options]",
+		"Usage: diffotter providers <list|presets|add|test|order|remove|models> [options]",
 		"",
 		"Manage AI review providers, fallback ordering, connection tests, and model prices.",
 		"API keys are read only via --api-key-stdin (never as positional args).",
@@ -55,6 +55,12 @@ func runProviders(args []string, stdout, stderr io.Writer) int {
 		var out any
 		if err := api.getJSON("/v1/providers", nil, &out); err != nil {
 			return remoteError(stderr, "providers list", err)
+		}
+		return emitRemote(stdout, c.jsonOut, out, nil)
+	case "presets":
+		var out any
+		if err := api.getJSON("/v1/providers/presets", nil, &out); err != nil {
+			return remoteError(stderr, "providers presets", err)
 		}
 		return emitRemote(stdout, c.jsonOut, out, nil)
 	case "add":

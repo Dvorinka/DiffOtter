@@ -26,6 +26,7 @@ func digestOf(data []byte) string {
 func NewDemoStore() *MemStore {
 	m := NewMemStore()
 	now := time.Date(2026, 12, 21, 15, 30, 0, 0, time.UTC)
+	m.refNow = &now
 	m.workspaces["shadow"] = &store.Workspace{ID: "shadow", Name: "shadow", CreatedAt: now.Add(-90 * 24 * time.Hour)}
 	m.workspaces["other-ws"] = &store.Workspace{ID: "other-ws", Name: "other-ws", CreatedAt: now.Add(-30 * 24 * time.Hour)}
 	tMinus := func(d time.Duration) *time.Time {

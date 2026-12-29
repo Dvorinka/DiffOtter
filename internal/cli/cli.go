@@ -129,6 +129,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runSettingsV3(args[1:], stdout, stderr)
 	case "providers":
 		return runProviders(args[1:], stdout, stderr)
+	case "rules":
+		return runRules(args[1:], stdout, stderr)
 	case "budget":
 		return runBudget(args[1:], stdout, stderr)
 	case "stats":
@@ -211,6 +213,7 @@ func printUsage(w io.Writer) {
 		"  workspace Digest, posture, usage, queue, saved views and retention",
 		"  settings  Runtime settings list/get/set/unset/sync/diff/schema and studio",
 		"  providers Manage AI providers, routing order, tests, and models",
+		"  rules     List custom rules or draft shadow_only rules from past reviews",
 		"  budget    Show or set monthly and per-PR spend budgets",
 		"  stats     Review completion health, usage, spend, and rule alerts",
 		"  stack     Detect local Git branch stacks rooted at --base",
@@ -363,6 +366,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "providers":
 		printProvidersUsage(stdout)
+		return 0
+	case "rules":
+		printRulesUsage(stdout)
 		return 0
 	case "budget":
 		printBudgetUsage(stdout)

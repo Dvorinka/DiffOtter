@@ -326,12 +326,15 @@ func (s *Store) ListDeliveriesMeta(ctx context.Context, limit int) ([]*store.Del
 // GetOverview returns the consolidated Overview payload in compact metadata
 // queries. It never selects snapshots.patch or deliveries.body.
 func (s *Store) GetOverview(ctx context.Context, workspaceID string, project string, includeInactive bool) (*store.OverviewPayload, error) {
+	now := time.Now().UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	out := &store.OverviewPayload{
 		Workspace:         workspaceID,
 		Project:           project,
 		Lanes:             []store.ProjectLane{},
 		DisconnectedRepos: []store.ProjectLane{},
 		PRs:               []store.OverviewPRRow{},
+		CLIRuns:           []store.OverviewPRRow{},
 	}
 
 	repoRows, err := s.db.QueryContext(ctx, `
@@ -493,6 +496,24 @@ func (s *Store) GetOverview(ctx context.Context, workspaceID string, project str
 				p.row.Stack = &cp
 			}
 		}
+		p.row.Source = "pr"
+		p.row.PRState = "open"
+		if p.row.State == "canceled" || p.row.State == "superseded" {
+			p.row.Skipped = true
+			if p.row.State == "canceled" {
+				p.row.PRState = "closed"
+			}
+		}
+		if !p.row.UpdatedAt.Before(dayStart) {
+			p.row.ReviewedToday = true
+			out.ReviewedTodayCount++
+		}
+		if p.row.Skipped {
+			out.SkippedCount++
+		}
+		if p.row.Verdict == "needs_attention" {
+			out.NeedsAttentionCount++
+		}
 		out.PRs = append(out.PRs, p.row)
 		out.OpenFindings += p.row.OpenFindings
 		out.FixedFindings += p.row.FixedFindings
@@ -500,6 +521,82 @@ func (s *Store) GetOverview(ctx context.Context, workspaceID string, project str
 	if len(out.PRs) > 100 {
 		out.PRs = out.PRs[:100]
 	}
+
+	// Latest local/CLI captures (pull_request_number IS NULL or 0), zero patch bytes selected.
+	cliRows, cliErr := s.db.QueryContext(ctx, `
+		WITH latest_runs AS (
+			SELECT DISTINCT ON (r.snapshot_id)
+				r.id, r.snapshot_id, r.state, r.verdict,
+				COALESCE((r.merge_risk->>'level')::int, 0) AS risk_level,
+				COALESCE(r.merge_risk->>'levelName', '') AS risk_name
+			FROM runs r
+			ORDER BY r.snapshot_id, r.created_at DESC
+		),
+		finding_counts AS (
+			SELECT f.run_id,
+				COUNT(*) FILTER (WHERE f.suppressed = FALSE AND f.lifecycle_state = 'posted' AND f.disposition = 'open') AS open_cnt
+			FROM findings f
+			GROUP BY f.run_id
+		)
+		SELECT s.repository_id, s.pr_title, s.pr_author, s.mode, s.id, s.created_at,
+		       COALESCE(lr.id, ''), COALESCE(lr.state, 'pending'), COALESCE(lr.verdict, 'unknown'),
+		       COALESCE(lr.risk_level, 0), COALESCE(lr.risk_name, ''),
+		       COALESCE(fc.open_cnt, 0)
+		FROM snapshots s
+		JOIN repositories repo ON repo.id = s.repository_id
+		LEFT JOIN latest_runs lr ON lr.snapshot_id = s.id
+		LEFT JOIN finding_counts fc ON fc.run_id = lr.id
+		WHERE ($1 = '' OR repo.workspace_id = $1)
+		  AND COALESCE(s.pull_request_number, 0) = 0
+		ORDER BY s.created_at DESC
+		LIMIT 50`, workspaceID)
+	if cliErr != nil {
+		return nil, fmt.Errorf("overview cli runs: %w", cliErr)
+	}
+	for cliRows.Next() {
+		var row store.OverviewPRRow
+		var mode string
+		if scanErr := cliRows.Scan(&row.RepositoryID, &row.Title, &row.Author, &mode,
+			&row.SnapshotID, &row.UpdatedAt, &row.RunID, &row.State, &row.Verdict,
+			&row.RiskLevel, &row.RiskName, &row.OpenFindings); scanErr != nil {
+			_ = cliRows.Close()
+			return nil, fmt.Errorf("scan overview cli run: %w", scanErr)
+		}
+		lane := laneMap[row.RepositoryID]
+		if lane != nil {
+			row.FullName = lane.FullName
+			row.Owner = lane.Owner
+			row.Repo = lane.Name
+			if !lane.Active && !includeInactive {
+				continue
+			}
+		}
+		if project != "" && row.RepositoryID != project && (lane == nil || lane.FullName != project) {
+			continue
+		}
+		if row.Title == "" {
+			row.Title = "Local " + mode + " diff"
+		}
+		row.Source = "cli"
+		row.PRState = "local"
+		if row.State == "canceled" || row.State == "superseded" {
+			row.Skipped = true
+			out.SkippedCount++
+		}
+		if !row.UpdatedAt.Before(dayStart) {
+			row.ReviewedToday = true
+			out.ReviewedTodayCount++
+		}
+		if row.Verdict == "needs_attention" {
+			out.NeedsAttentionCount++
+		}
+		out.CLIRuns = append(out.CLIRuns, row)
+	}
+	if err := cliRows.Err(); err != nil {
+		_ = cliRows.Close()
+		return nil, fmt.Errorf("iterate overview cli runs: %w", err)
+	}
+	_ = cliRows.Close()
 
 	for _, id := range repoOrder {
 		lane := laneMap[id]

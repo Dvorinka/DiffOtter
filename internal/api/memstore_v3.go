@@ -632,12 +632,14 @@ func (m *MemStore) GetCompletionHealth(_ context.Context, workspaceID store.ID, 
 
 func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project string, includeInactive bool) (*store.OverviewPayload, error) {
 	m.mu.RLock()
+	refNow := m.nowUTC()
 	out := &store.OverviewPayload{
 		Workspace:         workspaceID,
 		Project:           project,
 		Lanes:             []store.ProjectLane{},
 		DisconnectedRepos: []store.ProjectLane{},
 		PRs:               []store.OverviewPRRow{},
+		CLIRuns:           []store.OverviewPRRow{},
 	}
 	laneMap := map[string]*store.ProjectLane{}
 	for _, repo := range m.repositories {
@@ -656,18 +658,18 @@ func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project 
 		}
 		laneMap[lane.RepositoryID] = lane
 	}
-	// Latest snapshot per (repo, PR), plus local-mode captures (PullRequestNumber == 0).
+	// Latest snapshot per (repo, PR), plus CLI/local captures (PullRequestNumber <= 0).
 	latestSnaps := map[string]*store.Snapshot{}
 	for _, sn := range m.snapshots {
-		if sn.PullRequestNumber <= 0 && !m.localEnabled {
-			continue
-		}
 		if _, ok := laneMap[string(sn.RepositoryID)]; !ok {
 			continue
 		}
 		key := string(sn.RepositoryID) + "#" + strconv.FormatInt(sn.PullRequestNumber, 10)
 		if sn.PullRequestNumber <= 0 {
-			key = string(sn.RepositoryID) + "#local"
+			key = string(sn.RepositoryID) + "#cli#" + string(sn.ID)
+			if m.localEnabled && m.refNow == nil {
+				key = string(sn.RepositoryID) + "#local"
+			}
 		}
 		if cur, exists := latestSnaps[key]; !exists || sn.CreatedAt.After(cur.CreatedAt) {
 			latestSnaps[key] = sn
@@ -684,31 +686,52 @@ func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project 
 	type rawPR struct {
 		row              store.OverviewPRRow
 		baseRef, headRef string
+		isCLI            bool
 	}
 	var allPRs []rawPR
 	for _, sn := range latestSnaps {
 		lane := laneMap[string(sn.RepositoryID)]
+		isCLI := sn.PullRequestNumber <= 0
 		title := sn.PRTitle
-		if title == "" && sn.PullRequestNumber <= 0 {
+		if title == "" && isCLI {
 			title = "Local " + string(sn.Mode) + " diff"
 		}
+		source := "pr"
+		prState := "open"
+		if isCLI {
+			source = "cli"
+			prState = "local"
+		}
 		row := store.OverviewPRRow{
-			RepositoryID: string(sn.RepositoryID),
-			FullName:     lane.FullName,
-			Owner:        lane.Owner,
-			Repo:         lane.Name,
-			PullNumber:   sn.PullRequestNumber,
-			Title:        title,
-			Author:       sn.PRAuthor,
-			SnapshotID:   string(sn.ID),
-			State:        "pending",
-			Verdict:      "unknown",
-			UpdatedAt:    sn.CreatedAt,
+			RepositoryID:  string(sn.RepositoryID),
+			FullName:      lane.FullName,
+			Owner:         lane.Owner,
+			Repo:          lane.Name,
+			PullNumber:    sn.PullRequestNumber,
+			Title:         title,
+			Author:        sn.PRAuthor,
+			SnapshotID:    string(sn.ID),
+			State:         "pending",
+			Verdict:       "unknown",
+			Source:        source,
+			PRState:       prState,
+			LinesChanged:  store.CountPatchLinesChanged(sn.Patch),
+			ReviewedToday: sameUTCDay(sn.CreatedAt, refNow),
+			UpdatedAt:     sn.CreatedAt,
 		}
 		if r := latestRun[sn.ID]; r != nil {
 			row.RunID = string(r.ID)
 			row.State = string(r.State)
 			row.Verdict = string(r.Verdict)
+			if r.State == "canceled" || r.State == "superseded" {
+				row.Skipped = true
+				if !isCLI && r.State == "canceled" {
+					row.PRState = "closed"
+				}
+			}
+			if r.CompletedAt != nil && sameUTCDay(*r.CompletedAt, refNow) {
+				row.ReviewedToday = true
+			}
 			if r.MergeRisk != nil {
 				row.RiskLevel = r.MergeRisk.Level
 				row.RiskName = r.MergeRisk.LevelName
@@ -724,42 +747,44 @@ func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project 
 				}
 			}
 		}
-		// Count fixed findings from earlier snapshots of the same PR as well.
-		if row.FixedFindings == 0 {
-			for _, oldSn := range m.snapshots {
-				if oldSn.RepositoryID == sn.RepositoryID && oldSn.PullRequestNumber == sn.PullRequestNumber && oldSn.ID != sn.ID {
-					for _, f := range m.findings {
-						if f.ResolvedInSnapshotID == string(sn.ID) || (f.LifecycleState == store.LifecycleFixed && latestRun[oldSn.ID] != nil && f.RunID == latestRun[oldSn.ID].ID) {
-							row.FixedFindings++
+		if !isCLI {
+			// Count fixed findings from earlier snapshots of the same PR as well.
+			if row.FixedFindings == 0 {
+				for _, oldSn := range m.snapshots {
+					if oldSn.RepositoryID == sn.RepositoryID && oldSn.PullRequestNumber == sn.PullRequestNumber && oldSn.ID != sn.ID {
+						for _, f := range m.findings {
+							if f.ResolvedInSnapshotID == string(sn.ID) || (f.LifecycleState == store.LifecycleFixed && latestRun[oldSn.ID] != nil && f.RunID == latestRun[oldSn.ID].ID) {
+								row.FixedFindings++
+							}
 						}
 					}
 				}
 			}
+			lane.OpenPRs++
+			lane.OpenFindings += row.OpenFindings
+			lane.FixedFindings += row.FixedFindings
+			if row.UpdatedAt.After(lane.LastActivityAt) {
+				lane.LastActivityAt = row.UpdatedAt
+			}
+			switch {
+			case row.State == "failed":
+				lane.FailedPRs++
+			case row.State == "incomplete":
+				lane.IncompletePRs++
+			case row.Verdict == "needs_attention":
+				lane.AttentionPRs++
+			case row.Verdict == "clean":
+				lane.CleanPRs++
+			}
+			if lane.Active || includeInactive {
+				byRepoStack[row.RepositoryID] = append(byRepoStack[row.RepositoryID], store.StackCandidate{
+					Number:  int(row.PullNumber),
+					BaseRef: sn.BaseRef,
+					HeadRef: sn.HeadRef,
+				})
+			}
 		}
-		lane.OpenPRs++
-		lane.OpenFindings += row.OpenFindings
-		lane.FixedFindings += row.FixedFindings
-		if row.UpdatedAt.After(lane.LastActivityAt) {
-			lane.LastActivityAt = row.UpdatedAt
-		}
-		switch {
-		case row.State == "failed":
-			lane.FailedPRs++
-		case row.State == "incomplete":
-			lane.IncompletePRs++
-		case row.Verdict == "needs_attention":
-			lane.AttentionPRs++
-		case row.Verdict == "clean":
-			lane.CleanPRs++
-		}
-		if lane.Active || includeInactive {
-			byRepoStack[row.RepositoryID] = append(byRepoStack[row.RepositoryID], store.StackCandidate{
-				Number:  int(row.PullNumber),
-				BaseRef: sn.BaseRef,
-				HeadRef: sn.HeadRef,
-			})
-		}
-		allPRs = append(allPRs, rawPR{row: row, baseRef: sn.BaseRef, headRef: sn.HeadRef})
+		allPRs = append(allPRs, rawPR{row: row, baseRef: sn.BaseRef, headRef: sn.HeadRef, isCLI: isCLI})
 	}
 	for _, st := range m.ruleStats {
 		if (workspaceID == "" || st.WorkspaceID == workspaceID) && st.SuggestedPause {
@@ -780,6 +805,22 @@ func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project 
 		if project != "" && p.row.RepositoryID != project && (lane == nil || !strings.EqualFold(lane.FullName, project)) {
 			continue
 		}
+		if p.isCLI {
+			out.CLIRuns = append(out.CLIRuns, p.row)
+			if p.row.ReviewedToday {
+				out.ReviewedTodayCount++
+			}
+			if p.row.Skipped {
+				out.SkippedCount++
+			}
+			if p.row.Verdict == "needs_attention" {
+				out.NeedsAttentionCount++
+			}
+			if m.localEnabled {
+				out.PRs = append(out.PRs, p.row)
+			}
+			continue
+		}
 		if info, ok := stackByRepo[p.row.RepositoryID][int(p.row.PullNumber)]; ok {
 			cp := info
 			p.row.Stack = &cp
@@ -787,8 +828,18 @@ func (m *MemStore) GetOverview(ctx context.Context, workspaceID string, project 
 		out.PRs = append(out.PRs, p.row)
 		out.OpenFindings += p.row.OpenFindings
 		out.FixedFindings += p.row.FixedFindings
+		if p.row.ReviewedToday {
+			out.ReviewedTodayCount++
+		}
+		if p.row.Skipped {
+			out.SkippedCount++
+		}
+		if p.row.Verdict == "needs_attention" {
+			out.NeedsAttentionCount++
+		}
 	}
 	sort.Slice(out.PRs, func(i, j int) bool { return out.PRs[i].UpdatedAt.After(out.PRs[j].UpdatedAt) })
+	sort.Slice(out.CLIRuns, func(i, j int) bool { return out.CLIRuns[i].UpdatedAt.After(out.CLIRuns[j].UpdatedAt) })
 	for _, lane := range laneMap {
 		if !lane.Active {
 			if !lane.NoticeDismissed {
@@ -1007,4 +1058,329 @@ func seedV3DemoData(m *MemStore, now time.Time) {
 		TotalFindings: 12, FixedCount: 9, DismissedCount: 1, MergedOpenCount: 2,
 		SuggestedPause: false, UpdatedAt: now.Add(-2 * time.Hour),
 	}
+
+	// Demo CLI runs (PullRequestNumber == 0) so Overview CLI tab shows real demo entries.
+	cliPatch1 := []byte("diff --git a/internal/webhook/retry.go b/internal/webhook/retry.go\n--- a/internal/webhook/retry.go\n+++ b/internal/webhook/retry.go\n@@ -10,3 +10,6 @@ func Backoff(attempt int) time.Duration {\n \tbase := time.Second << attempt\n+\t// Demo local CLI capture adding bounded jitter.\n+\treturn base + 150*time.Millisecond\n+\t\n }\n")
+	m.snapshots["snap_cli_working_tree"] = &store.Snapshot{
+		ID: "snap_cli_working_tree", RepositoryID: "repo_payments", PullRequestNumber: 0,
+		PRTitle: "Local CLI review: webhook retry jitter", PRAuthor: "tdvorak",
+		BaseRef: "main", HeadRef: "working-tree", Mode: "working_tree",
+		Base: "a94f3c2d88b1e60722c3481a95d11e8f7b02c410", Head: "working-tree",
+		PatchDigest: digestOf(cliPatch1), Patch: cliPatch1, Complete: true,
+		CreatedAt: now.Add(-12 * time.Minute),
+	}
+	m.runs["run_cli_working_tree"] = &store.Run{
+		ID: "run_cli_working_tree", SnapshotID: "snap_cli_working_tree",
+		PolicyRevision: "local-review-v1", PolicySource: ".diffotter.json",
+		State: "completed", Verdict: "needs_attention", CreatedAt: now.Add(-12 * time.Minute),
+		CompletedAt: tAt(11 * time.Minute),
+	}
+	m.findings["f_cli_1"] = &store.Finding{
+		ID: "f_cli_1", RunID: "run_cli_working_tree", Severity: "warning", Category: "reliability",
+		Message:     "Jitter constant is deterministic; vary per delivery to avoid synchronized retries.",
+		Disposition: store.DispositionOpen, Version: 1, CreatedAt: now.Add(-11 * time.Minute),
+	}
+
+	cliPatch2 := []byte("diff --git a/internal/payout/idempotency.go b/internal/payout/idempotency.go\n--- a/internal/payout/idempotency.go\n+++ b/internal/payout/idempotency.go\n@@ -4,3 +4,5 @@ func RequireKey(key string) error {\n \tif key == \"\" {\n+\t\treturn errMissingIdempotencyKey\n \t}\n+\treturn nil\n }\n")
+	m.snapshots["snap_cli_staged"] = &store.Snapshot{
+		ID: "snap_cli_staged", RepositoryID: "repo_payments", PullRequestNumber: 0,
+		PRTitle: "Staged CLI review: payout idempotency guard", PRAuthor: "tdvorak",
+		BaseRef: "main", HeadRef: "staged", Mode: "staged",
+		Base: "a94f3c2d88b1e60722c3481a95d11e8f7b02c410", Head: "staged",
+		PatchDigest: digestOf(cliPatch2), Patch: cliPatch2, Complete: true,
+		CreatedAt: now.Add(-35 * time.Minute),
+	}
+	m.runs["run_cli_staged"] = &store.Run{
+		ID: "run_cli_staged", SnapshotID: "snap_cli_staged",
+		PolicyRevision: "local-review-v1", PolicySource: ".diffotter.json",
+		State: "completed", Verdict: "clean", CreatedAt: now.Add(-35 * time.Minute),
+		CompletedAt: tAt(34 * time.Minute),
+	}
+
+	// Historical demo PRs across days 2..12 and prev window (day 20) for rich
+	// cockpit trends, votes, hotspots, debt, deliveredAsAsked, and learning.
+	pr40Patch := []byte("diff --git a/internal/auth/session.go b/internal/auth/session.go\n--- a/internal/auth/session.go\n+++ b/internal/auth/session.go\n@@ -12,2 +12,6 @@ func VerifyCookie(c string) bool {\n+\t// Enforce SameSite=Strict and CSRF origin verification.\n+\treturn verifyCSRFOrigin(c) && checkSessionExpiry(c)\n }\n")
+	m.snapshots["snap_pr40_hist"] = &store.Snapshot{
+		ID: "snap_pr40_hist", RepositoryID: "repo_payments", PullRequestNumber: 40,
+		PRTitle: "Enforce CSRF origin verification on session cookies", PRAuthor: "alice",
+		BaseRef: "main", HeadRef: "fix/csrf-origin", Mode: "base",
+		Base: "1111111111111111111111111111111111111111", Head: "40abcdef11112222333344445555666677778888",
+		PatchDigest: digestOf(pr40Patch), Patch: pr40Patch, Complete: true,
+		IssueContext: []store.IssueRef{{
+			Number: 102, Title: "Add CSRF origin check on cookies", State: "open",
+			BodyExcerpt: "- [ ] Verify CSRF origin header on session cookie validation\n- [ ] Check session expiry on cookie read",
+		}},
+		CreatedAt: now.Add(-3 * 24 * time.Hour),
+	}
+	m.runs["run_pr40_hist"] = &store.Run{
+		ID: "run_pr40_hist", SnapshotID: "snap_pr40_hist",
+		PolicyRevision: "local-review-v1", PolicySource: ".diffotter.json",
+		State: "completed", Verdict: "needs_attention", CreatedAt: now.Add(-3 * 24 * time.Hour),
+		CompletedAt: tAt(3*24*time.Hour - 25*time.Minute),
+	}
+	m.findings["f_pr40_acc"] = &store.Finding{
+		ID: "f_pr40_acc", RunID: "run_pr40_hist", Severity: "error", Category: "security",
+		Message:     "Ensure CSRF origin comparison uses exact scheme and host match.",
+		Disposition: store.DispositionAccepted, DispositionBy: "bob", DispositionNote: "Always compare exact scheme and host for CSRF origin headers.",
+		Version: 1, CreatedAt: now.Add(-3 * 24 * time.Hour),
+	}
+	m.findings["f_pr40_dis"] = &store.Finding{
+		ID: "f_pr40_dis", RunID: "run_pr40_hist", Severity: "info", Category: "style",
+		Message:     "Rename helper verifyCSRFOrigin to checkOrigin.",
+		Disposition: store.DispositionDismissed, DispositionBy: "alice", DispositionNote: "Keep explicit verifyCSRFOrigin naming in auth package.",
+		Version: 1, CreatedAt: now.Add(-3 * 24 * time.Hour),
+	}
+
+	pr39Patch := []byte("diff --git a/internal/webhook/client.go b/internal/webhook/client.go\n--- a/internal/webhook/client.go\n+++ b/internal/webhook/client.go\n@@ -10,2 +10,5 @@ func Do(req *http.Request) error {\n+\t// Bounded read to prevent unbounded memory growth.\n+\tbody, err := io.ReadAll(io.LimitReader(resp.Body, 65536))\n+\t_ = body\n+\treturn err\n }\n")
+	m.snapshots["snap_pr39_hist"] = &store.Snapshot{
+		ID: "snap_pr39_hist", RepositoryID: "repo_payments", PullRequestNumber: 39,
+		PRTitle: "Bound webhook response reads with LimitReader", PRAuthor: "carol",
+		BaseRef: "main", HeadRef: "fix/bound-reads", Mode: "base",
+		Base: "1111111111111111111111111111111111111111", Head: "39abcdef11112222333344445555666677778888",
+		PatchDigest: digestOf(pr39Patch), Patch: pr39Patch, Complete: true,
+		CreatedAt: now.Add(-7 * 24 * time.Hour),
+	}
+	m.runs["run_pr39_hist"] = &store.Run{
+		ID: "run_pr39_hist", SnapshotID: "snap_pr39_hist",
+		PolicyRevision: "local-review-v1", PolicySource: ".diffotter.json",
+		State: "completed", Verdict: "clean", CreatedAt: now.Add(-7 * 24 * time.Hour),
+		CompletedAt: tAt(7*24*time.Hour - 2*time.Hour),
+	}
+	m.findings["f_pr39_res"] = &store.Finding{
+		ID: "f_pr39_res", RunID: "run_pr39_hist", Severity: "warning", Category: "performance",
+		Message:     "Reuse buffer pool when decoding high-volume webhook payloads.",
+		Disposition: store.DispositionResolved, DispositionBy: "carol",
+		Version: 1, CreatedAt: now.Add(-7 * 24 * time.Hour),
+	}
+	m.notes["rn_pr39_learn"] = &store.ReviewNote{
+		ID: "rn_pr39_learn", SnapshotID: "snap_pr39_hist", Path: "internal/webhook/client.go",
+		Side: "new", StartLine: 11, EndLine: 12, Author: "bob",
+		Body:      "Always wrap external HTTP response reads with io.LimitReader before decoding JSON.",
+		CreatedAt: now.Add(-7 * 24 * time.Hour), UpdatedAt: now.Add(-7 * 24 * time.Hour),
+	}
+
+	pr38Patch := []byte("diff --git a/internal/webhook/client.go b/internal/webhook/client.go\n--- a/internal/webhook/client.go\n+++ b/internal/webhook/client.go\n@@ -2,1 +2,3 @@ package webhook\n+\t// Demo historical webhook refactor\n+\tvar maxRetries = 3\n")
+	m.snapshots["snap_pr38_hist"] = &store.Snapshot{
+		ID: "snap_pr38_hist", RepositoryID: "repo_payments", PullRequestNumber: 38,
+		PRTitle: "Extract webhook retry cap constant", PRAuthor: "dan",
+		BaseRef: "main", HeadRef: "chore/retry-cap", Mode: "base",
+		Base: "1111111111111111111111111111111111111111", Head: "38abcdef11112222333344445555666677778888",
+		PatchDigest: digestOf(pr38Patch), Patch: pr38Patch, Complete: true,
+		CreatedAt: now.Add(-11 * 24 * time.Hour),
+	}
+	m.runs["run_pr38_hist"] = &store.Run{
+		ID: "run_pr38_hist", SnapshotID: "snap_pr38_hist",
+		PolicyRevision: "local-review-v1", PolicySource: ".diffotter.json",
+		State: "completed", Verdict: "clean", CreatedAt: now.Add(-11 * 24 * time.Hour),
+		CompletedAt: tAt(11*24*time.Hour - 45*time.Minute),
+	}
+	m.findings["f_pr38_dis"] = &store.Finding{
+		ID: "f_pr38_dis", RunID: "run_pr38_hist", Severity: "info", Category: "style",
+		Message:     "Export maxRetries for test inspection.",
+		Disposition: store.DispositionDismissed, DispositionBy: "dan",
+		Version: 1, CreatedAt: now.Add(-11 * 24 * time.Hour),
+	}
+
+	// Prior-window PR so prevPrsProcessed > 0 on the default 15-day cockpit view.
+	m.snapshots["snap_pr37_prev"] = &store.Snapshot{
+		ID: "snap_pr37_prev", RepositoryID: "repo_payments", PullRequestNumber: 37,
+		PRTitle: "Normalize currency rounding error message", PRAuthor: "bob",
+		BaseRef: "main", HeadRef: "fix/rounding-msg", Mode: "base",
+		Base: "1111111111111111111111111111111111111111", Head: "37abcdef11112222333344445555666677778888",
+		PatchDigest: "sha256:pr37prev", Complete: true,
+		CreatedAt: now.Add(-20 * 24 * time.Hour),
+	}
+	m.runs["run_pr37_prev"] = &store.Run{
+		ID: "run_pr37_prev", SnapshotID: "snap_pr37_prev",
+		PolicyRevision: "local-review-v1", PolicySource: ".diffotter.json",
+		State: "completed", Verdict: "clean", CreatedAt: now.Add(-20 * 24 * time.Hour),
+		CompletedAt: tAt(20*24*time.Hour - 20*time.Minute),
+	}
+}
+
+// GetWorkspaceCockpit implements store.CockpitStore over MemStore.
+func (m *MemStore) GetWorkspaceCockpit(_ context.Context, workspaceID, project string, days int, learning store.CockpitLearningStatus) (*store.CockpitPayload, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	in := store.CockpitInput{
+		Workspace: workspaceID,
+		Project:   project,
+		Days:      days,
+		Now:       m.nowUTC(),
+		Learning:  learning,
+	}
+	in.Learning.DraftedCount = 0
+	for _, r := range m.customRules {
+		if (workspaceID == "" || r.WorkspaceID == workspaceID) && r.Source == "learned_reviews" {
+			in.Learning.DraftedCount++
+			if ts := r.CreatedAt.UTC().Format(time.RFC3339); in.Learning.LastRunAt == "" || ts > in.Learning.LastRunAt {
+				in.Learning.LastRunAt = ts
+			}
+		}
+	}
+
+	repoMatch := func(repo *store.Repository) bool {
+		if repo == nil {
+			return false
+		}
+		if workspaceID != "" && string(repo.WorkspaceID) != workspaceID {
+			return false
+		}
+		if project != "" && string(repo.ID) != project && !strings.EqualFold(repo.FullName, project) {
+			return false
+		}
+		return true
+	}
+
+	for _, sn := range m.snapshots {
+		repo := m.repositories[sn.RepositoryID]
+		if !repoMatch(repo) {
+			continue
+		}
+		in.Snapshots = append(in.Snapshots, store.CockpitSnapshotFact{
+			SnapshotID:   string(sn.ID),
+			Repository:   repo.FullName,
+			PullNumber:   sn.PullRequestNumber,
+			PRTitle:      sn.PRTitle,
+			PRBody:       sn.PRBody,
+			Patch:        sn.Patch,
+			IssueContext: sn.IssueContext,
+			CreatedAt:    sn.CreatedAt,
+		})
+	}
+	runByID := map[store.ID]*store.Run{}
+	for _, r := range m.runs {
+		sn := m.snapshots[r.SnapshotID]
+		if sn == nil {
+			continue
+		}
+		repo := m.repositories[sn.RepositoryID]
+		if !repoMatch(repo) {
+			continue
+		}
+		runByID[r.ID] = r
+		in.Runs = append(in.Runs, store.CockpitRunFact{
+			RunID:             string(r.ID),
+			SnapshotID:        string(sn.ID),
+			Repository:        repo.FullName,
+			PullNumber:        sn.PullRequestNumber,
+			State:             string(r.State),
+			Verdict:           string(r.Verdict),
+			CreatedAt:         r.CreatedAt,
+			CompletedAt:       r.CompletedAt,
+			SnapshotCreatedAt: sn.CreatedAt,
+		})
+	}
+	for _, f := range m.findings {
+		if f.Suppressed {
+			continue
+		}
+		r := runByID[f.RunID]
+		if r == nil {
+			continue
+		}
+		sn := m.snapshots[r.SnapshotID]
+		repo := m.repositories[sn.RepositoryID]
+		path := ""
+		if len(f.Evidence) > 0 {
+			path = f.Evidence[0].Path
+		}
+		in.Findings = append(in.Findings, store.CockpitFindingFact{
+			ID:             string(f.ID),
+			Repository:     repo.FullName,
+			PullNumber:     sn.PullRequestNumber,
+			SnapshotID:     string(sn.ID),
+			Severity:       string(f.Severity),
+			Category:       f.Category,
+			Message:        f.Message,
+			Path:           path,
+			Disposition:    f.Disposition,
+			LifecycleState: f.LifecycleState,
+			CreatedAt:      f.CreatedAt,
+		})
+	}
+	return store.BuildCockpit(in), nil
+}
+
+// CollectPastReviewSignals returns findings and notes within since for learning.
+func (m *MemStore) CollectPastReviewSignals(_ context.Context, workspaceID, repository string, since time.Time) ([]rules.PastFinding, []rules.PastNote, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	matchRepo := func(repo *store.Repository) bool {
+		if repo == nil {
+			return false
+		}
+		if workspaceID != "" && string(repo.WorkspaceID) != workspaceID {
+			return false
+		}
+		if repository != "" && string(repo.ID) != repository && !strings.EqualFold(repo.FullName, repository) {
+			return false
+		}
+		return true
+	}
+
+	var findings []rules.PastFinding
+	for _, f := range m.findings {
+		if f.Suppressed || (!since.IsZero() && f.CreatedAt.Before(since)) {
+			continue
+		}
+		r := m.runs[f.RunID]
+		if r == nil {
+			continue
+		}
+		sn := m.snapshots[r.SnapshotID]
+		if sn == nil {
+			continue
+		}
+		repo := m.repositories[sn.RepositoryID]
+		if !matchRepo(repo) {
+			continue
+		}
+		path := ""
+		if len(f.Evidence) > 0 {
+			path = f.Evidence[0].Path
+		}
+		findings = append(findings, rules.PastFinding{
+			ID:              string(f.ID),
+			Repository:      repo.FullName,
+			PullNumber:      sn.PullRequestNumber,
+			PRAuthor:        sn.PRAuthor,
+			Category:        f.Category,
+			Severity:        string(f.Severity),
+			Path:            path,
+			Message:         f.Message,
+			Disposition:     f.Disposition,
+			DispositionNote: f.DispositionNote,
+			DispositionBy:   f.DispositionBy,
+			LifecycleState:  f.LifecycleState,
+			CreatedAt:       f.CreatedAt,
+		})
+	}
+	var notes []rules.PastNote
+	for _, n := range m.notes {
+		if !since.IsZero() && n.CreatedAt.Before(since) {
+			continue
+		}
+		sn := m.snapshots[n.SnapshotID]
+		if sn == nil {
+			continue
+		}
+		repo := m.repositories[sn.RepositoryID]
+		if !matchRepo(repo) {
+			continue
+		}
+		notes = append(notes, rules.PastNote{
+			ID:         string(n.ID),
+			Repository: repo.FullName,
+			PullNumber: sn.PullRequestNumber,
+			PRAuthor:   sn.PRAuthor,
+			Author:     n.Author,
+			Path:       n.Path,
+			Body:       n.Body,
+			CreatedAt:  n.CreatedAt,
+		})
+	}
+	return findings, notes, nil
 }

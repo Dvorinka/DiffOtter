@@ -103,6 +103,7 @@ func (s *Server) handleGetOverview(w http.ResponseWriter, r *http.Request) {
 			Lanes:             []store.ProjectLane{},
 			DisconnectedRepos: []store.ProjectLane{},
 			PRs:               []store.OverviewPRRow{},
+			CLIRuns:           []store.OverviewPRRow{},
 		})
 		return
 	}

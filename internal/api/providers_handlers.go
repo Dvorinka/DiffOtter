@@ -251,6 +251,46 @@ func (s *Server) handleDetectProvider(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ProviderPreset describes one predefined provider setup catalog entry.
+// No model IDs or vendor free-tier model lists are hardcoded here.
+type ProviderPreset struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Protocol         string `json:"protocol"`
+	BaseURL          string `json:"baseUrl"`
+	RequiresKey      bool   `json:"requiresKey"`
+	Local            bool   `json:"local"`
+	AllowPrivateHint bool   `json:"allowPrivateHint,omitempty"`
+	KeyPlaceholder   string `json:"keyPlaceholder,omitempty"`
+	ModelPlaceholder string `json:"modelPlaceholder,omitempty"`
+	Description      string `json:"description"`
+}
+
+func (s *Server) handleListProviderPresets(w http.ResponseWriter, r *http.Request) {
+	if _, prob := s.authRequired(r); prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	presets := []ProviderPreset{
+		{ID: "ollama", Name: "Ollama (local)", Protocol: protocols.Ollama, BaseURL: "http://127.0.0.1:11434", RequiresKey: false, Local: true, ModelPlaceholder: "local model tag", Description: "Local open-weight models via Ollama API with zero outbound egress."},
+		{ID: "lmstudio", Name: "LM Studio (local)", Protocol: protocols.OpenAIChat, BaseURL: "http://127.0.0.1:1234/v1/chat/completions", RequiresKey: false, Local: true, ModelPlaceholder: "loaded model id", Description: "Local OpenAI-compatible server bundled with LM Studio."},
+		{ID: "llamacpp", Name: "llama.cpp server (local)", Protocol: protocols.OpenAIChat, BaseURL: "http://127.0.0.1:8080/v1/chat/completions", RequiresKey: false, Local: true, ModelPlaceholder: "served model name", Description: "Self-hosted llama-server speaking OpenAI chat completions."},
+		{ID: "vllm", Name: "vLLM / SGLang (self-hosted)", Protocol: protocols.OpenAIChat, BaseURL: "http://127.0.0.1:8000/v1/chat/completions", RequiresKey: false, Local: true, AllowPrivateHint: true, ModelPlaceholder: "served model name", Description: "Self-hosted high-throughput OpenAI-compatible inference server."},
+		{ID: "openai_chat", Name: "OpenAI (Chat Completions)", Protocol: protocols.OpenAIChat, BaseURL: "https://api.openai.com/v1/chat/completions", RequiresKey: true, KeyPlaceholder: "operator API key", ModelPlaceholder: "model id", Description: "Standard OpenAI Chat Completions wire protocol."},
+		{ID: "openai_responses", Name: "OpenAI (Responses API)", Protocol: protocols.OpenAIResponses, BaseURL: "https://api.openai.com/v1/responses", RequiresKey: true, KeyPlaceholder: "operator API key", ModelPlaceholder: "model id", Description: "OpenAI Responses API wire protocol with reasoning token accounting."},
+		{ID: "anthropic", Name: "Anthropic (Messages API)", Protocol: protocols.Anthropic, BaseURL: "https://api.anthropic.com/v1/messages", RequiresKey: true, KeyPlaceholder: "operator API key", ModelPlaceholder: "model id", Description: "Anthropic Messages API with prompt cache token accounting."},
+		{ID: "gemini", Name: "Google Gemini", Protocol: protocols.Gemini, BaseURL: "https://generativelanguage.googleapis.com/v1beta", RequiresKey: true, KeyPlaceholder: "operator API key", ModelPlaceholder: "model id", Description: "Google Gemini generateContent endpoint."},
+		{ID: "openrouter", Name: "OpenRouter", Protocol: protocols.OpenAIChat, BaseURL: "https://openrouter.ai/api/v1/chat/completions", RequiresKey: true, KeyPlaceholder: "operator API key", ModelPlaceholder: "provider/model", Description: "Bring-your-own-key router; configure any model directly from provider discovery."},
+		{ID: "custom_openai", Name: "Custom OpenAI-compatible", Protocol: protocols.OpenAIChat, BaseURL: "", RequiresKey: false, AllowPrivateHint: true, ModelPlaceholder: "model id", Description: "Any HTTPS (or loopback/private-LAN opted-in) OpenAI-compatible endpoint."},
+		{ID: "local_command", Name: "Local command", Protocol: protocols.LocalCommand, BaseURL: "", RequiresKey: false, Local: true, Description: "Operator-configured local executable run without shell interpolation."},
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"presets": presets,
+		"count":   len(presets),
+		"offline": true,
+	})
+}
+
 func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 	if _, prob := s.authRequired(r); prob != nil {
 		writeProblem(w, prob)

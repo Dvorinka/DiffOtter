@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"time"
 )
@@ -78,6 +79,11 @@ type OverviewPRRow struct {
 	RunID         string     `json:"runId,omitempty"`
 	State         string     `json:"state"`
 	Verdict       string     `json:"verdict"`
+	Source        string     `json:"source,omitempty"`
+	PRState       string     `json:"prState,omitempty"`
+	Skipped       bool       `json:"skipped,omitempty"`
+	LinesChanged  int        `json:"linesChanged,omitempty"`
+	ReviewedToday bool       `json:"reviewedToday,omitempty"`
 	RiskLevel     int        `json:"riskLevel,omitempty"`
 	RiskName      string     `json:"riskName,omitempty"`
 	OpenFindings  int        `json:"openFindings"`
@@ -88,18 +94,41 @@ type OverviewPRRow struct {
 
 // OverviewPayload is returned by GET /v1/overview (zero raw patch bytes).
 type OverviewPayload struct {
-	Workspace         string            `json:"workspace"`
-	Project           string            `json:"project,omitempty"`
-	Lanes             []ProjectLane     `json:"lanes"`
-	QuietLanes        int               `json:"quietLanes"`
-	DisconnectedRepos []ProjectLane     `json:"disconnectedRepos"`
-	PRs               []OverviewPRRow   `json:"prs"`
-	Health            *CompletionHealth `json:"health"`
-	OpenFindings      int               `json:"openFindings"`
-	FixedFindings     int               `json:"fixedFindings"`
-	NoisyRuleAlerts   int               `json:"noisyRuleAlerts"`
-	MonthSpendUSD     float64           `json:"monthSpendUsd"`
-	MonthBudgetUSD    *float64          `json:"monthBudgetUsd,omitempty"`
+	Workspace           string            `json:"workspace"`
+	Project             string            `json:"project,omitempty"`
+	Lanes               []ProjectLane     `json:"lanes"`
+	QuietLanes          int               `json:"quietLanes"`
+	DisconnectedRepos   []ProjectLane     `json:"disconnectedRepos"`
+	PRs                 []OverviewPRRow   `json:"prs"`
+	CLIRuns             []OverviewPRRow   `json:"cliRuns"`
+	ReviewedTodayCount  int               `json:"reviewedTodayCount"`
+	SkippedCount        int               `json:"skippedCount"`
+	NeedsAttentionCount int               `json:"needsAttentionCount"`
+	Health              *CompletionHealth `json:"health"`
+	OpenFindings        int               `json:"openFindings"`
+	FixedFindings       int               `json:"fixedFindings"`
+	NoisyRuleAlerts     int               `json:"noisyRuleAlerts"`
+	MonthSpendUSD       float64           `json:"monthSpendUsd"`
+	MonthBudgetUSD      *float64          `json:"monthBudgetUsd,omitempty"`
+}
+
+// CountPatchLinesChanged counts added and removed lines in a unified diff
+// without allocating per-line slices or failing on binary bytes.
+func CountPatchLinesChanged(patch []byte) int {
+	if len(patch) == 0 {
+		return 0
+	}
+	count := 0
+	for _, line := range bytes.Split(patch, []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		if (line[0] == '+' && !bytes.HasPrefix(line, []byte("+++"))) ||
+			(line[0] == '-' && !bytes.HasPrefix(line, []byte("---"))) {
+			count++
+		}
+	}
+	return count
 }
 
 // BootPayload consolidates startup facts for the web UI in a single request.

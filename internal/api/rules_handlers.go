@@ -2,10 +2,14 @@ package api
 
 import (
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/Dvorinka/DiffOtter/internal/rules"
+	"github.com/Dvorinka/DiffOtter/internal/settings"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
 
@@ -237,5 +241,130 @@ func (s *Server) handleImportGuidelineRules(w http.ResponseWriter, r *http.Reque
 		"candidates": candidates,
 		"count":      len(candidates),
 		"notice":     "Imported candidates are untrusted suggestions and stay inactive until you review and save them.",
+	})
+}
+
+func (s *Server) handleLearnRulesFromReviews(w http.ResponseWriter, r *http.Request) {
+	workspace, prob := s.authRequired(r)
+	if prob != nil {
+		writeProblem(w, prob)
+		return
+	}
+	if reqWS := strings.TrimSpace(r.URL.Query().Get("workspace")); reqWS != "" && workspace == "" {
+		workspace = reqWS
+	}
+	if workspace == "" {
+		s.metaMu.RLock()
+		defaultWS := s.meta.Workspace
+		s.metaMu.RUnlock()
+		workspace = s.resolveWorkspace(r.Context(), defaultWS)
+	}
+	repository := strings.TrimSpace(r.URL.Query().Get("repository"))
+
+	overrides, _ := s.loadRuntimeOverrides(r)
+	eff := settings.EffectiveValues(overrides, os.LookupEnv)
+	windowDays := settings.ParseInt(eff["learnWindowDays"].Value, rules.DefaultLearnWindowDays)
+	excluded := settings.ParseCSV(eff["learnExcludedAuthors"].Value)
+	dryRun := false
+
+	var req struct {
+		WindowDays      *int     `json:"windowDays,omitempty"`
+		ExcludedAuthors []string `json:"excludedAuthors,omitempty"`
+		DryRun          bool     `json:"dryRun,omitempty"`
+	}
+	if r.Body != nil {
+		limited := io.LimitReader(r.Body, 16*1024)
+		raw, _ := io.ReadAll(limited)
+		if strings.TrimSpace(string(raw)) != "" {
+			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+			if p := decodeJSONBody(r, &req); p != nil {
+				writeProblem(w, p)
+				return
+			}
+			if req.WindowDays != nil {
+				if *req.WindowDays < 1 || *req.WindowDays > 3650 {
+					writeProblem(w, InvalidInput(routeOf(r), "windowDays must be between 1 and 3650"))
+					return
+				}
+				windowDays = *req.WindowDays
+			}
+			if req.ExcludedAuthors != nil {
+				excluded = req.ExcludedAuthors
+			}
+			dryRun = req.DryRun
+		}
+	}
+
+	now := time.Now().UTC()
+	if ms, ok := s.store.(*MemStore); ok {
+		now = ms.nowUTC()
+	}
+	cutoff := now.Add(-time.Duration(windowDays) * 24 * time.Hour)
+
+	var pastFindings []rules.PastFinding
+	var pastNotes []rules.PastNote
+	if cs, ok := s.store.(store.CockpitStore); ok {
+		var err error
+		pastFindings, pastNotes, err = cs.CollectPastReviewSignals(r.Context(), workspace, repository, cutoff)
+		if err != nil {
+			writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("collect review signals: %v", err)))
+			return
+		}
+	}
+
+	existingKeys := map[string]bool{}
+	rr, hasRR := s.store.(store.RulesAndRuntimeStore)
+	if hasRR {
+		if existing, err := rr.ListCustomRules(r.Context(), workspace); err == nil {
+			for _, er := range existing {
+				if er.RuleKey != "" {
+					existingKeys[er.RuleKey] = true
+				}
+			}
+		}
+	}
+
+	candidates, summary := rules.LearnFromReviews(pastFindings, pastNotes, rules.LearnOptions{
+		WindowDays:       windowDays,
+		ExcludedAuthors:  excluded,
+		ExistingRuleKeys: existingKeys,
+		Now:              now,
+	})
+	drafted := []*store.CustomRule{}
+	if !dryRun && hasRR {
+		for _, c := range candidates {
+			rec := &store.CustomRule{
+				WorkspaceID:  workspace,
+				RepositoryID: repository,
+				RuleKey:      c.RuleKey,
+				Title:        c.Title,
+				Category:     c.Category,
+				Severity:     c.Severity,
+				PathPattern:  c.PathPattern,
+				Instruction:  c.Instruction,
+				Mode:         "shadow_only",
+				Source:       "learned_reviews",
+				PausedReason: c.Attribution,
+				Enabled:      false,
+			}
+			if err := rr.SaveCustomRule(r.Context(), rec); err != nil {
+				writeProblem(w, internalServerError(routeOf(r), fmt.Sprintf("save learned rule: %v", err)))
+				return
+			}
+			drafted = append(drafted, rec)
+		}
+	}
+	ev := s.newAuditEvent(r, "rules.learn", "workspace", workspace, store.AuditOutcomeSuccess)
+	ev.Detail["drafted"] = fmt.Sprintf("%d", len(drafted))
+	ev.Detail["dryRun"] = fmt.Sprintf("%t", dryRun)
+	s.recordAudit(r, ev)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"workspace":  workspace,
+		"repository": repository,
+		"dryRun":     dryRun,
+		"drafted":    drafted,
+		"candidates": candidates,
+		"summary":    summary,
 	})
 }

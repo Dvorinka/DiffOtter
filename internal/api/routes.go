@@ -116,6 +116,7 @@ func (s *Server) routeTable() []apiRoute {
 		{"DELETE /v1/providers/{providerId}", capabilityOperate, false, s.handleDeleteProvider},
 		{"PUT /v1/providers/order", capabilityOperate, false, s.handleReorderProviders},
 		{"POST /v1/providers/detect", capabilityOperate, false, s.handleDetectProvider},
+		{"GET /v1/providers/presets", capabilityRead, false, s.handleListProviderPresets},
 		{"POST /v1/providers/test", capabilityOperate, false, s.handleTestProvider},
 		{"GET /v1/providers/local-detect", capabilityOperate, false, s.handleLocalDetect},
 		{"GET /v1/providers/{providerId}/models", capabilityRead, false, s.handleListProviderModels},
@@ -130,6 +131,7 @@ func (s *Server) routeTable() []apiRoute {
 		{"PATCH /v1/rules/{ruleId}", capabilityOperate, false, s.handleUpdateRule},
 		{"DELETE /v1/rules/{ruleId}", capabilityOperate, false, s.handleDeleteRule},
 		{"POST /v1/rules/import-guidelines", capabilityOperate, false, s.handleImportGuidelineRules},
+		{"POST /v1/rules/learn-from-reviews", capabilityOperate, false, s.handleLearnRulesFromReviews},
 		{"POST /v1/repos/{owner}/{repo}/dismiss-notice", capabilityOperate, false, s.handleDismissRepoNotice},
 
 		// Read routes.
@@ -159,6 +161,7 @@ func (s *Server) routeTable() []apiRoute {
 		{"POST /v1/policy/suggestions/apply", capabilityOperate, false, s.handleApplyPolicySuggestions},
 		{"GET /v1/policy/learnings", capabilityRead, false, s.handleListLearnedRules},
 		{"GET /v1/workspace/digest", capabilityRead, false, s.handleGetWorkspaceDigest},
+		{"GET /v1/workspace/cockpit", capabilityRead, false, s.handleGetWorkspaceCockpit},
 		{"GET /v1/workspace/completion-health", capabilityRead, false, s.handleGetCompletionHealth},
 		{"GET /v1/workspace/security-posture", capabilityRead, false, s.handleGetWorkspaceSecurityPosture},
 		{"GET /v1/workspace/queue", capabilityRead, false, s.handleGetWorkspaceQueue},

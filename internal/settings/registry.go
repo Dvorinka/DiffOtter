@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -66,6 +67,22 @@ func Registry() []FieldSchema {
 		{Key: "reviewCadence", Group: "review", Label: "Review cadence", Description: "When DiffOtter automatically reviews a pull request.", Type: "enum", EnvVar: "DIFFOTTER_REVIEW_CADENCE", Default: "every_push", Options: []string{"every_push", "first_push", "manual"}, HotReload: true},
 		{Key: "reviewDrafts", Group: "review", Label: "Review draft pull requests", Description: "Run reviews on draft pull requests before they are marked ready.", Type: "bool", EnvVar: "DIFFOTTER_REVIEW_DRAFTS", Default: "false", HotReload: true},
 		{Key: "autoPauseNoisyRules", Group: "review", Label: "Auto-pause noisy rules", Description: "Automatically pause rules with >=30 findings and under 10% fix rate.", Type: "bool", EnvVar: "DIFFOTTER_AUTO_PAUSE_NOISY_RULES", Default: "false", HotReload: true},
+		{Key: "reviewCategories", Group: "review", Label: "Review categories", Description: "Comma-separated finding categories enabled during reviews.", Type: "string", EnvVar: "DIFFOTTER_REVIEW_CATEGORIES", Default: "bugs,security,performance", HotReload: true},
+		{Key: "useAgentInstructions", Group: "review", Label: "Use coding-agent instructions", Description: "Discover AGENTS.md, CLAUDE.md, .cursor/rules/*, .cursorrules, and copilot instructions as untrusted bounded data.", Type: "bool", EnvVar: "DIFFOTTER_USE_AGENT_INSTRUCTIONS", Default: "false", HotReload: true},
+		{Key: "learnFromPastReviews", Group: "review", Label: "Learn from past reviews", Description: "Draft shadow-only rule candidates from stored dispositions and notes.", Type: "bool", EnvVar: "DIFFOTTER_LEARN_FROM_PAST_REVIEWS", Default: "false", HotReload: true},
+		{Key: "learnExcludedAuthors", Group: "review", Label: "Learning excluded authors", Description: "Comma-separated authors excluded when learning from past reviews.", Type: "string", EnvVar: "DIFFOTTER_LEARN_EXCLUDED_AUTHORS", Default: "", HotReload: true},
+		{Key: "learnWindowDays", Group: "review", Label: "Learning window days", Description: "Lookback window in days when scanning past reviews for rule candidates.", Type: "int", EnvVar: "DIFFOTTER_LEARN_WINDOW_DAYS", Default: "90", HotReload: true},
+		{Key: "autoApproveEnabled", Group: "review", Label: "Auto-approve enabled", Description: "Allow automated approval evaluation when publishing is also enabled.", Type: "bool", EnvVar: "DIFFOTTER_AUTO_APPROVE_ENABLED", Default: "false", HotReload: true},
+		{Key: "autoApprovePolicy", Group: "review", Label: "Auto-approve policy", Description: "Eligibility rule for automated approvals when enabled.", Type: "enum", EnvVar: "DIFFOTTER_AUTO_APPROVE_POLICY", Default: "all_clean", Options: []string{"all_clean", "low_risk_clean"}, HotReload: true},
+		{Key: "humanApprovalFiles", Group: "review", Label: "Human approval file globs", Description: "Comma-separated repository-relative globs that always require human approval.", Type: "string", EnvVar: "DIFFOTTER_HUMAN_APPROVAL_FILES", Default: "", HotReload: true},
+		{Key: "readyForHumanLabelEnabled", Group: "review", Label: "Ready-for-human label enabled", Description: "Emit a label intent on clean reviews that still require human approval.", Type: "bool", EnvVar: "DIFFOTTER_READY_FOR_HUMAN_LABEL_ENABLED", Default: "false", HotReload: true},
+		{Key: "readyForHumanLabel", Group: "review", Label: "Ready-for-human label", Description: "Label name emitted when a clean review requires human approval.", Type: "string", EnvVar: "DIFFOTTER_READY_FOR_HUMAN_LABEL", Default: "ready-for-human-review", HotReload: true},
+		{Key: "autoCreateDebtIssues", Group: "review", Label: "Auto-create debt issues", Description: "Opt-in flag to track unaddressed debt findings as follow-up issues.", Type: "bool", EnvVar: "DIFFOTTER_AUTO_CREATE_DEBT_ISSUES", Default: "false", HotReload: true},
+
+		// Projects.
+		{Key: "reviewEveryRepository", Group: "projects", Label: "Review every repository", Description: "Include active repositories even when not individually selected.", Type: "bool", EnvVar: "DIFFOTTER_REVIEW_EVERY_REPOSITORY", Default: "false", HotReload: true},
+		{Key: "prAuthorFilterMode", Group: "projects", Label: "PR author filter mode", Description: "Filter pull requests by author using all, exclude, or include mode.", Type: "enum", EnvVar: "DIFFOTTER_PR_AUTHOR_FILTER_MODE", Default: "all", Options: []string{"all", "exclude", "include"}, HotReload: true},
+		{Key: "prAuthorFilterList", Group: "projects", Label: "PR author filter list", Description: "Comma-separated author handles or globs matched by prAuthorFilterMode.", Type: "string", EnvVar: "DIFFOTTER_PR_AUTHOR_FILTER_LIST", Default: "", HotReload: true},
 
 		// Providers.
 		{Key: "providerUrl", Group: "providers", Label: "Primary provider URL", Description: "Fallback endpoint used when no Postgres provider registry rows exist.", Type: "url", EnvVar: "DIFFOTTER_PROVIDER_URL", HotReload: true},
@@ -96,6 +113,19 @@ func Registry() []FieldSchema {
 		{Key: "parcelotUrl", Group: "integrations", Label: "Parcelot URL", Description: "Optional self-hosted Parcelot HTTPS API for dependency/SARIF import.", Type: "url", EnvVar: "DIFFOTTER_PARCELOT_URL", HotReload: true},
 		{Key: "parcelotProject", Group: "integrations", Label: "Parcelot project", Description: "Project identifier imported by the worker.", Type: "string", EnvVar: "DIFFOTTER_PARCELOT_PROJECT", HotReload: true},
 		{Key: "parcelotToken", Group: "integrations", Label: "Parcelot token", Description: "Bearer token sent only to the pinned Parcelot URL.", Type: "secret", EnvVar: "DIFFOTTER_PARCELOT_TOKEN", Secret: true, HotReload: true},
+		{Key: "gitIssuesEnabled", Group: "integrations", Label: "Git issues context enabled", Description: "Fetch linked forge issues read-only during review.", Type: "bool", EnvVar: "DIFFOTTER_GIT_ISSUES_ENABLED", Default: "false", HotReload: true},
+		{Key: "linearEnabled", Group: "integrations", Label: "Linear integration enabled", Description: "Fetch linked Linear issues read-only via GraphQL.", Type: "bool", EnvVar: "DIFFOTTER_LINEAR_ENABLED", Default: "false", HotReload: true},
+		{Key: "linearApiKey", Group: "integrations", Label: "Linear API key", Description: "Write-only API key sent to the configured Linear GraphQL endpoint.", Type: "secret", EnvVar: "DIFFOTTER_LINEAR_API_KEY", Secret: true, HotReload: true},
+		{Key: "linearTeamKey", Group: "integrations", Label: "Linear team key", Description: "Team key prefix (for example ENG) used to match issue IDs in PR text.", Type: "string", EnvVar: "DIFFOTTER_LINEAR_TEAM_KEY", Default: "", HotReload: true},
+		{Key: "sentryEnabled", Group: "integrations", Label: "Sentry integration enabled", Description: "Fetch unresolved Sentry issues read-only for changed paths.", Type: "bool", EnvVar: "DIFFOTTER_SENTRY_ENABLED", Default: "false", HotReload: true},
+		{Key: "sentryUrl", Group: "integrations", Label: "Sentry URL", Description: "Base URL for the Sentry REST API.", Type: "url", EnvVar: "DIFFOTTER_SENTRY_URL", Default: "https://sentry.io", HotReload: true},
+		{Key: "sentryOrg", Group: "integrations", Label: "Sentry organization", Description: "Sentry organization slug.", Type: "string", EnvVar: "DIFFOTTER_SENTRY_ORG", Default: "", HotReload: true},
+		{Key: "sentryProject", Group: "integrations", Label: "Sentry project", Description: "Sentry project slug.", Type: "string", EnvVar: "DIFFOTTER_SENTRY_PROJECT", Default: "", HotReload: true},
+		{Key: "sentryAuthToken", Group: "integrations", Label: "Sentry auth token", Description: "Write-only bearer token sent to the configured Sentry URL.", Type: "secret", EnvVar: "DIFFOTTER_SENTRY_AUTH_TOKEN", Secret: true, HotReload: true},
+		{Key: "jiraEnabled", Group: "integrations", Label: "Jira integration enabled", Description: "Fetch linked Jira issues read-only via REST.", Type: "bool", EnvVar: "DIFFOTTER_JIRA_ENABLED", Default: "false", HotReload: true},
+		{Key: "jiraUrl", Group: "integrations", Label: "Jira URL", Description: "Base URL for the Jira REST API.", Type: "url", EnvVar: "DIFFOTTER_JIRA_URL", Default: "", HotReload: true},
+		{Key: "jiraProjectKey", Group: "integrations", Label: "Jira project key", Description: "Project key prefix (for example PROJ) used to match issue IDs in PR text.", Type: "string", EnvVar: "DIFFOTTER_JIRA_PROJECT_KEY", Default: "", HotReload: true},
+		{Key: "jiraApiToken", Group: "integrations", Label: "Jira API token", Description: "Write-only bearer token sent to the configured Jira URL.", Type: "secret", EnvVar: "DIFFOTTER_JIRA_API_TOKEN", Secret: true, HotReload: true},
 
 		// Auth / OIDC / SCIM.
 		{Key: "oidcIssuer", Group: "auth_oidc", Label: "OIDC issuer URL", Description: "OpenID Connect discovery issuer URL.", Type: "url", EnvVar: "DIFFOTTER_OIDC_ISSUER", HotReload: false},
@@ -201,6 +231,11 @@ func ValidateValue(f FieldSchema, value string) error {
 		if lv != "true" && lv != "false" && lv != "1" && lv != "0" {
 			return fmt.Errorf("%q must be true or false", f.Key)
 		}
+	case "int":
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return fmt.Errorf("%q must be a positive integer", f.Key)
+		}
 	case "enum":
 		ok := false
 		for _, opt := range f.Options {
@@ -221,6 +256,55 @@ func ValidateValue(f FieldSchema, value string) error {
 		return fmt.Errorf("%q must not contain newlines", f.Key)
 	}
 	return nil
+}
+
+// EffectiveValues returns resolved settings indexed by registry key.
+func EffectiveValues(overrides map[string]string, envLookup func(string) (string, bool)) map[string]EffectiveField {
+	fields := Resolve(overrides, envLookup, nil)
+	out := make(map[string]EffectiveField, len(fields))
+	for _, f := range fields {
+		out[f.Key] = f
+	}
+	return out
+}
+
+// ParseBool parses a setting bool value, falling back on empty/invalid input.
+func ParseBool(val string, fallback bool) bool {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "true", "1":
+		return true
+	case "false", "0":
+		return false
+	default:
+		return fallback
+	}
+}
+
+// ParseInt parses a positive integer setting value, falling back otherwise.
+func ParseInt(val string, fallback int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(val))
+	if err != nil || n < 1 {
+		return fallback
+	}
+	return n
+}
+
+// ParseCSV splits a comma- or newline-delimited setting into trimmed items.
+func ParseCSV(val string) []string {
+	parts := strings.FieldsFunc(val, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r'
+	})
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, p := range parts {
+		t := strings.TrimSpace(p)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return out
 }
 
 // DefaultEnvFilePath resolves the managed ENV projection path.

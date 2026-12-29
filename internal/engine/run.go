@@ -58,10 +58,11 @@ type RelatedContextItem struct {
 
 // Request is the bounded input passed to an explicit review provider.
 type Request struct {
-	Snapshot       snapshot.Ref
-	Patch          []byte
-	IssueContext   []IssueContextItem
-	RelatedContext []RelatedContextItem
+	Snapshot          snapshot.Ref
+	Patch             []byte
+	IssueContext      []IssueContextItem
+	RelatedContext    []RelatedContextItem
+	AgentInstructions []AgentInstruction
 }
 
 // Candidate is one provider finding before DiffOtter validates and anchors it.
@@ -126,6 +127,16 @@ type Options struct {
 	// findings, never changes severity or the verdict, and its failures stay
 	// visible in the result support summary without failing the run.
 	SupportVerifier SupportVerifier
+	// UseAgentInstructions opts in to discovering AGENTS.md, CLAUDE.md,
+	// .cursor/rules/*, .cursorrules, and .github/copilot-instructions.md as
+	// bounded untrusted provider context. Off by default.
+	UseAgentInstructions bool
+	// AgentInstructions allows callers to pass pre-discovered instructions.
+	AgentInstructions []AgentInstruction
+	// ReviewCategories optionally filters active findings to the specified
+	// category tokens/groups (filtered items move to Suppressed with reason).
+	// Empty leaves all findings unfiltered.
+	ReviewCategories []string
 }
 
 // Budgets bounds provider work for one run. Zero values use the built-in limits.
@@ -317,6 +328,7 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 			r.Findings = suggest.Generate(r.Findings, parsed)
 		}
 		r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
+		r.Findings, r.Suppressed = applyCategoryFilter(r.Findings, r.Suppressed, opts.ReviewCategories)
 		r.State = review.StateIncomplete
 		r.Verdict = review.VerdictUnknown
 		r.IncompleteReasons = reasons
@@ -330,6 +342,16 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 	var providerDropped int
 	droppedPaths := map[string]struct{}{}
 	if opts.Provider != nil {
+		agentInstructions := opts.AgentInstructions
+		if len(agentInstructions) == 0 && opts.UseAgentInstructions && snap.RepoRoot != "" {
+			changedPaths := make([]string, 0, len(snap.Files))
+			for _, f := range snap.Files {
+				if f.Path != "" {
+					changedPaths = append(changedPaths, f.Path)
+				}
+			}
+			agentInstructions = DiscoverAgentInstructions(snap.RepoRoot, changedPaths, true)
+		}
 		batches, batchSkipped := buildProviderBatches(snap, budgets.MaxPatchBytes)
 		for _, skippedReason := range batchSkipped {
 			reasons = appendReason(reasons, skippedReason)
@@ -357,10 +379,11 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 				return failedResult(r, fmt.Sprintf("provider review canceled after %d/%d batches: %s", batchIdx, len(batches), ctxErr))
 			}
 			response, err := opts.Provider.Review(ctx, Request{
-				Snapshot:       snap.Ref(),
-				Patch:          batch,
-				IssueContext:   opts.IssueContext,
-				RelatedContext: opts.RelatedContext,
+				Snapshot:          snap.Ref(),
+				Patch:             batch,
+				IssueContext:      opts.IssueContext,
+				RelatedContext:    opts.RelatedContext,
+				AgentInstructions: agentInstructions,
 			})
 			if err != nil {
 				reason := fmt.Sprintf("provider review failed: %s", err)
@@ -527,6 +550,7 @@ func runReviewWithParsed(ctx context.Context, snap *snapshot.Snapshot, parsed []
 		r.Findings = suggest.Generate(r.Findings, parsed)
 	}
 	r.Findings, r.Suppressed = applySuppressions(r.Findings, opts.Policy)
+	r.Findings, r.Suppressed = applyCategoryFilter(r.Findings, r.Suppressed, opts.ReviewCategories)
 	if opts.Policy != nil && opts.Policy.Docstrings != nil && opts.Policy.Docstrings.Enabled {
 		r.Docstrings = docstrings.Generate(parsed)
 	}
@@ -678,6 +702,24 @@ func applySuppressions(findings []review.Finding, p *policy.Policy) ([]review.Fi
 			continue
 		}
 		active = append(active, finding)
+	}
+	return active, suppressed
+}
+
+func applyCategoryFilter(findings []review.Finding, suppressed []review.SuppressedFinding, allowed []string) ([]review.Finding, []review.SuppressedFinding) {
+	if len(allowed) == 0 {
+		return findings, suppressed
+	}
+	active := make([]review.Finding, 0, len(findings))
+	for _, f := range findings {
+		if policy.CategoryAllowed(f.Category, allowed) {
+			active = append(active, f)
+			continue
+		}
+		suppressed = append(suppressed, review.SuppressedFinding{
+			Finding: f,
+			Reason:  fmt.Sprintf("filtered by reviewCategories setting (%s)", f.Category),
+		})
 	}
 	return active, suppressed
 }

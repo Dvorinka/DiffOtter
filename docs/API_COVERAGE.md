@@ -45,6 +45,7 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `GET /v1/policy/suggestions` | `diffotter policy suggestions` | - | - |
 | `GET /v1/providers` | `diffotter providers list` | - | - |
 | `GET /v1/providers/local-detect` | - | - | local browser setup helper for loopback Ollama and LM Studio |
+| `GET /v1/providers/presets` | `diffotter providers presets` | - | - |
 | `GET /v1/providers/routing` | `diffotter providers list` | - | - |
 | `GET /v1/providers/{providerId}/models` | `diffotter providers models` | - | - |
 | `GET /v1/readyz` | `diffotter server readyz` | - | - |
@@ -74,6 +75,7 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `GET /v1/snapshots/{snapshotId}/summary` | `diffotter snapshots summary` | `diffotter_get_review` | - |
 | `GET /v1/system/sovereignty` | `diffotter server sovereignty` | - | - |
 | `GET /v1/usage/summary` | `diffotter stats` | - | - |
+| `GET /v1/workspace/cockpit` | `diffotter workspace cockpit` | - | - |
 | `GET /v1/workspace/completion-health` | `diffotter stats` | - | - |
 | `GET /v1/workspace/digest` | `diffotter workspace digest` | `diffotter_get_workspace_digest` | - |
 | `GET /v1/workspace/queue` | `diffotter workspace queue` | `diffotter_get_workspace_queue` | - |
@@ -109,6 +111,7 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `POST /v1/reviews` | `diffotter review store` | `diffotter_review_patch` | - |
 | `POST /v1/rules` | `diffotter policy learnings create` | - | - |
 | `POST /v1/rules/import-guidelines` | `diffotter policy learnings create` | - | - |
+| `POST /v1/rules/learn-from-reviews` | `diffotter rules learn` | - | - |
 | `POST /v1/runs/{runId}/ask` | `diffotter runs ask` | `diffotter_ask_review` | - |
 | `POST /v1/runs/{runId}/checks/rerun` | `diffotter runs rerun-checks` | `diffotter_rerun_checks` | - |
 | `POST /v1/runs/{runId}/checks/{checkId}/ignore` | `diffotter runs ignore-check` | `diffotter_ignore_check` | - |
@@ -132,4 +135,4 @@ Generated from `internal/coverage/coverage.go` by `go run ./cmd/coverage`; teste
 | `PUT /v1/snapshots/{snapshotId}/file-reviews` | `diffotter snapshots mark` | `diffotter_mark_file_reviewed` | - |
 | `PUT /v1/workspace/retention` | `diffotter workspace retention set --yes` | - | - |
 
-Totals: 127 operations, 103 covered by CLI or MCP, 24 design exclusions, 28 with an MCP tool.
+Totals: 130 operations, 106 covered by CLI or MCP, 24 design exclusions, 28 with an MCP tool.

@@ -499,7 +499,21 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "diffotter: support model: %s (advisory only; sends bounded finding excerpts)\n", supportVerifier.ID())
 	}
 
-	result := engine.Run(context.Background(), snap, engine.Options{Provider: provider, Policy: activePolicy, PolicySource: policySource, Budgets: budgets, SARIFInput: sarifInput, SupportVerifier: supportVerifier})
+	useAgentInstructions := envBool("DIFFOTTER_USE_AGENT_INSTRUCTIONS")
+	var reviewCategories []string
+	if rawCats := strings.TrimSpace(os.Getenv("DIFFOTTER_REVIEW_CATEGORIES")); rawCats != "" {
+		reviewCategories = policy.ParseCategoryList(rawCats)
+	}
+	result := engine.Run(context.Background(), snap, engine.Options{
+		Provider:             provider,
+		Policy:               activePolicy,
+		PolicySource:         policySource,
+		Budgets:              budgets,
+		SARIFInput:           sarifInput,
+		SupportVerifier:      supportVerifier,
+		UseAgentInstructions: useAgentInstructions,
+		ReviewCategories:     reviewCategories,
+	})
 	var errOut error
 	if *format == "prompt" {
 		errOut = writeReviewPrompt(stdout, result, snap.Patch)

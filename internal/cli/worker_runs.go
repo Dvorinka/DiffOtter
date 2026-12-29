@@ -21,6 +21,7 @@ import (
 	"github.com/Dvorinka/DiffOtter/internal/policy"
 	"github.com/Dvorinka/DiffOtter/internal/publish"
 	"github.com/Dvorinka/DiffOtter/internal/review"
+	"github.com/Dvorinka/DiffOtter/internal/settings"
 	"github.com/Dvorinka/DiffOtter/internal/snapshot"
 	"github.com/Dvorinka/DiffOtter/internal/store"
 )
@@ -178,20 +179,28 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 		// Budget explicitly blocked paid AI review (deterministic_only).
 		activeProvider = nil
 	}
+	effSettings := w.effectiveRuntimeSettings(ctx)
+	useAgentInst := settings.ParseBool(effSettings["useAgentInstructions"].Value, false)
+	var reviewCats []string
+	if rc := effSettings["reviewCategories"]; rc.Source == settings.SourceOverride || rc.Source == settings.SourceEnvironment {
+		reviewCats = policy.ParseCategoryList(rc.Value)
+	}
 	result := engine.Run(ctx, engineSnap, engine.Options{
-		RunID:            string(run.ID),
-		Provider:         activeProvider,
-		Policy:           effPolicy,
-		PolicySource:     effSource,
-		IssueContext:     toEngineIssueContext(snap.IssueContext),
-		RelatedContext:   related.items,
-		SARIFInput:       w.sarifInput,
-		SARIFInputs:      sarifInputs,
-		PRTitle:          snap.PRTitle,
-		PRBody:           snap.PRBody,
-		LinkedIssueCount: len(snap.IssueContext),
-		HasPRMetadata:    snap.PullRequestNumber > 0,
-		SupportVerifier:  w.supportVerifier,
+		RunID:                string(run.ID),
+		Provider:             activeProvider,
+		Policy:               effPolicy,
+		PolicySource:         effSource,
+		IssueContext:         toEngineIssueContext(snap.IssueContext),
+		RelatedContext:       related.items,
+		SARIFInput:           w.sarifInput,
+		SARIFInputs:          sarifInputs,
+		PRTitle:              snap.PRTitle,
+		PRBody:               snap.PRBody,
+		LinkedIssueCount:     len(snap.IssueContext),
+		HasPRMetadata:        snap.PullRequestNumber > 0,
+		SupportVerifier:      w.supportVerifier,
+		UseAgentInstructions: useAgentInst,
+		ReviewCategories:     reviewCats,
 	})
 	if dynAdapter != nil && dynAdapter.resID != "" {
 		_ = budget.Settle(context.WithoutCancel(ctx), dynAdapter.budgetSt, dynAdapter.resID, dynAdapter.totalCost, result.State != review.StateCompleted && dynAdapter.totalCost == 0)
@@ -304,6 +313,51 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	f := w.forgeFor(store.ForgeFromContext(ctx))
 	if w.publishGloballyEnabled && repo.PublishEnabled && w.autoPublishMode != "" && w.autoPublishMode != "off" && f != nil && snap.Complete && result.State == review.StateCompleted && snap.PullRequestNumber > 0 {
 		suffix += w.autoPublish(ctx, repo, snap, run, &result)
+	}
+	// Approval policy guard stays strictly inert unless both global and
+	// repository publishing flags are enabled.
+	if w.publishGloballyEnabled && repo.PublishEnabled && snap.PullRequestNumber > 0 {
+		changedFiles := make([]string, 0, len(engineSnap.Files))
+		for _, ef := range engineSnap.Files {
+			if ef.Path != "" {
+				changedFiles = append(changedFiles, ef.Path)
+			}
+		}
+		blockingChecks := 0
+		for _, ch := range result.PreMergeChecks {
+			if ch.Status == review.PreMergeCheckStatusError {
+				blockingChecks++
+			}
+		}
+		riskLevel, riskKnown := 0, false
+		if result.MergeRisk != nil && result.MergeRisk.Level > 0 {
+			riskLevel, riskKnown = result.MergeRisk.Level, true
+		}
+		if decision, err := publish.EvaluateApprovalGuard(policy.ApprovalInput{
+			Config: policy.ApprovalConfig{
+				PublishEnabled:            w.publishGloballyEnabled,
+				RepoPublishEnabled:        repo.PublishEnabled,
+				AutoApproveEnabled:        settings.ParseBool(effSettings["autoApproveEnabled"].Value, false),
+				AutoApprovePolicy:         effSettings["autoApprovePolicy"].Value,
+				HumanApprovalFiles:        effSettings["humanApprovalFiles"].Value,
+				ReadyForHumanLabelEnabled: settings.ParseBool(effSettings["readyForHumanLabelEnabled"].Value, false),
+				ReadyForHumanLabel:        effSettings["readyForHumanLabel"].Value,
+			},
+			SnapshotComplete: snap.Complete,
+			RunState:         string(result.State),
+			Verdict:          string(result.Verdict),
+			OpenFindings:     len(result.Findings),
+			BlockingChecks:   blockingChecks,
+			MergeRiskLevel:   riskLevel,
+			MergeRiskKnown:   riskKnown,
+			ChangedFiles:     changedFiles,
+		}); err == nil {
+			if decision.ApproveAllowed {
+				suffix += " approval=eligible"
+			} else if decision.EmitReadyForHumanLabel && decision.ReadyForHumanLabel != "" {
+				suffix += " ready_label=" + boundedNote(decision.ReadyForHumanLabel)
+			}
+		}
 	}
 	// Automatic fix PRs run independently of auto-publish modes. Their own
 	// gates (global + repository opt-in + write permissions) fail closed, and

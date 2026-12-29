@@ -170,4 +170,34 @@ func TestSettingsContractEndToEndAPICLIMCP(t *testing.T) {
 	if ef.Source != settings.SourceEnvironment {
 		t.Fatalf("after unset source = %q, want environment", ef.Source)
 	}
+
+	// 9. Verify v4 settings parity across CLI (--group projects/integrations) and MCP.
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := Run([]string{"settings", "list", "--group", "projects", "--api-url", ts2.URL, "--json"}, &outBuf, &errBuf); code != 0 || !strings.Contains(outBuf.String(), `"prAuthorFilterMode"`) {
+		t.Fatalf("settings list --group projects failed (%d): %s %s", code, outBuf.String(), errBuf.String())
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := Run([]string{"settings", "set", "linearApiKey", "linear-test-token-01", "--api-url", ts2.URL}, &outBuf, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for positional linearApiKey secret, got %d", code)
+	}
+	intSecret := "sentry-test-token-01"
+	req2, _ := http.NewRequest(http.MethodPatch, ts2.URL+"/v1/settings/runtime", strings.NewReader(`{"values":{"sentryAuthToken":"`+intSecret+`","learnWindowDays":"45"}}`))
+	req2.Header.Set("Content-Type", "application/json")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p2 bytes.Buffer
+	_, _ = p2.ReadFrom(resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != 200 || strings.Contains(p2.String(), intSecret) || !strings.Contains(p2.String(), `"sentryAuthToken"`) {
+		t.Fatalf("v4 secret patch failed or leaked (%d): %s", resp2.StatusCode, p2.String())
+	}
+	mcpIntList := mcpSrv.RawRequest(context.Background(), []byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"diffotter_settings_list","arguments":{"group":"integrations"}}}`))
+	rawIntList, _ := json.Marshal(mcpIntList)
+	if strings.Contains(string(rawIntList), intSecret) || !strings.Contains(string(rawIntList), "jiraApiToken") {
+		t.Fatalf("MCP integrations settings_list leaked secret or missed key: %s", string(rawIntList))
+	}
 }

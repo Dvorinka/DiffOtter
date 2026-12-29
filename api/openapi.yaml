@@ -1240,6 +1240,34 @@ paths:
           $ref: '#/components/responses/InvalidInput'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /v1/workspace/cockpit:
+    get:
+      summary: Workspace telemetry cockpit (implementation rate, trends, productivity, hotspots, debt, delivered-as-asked, learning status)
+      tags: [workspace]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: project
+          schema:
+            type: string
+        - in: query
+          name: days
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 365
+            default: 15
+      responses:
+        '200':
+          description: Cockpit telemetry payload
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/InvalidInput'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /v1/workspace/digest:
     get:
       summary: Get live workspace review digest, trends and exportable Markdown summary
@@ -2483,7 +2511,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
   /v1/overview:
     get:
-      summary: Consolidated Overview river lanes and deduplicated PR feed
+      summary: Consolidated Overview river lanes, deduplicated PR feed, CLI runs, and day counters
       tags: [workspace]
       parameters:
         - $ref: '#/components/parameters/WorkspaceID'
@@ -2497,7 +2525,7 @@ paths:
             type: boolean
       responses:
         '200':
-          description: Overview payload
+          description: Overview payload (includes optional source, prState, skipped, linesChanged, reviewedToday fields and cliRuns/counts)
           content:
             application/json:
               schema:
@@ -2679,6 +2707,19 @@ paths:
       responses:
         '200':
           description: Detected protocol and endpoint hint
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/providers/presets:
+    get:
+      summary: Predefined provider catalog metadata without hardcoded free-tier model lists
+      tags: [settings]
+      responses:
+        '200':
+          description: Provider setup presets
           content:
             application/json:
               schema:
@@ -2950,6 +2991,33 @@ paths:
             application/json:
               schema:
                 type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/rules/learn-from-reviews:
+    post:
+      summary: Scan stored findings, dispositions, and notes to draft shadow_only custom rules
+      tags: [policy]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - in: query
+          name: repository
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Drafted shadow_only rule candidates and summary
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/InvalidInput'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /v1/repos/{owner}/{repo}/dismiss-notice:
