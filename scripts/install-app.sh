@@ -41,7 +41,7 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --version) [[ $# -ge 2 ]] || die "--version needs a value, e.g. --version v3.0.0"; VERSION="$2"; shift ;;
+    --version) [[ $# -ge 2 ]] || die "--version needs a value, e.g. --version v3.1.0"; VERSION="$2"; shift ;;
     --version=*) VERSION="${1#--version=}" ;;
     --dir) [[ $# -ge 2 ]] || die "--dir needs a directory"; DIR="$2"; shift ;;
     --dir=*) DIR="${1#--dir=}" ;;
@@ -73,7 +73,7 @@ if [[ -z "$VERSION" ]]; then
     VERSION="vX.Y.Z"
   else
     loc=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null) ||
-      die "could not resolve the latest DiffOtter release - pin one with --version v3.0.0"
+      die "could not resolve the latest DiffOtter release - pin one with --version v3.1.0"
     VERSION=${loc##*/tag/}
     [[ -n "$VERSION" && "$VERSION" != "$loc" ]] || die "could not read version from '$loc'"
   fi

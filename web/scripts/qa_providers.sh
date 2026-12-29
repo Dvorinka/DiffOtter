@@ -79,8 +79,8 @@ for _ in $(seq 1 80); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_LEGACY}/v1/health" | grep '"version":"3.0.0"' >/dev/null
-curl -sf "${BASE_DEMO}/v1/health" | grep '"version":"3.0.0"' >/dev/null
+curl -sf "${BASE_LEGACY}/v1/health" | grep '"version":"3.1.0"' >/dev/null
+curl -sf "${BASE_DEMO}/v1/health" | grep '"version":"3.1.0"' >/dev/null
 
 ensure_axe() {
   if [[ "$($AB eval "typeof axe !== 'undefined'")" != "true" ]]; then
