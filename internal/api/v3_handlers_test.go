@@ -74,8 +74,9 @@ func TestV3HandlersBootOverviewProvidersSettingsRules(t *testing.T) {
 	if rec := reqJSON("POST", "/v1/providers", map[string]any{"name": "LAN blocked", "protocol": "openai_chat", "baseUrl": "http://10.0.0.50:8080/v1/chat/completions", "allowPrivateHttp": false}); rec.Code != 400 {
 		t.Fatalf("expected 400 for private HTTP without opt-in, got %d %s", rec.Code, rec.Body.String())
 	}
-	saveRec := reqJSON("POST", "/v1/providers", map[string]any{"id": "prov_new", "name": "Test OpenAI", "protocol": "openai_chat", "baseUrl": "https://api.openai.com/v1/chat/completions", "apiKey": "sk-secret-xyz123"})
-	if saveRec.Code != 200 || strings.Contains(saveRec.Body.String(), "sk-secret-xyz123") {
+	fakeKey := "sk-" + strings.Repeat("x", 16)
+	saveRec := reqJSON("POST", "/v1/providers", map[string]any{"id": "prov_new", "name": "Test OpenAI", "protocol": "openai_chat", "baseUrl": "https://api.openai.com/v1/chat/completions", "apiKey": fakeKey})
+	if saveRec.Code != 200 || strings.Contains(saveRec.Body.String(), fakeKey) {
 		t.Fatalf("save provider = %d %s (must not echo key)", saveRec.Code, saveRec.Body.String())
 	}
 	if rec := reqJSON("PUT", "/v1/providers/order", map[string]any{"orderedIds": []string{"prov_new", "prov_openai"}}); rec.Code != 200 {

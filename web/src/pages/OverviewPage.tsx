@@ -71,33 +71,35 @@ function ProjectRiverStrip({
       </div>
 
       {/* Screen-reader accessible summary table */}
-      <table className="sr-only">
-        <caption>Active project review lanes</caption>
-        <thead>
-          <tr>
-            <th>Project</th>
-            <th>Open PRs</th>
-            <th>Needs attention</th>
-            <th>Clean</th>
-            <th>Incomplete or failed</th>
-            <th>Open findings</th>
-            <th>Fixed findings</th>
-          </tr>
-        </thead>
-        <tbody>
-          {visible.map((lane) => (
-            <tr key={lane.repositoryId}>
-              <td>{lane.fullName}</td>
-              <td>{lane.openPrs}</td>
-              <td>{lane.attentionPrs}</td>
-              <td>{lane.cleanPrs}</td>
-              <td>{lane.incompletePrs + lane.failedPrs}</td>
-              <td>{lane.openFindings}</td>
-              <td>{lane.fixedFindings}</td>
+      <div className="sr-only">
+        <table>
+          <caption>Active project review lanes</caption>
+          <thead>
+            <tr>
+              <th>Project</th>
+              <th>Open PRs</th>
+              <th>Needs attention</th>
+              <th>Clean</th>
+              <th>Incomplete or failed</th>
+              <th>Open findings</th>
+              <th>Fixed findings</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {visible.map((lane) => (
+              <tr key={lane.repositoryId}>
+                <td>{lane.fullName}</td>
+                <td>{lane.openPrs}</td>
+                <td>{lane.attentionPrs}</td>
+                <td>{lane.cleanPrs}</td>
+                <td>{lane.incompletePrs + lane.failedPrs}</td>
+                <td>{lane.openFindings}</td>
+                <td>{lane.fixedFindings}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <div className="flex flex-col gap-2">
         {visible.map((lane) => {

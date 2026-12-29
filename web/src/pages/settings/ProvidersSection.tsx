@@ -378,11 +378,11 @@ export function ProvidersSection({
           </div>
           <div className="flex flex-wrap items-center gap-4 pt-5">
             <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink">
-              <Checkbox checked={freeOnly} onCheckedChange={setFreeOnly} disabled={!canOperate} />
+              <Checkbox checked={freeOnly} onCheckedChange={setFreeOnly} disabled={!canOperate} aria-label="Zero-price models only" />
               Zero-price models only
             </label>
             <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink">
-              <Checkbox checked={allowPrivateHttp} onCheckedChange={setAllowPrivateHttp} disabled={!canOperate} />
+              <Checkbox checked={allowPrivateHttp} onCheckedChange={setAllowPrivateHttp} disabled={!canOperate} aria-label="Allow private-LAN HTTP" />
               Allow private-LAN HTTP
             </label>
           </div>

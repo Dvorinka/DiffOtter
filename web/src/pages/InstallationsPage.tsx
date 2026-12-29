@@ -178,7 +178,7 @@ export function InstallationsPage({
 
   return (
     <div className="flex flex-col gap-6" data-testid="installations-page">
-      <PageHead title="Installations">
+      <PageHead level={2} title="Installations">
         {installations.length === 0 ? (
           "Where DiffOtter is allowed to read, and whether that still works."
         ) : (

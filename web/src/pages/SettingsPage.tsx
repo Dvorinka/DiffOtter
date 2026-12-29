@@ -162,7 +162,7 @@ export function SettingsPage({
       </PageHead>
 
       <div className="grid gap-5 lg:grid-cols-[232px_1fr]">
-        <nav aria-label="Settings sections" className="flex flex-col gap-1 max-lg:flex-row max-lg:overflow-x-auto max-lg:pb-1">
+        <nav aria-label="Settings sections" tabIndex={0} className="flex flex-col gap-1 max-lg:flex-row max-lg:overflow-x-auto max-lg:pb-1">
           {matchingSections.map((item) => {
             const Icon = item.icon;
             const active = section === item.key;

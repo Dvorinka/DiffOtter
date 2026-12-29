@@ -6,16 +6,26 @@ export function PageHead({
   title,
   children,
   actions,
+  level = 1,
 }: {
   title: string;
   children?: React.ReactNode;
   actions?: React.ReactNode;
+  level?: 1 | 2;
 }): React.ReactElement {
+  const Heading = level === 2 ? "h2" : "h1";
   return (
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink">{title}</h1>
-        {children ? <p className="max-w-[72ch] text-[15px] leading-normal text-ink-muted">{children}</p> : null}
+        <Heading
+          className={cn(
+            "font-semibold leading-tight tracking-[-0.02em] text-ink",
+            level === 2 ? "text-[17px]" : "text-[22px]",
+          )}
+        >
+          {title}
+        </Heading>
+        {children ? <p className={cn("max-w-[72ch] leading-normal text-ink-muted", level === 2 ? "text-[13.5px]" : "text-[15px]")}>{children}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>

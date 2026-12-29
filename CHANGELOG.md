@@ -4,6 +4,26 @@ All notable changes to DiffOtter are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its stable CLI outputs and API contracts.
 
+## [Unreleased]
+
+### Added
+
+- Multi-provider registry and failover (migration `0035_providers_usage_budgets.sql`): unlimited providers across 6 protocols (`openai_chat`, `openai_responses`, `anthropic`, `gemini`, `ollama`, `local_command`) with write-only keys, zero hardcoded `:free` model lists, hot per-run resolution, offline key-prefix/URL detection, loopback Ollama/LM Studio discovery, and ordered failover per instance, repository, and review step.
+- Usage accounting and atomic spend budgets: `provider_calls` records fresh/cached/output/reasoning tokens, duration, outcome, cost, and cost source (unknown stays unknown); `budgets` and `budget_reservations` enforce atomic monthly and per-PR caps under concurrent workers with `free_or_local`, `deterministic_only`, or `warn_only` actions.
+- Finding lifecycle, rules, and stacks (migration `0036_finding_lifecycle_and_rules.sql`): rule/file/context fingerprints track `fixed`, `merged_open`, and `outdated` automatically; custom rules, 30-rule Apache-2.0 library, untrusted guideline Markdown importer, noisy-rule pause heuristic (`>=30` findings, `<10%` fixed), `rule_stats`, completion-health endpoint (`GET /v1/workspace/completion-health`), real queued full rerun (`POST /v1/snapshots/{snapshotId}/runs` `mode: "full"|"quick_checks"`), and Graphite-style PR stack detection.
+- Typed runtime settings registry and atomic ENV sync (`internal/settings`): 45-field canonical schema with persisted-override > ENV > default precedence, bootstrap-only guards, atomic `0600` flock/fsync/rename `DIFFOTTER_ENV_FILE` projection, drift diff, and idempotent sync.
+- 6-destination Riverbed web UI overhaul: consolidated 13 legacy routes into `Overview`, `Reviews` (Queue + Try a patch), `Review look` (confidence frames, section reordering, per-PR-kind override, side-by-side comparison), `Quality` (Trends, Security posture, Completion, Rule health), `Usage` (KPIs, SVG daily stacked chart, Model/Project/PR/Step breakdown, inline unpriced editor, CSV/JSON export), and `Settings` (6 searchable sections). Added single `/v1/boot` startup (`boot=1 overview=0`), 11 legacy hash redirects, Riverbed own controls (`check_own_controls.mjs`), `workMode` (`overview` default vs `triage`), local-mode SSE auto-refresh on Overview, and `102.8 KB` Brotli first-load bundle.
+- CLI and MCP parity: `diffotter settings <list|get|set|unset|sync|diff|schema|studio>`, `diffotter providers <list|add|test|order|remove|models>`, `diffotter budget <show|set>`, `diffotter stats`, `diffotter stack`, `diffotter review --compact`, 5 MCP settings tools (`diffotter_settings_list|get|propose_set|apply|sync`), and `diffotter://settings/schema` resource. Secrets require `--value-stdin`/`--api-key-stdin`.
+- Confidence SVG label frames (`assets/review/charts/label-confidence-{high,medium,low}.svg` and `web/public/brand/charts/`).
+- Competitor benchmark record in `docs/COMPETITORS.md` (CodeRabbit CLI 0.6.4, Graphite Diamond, `kodustech/kodus-ai`, DiffOtter offline and loopback fixture).
+
+### Fixed
+
+- Silenced idle worker `processed 0 deliveries` and 200 OK `/v1/health`/`/v1/readyz` API log spam; added webhook delivery summaries and `incomplete_reasons` JSON array guard.
+- Eliminated false-positive PEM errors on bundled JS assets, heuristic secret warnings on `*_test.go`, multi-line SQL `DELETE/UPDATE` false positives, literal `"category":"short-label"`, and `apps/web/src/routes/*.tsx` misclassification.
+- Fixed Review Desk `aria-prohibited-attr` generic labels, nested `<h1>` hierarchy inside Quality and Settings, mobile `sr-only` table horizontal overflow on Overview, unlabeled provider checkboxes, and mobile scrollable-region keyboard focus.
+- Fixed duplicate `/v1/overview` fetch during `/v1/boot` startup (`boot=1 overview=0`).
+
 ## [2.3.1] - 2026-12-28
 
 ### Installers and date controls

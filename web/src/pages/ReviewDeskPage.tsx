@@ -262,7 +262,7 @@ export function ReviewDeskPage({
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-5" data-testid="desk-loading" aria-label="Loading patch">
+      <div className="flex flex-col gap-5" data-testid="desk-loading" role="status" aria-label="Loading patch">
         <Skeleton className="h-7 w-64" />
         <Skeleton className="h-7 w-full" />
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-[248px_minmax(0,1fr)_320px]">

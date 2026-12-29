@@ -56,7 +56,7 @@ export function SecurityPosturePage({ workspace }: SecurityPosturePageProps): Re
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-6" data-testid="posture-loading" aria-label="Loading security posture">
+      <div className="flex flex-col gap-6" data-testid="posture-loading" role="status" aria-label="Loading security posture">
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-52 w-full rounded-[14px]" />
         <Skeleton className="h-52 w-full rounded-[14px]" />
@@ -113,6 +113,7 @@ export function SecurityPosturePage({ workspace }: SecurityPosturePageProps): Re
   return (
     <div className="flex flex-col gap-6" data-testid="posture-page">
       <PageHead
+        level={2}
         title="Security Posture"
         actions={
           <Button variant="outline" onClick={() => void load()} data-testid="posture-refresh">

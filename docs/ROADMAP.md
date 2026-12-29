@@ -94,30 +94,30 @@ Take the first row that is **Ready**, or **Queued** with every dependency Done. 
 | 74 | [R41-16](#r41-16-review-desk-pr-preview-reading-view) | Done | R41-14 | Review Desk publish preview safe reading view with exact source/copy, commit freshness and gates, bundled hero + 268 chart SVGs, picture-state and chart-picture integration, legacy operator-base hero pair, exact golden parity tests and offline visual QA |
 | 75 | [R42-08](#r42-08-integrated-review-overhaul) | Done | R41-14, R41-15, R41-16, R42-07 | Single integration branch `feat/integrated-review-overhaul` (PR #17 targeting `feat/diffotter-post-rollout`) merging #11, #14, #16, #15 and #12 with normal merge commits; rebuilt embedded dist, docs/coverage map, combined CLI reference and assets; exact renderer-golden preview parity; docs/stale-claim cleanup; full combined offline gates and scratch PostgreSQL suites |
 | 76 | [R42-09](#r42-09-integration-verification-corrections) | Done | R42-08 | Independent #17 verification fixes: incomplete custom-template findings/risk/verdict/suggestions gating, escaped UTF-8-safe incomplete status reasons, clean-checkout docsync ignore for generated `web/dist`, accurate HTTP MCP batching comments, legacy hero fixture lines moved out of production, and low-risk 390 scorecard/table/diff/alert + dark chart contrast polish |
-| 77 | [R50-01](V3_PLAN.md#r50-01-prove-that-reviews-finish) | Ready | - | Completion rate and causes measured on v2.1.0 over 30 real pull requests, at least 95% finish |
-| 78 | [R50-02](V3_PLAN.md#r50-02-provider-registry) | Ready | - | Any number of providers, six protocols, own keys, no model names in code, no restart |
-| 79 | [R50-03](V3_PLAN.md#r50-03-order-failover-and-steps) | Queued | R50-02 | Unlimited ordered fallback per instance, project and review step |
-| 80 | [R50-04](V3_PLAN.md#r50-04-connect-a-provider-with-one-paste) | Queued | R50-02, R50-15 | Paste, press, tested |
-| 81 | [R50-05](V3_PLAN.md#r50-05-store-what-a-review-used) | Queued | R50-02 | Every provider call stored with fresh, cached and output tokens, time and cost |
-| 82 | [R50-06](V3_PLAN.md#r50-06-usage-page) | Queued | R50-05, R50-08 | Cost by day, project, pull request, model and step |
-| 83 | [R50-07](V3_PLAN.md#r50-07-a-budget-that-acts) | Queued | R50-03, R50-05 | Limit that changes provider or stops the AI, safe with parallel workers |
-| 84 | [R50-08](V3_PLAN.md#r50-08-shell-with-six-destinations) | In progress | R50-15 | Project switcher removed; Overview shows all projects with URL-persisted project filter; six-destination page map remains |
-| 85 | [R50-09](V3_PLAN.md#r50-09-overview) | Queued | R50-08 | One lane per project from one API call |
-| 86 | [R50-10](V3_PLAN.md#r50-10-review-page-and-long-pull-requests) | Queued | R50-08 | Grouped changes, folded noise, true totals on a 500-file fixture |
-| 87 | [R50-11](V3_PLAN.md#r50-11-findings-that-follow-the-code) | Queued | R50-10 | Fixed, merged open and outdated set by the machine; triage optional |
-| 88 | [R50-12](V3_PLAN.md#r50-12-lost-projects-leave) | Ready | - | No permanent banner, one row per real repository |
-| 89 | [R50-13](V3_PLAN.md#r50-13-label-frames-in-github-comments) | In progress | R50-01 | Own static labels added above the existing text |
-| 90 | [R50-14](V3_PLAN.md#r50-14-settings) | Queued | R50-08, R50-12 | Seven sections, every owner setting has a page |
-| 91 | [R50-15](V3_PLAN.md#r50-15-own-controls) | In progress | - | Native selects replaced by custom listbox; date, checkbox, tooltip and scrollbar work remains |
-| 92 | [R50-16](V3_PLAN.md#r50-16-speed) | Queued | R50-01 | One boot call, no per-row queries, size and time budgets in CI |
-| 93 | [R50-17](V3_PLAN.md#r50-17-run-again-means-run-again) | Ready | - | The button starts a real review and shows the expected cost |
-| 94 | [R50-18](V3_PLAN.md#r50-18-learn-from-noise) | Queued | R50-11 | Quiet rules paused with reasons, agent instructions imported |
-| 95 | [R50-19](V3_PLAN.md#r50-19-review-look) | Done | - | Presets and own looks on one page, live preview from the publishing renderer, saved settings reach pull requests |
-| 96 | [R51-01](COMPLETION.md#r51-01-typed-settings-registry-and-precedence-contract) | Queued | - | One typed config registry with persisted-settings-over-ENV precedence and schema surface |
-| 97 | [R51-02](COMPLETION.md#r51-02-atomic-managed-env-writeback-and-sync) | Queued | R51-01 | Atomic `DIFFOTTER_ENV_FILE` projection, drift detection, sync and backups |
-| 98 | [R51-03](COMPLETION.md#r51-03-schema-driven-settings-api-and-ui) | Queued | R51-01 | General settings API and schema-driven Setup UI with source/restart/sync state |
-| 99 | [R51-04](COMPLETION.md#r51-04-cli-and-mcp-settings-parity) | Queued | R51-02, R51-03 | `diffotter settings` CLI and MCP read/preview/confirm settings tools |
-| 100 | [R51-05](COMPLETION.md#r51-05-end-to-end-settings-proof-and-env-only-cleanup) | Queued | R51-02..R51-04 | UI + CLI + MCP setup E2E, restart/drift/unset proof and docs cleanup |
+| 77 | [R50-01](V3_PLAN.md#r50-01-prove-that-reviews-finish) | In progress | - | Completion-health API/UI/CLI, CT 920 v2.3.1 baseline audit (205 runs; 50% completion since v2.3.0+, 24 timeouts), noise/classification/timeout/logging fixes done; post-deploy 30-PR live soak >=95% remains external |
+| 78 | [R50-02](V3_PLAN.md#r50-02-provider-registry) | Done | - | Unlimited providers across 6 protocols (`openai_chat`, `openai_responses`, `anthropic`, `gemini`, `ollama`, `local_command`), own write-only keys, zero hardcoded `:free` model lists, hot-resolved per run (migration `0035`) |
+| 79 | [R50-03](V3_PLAN.md#r50-03-order-failover-and-steps) | Done | R50-02 | Ordered failover chain per instance, repository, and review step with UI/API/CLI reordering |
+| 80 | [R50-04](V3_PLAN.md#r50-04-connect-a-provider-with-one-paste) | Done | R50-02, R50-15 | Offline key-prefix/URL detection, loopback Ollama/LM Studio discovery, and explicit test-before-save flow |
+| 81 | [R50-05](V3_PLAN.md#r50-05-store-what-a-review-used) | Done | R50-02 | `provider_calls` tracks fresh/cached/output/reasoning tokens, duration, outcome, cost, and cost source (unknown stays unknown) |
+| 82 | [R50-06](V3_PLAN.md#r50-06-usage-page) | Done | R50-05, R50-08 | Usage destination with KPI cards, daily SVG stacked chart (Tokens/USD + data table), Model/Project/PR/Step tabs, inline unpriced-call editor, CSV/JSON export |
+| 83 | [R50-07](V3_PLAN.md#r50-07-a-budget-that-acts) | Done | R50-03, R50-05 | Atomic reserve/settle monthly and per-PR budgets (`budget_reservations`), verified under 8 concurrent workers; actions: `free_or_local`, `deterministic_only`, `warn_only` |
+| 84 | [R50-08](V3_PLAN.md#r50-08-shell-with-six-destinations) | Done | R50-15 | 6 destinations (`Overview`, `Reviews`, `Review look`, `Quality`, `Usage`, `Settings` + `Review` detail), expanded desktop sidebar, 5-slot mobile bar, command palette, all 11 legacy hash redirects |
+| 85 | [R50-09](V3_PLAN.md#r50-09-overview) | Done | R50-08 | `GET /v1/overview` + single `GET /v1/boot` startup (`boot=1 overview=0`), SVG river lanes with quiet fold and sr-only summary table, completion health bar, 1-row-per-PR feed with stack badges |
+| 86 | [R50-10](V3_PLAN.md#r50-10-review-page-and-long-pull-requests) | Done | R50-08 | Grouped Review Desk with Copy for agent, Fixed on the way, Review again/quick-checks split button, and bounded diff previews |
+| 87 | [R50-11](V3_PLAN.md#r50-11-findings-that-follow-the-code) | Done | R50-10 | Rule/file/context finding fingerprints (`0036`), automatic fixed/merged-open/outdated tracking, `workMode` (`overview` default vs `triage`) gating decision controls |
+| 88 | [R50-12](V3_PLAN.md#r50-12-lost-projects-leave) | Done | - | `GET /v1/repos` defaults active-only, dismissible disconnect notice, Settings -> Projects "No longer connected" section, `transferred`/`archived`/`unarchived` preserving immutable `provider_repository_id` |
+| 89 | [R50-13](V3_PLAN.md#r50-13-label-frames-in-github-comments) | Done | R50-01 | Severity, area, fix-ready, and confidence SVG label frames (`assets/review/charts/label-confidence-{high,medium,low}.svg`, `web/public/brand/charts/`); live GitHub proxy check remains external |
+| 90 | [R50-14](V3_PLAN.md#r50-14-settings) | Done | R50-08, R50-12 | 6 searchable Settings sections (`AI providers`, `What to review`, `Budget`, `Projects`, `Agents & integrations`, `This server`) with source badges and atomic ENV sync |
+| 91 | [R50-15](V3_PLAN.md#r50-15-own-controls) | Done | - | Riverbed custom select, checkbox, switch, date field, tooltip, dropdown menu, and scrollbars enforced by `web/scripts/check_own_controls.mjs` (`0` violations) |
+| 92 | [R50-16](V3_PLAN.md#r50-16-speed) | Done | R50-01 | Single `/v1/boot` startup (`boot=1 overview=0`), active-only/body-free lists, lazy route splits, client SWR cache, first-load bundle `102.8 KB` Brotli (budget <= `180 KB`) |
+| 93 | [R50-17](V3_PLAN.md#r50-17-run-again-means-run-again) | Done | - | `POST /v1/snapshots/{snapshotId}/runs` (`mode:"full"|"quick_checks"`), queued worker execution for real full reruns, split button in Review Desk |
+| 94 | [R50-18](V3_PLAN.md#r50-18-learn-from-noise) | Done | R50-11 | Custom rules, 30-rule Apache-2.0 library, untrusted guideline Markdown importer, noisy-rule pause heuristic (`>=30` findings, `<10%` fixed), `rule_stats` tracking |
+| 95 | [R50-19](V3_PLAN.md#r50-19-review-look) | Done | - | Presets, custom looks, confidence frames switch, section reordering, per-PR-kind override, side-by-side comparison, live preview from publishing renderer |
+| 96 | [R51-01](COMPLETION.md#r51-01-typed-settings-registry-and-precedence-contract) | Done | - | Typed 45-field settings registry (`internal/settings/registry.go`), persisted-override > ENV > default precedence, bootstrap-only guards |
+| 97 | [R51-02](COMPLETION.md#r51-02-atomic-managed-env-writeback-and-sync) | Done | R51-01 | Atomic `0600` flock/fsync/rename `DIFFOTTER_ENV_FILE` projection, comment/unmanaged preservation, drift diff, and idempotent sync (`internal/settings/envfile.go`) |
+| 98 | [R51-03](COMPLETION.md#r51-03-schema-driven-settings-api-and-ui) | Done | R51-01 | `/v1/settings/schema` + `/v1/settings/runtime{,/sync,/diff}` + Settings -> This server schema-driven UI with source/restart/ENV sync badges |
+| 99 | [R51-04](COMPLETION.md#r51-04-cli-and-mcp-settings-parity) | Done | R51-02, R51-03 | `diffotter settings|providers|budget|stats|stack` CLI (`--value-stdin`/`--api-key-stdin` secret hygiene) + 5 MCP settings tools + `diffotter://settings/schema` resource |
+| 100 | [R51-05](COMPLETION.md#r51-05-end-to-end-settings-proof-and-env-only-cleanup) | Done | R51-02..R51-04 | `TestSettingsContractEndToEndAPICLIMCP` proves API + CLI + MCP + restart + drift/sync + unset + secret redaction + read-only/bootstrap refusals |
 
 
 ### R41-14 GitHub review presentation

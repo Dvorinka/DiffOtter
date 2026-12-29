@@ -77,7 +77,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-6" data-testid="digest-loading" aria-label="Loading digest">
+      <div className="flex flex-col gap-6" data-testid="digest-loading" role="status" aria-label="Loading digest">
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-52 w-full rounded-[14px]" />
         <Skeleton className="h-52 w-full rounded-[14px]" />
@@ -115,6 +115,7 @@ export function DigestPage({ workspace, onNotify, onOpenInbox }: DigestPageProps
   return (
     <div className="flex flex-col gap-6" data-testid="digest-page">
       <PageHead
+        level={2}
         title="Digest"
         actions={
           <>

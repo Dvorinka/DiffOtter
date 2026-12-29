@@ -203,7 +203,7 @@ export function QueuePage({ workspace, repositories, canReview, onOpenSnapshot, 
 
   if (loading && !queue) {
     return (
-      <div className="flex flex-col gap-6" data-testid="queue-loading" aria-label="Loading triage queue">
+      <div className="flex flex-col gap-6" data-testid="queue-loading" role="status" aria-label="Loading triage queue">
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-32 w-full rounded-[14px]" />
         <Skeleton className="h-64 w-full rounded-[14px]" />

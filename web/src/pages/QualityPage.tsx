@@ -178,7 +178,7 @@ export function QualityPage({
               As pull requests receive follow-up pushes, fixed and dismissed rates populate here.
             </EmptyState>
           ) : (
-            <div className="mt-3 overflow-x-auto">
+            <div className="mt-3 overflow-x-auto" tabIndex={0} role="region" aria-label="Rule signal and noise table">
               <table className="w-full text-left text-[13px]">
                 <thead>
                   <tr className="border-b border-line text-[12px] font-medium text-ink-subtle">

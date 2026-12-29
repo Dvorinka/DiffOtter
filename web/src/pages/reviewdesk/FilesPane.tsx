@@ -188,7 +188,7 @@ export function FilesPane({
                           )}
                         >
                           {file.binary ? (
-                            <span className="hatched size-3.5 shrink-0 rounded-[3px]" aria-label="Not checked" />
+                            <span className="hatched size-3.5 shrink-0 rounded-[3px]" role="img" aria-label="Not checked" />
                           ) : (
                             <Checkbox
                               checked={reviewed}
@@ -215,9 +215,9 @@ export function FilesPane({
                                 {file.path.split("/").pop()}
                               </span>
                               {changedSince.has(file.path) ? (
-                                <span className="size-1.5 shrink-0 rounded-full bg-amber-brand" aria-label="Changed since you last read it" />
+                                <span className="size-1.5 shrink-0 rounded-full bg-amber-brand" role="img" aria-label="Changed since you last read it" />
                               ) : unchangedPrior.has(file.path) && !reviewed ? (
-                                <span className="shrink-0 text-[11px] text-ok" aria-label="Reviewed on an earlier commit with identical diff">
+                                <span className="shrink-0 text-[11px] text-ok" role="img" aria-label="Reviewed on an earlier commit with identical diff">
                                   Same
                                 </span>
                               ) : null}
@@ -231,7 +231,7 @@ export function FilesPane({
                             </span>
                           </button>
                           {live[0] ? (
-                            <span className={cn("patch", `patch-${live[0].severity}`)} aria-label={plural(live.length, "finding")}>
+                            <span className={cn("patch", `patch-${live[0].severity}`)} role="img" aria-label={plural(live.length, "finding")}>
                               <PatchGlyph />
                               {live.length > 1 ? live.length : null}
                             </span>

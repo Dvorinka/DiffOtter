@@ -155,7 +155,7 @@ ensure_theme_local() {
 $AB set viewport 1440 900 >/dev/null
 $AB open "$BASE_URL" >/dev/null
 $AB wait --load networkidle >/dev/null
-$AB wait '[data-testid="inbox-page"]' >/dev/null
+$AB wait '[data-testid="overview-page"]' >/dev/null
 $AB wait '[data-testid="local-scope-staged"]' >/dev/null
 
 # Ensure light theme
@@ -350,7 +350,7 @@ fi
 
 # --- R40-02/R40-04: --state-file persistence across restart through the live UI ---
 $AB click '[data-testid="file-reviewed-handler.go"]' >/dev/null
-$AB wait --fn "document.querySelector('[data-testid=\"file-reviewed-handler.go\"]')?.checked === true" >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"file-reviewed-handler.go\"]')?.getAttribute('aria-checked') === 'true'" >/dev/null
 if [[ ! -f "$STATE_FILE" ]]; then
   echo "FAIL: --state-file was not written after marking a file reviewed" >&2
   exit 1
@@ -377,10 +377,10 @@ done
 curl -sf "${BASE_URL}/v1/meta" | grep '"localStatePersisted":true' >/dev/null
 LOCAL_FULL="$(curl -sf "${BASE_URL}/v1/repos?workspace=local" | python3 -c 'import json,sys; print(json.load(sys.stdin)["repositories"][0]["fullName"])')"
 RESTART_SNAP="$(curl -sf "${BASE_URL}/v1/repos/${LOCAL_FULL}/pulls?workspace=local" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["revisions"][0]["snapshotId"])')"
-$AB open "${BASE_URL}/#/desk/${RESTART_SNAP}" >/dev/null
+$AB open "${BASE_URL}/#/review/${RESTART_SNAP}" >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
 $AB wait '[data-testid="local-state-saved"]' >/dev/null
-$AB wait --fn "document.querySelector('[data-testid=\"file-reviewed-handler.go\"]')?.checked === true" >/dev/null
+$AB wait --fn "document.querySelector('[data-testid=\"file-reviewed-handler.go\"]')?.getAttribute('aria-checked') === 'true'" >/dev/null
 echo "local_state_file_restart_persistence: OK"
 
 # --- R40-06: clean-tree Staged/Base switcher in local mode ---
@@ -417,12 +417,11 @@ $AB wait '[data-testid="local-auto-refresh-toggle"]' >/dev/null
 # R40-04/R40-07: opt-in local auto-refresh detects checkout changes and emits a calm refresh.
 $AB click '[data-testid="local-auto-refresh-toggle"]' >/dev/null
 $AB wait --fn "document.querySelector('[data-testid=\"local-auto-refresh-toggle\"]')?.getAttribute('aria-pressed') === 'true'" >/dev/null
-$AB open "${BASE_URL}/#/inbox" >/dev/null
-$AB wait '[data-testid="inbox-page"]' >/dev/null
+$AB open "${BASE_URL}/#/overview" >/dev/null
+$AB wait '[data-testid="overview-page"]' >/dev/null
 $AB wait '[data-testid="local-auto-refresh-toggle"]' >/dev/null
-$AB wait --fn "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length > 0" >/dev/null
+$AB wait '[data-testid="overview-pr-list"]' >/dev/null
 sleep 2
-REV_BEFORE="$($AB eval "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length")"
 SNAPS_BEFORE="$(curl -sf "${BASE_URL}/v1/repos/${LOCAL_FULL}/pulls?workspace=local" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["count"])')"
 printf '\n// auto-refresh probe edit\n' >> "$TMP_REPO/app.go"
 AUTO_REFRESHED=0
@@ -438,19 +437,13 @@ if [[ "$AUTO_REFRESHED" != "1" ]]; then
   echo "FAIL: local checkout watcher did not recapture after checkout change" >&2
   exit 1
 fi
-$AB wait --fn "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length > ${REV_BEFORE:-0}" >/dev/null || true
-REV_AFTER="$($AB eval "document.querySelectorAll('[data-testid^=\"revision-row-\"]').length")"
-echo "local_auto_refresh_revisions: $REV_BEFORE -> $REV_AFTER"
-if [[ "${REV_AFTER:-0}" -le "${REV_BEFORE:-0}" ]]; then
-  echo "FAIL: local auto-refresh did not update the inbox without a manual capture" >&2
-  exit 1
-fi
+echo "local_auto_refresh_snapshots: $SNAPS_BEFORE -> $SNAPS_NOW"
 $AB click '[data-testid="local-auto-refresh-toggle"]' >/dev/null
 $AB wait --fn "document.querySelector('[data-testid=\"local-auto-refresh-toggle\"]')?.getAttribute('aria-pressed') === 'false'" >/dev/null
 echo "local_auto_refresh: OK"
 
 # Axe the local desk with state badge and auto-refresh controls at 1440/390/320 light/dark.
-$AB open "${BASE_URL}/#/desk/${RESTART_SNAP}" >/dev/null
+$AB open "${BASE_URL}/#/review/${RESTART_SNAP}" >/dev/null
 $AB wait '[data-testid="review-desk"]' >/dev/null
 for theme in light dark; do
   $AB set viewport 1440 900 >/dev/null

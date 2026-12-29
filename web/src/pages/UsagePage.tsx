@@ -60,7 +60,7 @@ function DailyStackedChart({
   const barW = 20;
 
   return (
-    <div className="overflow-x-auto pb-1">
+    <div className="overflow-x-auto pb-1" tabIndex={0} role="region" aria-label="Daily usage chart">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="h-[176px] w-full min-w-[420px]"
@@ -145,7 +145,7 @@ function BreakdownTable({ rows, label }: { rows: UsageBreakdownRow[]; label: str
     return <p className="py-6 text-center text-[13px] text-ink-subtle">No recorded calls in this range.</p>;
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Usage breakdown table">
       <table className="w-full text-left text-[13px]">
         <thead>
           <tr className="border-b border-line text-[12px] font-medium text-ink-subtle">
@@ -458,7 +458,7 @@ export function UsagePage({
                   <summary className="cursor-pointer font-medium text-ink-muted hover:text-ink">
                     View daily data table ({summary.daily.length} days)
                   </summary>
-                  <div className="mt-2 overflow-x-auto">
+                  <div className="mt-2 overflow-x-auto" tabIndex={0} role="region" aria-label="Daily usage data table">
                     <table className="w-full text-left text-[12px]">
                       <thead>
                         <tr className="border-b border-line text-ink-subtle">
@@ -513,7 +513,7 @@ export function UsagePage({
               summary.expensivePrs.length === 0 ? (
                 <p className="py-6 text-center text-[13px] text-ink-subtle">No pull request calls recorded yet.</p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Most expensive pull requests table">
                   <table className="w-full text-left text-[13px]">
                     <thead>
                       <tr className="border-b border-line text-[12px] font-medium text-ink-subtle">

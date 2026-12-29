@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/primitives";
 import { OverviewPage } from "@/pages/OverviewPage";
 import type { SettingsSectionKey } from "@/pages/SettingsPage";
 import { cn } from "@/lib/utils";
+import { useEventStream } from "@/lib/useEventStream";
 import { laneOf } from "@/lib/verdict";
 
 const loadReviewDeskPage = () => import("@/pages/ReviewDeskPage").then((m) => ({ default: m.ReviewDeskPage }));
@@ -295,6 +296,7 @@ export function App(): React.ReactElement {
   }, []);
 
   const lastOverviewKeyRef = useRef<string>("");
+  const bootedRef = useRef<boolean>(false);
 
   const refreshOverview = useCallback(
     async (ws = workspace, proj = projectFilter) => {
@@ -370,6 +372,7 @@ export function App(): React.ReactElement {
         } else {
           await refreshOverview(m.workspace, initialHash.project);
         }
+        bootedRef.current = true;
         await loadAuxLists(m.workspace, caller);
       } catch (err) {
         if (!active) return;
@@ -390,7 +393,7 @@ export function App(): React.ReactElement {
 
   // Refresh overview whenever project filter changes after initial boot.
   useEffect(() => {
-    if (!meta || needsAuth) return;
+    if (!bootedRef.current || !meta || needsAuth) return;
     if (lastOverviewKeyRef.current === `${workspace}|${projectFilter}`) return;
     void refreshOverview(workspace, projectFilter);
   }, [projectFilter, workspace, meta, needsAuth, refreshOverview]);
@@ -412,6 +415,21 @@ export function App(): React.ReactElement {
     if (!meta || needsAuth || !selectedRepo) return;
     void loadRevisions(selectedRepo, workspace);
   }, [meta, needsAuth, selectedRepo, workspace, loadRevisions]);
+
+  useEventStream({
+    workspace,
+    active: route === "overview" && meta?.mode === "local" && localAutoRefresh && !needsAuth,
+    watch: route === "overview" && meta?.mode === "local" && localAutoRefresh && !needsAuth,
+    onEvent: (event) => {
+      if (event.type === "local.checkout.changed" || event.type === "snapshot.captured") {
+        void refreshOverview(workspace, projectFilter);
+        if (selectedRepo) void loadRevisions(selectedRepo, workspace);
+      }
+    },
+    onFallback: () => {
+      void refreshOverview(workspace, projectFilter);
+    },
+  });
 
   useEffect(() => {
     function onUnauthorized() {

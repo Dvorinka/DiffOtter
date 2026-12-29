@@ -1,6 +1,22 @@
 # DiffOtter implementation handoff
 
-**Next: DiffOtter 3 (2026-12-27).** Start with the [plan](V3_PLAN.md) and take the first Ready R50 row in the [roadmap](ROADMAP.md). The examination changed documentation only.
+**Latest: DiffOtter V3 overhaul (`feat/v3-superior-overhaul`, base `fb79ad2` / `v2.3.1`, commits `7ad169b`, `4f71c90`, `5377942`, `dbe92ce`, plus Wave 6 QA/fixes/docs).** Version remains `2.3.1`; no push, PR, tag, release, or CT 920 mutation occurred. `R50-02`..`R50-19` and `R51-01`..`R51-05` are complete on source, tests, disposable Postgres, browser QA, and local-mode QA; `R50-01` remains `In progress` pending post-deploy live 30-PR >=95% soak.
+
+- **Measured V3 verification (2026-12-29):**
+  - First-load Brotli bundle: `102.8 KB` (`index-CFXpkpNl.css` 13.1 KB + `index-D7DxlrcB.js` 31.4 KB + `react-nvGG_eMd.js` 58.3 KB; raw `417.4 KB`, gz `119.1 KB`; budget <= `180 KB`).
+  - `just web-check` PASS (`tsc` 0 errors, `oxlint` 0 warnings/0 errors on 81 files, `check_own_controls: OK`, Vite build); `diff -qr web/dist internal/webui/dist` 0 diffs.
+  - Offline `just check` PASS (`gofmt`, `go vet`, `golangci-lint` 0 issues, all Go tests, `go build ./...`), re-run after final doc edits.
+  - `just qa-browser` PASS (60/60 `AXE_OK` scans across 1440/390/320 light/dark on all 6 destinations + 6 Settings sections, 0 overflow, 0 console errors, `startup_requests: boot=1 overview=0`, all 11 legacy hash redirects OK; ran immediately prior to the 12-line local-only SSE hook in `web/src/App.tsx`).
+  - `just qa-local` PASS (12/12 `AXE_OK` scans, 0 overflow, 0 console errors, restart persistence, clean-tree switcher, 15 editor helper checks, `local_auto_refresh_snapshots: 4 -> 5`, manual recapture OK).
+  - Disposable Postgres 17 (`diffotter-pg-test`, removed after run, `remaining_diffotter_pg_test=`): `backup_restore_drill.sh` PASS (`33 tables verified, 36 migrations`); `internal/store/postgres` `-race` PASS (incl. `TestMigrationsEmptySchemaAndUpgrade` fixed to list all 32 application tables, `0.30s` on tmpfs); `internal/cli` DB suite `-race -p 1 -timeout 20m -count=1` PASS (`57.459s` on tmpfs; earlier concurrent non-tmpfs run hit default 10m timeout under `load avg ~15`).
+  - `just test-airgap` PASS (`0.068s`); `./bin/diffotter quality report --gate` PASS (`12/12` gates, `precision=1.0000`, `recall=1.0000`, `0` false positives); `gitleaks detect --no-git --source . --redact` PASS (`no leaks found`, after replacing synthetic literal in `internal/api/v3_handlers_test.go:77`); `govulncheck ./...` PASS (`No vulnerabilities found.`); `git diff --check` clean.
+  - Live CLI smokes on `./bin/diffotter`: `stats --demo`, `settings schema --json` (45 fields), `stack --format json` (parent-child ancestry), `review --base HEAD~1 --format text --compact`, `providers --help`, `budget --help` all exit 0.
+- **External / not run:** live CT 920 rollout & post-deploy 30-PR >=95% soak (`R50-01`), live GitHub image-proxy rendering of `label-confidence-{high,medium,low}.svg`, live paid provider keys/billing checks, live CodeRabbit/Graphite/Kodus blind matched PR scoring (CodeRabbit CLI `0.6.4` seat unassigned; `gt` on host is Gitea CLI `2.1.0`), real screen-reader cohort review, push/PR/tag.
+- **Next ready operator action:** authorize pushing `feat/v3-superior-overhaul`, opening a PR against `main`, and optionally deploying a release to CT 920 (`diffotter.tdvorak.dev`) to start the 30-PR `R50-01` live soak.
+
+---
+
+**Prior baseline: DiffOtter 3 plan (2026-12-27).** Start with the [plan](V3_PLAN.md) and take the first Ready R50 row in the [roadmap](ROADMAP.md). The examination changed documentation only.
 
 **Built since: Review look (R50-19, branch `feat/review-looks`).** The embedded `internal/webui/dist` is rebuilt on this branch. The 14 label files show on GitHub only once they are in the release that the image address points to; until then their alternative text shows. Not checked yet: a real comment on GitHub.
 
