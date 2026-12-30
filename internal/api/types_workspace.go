@@ -397,6 +397,11 @@ type ServerMeta struct {
 	AuthRequired           bool     `json:"authRequired"`
 	PublishGloballyEnabled bool     `json:"publishGloballyEnabled"`
 	AutoPublishMode        string   `json:"autoPublishMode,omitempty"`
+	ProviderSource         string   `json:"providerSource,omitempty"` // registry, environment, or none
+	ProviderName           string   `json:"providerName,omitempty"`
+	PrimaryModel           string   `json:"primaryModel,omitempty"`
+	ModelCount             int      `json:"modelCount,omitempty"`
+	ProviderFreeOnly       bool     `json:"providerFreeOnly,omitempty"`
 	FallbackModels         []string `json:"fallbackModels,omitempty"`
 	Version                string   `json:"version"`
 	Workspace              string   `json:"workspace"`

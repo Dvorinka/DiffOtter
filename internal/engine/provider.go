@@ -157,6 +157,13 @@ func NewOpenAICompatible(cfg OpenAIConfig) (*OpenAIProvider, error) {
 // ID names the provider route without including credentials.
 func (p *OpenAIProvider) ID() string { return p.id }
 
+// ProviderDescriber exposes non-secret route metadata to optional attempt
+// observers. The registry adapter records these fields in provider_calls.
+func (p *OpenAIProvider) ProviderModel() string    { return p.model }
+func (p *OpenAIProvider) ProviderProtocol() string { return protocols.OpenAIChat }
+func (p *OpenAIProvider) ProviderEndpoint() string { return p.endpoint }
+func (p *OpenAIProvider) ProviderFreeOnly() bool   { return p.freeOnly }
+
 type chatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -529,6 +536,33 @@ type routeHealth struct {
 	cooldownUntil time.Time
 }
 
+// ProviderAttempt is one fallback-chain route attempt for optional observers.
+type ProviderAttempt struct {
+	ProviderID string
+	Endpoint   string
+	Model      string
+	Protocol   string
+	Attempt    int
+	Outcome    string // ok | failed
+	ErrorCode  string
+	Duration   time.Duration
+	Usage      *review.Usage
+	FreeOnly   bool
+}
+
+// ProviderAttemptObserver receives each completed route attempt. It must not
+// block for long; worker observers persist a provider_calls row.
+type ProviderAttemptObserver func(ctx context.Context, attempt ProviderAttempt)
+
+// ProviderDescriber is implemented by providers that can expose route metadata
+// without credentials.
+type ProviderDescriber interface {
+	ProviderModel() string
+	ProviderProtocol() string
+	ProviderEndpoint() string
+	ProviderFreeOnly() bool
+}
+
 // FallbackProvider tries configured providers in order and returns the first
 // successful response, preserving the winning provider's Usage.Provider.
 // Recently failing routes are deprioritized behind healthy routes for a short
@@ -539,9 +573,26 @@ type FallbackProvider struct {
 	routeTimeout time.Duration
 	cooldown     time.Duration
 	now          func() time.Time
+	observer     ProviderAttemptObserver
 
 	mu     sync.Mutex
 	health map[string]routeHealth
+}
+
+// SetAttemptObserver installs an optional per-attempt observer. Call before
+// concurrent Review use; nil clears it.
+func (f *FallbackProvider) SetAttemptObserver(observer ProviderAttemptObserver) {
+	if f == nil {
+		return
+	}
+	f.observer = observer
+}
+
+func chainWithObserver(chain Provider, observer ProviderAttemptObserver) Provider {
+	if fp, ok := chain.(*FallbackProvider); ok && observer != nil {
+		fp.SetAttemptObserver(observer)
+	}
+	return chain
 }
 
 // NewFallbackProvider validates and wraps an ordered chain of providers.
@@ -601,6 +652,38 @@ func (f *FallbackProvider) orderedProviders(now time.Time) []int {
 	return append(healthy, cooling...)
 }
 
+// classifyAttemptError maps protocol errors and the OpenAI-compatible legacy
+// provider's plain errors to stable provider_calls codes.
+func classifyAttemptError(ctx context.Context, err error, routeTimedOut bool) string {
+	var pe *protocols.ProviderError
+	if errors.As(err, &pe) && pe.Code != "" {
+		return pe.Code
+	}
+	if routeTimedOut || errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "context deadline exceeded") {
+		return "timeout"
+	}
+	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+		return "cancelled"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "http 429"):
+		return "rate_limited"
+	case strings.Contains(msg, "http 401"), strings.Contains(msg, "http 403"):
+		return "auth_refused"
+	case strings.Contains(msg, "http 5"), strings.Contains(msg, "bad gateway"), strings.Contains(msg, "service unavailable"):
+		return "server_error"
+	case strings.Contains(msg, "http 400"), strings.Contains(msg, "http 422"):
+		return "invalid_request"
+	case strings.Contains(msg, "context too small"), strings.Contains(msg, "context length"), strings.Contains(msg, "token limit"):
+		return "context_too_small"
+	case strings.Contains(msg, "not valid json"), strings.Contains(msg, "no choices"), strings.Contains(msg, "missing findings"), strings.Contains(msg, "findings are not valid"):
+		return "invalid_response"
+	default:
+		return "unavailable"
+	}
+}
+
 func (f *FallbackProvider) markSuccess(id string) {
 	f.mu.Lock()
 	delete(f.health, id)
@@ -639,7 +722,7 @@ func (f *FallbackProvider) Review(ctx context.Context, req Request) (Response, e
 	}
 	order := f.orderedProviders(nowFn())
 	errs := make([]error, 0, len(f.providers))
-	for _, idx := range order {
+	for attemptNo, idx := range order {
 		p := f.providers[idx]
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
@@ -649,9 +732,32 @@ func (f *FallbackProvider) Review(ctx context.Context, req Request) (Response, e
 		if f.routeTimeout > 0 {
 			routeCtx, cancel = context.WithTimeout(ctx, f.routeTimeout)
 		}
+		start := time.Now()
 		resp, err := p.Review(routeCtx, req)
+		attemptDuration := time.Since(start)
 		routeTimedOut := routeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 		cancel()
+		if f.observer != nil {
+			attempt := ProviderAttempt{
+				ProviderID: p.ID(),
+				Attempt:    attemptNo + 1,
+				Outcome:    "ok",
+				Duration:   attemptDuration,
+			}
+			if desc, ok := p.(ProviderDescriber); ok {
+				attempt.Model = desc.ProviderModel()
+				attempt.Protocol = desc.ProviderProtocol()
+				attempt.Endpoint = desc.ProviderEndpoint()
+				attempt.FreeOnly = desc.ProviderFreeOnly()
+			}
+			if err != nil {
+				attempt.Outcome = "failed"
+				attempt.ErrorCode = classifyAttemptError(ctx, err, routeTimedOut)
+			} else {
+				attempt.Usage = resp.Usage
+			}
+			f.observer(ctx, attempt)
+		}
 		if err == nil {
 			f.markSuccess(p.ID())
 			return resp, nil
@@ -691,6 +797,8 @@ type ProviderChainConfig struct {
 	FallbackModels   []string
 	FallbackEndpoint string
 	FallbackAPIKey   string
+	// AttemptObserver optionally receives each completed route attempt.
+	AttemptObserver ProviderAttemptObserver
 }
 
 func routeTimeoutFor(cfg ProviderChainConfig) (time.Duration, error) {
@@ -744,7 +852,11 @@ func BuildProviderChain(cfg ProviderChainConfig) (Provider, error) {
 		return nil, err
 	}
 	if len(cfg.FallbackModels) == 0 {
-		return newFallbackProvider(routeTimeout, primary)
+		chain, err := newFallbackProvider(routeTimeout, primary)
+		if err != nil {
+			return nil, err
+		}
+		return chainWithObserver(chain, cfg.AttemptObserver), nil
 	}
 	fbEndpoint := strings.TrimSpace(cfg.FallbackEndpoint)
 	if fbEndpoint == "" {
@@ -782,7 +894,11 @@ func BuildProviderChain(cfg ProviderChainConfig) (Provider, error) {
 		}
 		chain = append(chain, fb)
 	}
-	return newFallbackProvider(routeTimeout, chain...)
+	provider, err := newFallbackProvider(routeTimeout, chain...)
+	if err != nil {
+		return nil, err
+	}
+	return chainWithObserver(provider, cfg.AttemptObserver), nil
 }
 
 // buildProviderTree expands the validated flat route array in DFS order and
@@ -863,7 +979,11 @@ func buildProviderTree(cfg ProviderChainConfig) (Provider, error) {
 		}
 		chain = append(chain, p)
 	}
-	return newFallbackProvider(routeTimeout, chain...)
+	provider, err := newFallbackProvider(routeTimeout, chain...)
+	if err != nil {
+		return nil, err
+	}
+	return chainWithObserver(provider, cfg.AttemptObserver), nil
 }
 
 // endpointHostKey reduces an endpoint URL to scheme+host for comparison.

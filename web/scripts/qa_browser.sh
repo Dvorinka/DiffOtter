@@ -31,7 +31,7 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_URL}/v1/health" | grep '"version":"3.1.0"' >/dev/null
+curl -sf "${BASE_URL}/v1/health" | grep '"version":"3.2.0"' >/dev/null
 curl -sf "${BASE_URL}/v1/readyz" | grep '"status":"ready"' >/dev/null
 curl -sf "${BASE_URL}/v1/metrics" | grep 'diffotter_info' >/dev/null
 curl -sf "${BASE_URL}/theme-init.js" >/dev/null
@@ -173,6 +173,9 @@ $AB wait '[data-testid="overview-river"]' >/dev/null
 $AB wait '[data-testid="overview-pr-list"]' >/dev/null
 $AB wait '[data-testid="reviews-tab-prs"]' >/dev/null
 $AB wait '[data-testid="reviews-tab-cli"]' >/dev/null
+$AB wait '[data-testid="overview-connections"]' >/dev/null
+$AB wait '[data-testid="overview-usage-stats"]' >/dev/null
+echo "overview_connections_stats: OK"
 OVERVIEW_HITS="$($AB eval "performance.getEntriesByType('resource').filter(e => e.name.includes('/v1/overview')).length")"
 BOOT_HITS="$($AB eval "performance.getEntriesByType('resource').filter(e => e.name.includes('/v1/boot')).length")"
 echo "startup_requests: boot=${BOOT_HITS} overview=${OVERVIEW_HITS}"

@@ -1,11 +1,12 @@
 {
   "name": "diffotter-web",
   "private": true,
-  "version": "3.1.0",
+  "version": "3.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts",
+    "sync:icons": "node scripts/sync_brand_icons.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --threads=1 src && node scripts/check_own_controls.mjs",
     "build": "tsc --noEmit && vite build",
@@ -23,6 +24,7 @@
     "tailwind-merge": "^3.3.0"
   },
   "devDependencies": {
+    "@lobehub/icons-static-svg": "1.107.0",
     "@tailwindcss/vite": "^4.1.7",
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",

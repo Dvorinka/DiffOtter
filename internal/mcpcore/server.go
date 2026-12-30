@@ -66,7 +66,7 @@ const LatestProtocolVersion = ProtocolVersion2025_06_18
 // ServerName and ServerVersion identify this server in initialize.
 const (
 	ServerName    = "diffotter"
-	ServerVersion = "3.1.0"
+	ServerVersion = "3.2.0"
 )
 
 // JSON-RPC 2.0 error codes.

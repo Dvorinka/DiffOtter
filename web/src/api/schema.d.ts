@@ -3243,7 +3243,7 @@ export interface paths {
                              * @enum {string}
                              */
                             status?: "ok";
-                            /** @example 3.1.0 */
+                            /** @example 3.2.0 */
                             version?: string;
                         };
                     };
@@ -6123,6 +6123,19 @@ export interface components {
             publishGloballyEnabled: boolean;
             /** @enum {string} */
             autoPublishMode?: "off" | "advisory_check" | "review_comment" | "both";
+            /**
+             * @description Which configured provider chain is active. Environment exposes the redacted operator chain summary below.
+             * @enum {string}
+             */
+            providerSource?: "registry" | "environment" | "none";
+            /** @description Display name of the active operator provider (for example OpenRouter). */
+            providerName?: string;
+            /** @description Primary model configured on the active operator ENV/config chain. */
+            primaryModel?: string;
+            /** @description Total models in the active operator chain, including the primary. */
+            modelCount?: number;
+            /** @description True when the active operator provider enforces zero-price, free-only routing. */
+            providerFreeOnly?: boolean;
             fallbackModels?: string[];
             /** @enum {string} */
             mode: "postgres" | "demo" | "local";
@@ -7266,7 +7279,7 @@ export interface components {
         ReadyResponse: {
             /** @enum {string} */
             status: "ready" | "not_ready";
-            /** @example 3.1.0 */
+            /** @example 3.2.0 */
             version: string;
             reason?: string;
             appliedMigrations?: number;

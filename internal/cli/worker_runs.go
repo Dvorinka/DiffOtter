@@ -189,7 +189,7 @@ func (w *postgresWorker) executePendingRun(ctx context.Context, repo *store.Repo
 	if dynAdapter != nil {
 		budgets.MaxPatchBytes = dynAdapter.recommendedMaxPatchBytes()
 	}
-	result := engine.Run(ctx, engineSnap, engine.Options{
+	result := engine.Run(withProviderRunMeta(ctx, repo, snap, run), engineSnap, engine.Options{
 		RunID:                string(run.ID),
 		Provider:             activeProvider,
 		Policy:               effPolicy,

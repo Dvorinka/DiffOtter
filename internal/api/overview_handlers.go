@@ -65,9 +65,18 @@ func (s *Server) handleGetBoot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	registryActive := false
 	if ps, ok := s.store.(store.ProviderRegistryStore); ok {
 		if provs, err := ps.ListProviders(r.Context(), workspace); err == nil {
 			payload.ProvidersCount = len(provs)
+			registryActive = len(provs) > 0
+		}
+	}
+	if !registryActive {
+		if eff, err := s.effectiveLegacyConfig(); err == nil {
+			if buildLegacyProviderSummary(eff, false).Configured {
+				payload.ProvidersCount = 1
+			}
 		}
 	}
 	if rr, ok := s.store.(store.RulesAndRuntimeStore); ok {

@@ -8,6 +8,9 @@ import {
   formatProviderPercent,
   formatProviderTokens,
   formatProviderUsd,
+  modelDisplayName,
+  modelLogoSlug,
+  modelVendor,
   providerHealthLabel,
   providerLogoSlug,
   providerTone,
@@ -38,6 +41,38 @@ test("every preset logo has a local self-hosted SVG mark", () => {
   assert.ok(PROVIDER_PRESETS.some((p) => p.id === "openrouter" && p.logo === "openrouter"));
   assert.equal(PROVIDER_PRESETS.filter((p) => p.category === "cloud").length >= 8, true);
   assert.equal(PROVIDER_PRESETS.filter((p) => p.category === "local").length >= 2, true);
+});
+
+test("maps configured fallback models to vendored AI model-family icons", () => {
+  const dir = path.resolve(process.cwd(), "web/public/brand/models");
+  const cases = [
+    ["nvidia/nemotron-3.5-lightning:free", "nvidia"],
+    ["recursive/flint-v1.1:free", "custom"],
+    ["~recursive/flint-latest:free", "custom"],
+    ["prime-intellect/intellect-4:free", "custom"],
+    ["google/gemma-4-31b-it:free", "gemma"],
+    ["z-ai/glm-5.3:free", "glmv"],
+    ["~z-ai/glm-latest:free", "glmv"],
+    ["liquid/lfm-3-1.7b:free", "liquid"],
+    ["anthropic/claude-sonnet-4", "claude"],
+    ["openai/gpt-5", "openai"],
+    ["x-ai/grok-4", "grok"],
+    ["meta-llama/llama-3.3:free", "meta"],
+    ["deepseek/deepseek-r1:free", "deepseek"],
+  ];
+  for (const [model, want] of cases) {
+    assert.equal(modelLogoSlug(model), want, `${model} -> ${want}`);
+  }
+  assert.equal(modelDisplayName("~recursive/flint-latest:free"), "recursive/flint-latest");
+  assert.equal(modelVendor("z-ai/glm-5.3:free"), "Z.ai");
+  const slugs = new Set(cases.map(([, slug]) => slug));
+  for (const slug of slugs) {
+    const file = path.join(dir, `${slug}.svg`);
+    assert.ok(fs.existsSync(file), `missing model icon ${file}`);
+    const svg = fs.readFileSync(file, "utf8");
+    assert.ok(svg.includes("<svg") && svg.includes('viewBox="0 0 24 24"'), `${file} is not a 24x24 SVG`);
+  }
+  assert.ok(fs.existsSync(path.resolve(process.cwd(), "web/scripts/sync_brand_icons.mjs")));
 });
 
 test("formats provider cost, token, latency and health labels", () => {

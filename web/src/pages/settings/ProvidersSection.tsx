@@ -19,7 +19,6 @@ import {
   api,
   type BudgetConfig,
   type FailoverConditions,
-  type ProviderLegacyRouteSummary,
   type ProviderLegacySummary,
   type ProviderModelRecord,
   type ProviderRecord,
@@ -27,7 +26,9 @@ import {
   type Repository,
   type UsageSummary,
 } from "@/api/client";
+import { ModelIcon } from "@/components/ModelIcon";
 import { ProviderLogo } from "@/components/ProviderLogo";
+import { modelVendor } from "@/lib/providerDisplay";
 import { EmptyState, PanelHead, Segmented, UnderlineTabs } from "@/components/Page";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -560,6 +561,24 @@ export function ProvidersSection({
     ? { name: legacy.name, baseUrl: legacy.providerUrl, protocol: legacy.protocol }
     : { name: "", baseUrl: "", protocol: "" };
 
+  const legacyChain = useMemo(() => {
+    if (!legacy) return [] as Array<{ key: string; model: string; endpoint?: string; credential?: string }>;
+    if (legacy.routes.length > 0) {
+      return legacy.routes.map((route, i) => ({
+        key: route.id || `${route.model}-${i}`,
+        model: route.model,
+        endpoint: route.endpoint,
+        credential: route.credential,
+      }));
+    }
+    return legacy.models.map((model, i) => ({
+      key: `${model}-${i}`,
+      model,
+      endpoint: i === 0 ? legacy.providerUrl : legacy.fallbackProviderUrl || legacy.providerUrl,
+      credential: i === 0 ? "primary" : "fallback",
+    }));
+  }, [legacy]);
+
   function renderPresetCard(preset: ProviderPreset): React.ReactElement {
     return (
       <button
@@ -772,9 +791,7 @@ export function ProvidersSection({
                   <div className="bento-well p-3">
                     <span className="eyebrow">Fallback chain</span>
                     <p className="mt-1 text-ink">
-                      {legacy.routeCount > 0
-                        ? `${plural(legacy.routeCount, "route node")} + root`
-                        : `${plural(legacy.fallbackModels.length, "fallback model")}`}
+                      {legacy.modelCount} models, {Math.max(0, legacy.modelCount - 1)} fallback
                     </p>
                   </div>
                   <div className="bento-well p-3">
@@ -786,29 +803,39 @@ export function ProvidersSection({
                     </p>
                   </div>
                 </div>
-                {legacy.models.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="eyebrow mr-1">Models</span>
-                    {legacy.models.map((model) => (
-                      <span
-                        key={model}
-                        className="rounded border border-line bg-surface-inset px-2 py-0.5 font-mono text-[11.5px] text-ink-muted"
-                      >
-                        {model}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-                {legacy.routes.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <span className="eyebrow">Fallback routes</span>
-                    <ol className="flex flex-col gap-1.5">
-                      {legacy.routes.map((route: ProviderLegacyRouteSummary, i) => (
-                        <li key={`${route.id}-${i}`} className="flex flex-wrap items-center gap-2 text-[12px]">
-                          <span className="font-mono text-ink-subtle">#{i + 1}</span>
-                          <span className="font-mono text-ink">{route.model}</span>
-                          {route.endpoint ? <span className="font-mono text-[11.5px] text-ink-subtle">{route.endpoint}</span> : null}
-                          <span className="stamp stamp-muted">{route.credential || "none"}</span>
+                {legacyChain.length > 0 ? (
+                  <div className="overflow-hidden rounded-lg border border-line bg-surface-inset/35">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <span className="eyebrow">Configured fallback chain</span>
+                        <span className="stamp stamp-neutral">{legacy.modelCount} models</span>
+                      </div>
+                      <span className="text-[11.5px] text-ink-subtle">Tried top to bottom</span>
+                    </div>
+                    <ol className="max-h-72 divide-y divide-line overflow-y-auto" data-testid="legacy-fallback-chain">
+                      {legacyChain.map((step, i) => (
+                        <li key={step.key} className="flex items-center gap-2.5 px-3 py-2">
+                          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface font-mono text-[10.5px] font-semibold text-ink-subtle">
+                            {i + 1}
+                          </span>
+                          <ModelIcon model={step.model} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                              <span className="truncate font-mono text-[12.5px] font-medium text-ink">{step.model}</span>
+                              {modelVendor(step.model) ? (
+                                <span className="truncate text-[10.5px] text-ink-subtle">{modelVendor(step.model)}</span>
+                              ) : null}
+                            </p>
+                            <p className="truncate font-mono text-[10.5px] text-ink-subtle">
+                              {step.endpoint || "Inherited endpoint"}
+                            </p>
+                          </div>
+                          <span className={cn("stamp shrink-0", i === 0 ? "stamp-ok" : "stamp-muted")}>
+                            {i === 0 ? "Primary" : "Fallback"}
+                          </span>
+                          {step.credential ? (
+                            <span className="stamp stamp-muted shrink-0 max-sm:hidden">{step.credential}</span>
+                          ) : null}
                         </li>
                       ))}
                     </ol>
@@ -938,7 +965,10 @@ export function ProvidersSection({
                                 return (
                                   <li key={m.modelId} className="flex flex-col gap-2 py-2">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <span className="break-all font-mono text-ink">{m.modelId}</span>
+                                      <span className="flex min-w-0 items-center gap-2">
+                                        <ModelIcon model={m.modelId} size="xs" />
+                                        <span className="break-all font-mono text-ink">{m.modelId}</span>
+                                      </span>
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span className="font-mono text-ink-subtle">
                                           {m.inputPricePer1m != null || m.outputPricePer1m != null
@@ -1115,7 +1145,7 @@ export function ProvidersSection({
                     <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface-inset font-mono text-[11px] font-semibold text-ink-subtle">
                       {i + 1}
                     </span>
-                    <ProviderLogo provider={legacyProviderIdentity} size="sm" />
+                    <ModelIcon model={attempt.model} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-mono text-[13px] text-ink">{attempt.model}</p>
                       <p className="truncate font-mono text-[11.5px] text-ink-subtle">{attempt.endpoint || "Inherited endpoint"}</p>

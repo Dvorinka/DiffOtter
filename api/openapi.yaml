@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DiffOtter Read API
-  version: 3.1.0
+  version: 3.2.0
   description: |
     Read-only API for DiffOtter shadow-mode review data. Every resource is
     authorized by workspace/repository. Cross-repo reads are denied with 403.
@@ -1963,7 +1963,7 @@ paths:
                     example: ok
                   version:
                     type: string
-                    example: 3.1.0
+                    example: 3.2.0
 
   /v1/readyz:
     get:
@@ -4672,6 +4672,22 @@ components:
         autoPublishMode:
           type: string
           enum: [off, advisory_check, review_comment, both]
+        providerSource:
+          type: string
+          enum: [registry, environment, none]
+          description: Which configured provider chain is active. Environment exposes the redacted operator chain summary below.
+        providerName:
+          type: string
+          description: Display name of the active operator provider (for example OpenRouter).
+        primaryModel:
+          type: string
+          description: Primary model configured on the active operator ENV/config chain.
+        modelCount:
+          type: integer
+          description: Total models in the active operator chain, including the primary.
+        providerFreeOnly:
+          type: boolean
+          description: True when the active operator provider enforces zero-price, free-only routing.
         fallbackModels:
           type: array
           items:
@@ -7018,7 +7034,7 @@ components:
           enum: [ready, not_ready]
         version:
           type: string
-          example: 3.1.0
+          example: 3.2.0
         reason:
           type: string
         appliedMigrations:

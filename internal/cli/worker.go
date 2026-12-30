@@ -237,6 +237,13 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 		if providerErr != nil {
 			return 2
 		}
+		if setter, ok := provider.(interface {
+			SetAttemptObserver(engine.ProviderAttemptObserver)
+		}); ok {
+			if ps, ok := any(pgStore).(store.ProviderRegistryStore); ok {
+				setter.SetAttemptObserver(legacyProviderAttemptObserver(ps, cfg.ProviderFreeOnly))
+			}
+		}
 		if cfg.ProviderFreeOnly && workerSupportConfigured(cfg) {
 			write(stderr, "diffotter: support model is disabled in provider free-only mode (no paid support paths)")
 			return 2
