@@ -254,7 +254,9 @@ test("approved review hero PNGs are bundled locally with valid PNG headers", () 
 test("approved review chart pieces are bundled locally and every file is a fixed known name", () => {
   const dir = new URL("../public/brand/charts/", import.meta.url);
   const files = fs.readdirSync(dir).sort();
-  assert.equal(files.length, 282);
+  // Matches the generated Go renderer golden (internal/publish/charts_test.go):
+  // risk/coverage panels, 101 ring, 32 score, 34 count, 60 current, 17 label, 5 mark.
+  assert.equal(files.length, 285);
   for (const file of files) {
     assert.equal(isReviewChartFile(file), true, `unexpected chart asset ${file}`);
     const bytes = fs.readFileSync(new URL(file, dir), "utf8");
