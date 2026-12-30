@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -25,14 +25,26 @@ import {
 } from "lucide-react";
 import {
   api,
+  type Installation,
   type OverviewPayload,
   type OverviewPRRow,
   type ProjectLane,
   type Repository,
+  type ServerMeta,
+  type UsageSummary,
 } from "@/api/client";
+import { ModelIcon } from "@/components/ModelIcon";
+import { ProviderLogo } from "@/components/ProviderLogo";
 import { EmptyState, PageHead, UnderlineTabs } from "@/components/Page";
+import {
+  formatProviderPercent,
+  formatProviderTokens,
+  formatProviderUsd,
+  modelVendor,
+} from "@/lib/providerDisplay";
 import { Button } from "@/components/ui/button";
 import { Alert, Input, SelectField, Skeleton } from "@/components/ui/primitives";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
 const QueuePage = lazy(() => import("@/pages/QueuePage").then((m) => ({ default: m.QueuePage })));
@@ -66,6 +78,9 @@ interface OverviewPageProps {
   onPrefetchDesk?: () => void;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
   localMode?: boolean;
+  meta?: ServerMeta | null;
+  installations?: Installation[];
+  onOpenWorktrees?: () => void;
   localCaptureControls?: React.ReactNode;
 }
 
@@ -667,6 +682,188 @@ function ProjectLanesRail({
   );
 }
 
+function ConnectionsStatsRail({
+  meta,
+  installations,
+  activeRepoCount,
+  usage,
+  onOpenSettings,
+  onOpenStats,
+  onOpenWorktrees,
+  localMode = false,
+}: {
+  meta?: ServerMeta | null;
+  installations: Installation[];
+  activeRepoCount: number;
+  usage: UsageSummary | null;
+  onOpenSettings: (section?: string, opts?: { providersSubTab?: "providers" | "routing" | "budget" }) => void;
+  onOpenStats: (tab?: "summary" | "spend") => void;
+  onOpenWorktrees?: () => void;
+  localMode?: boolean;
+}): React.ReactElement {
+  const source = meta?.providerSource ?? "none";
+  const fallbackModels = meta?.fallbackModels ?? [];
+  const activeInstallations = installations.filter((inst) => inst.accessState === "active");
+  const providerName =
+    meta?.providerName || (source === "registry" ? "Managed providers" : source === "none" ? "No AI provider configured" : "Operator provider");
+  const calls = usage?.totalCalls ?? 0;
+  const tokens = usage?.totalTokens ?? 0;
+  const cost = usage?.totalCostUsd ?? 0;
+  const success = calls > 0 ? usage?.successRate ?? 0 : null;
+
+  return (
+    <section className="panel overflow-hidden" aria-label="Connections and provider stats" data-testid="overview-connections">
+      <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="text-[14px] font-semibold leading-none text-ink">Connections &amp; provider</h2>
+          <p className="mt-1 text-[11.5px] text-ink-subtle">Active review models and where pull requests come from.</p>
+        </div>
+        <span className={cn("stamp shrink-0", source === "none" ? "stamp-muted" : "stamp-ok")}>
+          {source === "environment" ? "Operator ENV" : source === "registry" ? "Managed" : "Not set"}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-3 p-3.5">
+        <div className="flex items-start gap-2.5">
+          <ProviderLogo provider={{ name: meta?.providerName ?? "", protocol: "" }} size="md" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="truncate text-[13px] font-semibold text-ink">{providerName}</p>
+              {meta?.providerFreeOnly ? <span className="stamp stamp-muted">Zero-price</span> : null}
+              {meta?.modelCount ? <span className="stamp stamp-neutral">{meta.modelCount} models</span> : null}
+            </div>
+            {meta?.primaryModel ? (
+              <div className="mt-1.5 flex items-center gap-2">
+                <ModelIcon model={meta.primaryModel} size="xs" />
+                <Tooltip content={meta.primaryModel} portal className="min-w-0 flex-1">
+                  <span className="block truncate font-mono text-[11.5px] text-ink-muted">{meta.primaryModel}</span>
+                </Tooltip>
+                {modelVendor(meta.primaryModel) ? (
+                  <span className="shrink-0 text-[10px] text-ink-subtle">{modelVendor(meta.primaryModel)}</span>
+                ) : null}
+                <span className="stamp stamp-ok shrink-0">Primary</span>
+              </div>
+            ) : (
+              <p className="mt-1 text-[12px] text-ink-muted">
+                {source === "none"
+                  ? "Deterministic checks always work offline. Connect a provider to add AI review."
+                  : "Managed provider chain is active."}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {fallbackModels.length > 0 ? (
+          <div className="overflow-hidden rounded-lg border border-line bg-surface-inset/35">
+            <div className="flex items-center justify-between gap-2 border-b border-line px-2.5 py-1.5">
+              <span className="eyebrow">Fallback models</span>
+              <span className="font-mono text-[10.5px] text-ink-subtle">{fallbackModels.length} configured</span>
+            </div>
+            <ol className="max-h-56 divide-y divide-line overflow-y-auto" data-testid="overview-fallback-chain">
+              {fallbackModels.map((model, i) => (
+                <li key={`${model}-${i}`} className="flex items-center gap-2 px-2.5 py-1.5">
+                  <span className="w-4 shrink-0 text-right font-mono text-[10px] tabular-nums text-ink-subtle">{i + 2}</span>
+                  <ModelIcon model={model} size="xs" />
+                  <Tooltip content={model} portal className="min-w-0 flex-1">
+                    <span className="block truncate font-mono text-[11px] text-ink">{model}</span>
+                  </Tooltip>
+                  <span className="shrink-0 text-[10px] text-ink-subtle">{modelVendor(model)}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenSettings("providers", { providersSubTab: "routing" })}
+            className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-ink underline-offset-2 hover:underline"
+          >
+            Fallback chain <ChevronRight className="size-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenSettings("providers")}
+            className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-ink-subtle underline-offset-2 hover:text-ink hover:underline"
+          >
+            Provider settings <ChevronRight className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {!localMode ? (
+          <div className="border-t border-line pt-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="eyebrow">Forge connections</span>
+              <button
+                type="button"
+                onClick={() => (onOpenWorktrees ? onOpenWorktrees() : onOpenSettings("repositories"))}
+                className="inline-flex cursor-pointer items-center gap-0.5 text-[11.5px] font-medium text-ink underline-offset-2 hover:underline"
+              >
+                Connections <ChevronRight className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="text-[12px] leading-relaxed text-ink-muted">
+              <strong className="font-semibold text-ink">{activeRepoCount}</strong> active repositories
+              {activeInstallations.length > 0
+                ? ` via ${activeInstallations.map((inst) => inst.accountLogin).join(", ")}`
+                : ". Connect a forge to review pull requests automatically."}
+            </p>
+            {activeInstallations.length > 0 ? (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {activeInstallations.slice(0, 3).map((inst) => (
+                  <span key={inst.id} className="stamp stamp-ok">
+                    {inst.accountLogin}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="border-t border-line pt-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="eyebrow">Provider usage</span>
+            <button
+              type="button"
+              onClick={() => onOpenStats("spend")}
+              className="inline-flex cursor-pointer items-center gap-0.5 text-[11.5px] font-medium text-ink underline-offset-2 hover:underline"
+            >
+              Spend &amp; usage <ChevronRight className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2" data-testid="overview-usage-stats">
+            <div className="rounded-lg border border-line bg-surface-inset/45 px-2.5 py-2">
+              <p className="eyebrow">Calls</p>
+              <p className="mt-1 font-mono text-[14px] font-semibold tabular-nums text-ink" data-testid="overview-usage-calls">
+                {calls}
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-surface-inset/45 px-2.5 py-2">
+              <p className="eyebrow">Tokens</p>
+              <p className="mt-1 font-mono text-[14px] font-semibold tabular-nums text-ink" data-testid="overview-usage-tokens">
+                {formatProviderTokens(tokens)}
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-surface-inset/45 px-2.5 py-2">
+              <p className="eyebrow">Success</p>
+              <p className="mt-1 font-mono text-[14px] font-semibold tabular-nums text-ink" data-testid="overview-usage-success">
+                {success === null ? "-" : formatProviderPercent(success)}
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-surface-inset/45 px-2.5 py-2">
+              <p className="eyebrow">Cost</p>
+              <p className="mt-1 font-mono text-[14px] font-semibold tabular-nums text-ink" data-testid="overview-usage-cost">
+                {formatProviderUsd(cost)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function DeskIndexRail({
   onOpenStats,
   onOpenSettings,
@@ -817,8 +1014,24 @@ export function OverviewPage({
   onPrefetchDesk,
   onNotify,
   localMode = false,
+  meta,
+  installations = [],
+  onOpenWorktrees,
   localCaptureControls,
 }: OverviewPageProps): React.ReactElement {
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  useEffect(() => {
+    if (!workspace) return;
+    let active = true;
+    api.getUsageSummary({ workspace })
+      .then((summary) => {
+        if (active) setUsage(summary);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [workspace]);
   const [sourceTab, setSourceTab] = useState<SourceTab>(localMode ? "cli" : "prs");
   const [searchScope, setSearchScope] = useState<SearchScope>("title");
   const [query, setQuery] = useState("");
@@ -1330,6 +1543,18 @@ export function OverviewPage({
           ) : null}
           {sourceTab === "cli" && filteredRows.length === 0 && !hasFilters ? (
             <TerminalDeck snippets={CLI_SNIPPETS} copiedId={copiedId} onCopy={(id, cmd) => void copySnippet(id, cmd)} />
+          ) : null}
+          {!localMode || (meta?.providerSource && meta.providerSource !== "none") ? (
+            <ConnectionsStatsRail
+              meta={meta}
+              installations={installations}
+              activeRepoCount={activeRepos.length}
+              usage={usage}
+              onOpenSettings={(section, opts) => onOpenSettings(section, opts)}
+              onOpenStats={(t) => onOpenStats(t ?? "summary")}
+              onOpenWorktrees={onOpenWorktrees}
+              localMode={localMode}
+            />
           ) : null}
           <DeskIndexRail
             onOpenStats={(t) => onOpenStats(t ?? "summary")}

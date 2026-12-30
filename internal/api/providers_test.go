@@ -35,7 +35,7 @@ func providersTestMux(t *testing.T, ms *MemStore) *http.ServeMux {
 	cfgPath := filepath.Join(t.TempDir(), ".diffotter.config.json")
 	envPath := filepath.Join(t.TempDir(), "operator.env")
 	t.Setenv("DIFFOTTER_ENV_FILE", envPath)
-	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", Workspace: "ws1", Version: "3.1.0"}), WithConfigPath(cfgPath))
+	srv := New(ms, WithMeta(ServerMeta{Mode: "demo", Workspace: "ws1", Version: "3.2.0"}), WithConfigPath(cfgPath))
 	mux := http.NewServeMux()
 	srv.Mux(mux)
 	return mux
@@ -108,6 +108,40 @@ func TestProvidersLegacySummaryAndImportPreservesFallbackChain(t *testing.T) {
 	}
 	if legacy.ProviderModel != "vendor/primary:free" || legacy.ProviderURL != "https://openrouter.ai/api/v1/chat/completions" {
 		t.Fatalf("legacy endpoint/model = %+v", legacy)
+	}
+
+	// Public meta and authenticated boot expose the active operator chain so
+	// the Overview UI can render the primary model and configured fallbacks.
+	metaRec := providersJSON(t, mux, http.MethodGet, "/v1/meta", nil)
+	if metaRec.Code != 200 || strings.Contains(metaRec.Body.String(), secret) {
+		t.Fatalf("GET /v1/meta = %d %s", metaRec.Code, metaRec.Body.String())
+	}
+	var meta struct {
+		ProviderSource   string   `json:"providerSource"`
+		ProviderName     string   `json:"providerName"`
+		PrimaryModel     string   `json:"primaryModel"`
+		ModelCount       int      `json:"modelCount"`
+		ProviderFreeOnly bool     `json:"providerFreeOnly"`
+		FallbackModels   []string `json:"fallbackModels"`
+	}
+	if err := json.Unmarshal(metaRec.Body.Bytes(), &meta); err != nil {
+		t.Fatalf("decode meta: %v", err)
+	}
+	if meta.ProviderSource != "environment" || meta.ProviderName != "OpenRouter" || meta.PrimaryModel != "vendor/primary:free" || meta.ModelCount != 3 || !meta.ProviderFreeOnly || len(meta.FallbackModels) != 2 {
+		t.Fatalf("meta provider summary = %+v", meta)
+	}
+	bootRec := providersJSON(t, mux, http.MethodGet, "/v1/boot", nil)
+	if bootRec.Code != 200 {
+		t.Fatalf("GET /v1/boot = %d %s", bootRec.Code, bootRec.Body.String())
+	}
+	var boot struct {
+		ProvidersCount int `json:"providersCount"`
+	}
+	if err := json.Unmarshal(bootRec.Body.Bytes(), &boot); err != nil {
+		t.Fatalf("decode boot: %v", err)
+	}
+	if boot.ProvidersCount != 1 {
+		t.Fatalf("boot providersCount = %d, want 1 for active operator chain", boot.ProvidersCount)
 	}
 
 	// Import the operator setup into the managed registry, preserving order.

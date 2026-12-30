@@ -723,6 +723,9 @@ export function App(): React.ReactElement {
           onPrefetchDesk={prefetchReviewDesk}
           onNotify={notify}
           localMode={meta?.mode === "local"}
+          meta={meta}
+          installations={installations}
+          onOpenWorktrees={() => goTo("worktrees")}
         />
       ) : null}
 

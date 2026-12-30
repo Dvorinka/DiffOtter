@@ -24,6 +24,49 @@ export function providerLogoSlug(provider: ProviderIdentity): string {
   return "custom";
 }
 
+/** Maps an OpenRouter/model id to a bundled model-family icon slug. */
+export function modelLogoSlug(model: string): string {
+  const raw = (model ?? "").trim().replace(/^~/, "").toLowerCase();
+  const vendor = raw.includes("/") ? raw.slice(0, raw.indexOf("/")) : "";
+  const hay = `${vendor} ${raw}`;
+  if (hay.includes("gemma")) return "gemma";
+  if (hay.includes("gemini")) return "gemini";
+  if (hay.includes("glm") || hay.includes("zhipu") || vendor === "z-ai") return "glmv";
+  if (hay.includes("nemotron") || vendor === "nvidia" || vendor === "nvidia-ai") return "nvidia";
+  if (hay.includes("liquid") || /(^|[/-])lfm([/-]|$)/.test(hay) || vendor === "liquid") return "liquid";
+  if (hay.includes("claude") || vendor === "anthropic") return "claude";
+  if (hay.includes("gpt") || vendor === "openai") return "openai";
+  if (hay.includes("grok") || vendor === "xai" || vendor === "x-ai") return "grok";
+  if (hay.includes("qwen")) return "qwen";
+  if (hay.includes("llama") || vendor === "meta" || vendor === "meta-llama") return "meta";
+  if (hay.includes("deepseek")) return "deepseek";
+  if (hay.includes("mistral")) return "mistral";
+  if (hay.includes("groq")) return "groq";
+  if (hay.includes("google")) return "google";
+  if (hay.includes("openrouter")) return "openrouter";
+  if (hay.includes("ollama")) return "ollama";
+  if (hay.includes("lmstudio") || hay.includes("lm studio")) return "lmstudio";
+  if (hay.includes("azure")) return "azure";
+  if (hay.includes("bedrock")) return "bedrock";
+  if (hay.includes("vertex")) return "vertex";
+  return "custom";
+}
+
+export function modelDisplayName(model: string): string {
+  return (model ?? "").trim().replace(/^~/, "").replace(/:free$/i, "");
+}
+
+export function modelVendor(model: string): string {
+  const clean = (model ?? "").trim().replace(/^~/, "");
+  const idx = clean.indexOf("/");
+  if (idx <= 0) return "";
+  const vendor = clean.slice(0, idx);
+  if (vendor === "z-ai") return "Z.ai";
+  if (vendor === "x-ai") return "xAI";
+  if (vendor === "nvidia-ai") return "NVIDIA";
+  return vendor;
+}
+
 export function providerTone(provider: ProviderIdentity): "ok" | "amber" | "info" | "ink" {
   const slug = providerLogoSlug(provider);
   switch (slug) {

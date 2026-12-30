@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-30
+
+### Added
+
+- Operator ENV/provider-chain usage tracking: `engine.ProviderChainConfig` accepts an optional per-attempt observer and the worker records every attempt in the active operator `providerUrl`/`fallbackModels`/`providerRoutes` chain into `provider_calls` (provider/model/protocol, attempt order, outcome and error code, latency, input/output tokens, reported cost, or explicit zero `free_only` cost). Usage/Spend now covers legacy ENV deployments that never imported providers into the managed registry.
+- Real AI provider and model-family marks vendored from MIT-licensed [`@lobehub/icons-static-svg`](https://github.com/lobehub/lobe-icons): `web/scripts/sync_brand_icons.mjs` regenerates `web/public/brand/providers/` and `web/public/brand/models/`, `ModelIcon` maps configured model ids (Gemma, NVIDIA Nemotron, GLM/Z.ai, Liquid LFM, Claude, OpenAI, Grok, Qwen, Meta Llama, DeepSeek, Mistral, ...) and both Settings fallback-chain views show exact configured model ids with those marks.
+- Overview `Connections & provider` rail: active setup source (`Operator ENV`, `Managed`, or `Not set`), primary model, a scrollable list of every configured fallback model with icons, active forge/repository connection summary, and 30-day calls/tokens/success/cost stats linking to Dashboard. `GET /v1/meta` now returns the redacted active provider summary (`providerSource`, `providerName`, `primaryModel`, `modelCount`, `providerFreeOnly`, `fallbackModels`) and `/v1/boot` counts an active operator ENV chain in `providersCount`.
+
 ## [3.1.0] - 2026-12-29
 
 ### Added

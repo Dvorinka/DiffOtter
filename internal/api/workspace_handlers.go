@@ -45,6 +45,41 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 			meta.LocalStatePersistError = reporter.LocalStatePersistError()
 		}
 	}
+	// Public provider chain summary: keep fallback models visible on the UI
+	// without exposing credentials or managed-provider details.
+	if eff, err := s.effectiveLegacyConfig(); err == nil {
+		ws := s.resolveWorkspace(r.Context(), meta.Workspace)
+		registryActive := false
+		if ps, ok := s.store.(store.ProviderRegistryStore); ok {
+			if list, lerr := ps.ListProviders(r.Context(), ws); lerr == nil && len(list) > 0 {
+				registryActive = true
+			}
+		}
+		legacy := buildLegacyProviderSummary(eff, registryActive)
+		switch {
+		case registryActive:
+			meta.ProviderSource = "registry"
+			meta.ProviderName = "Managed providers"
+			meta.PrimaryModel = ""
+			meta.FallbackModels = nil
+			meta.ModelCount = 0
+			meta.ProviderFreeOnly = false
+		case legacy.Configured:
+			meta.ProviderSource = "environment"
+			meta.ProviderName = legacy.Name
+			meta.PrimaryModel = legacy.ProviderModel
+			meta.FallbackModels = append([]string{}, legacy.FallbackModels...)
+			meta.ModelCount = legacy.ModelCount
+			meta.ProviderFreeOnly = legacy.FreeOnly
+		default:
+			meta.ProviderSource = "none"
+			meta.ProviderName = ""
+			meta.PrimaryModel = ""
+			meta.FallbackModels = nil
+			meta.ModelCount = 0
+			meta.ProviderFreeOnly = false
+		}
+	}
 	writeJSON(w, http.StatusOK, meta)
 }
 

@@ -79,8 +79,8 @@ for _ in $(seq 1 80); do
   fi
   sleep 0.15
 done
-curl -sf "${BASE_LEGACY}/v1/health" | grep '"version":"3.1.0"' >/dev/null
-curl -sf "${BASE_DEMO}/v1/health" | grep '"version":"3.1.0"' >/dev/null
+curl -sf "${BASE_LEGACY}/v1/health" | grep '"version":"3.2.0"' >/dev/null
+curl -sf "${BASE_DEMO}/v1/health" | grep '"version":"3.2.0"' >/dev/null
 
 ensure_axe() {
   if [[ "$($AB eval "typeof axe !== 'undefined'")" != "true" ]]; then
@@ -170,10 +170,22 @@ assert_js "legacy_openrouter_visible" <<'JS'
   if (!legacyLogo) throw new Error('missing OpenRouter logo');
   const mask = getComputedStyle(legacyLogo).maskImage || getComputedStyle(legacyLogo).webkitMaskImage;
   if (!mask.includes('/brand/providers/openrouter.svg')) throw new Error('logo mask: ' + mask);
+  const chain = card.querySelector('[data-testid="legacy-fallback-chain"]');
+  if (!chain || chain.querySelectorAll('li').length !== 3) throw new Error('fallback chain rows missing');
+  if (!chain.querySelector('[data-testid="model-icon-custom"] .provider-logo')) throw new Error('fallback model icon missing');
+  if (!card.innerText.includes('Configured fallback chain')) throw new Error('fallback chain heading missing');
   if (document.querySelectorAll('[data-testid^="preset-"]').length !== 16) throw new Error('preset count mismatch');
   return 'OK legacy active OpenRouter';
 })()
 JS
+META_LEGACY="$(curl -sf "${BASE_LEGACY}/v1/meta")"
+for needle in '"providerSource":"environment"' '"providerName":"OpenRouter"' '"primaryModel":"vendor/primary:free"' '"modelCount":3' '"providerFreeOnly":true' '"fallbackModels":["vendor/fallback-a:free","vendor/fallback-b:free"]'; do
+  if [[ "$META_LEGACY" != *"$needle"* ]]; then
+    echo "FAIL: /v1/meta missing $needle: $META_LEGACY" >&2
+    exit 1
+  fi
+done
+echo "meta_legacy_chain: OK"
 $AB screenshot "$OUT_DIR/providers-legacy-1440-dark.png" >/dev/null
 check_no_overflow "providers-legacy-1440-dark"
 check_axe "providers-legacy-1440-dark"

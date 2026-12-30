@@ -102,7 +102,7 @@ type ProviderCall struct {
 	ErrorCode         string    `json:"errorCode,omitempty"`
 	CostUSD           *float64  `json:"costUsd,omitempty"`
 	CostKnown         bool      `json:"costKnown"`
-	CostSource        string    `json:"costSource"` // reported | price_list | local_free | unknown
+	CostSource        string    `json:"costSource"` // reported | price_list | local_free | free_only | unknown
 	CreatedAt         time.Time `json:"createdAt"`
 }
 
