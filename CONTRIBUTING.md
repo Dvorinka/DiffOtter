@@ -2,7 +2,7 @@
 
 ## Open-source policy
 
-DiffOtter is published under the [Apache License 2.0](LICENSE). Original application code, CLI, adapters, and deployment artifacts will use the same license. Review dependency and data licenses independently. Preserve third-party license notices, and record upstream URL, exact commit, paths, local modifications, and attribution for any imported code. The reuse decision and evidence live in the [competitive research](docs/COMPETITORS.md).
+DiffOtter is published under the [Apache License 2.0](LICENSE). By submitting a contribution you agree that it is licensed under the same license (inbound = outbound), unless you state otherwise in writing. Original application code, CLI, adapters, and deployment artifacts will use the same license. Review dependency and data licenses independently. Preserve third-party license notices, and record upstream URL, exact commit, paths, local modifications, and attribution for any imported code. The reuse decision and evidence live in the [competitive research](docs/COMPETITORS.md).
 
 Publish the same core review engine, browser workflow, GitHub adapter, CLI, rule system, and self-hosted deployment used by the project. DiffOtter is permanently 100% free and open source under Apache-2.0 - no paid hosted service, no paid or enterprise tier, and no paid API requirements. Keep model usage visible and support a user-selected local or self-hosted open-weight provider (e.g., Ollama, vLLM, llama.cpp). Usage telemetry is not enabled by default.
 
